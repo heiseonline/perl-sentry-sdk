@@ -30,7 +30,7 @@ END {
   if ($sentry) {
     open my $out, '>', $ENV{TEST_SENT_FILE} or die $!;
     print {$out} Sentry::JSON::encode_json(
-      { events => $sentry->events, transactions => $sentry->transactions });
+      { events => $sentry->events, root_spans => $sentry->root_spans });
   }
 }
 use Sentry::JSON ();
@@ -75,20 +75,24 @@ sub run_cgi ($code, %options) {
   };
 }
 
-sub transactions ($run) {
+# The root spans of the requests
+sub root_spans ($run) {
   return [
-    map { {
-      name        => $_->{transaction},
-      source      => $_->{transaction_info}{source},
-      origin      => $_->{contexts}{trace}{origin},
-      status      => $_->{contexts}{trace}{status},
-      http_status => $_->{contexts}{trace}{data}{'http.response.status_code'},
-    } } $run->{transactions}->@*
+    map {
+      my $attributes = $_->{attributes};
+      +{
+        name        => $_->{name},
+        source      => $attributes->{'sentry.segment.name.source'}{value},
+        origin      => $attributes->{'sentry.origin'}{value},
+        status      => $_->{status},
+        http_status => $attributes->{'http.response.status_code'}{value},
+      }
+    } $run->{root_spans}->@*
   ];
 }
 
 sub http_statuses ($run) {
-  return [map { $_->{http_status} } transactions($run)->@*];
+  return [map { $_->{http_status} } root_spans($run)->@*];
 }
 
 describe 'Sentry::Integration::CGI' => sub {
@@ -98,11 +102,37 @@ init_sentry();
 print "Content-Type: text/plain\r\n\r\nok";
 PERL
 
-    is_deeply [map { $_->{name} } transactions($run)->@*],
+    is_deeply [map { $_->{name} } root_spans($run)->@*],
       ['_OTHER /cgi-bin/hello.pl/users/*'];
   };
 
-  it 'gives the request a transaction, and its events the request' => sub {
+  it 'gives traces_sampler the request' => sub {
+    my $run = run_cgi(<<'PERL', env => { HTTP_X_PROBE => 'health' });
+Sentry::SDK->init({
+  transport      => Sentry::Transport::Memory->new,
+  traces_sampler => sub {
+    my ($context) = @_;
+    print STDERR Sentry::JSON::encode_json({
+      map  { ($_ => $context->{$_}) }
+      grep { /\A(?:url|http\.request)\./ } keys %$context
+    });
+    return 0;
+  },
+});
+print "Content-Type: text/plain\r\n\r\nok";
+PERL
+
+    is_deeply decode_json($run->{stderr}),
+      {
+        'url.full'  => 'http://example.com/cgi-bin/hello.pl/users/12345',
+        'url.query' => 'page=2',
+        'http.request.method'         => 'GET',
+        'http.request.header.host'    => ['example.com'],
+        'http.request.header.x-probe' => ['health'],
+      };
+  };
+
+  it 'gives the request a root span, and its events the request' => sub {
     my $run = run_cgi(<<'PERL');
 init_sentry();
 Sentry::SDK->capture_message('hello');
@@ -110,7 +140,7 @@ print "Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\nno such user";
 PERL
 
     is_deeply [
-      transactions($run),
+      root_spans($run),
       [
         map { [
           $_->{transaction}, $_->{request}{url}, $_->{request}{query_string}
@@ -122,7 +152,7 @@ PERL
           name        => 'GET /cgi-bin/hello.pl/users/*',
           source      => 'url',
           origin      => 'auto.http.cgi',
-          status      => 'not_found',
+          status      => 'error',
           http_status => 404,
         }],
         [[
@@ -143,7 +173,7 @@ PERL
 
     is_deeply [
       $run->{events}[0]{request}{url},
-      map { $_->{transaction} } $run->{transactions}->@*
+      map { $_->{name} } $run->{root_spans}->@*
       ],
       [
         'http://example.com/cgi-bin/hello.pl/users/12345',
@@ -192,15 +222,15 @@ PERL
         my $run = $runs{$_};
         (
           $_ => [
-            transactions($run)->[0]->@{qw(status http_status)},
+            root_spans($run)->[0]->@{qw(status http_status)},
             map { $_->{exception}{values}[-1]{value} } $run->{events}->@*
           ]
         )
       } keys %runs
     },
       {
-        'before the header' => ['internal_error', 500, 'failed'],
-        'after the header'  => ['internal_error', 404, 'failed'],
+        'before the header' => ['error', 500, 'failed'],
+        'after the header'  => ['error', 404, 'failed'],
       };
   };
 
@@ -313,7 +343,7 @@ PERL
     );
 
     is_deeply {
-      map { ($_ => $runs{$_}{transactions}) } keys %runs
+      map { ($_ => $runs{$_}{root_spans}) } keys %runs
     },
       {
         script                              => [],
@@ -333,7 +363,7 @@ init_sentry();
 My::App->new->run;
 PERL
 
-    is_deeply transactions($run),
+    is_deeply root_spans($run),
       [{
         name        => 'GET My::App#start',
         source      => 'component',
@@ -357,7 +387,7 @@ Plack::Handler::CGI->new->run(builder {
 PERL
 
     is_deeply [map { $_->@{qw(name origin http_status)} }
-        transactions($run)->@*],
+        root_spans($run)->@*],
       ['GET /cgi-bin/hello.pl/users/*', 'auto.http.plack', 201];
   };
 
@@ -377,7 +407,7 @@ package main;
 My::App->new->run;
 PERL
 
-      is_deeply transactions($run),
+      is_deeply root_spans($run),
       [{
         name        => 'GET My::App#start',
         source      => 'component',
@@ -410,7 +440,7 @@ while ($request->Accept >= 0) {
 PERL
 
     is_deeply [map { $_->@{qw(name origin http_status)} }
-        transactions($run)->@*],
+        root_spans($run)->@*],
       ['GET /cgi-bin/hello.pl/users/*', 'auto.http.cgi', 404];
   };
 };

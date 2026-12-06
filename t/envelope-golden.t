@@ -8,6 +8,7 @@ use Sentry::Test;
 use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 use Sentry::Web::Request;
+use Sentry::Web::RequestData::Env;
 
 # The envelopes as the SDK sends them, byte by byte, against the files in
 # t/golden/envelopes: a change of the wire format shows up as a diff there.
@@ -69,6 +70,7 @@ describe 'The envelope of' => sub {
     $clock  = Sentry::Test::Clock->freeze(EPOCH);
     $ids    = Sentry::Test::Ids->sequential;
     $sentry = Sentry::Test->start({
+      dsn                  => 'https://public@sentry.example.com/1',
       release              => 'shop@1.0',
       environment          => 'golden',
       server_name          => 'golden-host',
@@ -122,18 +124,53 @@ describe 'The envelope of' => sub {
     );
   };
 
-  it 'a transaction' => sub {
+  it 'the spans of a job' => sub {
     matches_golden_file(
-      transaction => envelope_of(
-        transaction => sub {
-          my $transaction = Sentry::SDK->start_transaction(
-            { name => 'GET /cart', op => 'http.server' });
+      spans => envelope_of(
+        span => sub {
+          Sentry::SDK->set_tag(shop => 'books');
+          Sentry::SDK->set_user({ id => 42 });
+          my $job = Sentry::SDK->start_span({
+            name       => 'nightly import',
+            attributes => { 'sentry.op' => 'queue.process' },
+          });
           $clock->advance(0.25);
-          my $span = $transaction->start_child(
-            { op => 'db', description => 'SELECT * FROM cart' });
+          my $query = Sentry::SDK->start_span({
+            name       => 'SELECT * FROM cart',
+            attributes =>
+              { 'sentry.op' => 'db', 'db.system.name' => 'sqlite' },
+          });
           $clock->advance(0.5);
-          $span->finish;
-          $transaction->finish;
+          $query->set_status('error');
+          $query->end;
+          $job->end;
+        }
+      )
+    );
+  };
+
+  it 'the spans of a request' => sub {
+    matches_golden_file(
+      'spans-request' => envelope_of(
+        span => sub {
+          Sentry::Web::Request->in_scopes(sub ($) {
+            my $request = Sentry::Web::Request->begin(
+              name   => 'GET /cart',
+              source => 'route',
+              data   => Sentry::Web::RequestData::Env->new(
+                environment => {
+                  REQUEST_METHOD  => 'GET',
+                  REQUEST_URI     => '/cart?page=2',
+                  QUERY_STRING    => 'page=2',
+                  HTTP_HOST       => 'shop.example.com',
+                  HTTP_USER_AGENT => 'Golden/1.0',
+                }
+              ),
+            );
+            $clock->advance(0.5);
+            $request->finish(200);
+            $request->release;
+          });
         }
       )
     );

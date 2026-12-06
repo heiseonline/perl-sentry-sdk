@@ -2,13 +2,11 @@ package Sentry::Integration::DBI;
 use Sentry::Base 'Sentry::Integration::Base';
 
 use List::Util                   qw(sum0);
-use Sentry::Clock                ();
 use Sentry::Exception            ();
 use Sentry::Guard                ();
-use Sentry::Integration::Patcher ();
 use Sentry::Scope                ();
 use Sentry::Stacktrace::Registry ();
-use Scalar::Util                 qw(blessed weaken);
+use Scalar::Util                 qw(blessed);
 use Sentry::Util                 qw(trim);
 
 # Spans and breadcrumbs for SQL statements, following
@@ -40,8 +38,6 @@ my %DB_METHODS = (
 my %TRANSACTION_METHODS
   = (begin_work => 'BEGIN', commit => 'COMMIT', rollback => 'ROLLBACK');
 
-use constant _MS_PER_SECOND => 1000;
-
 # SQLSTATEs telling nothing about the error: none, success, and the
 # general errors of ODBC 2 and 3 (DBI's default, DBD::SQLite's only one,
 # MySQL's client errors and many of its server's)
@@ -57,23 +53,13 @@ my $LOCKING = qr/
   | \A\s*(?:UN)?LOCK\s+TABLES?\b
 /xi;
 
-# How many rows a call of a fetch method of statement handles returned
-my %FETCHED_ROWS = (
-  fetch             => \&_row_if_defined,
-  fetchrow_arrayref => \&_row_if_defined,
-  fetchrow_hashref  => \&_row_if_defined,
-  fetchrow_array    => \&_rows_of_fetchrow_array,
-  fetchall_arrayref => sub ($sth, $args, $want, @result) {
+# How many rows the select* methods of database handles returned. Not those
+# fetched from statement handles: their rows come after the span of execute
+# has ended and was sent.
+my %SELECTED_ROWS = (
+  selectall_arrayref => sub ($dbh, $args, $want, @result) {
     return ref $result[0] eq 'ARRAY' ? scalar $result[0]->@* : 0;
   },
-  fetchall_hashref => sub ($sth, $args, $want, @result) {
-    return _rows_of_hash($result[0], $args->[0]);
-  },
-);
-
-# How many rows the select* methods of database handles returned
-my %SELECTED_ROWS = (
-  selectall_arrayref => $FETCHED_ROWS{fetchall_arrayref},
   selectcol_arrayref => sub ($dbh, $args, $want, @result) {
     my $columns = ref $args->[1] eq 'HASH' && $args->[1]{Columns};
     my $values  = ref $result[0] eq 'ARRAY' ? scalar $result[0]->@* : 0;
@@ -103,15 +89,8 @@ our $In_statement;    ## no critic (Variables::ProhibitPackageVars)
 # data
 our $Context;         ## no critic (Variables::ProhibitPackageVars)
 
-# Set during a fetch, so that fetch methods calling others count once
-our $In_fetch;        ## no critic (Variables::ProhibitPackageVars)
-
 # Set while DBI->connect connects and sets up the handle
 our $Connecting;      ## no critic (Variables::ProhibitPackageVars)
-
-# Where a statement handle keeps the span of its execution and what has
-# been fetched since; DBI reserves private_* attributes for such uses
-use constant _FETCH_STATE => 'private_sentry_fetch';
 
 sub origin ($self) {'auto.db.dbi'}
 
@@ -138,7 +117,7 @@ sub install ($self) {
             # Called in void context, the result is unknown
             return if !defined $want;
             my $rows = $rows_of->($dbh, \@args, $want, @result);
-            $span->data->{'db.response.returned_rows'} = $rows
+            $span->set_attribute('db.response.returned_rows' => $rows)
               if defined $rows;
           }
         );
@@ -151,42 +130,11 @@ sub install ($self) {
     'DBI::st',
     'execute',
     sub ($integration, $orig, $sth, @bind) {
-      # Also run by selectall_* and the like, which record the fetches
-      # themselves: rows of an earlier execution are no longer counted
-      _set_fetch_state($sth, undef);
       return $orig->($sth, @bind) if $In_statement;
 
-      return $integration->_record(
-        $sth->{Database},
-        $sth->{Statement},
-        \@bind,
-        sub { $orig->($sth, @bind) },
-        sub ($span, @) {
-          my %state = (span => $span, rows => 0, seconds => 0);
-
-          # The transaction holds the span; a cached statement handle
-          # must not keep it after the transaction has been sent
-          weaken $state{span};
-          _set_fetch_state($sth, \%state);
-        }
+      return $integration->_record($sth->{Database}, $sth->{Statement},
+        \@bind, sub { $orig->($sth, @bind) },
       );
-    }
-  );
-
-  # The rows a statement returned and the time it took to fetch them, which
-  # its span does not cover: drivers like DBD::SQLite or DBD::mysql with
-  # mysql_use_result read rows from the database only when fetched. Called
-  # per row, so they skip `patch` and its lookup of the client: whether to
-  # record was decided at the execution. Fetches of statements without span
-  # run the original alone.
-  Sentry::Integration::Patcher::when_loaded(
-    DBI => sub {
-      return if $self->is_disabled;
-      for my $method (sort keys %FETCHED_ROWS) {
-        Sentry::Integration::Patcher::around('DBI::st', $method,
-          _fetch_wrapper($FETCHED_ROWS{$method}),
-          ref $self, records => \&_fetch_state);
-      }
     }
   );
 
@@ -282,66 +230,13 @@ sub _connect ($self, $drh, $source, $user, $code) {
     },
     $code,
     sub ($span, $error, $dbh = undef) {
-      $span->status('internal_error') if $span && !defined $error && !$dbh;
+      $span->set_status('error') if $span && !defined $error && !$dbh;
     }
   );
 }
 
-# The fetches of an execution with a span still to be sent, but not those
-# fetch methods make themselves
-sub _fetch_state ($sth, @) {
-  return undef if $In_fetch;
-  my $state = $sth->{ +_FETCH_STATE };
-  return $state && $state->{span} && $state;
-}
-
-sub _fetch_wrapper ($rows_of) {
-  return sub ($orig, $sth, @args) {
-    my $state = _fetch_state($sth) or return $orig->($sth, @args);
-
-    local $In_fetch = 1;    ## no critic (Variables::ProhibitLocalVars)
-    my $want   = wantarray;
-    my $start  = Sentry::Clock::monotonic();
-    my @result = $want ? $orig->($sth, @args) : scalar $orig->($sth, @args);
-    _fetched(
-      $state,
-      Sentry::Clock::monotonic() - $start,
-      $rows_of->($sth, \@args, $want, @result)
-    );
-    return $want ? @result : $result[0];
-  };
-}
-
-# Handles of foreign drivers (e.g. proxies) may die on storing attributes:
-# their fetches are not recorded then
-sub _set_fetch_state ($sth, $state) {
-  local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
-  my $stored = eval { $sth->{ +_FETCH_STATE } = $state; 1 };
-  return !!$stored;
-}
-
-# Data on the span of the execution, which has ended by now: Sentry reads it
-# when the transaction is sent
-sub _fetched ($state, $seconds, $rows) {
-  my $span = $state->{span} or return;
-  $state->{rows}    += $rows;
-  $state->{seconds} += $seconds;
-
-  my $data = $span->data;
-  $data->{'db.response.returned_rows'} = $state->{rows};
-  $data->{'db.fetch.duration_ms'}      = $state->{seconds} * _MS_PER_SECOND;
-  return;
-}
-
 sub _row_if_defined ($handle, $args, $want, @result) {
   return defined $result[0] ? 1 : 0;
-}
-
-# In scalar context, the value of a column, which may be NULL: the handle is
-# active until a fetch finds no further row
-sub _rows_of_fetchrow_array ($sth, $args, $want, @result) {
-  return @result                              ? 1 : 0 if $want;
-  return defined $result[0] || $sth->{Active} ? 1 : 0;
 }
 
 # fetchall_hashref nests a level of hashes per key field
@@ -398,7 +293,7 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
       _note_error($dbh, $error) if defined $error;
 
       # Without RaiseError, a failure returns false (unseen in void context)
-      $span->status('internal_error')
+      $span->set_status('error')
         if $span && !defined $error && defined $want && !$result[0];
       $self->add_query_source($span);
       $self->_add_breadcrumb($description);
@@ -601,18 +496,16 @@ Sentry::Integration::DBI - Spans and breadcrumbs for DBI statements
 Enabled by default. Records statements run via C<do>, the C<select*>
 methods and C<execute> as spans (op C<db>) and breadcrumbs (category
 C<query>). Connections made (by C<connect>, C<connect_cached> when it
-connects, or L<Apache::DBI>) get a span C<connect> (op C<db>) with the data
-of the data source and the user name passed (C<db.user>, never the
+connects, or L<Apache::DBI>) get a span C<connect> (op C<db>) with the
+attributes of the data source and the user name passed (C<db.user>, never the
 password), like sentry-python's Django integration.
 
-Spans of queries carry the number of rows returned
-(C<db.response.returned_rows>): of the C<select*> methods (unless called in
-void context), and of statement handles the rows fetched after C<execute>
-so far. As many drivers (e.g. L<DBD::SQLite>, L<DBD::mysql> with
-C<mysql_use_result>) read rows only when they are fetched, which the span of
-C<execute> does not cover, the time spent in the fetch methods is added as
-C<db.fetch.duration_ms>. Fetches after the transaction has been sent are not
-recorded.
+Spans of the C<select*> methods carry the number of rows returned
+(C<db.response.returned_rows>), unless called in void context. Rows fetched
+from a statement handle after C<execute> are not recorded: the span of
+C<execute> has ended and was sent by then. Drivers reading rows only when
+they are fetched (e.g. L<DBD::SQLite>, L<DBD::mysql> with
+C<mysql_use_result>) spend that time outside of the span.
 
 Statements taking, releasing or testing locks get the op C<db.lock>
 instead, so that waiting for a lock stands out from slow queries: named
@@ -621,8 +514,7 @@ C<RELEASE_ALL_LOCKS>, C<IS_FREE_LOCK>, C<IS_USED_LOCK>), advisory locks of
 PostgreSQL (C<pg_advisory_lock> and its variants) and C<LOCK TABLES> /
 C<UNLOCK TABLES> (C<LOCK TABLE> of PostgreSQL). They still count as queries
 in Sentry's Queries insight. Spans carry the attributes sentry-python's
-SQLAlchemy integration sends: C<db.system.name> (e.g. C<mysql>; sent as
-C<db.system> as well, see L<Sentry::Tracing::Span/"data">),
+SQLAlchemy integration sends: C<db.system.name> (e.g. C<mysql>),
 C<db.driver.name> (e.g. C<DBD::mysql>), C<db.query.text> (the statement)
 and, as far as the data source names them, C<db.namespace> (the
 database), C<server.address> and C<server.port>; never its credentials. Bind values are only recorded with
@@ -634,11 +526,11 @@ L<Sentry::SDK/"record_sql_params">.
 
 =head2 Transactions
 
-Where a transaction begins and ends, how long its commit or rollback took
+Where a database transaction begins and ends, how long its commit or rollback took
 (e.g. syncing to disk, waiting for locks) and whether it was rolled back:
 C<begin_work>, C<commit> and C<rollback> are spans C<BEGIN>, C<COMMIT>
-and C<ROLLBACK> (op C<db>, with C<db.operation.name> and the data of the
-connection) and breadcrumbs, like the transaction spans of sentry-python's
+and C<ROLLBACK> (op C<db>, with C<db.operation.name> and the attributes of
+the connection) and breadcrumbs, like the transaction spans of sentry-python's
 Django integration (C<db_transaction_spans>) and sentry-java's JDBC
 integration, though on by default. So is turning C<AutoCommit> off
 (C<BEGIN>) and on again, which commits (C<COMMIT>):
@@ -649,7 +541,7 @@ integration, though on by default. So is turning C<AutoCommit> off
   $dbh->rollback;            # span ROLLBACK
   $dbh->{AutoCommit} = $was; # span COMMIT (of the transaction begun anew)
 
-A commit or rollback failing gets the status C<internal_error>, also
+A commit or rollback failing gets the status C<error>, also
 when it returns false without C<RaiseError> (unless called in void
 context); a rollback itself is no error. C<commit> and C<rollback> with
 C<AutoCommit> on (ineffective) and the attributes passed to C<connect>
@@ -718,7 +610,7 @@ See L<Sentry::Integration::Base/"install">.
 
 Records C<$code>, which does on C<$dbh> what the SQL C<$operation> would
 (e.g. a method of the driver instead of SQL), as a span (op C<db>, the
-description defaulting to C<$operation>, which is its
+name defaulting to C<$operation>, which is its
 C<db.operation.name>) and breadcrumb, and returns its result in the
 caller's context. Statements and operations C<$code> runs are part of it,
 not recorded on their own. For integrations of modules on top of DBI
@@ -728,7 +620,7 @@ not recorded on their own. For integrations of modules on top of DBI
 
   my %data = Sentry::Integration::DBI->handle_data($dbh);
 
-The data the spans of C<$dbh> carry: C<db.system.name>,
+The attributes the spans of C<$dbh> carry: C<db.system.name>,
 C<db.driver.name> and, as far as the data source names them,
 C<db.namespace>, C<server.address> and C<server.port>.
 

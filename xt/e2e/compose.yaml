@@ -10,6 +10,8 @@ x-perl-service: &perl-service
     SENTRY_DSN: ${SENTRY_DSN:?}
     SENTRY_RELEASE: ${SENTRY_RELEASE:?}
     SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-e2e}
+    # SENTRY_DEBUG=1 to see in the logs of the services what the SDK does
+    SENTRY_DEBUG: ${SENTRY_DEBUG:-}
     # The token of the carrier's API, from the environment as in production
     CARRIER_TOKEN: e2e-secret-carrier
   depends_on:

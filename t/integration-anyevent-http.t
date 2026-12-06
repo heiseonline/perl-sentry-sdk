@@ -20,14 +20,14 @@ use AnyEvent;
 use AnyEvent::HTTP;
 use Local::HttpServer;
 use Local::Options  qw(with_options);
-use Local::Recorded qw(breadcrumbs);
+use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Scalar::Util    qw(weaken);
 use Sentry::Client;
 use Sentry::Integration::AnyEventHTTP;
 use Sentry::Scope;
 use Sentry::Test::Clock;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 
 # The proxy of the developer's machine must not get in the way
 delete @ENV{
@@ -41,10 +41,20 @@ use constant OK => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
-# Spans as [op, description, data, status, origin]
-sub spans ($span) {
-  return [map { [$_->op, $_->description, $_->data, $_->status, $_->origin] }
-      $span->spans->@*];
+# The children of the root as [op, name, attributes, status, origin]
+sub spans ($root) {
+  return [
+    map { [
+      $_->{attributes}{'sentry.op'}, $_->{name},
+      attributes_of($_),             $_->{status},
+      $_->{attributes}{'sentry.origin'}
+    ] } children($root)->@*
+  ];
+}
+
+sub children ($root) {
+  return [grep { ($_->{parent_span_id} // '') eq $root->span_id }
+      sent_spans()->@*];
 }
 
 sub breadcrumb ($data) {
@@ -107,12 +117,12 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         release            => '1.0',
         traces_sample_rate => 1,
         integrations       => [$integration],
+        transport          => Sentry::Transport::Memory->new,
       }
     ));
     $integration->setup_once;
 
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    $span = start_root_span();
   };
 
   after each => sub { $clock->unfreeze };
@@ -144,7 +154,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           'http.client',
           'GET ' . $server->url('/a'),
           { $data->%*, 'http.response_content_length' => 9 },
-          'not_found', 'auto.http.anyevent_http'
+          'error', 'auto.http.anyevent_http'
         ]],
         [breadcrumb($data)]
       ];
@@ -162,9 +172,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       [
         595,
         [[
-          'http.client', "POST $url",
-          $data,         'internal_error',
-          'auto.http.anyevent_http'
+          'http.client', "POST $url", $data, 'error', 'auto.http.anyevent_http'
         ]],
         [breadcrumb($data)]
       ];
@@ -183,7 +191,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         ['returned'],
         [[
           'http.client', 'GET ftp://127.0.0.1/file',
-          $data,         'internal_error',
+          $data,         'error',
           'auto.http.anyevent_http'
         ]],
         [breadcrumb($data)]
@@ -210,16 +218,12 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
     my $expected = sub ($url) {
       $data = { url => $url, 'http.request.method' => 'GET' };
       return [
-        [[
-          'http.client', "GET $url",
-          $data,         'cancelled',
-          'auto.http.anyevent_http'
-        ]],
+        [['http.client', "GET $url", $data, 'ok', 'auto.http.anyevent_http']],
         [breadcrumb($data)],
       ];
     };
 
-    it 'records a request whose guard was dropped as cancelled' => sub {
+    it 'records a request whose guard was dropped as not failed' => sub {
       my $server = Local::HttpServer->start(undef);
       my $url    = $server->url('/');
       my $called = 0;
@@ -237,7 +241,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         [$expected->($url)->@*, 0];
     };
 
-    it 'records a request cancelled by on_header as cancelled' => sub {
+    it 'records a request cancelled by on_header as not failed' => sub {
       my $server = Local::HttpServer->start(OK);
       my $url    = $server->url('/');
 
@@ -277,7 +281,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       fetch(GET => $server->url('/'), headers => $headers);
 
       my ($request) = $server->requests->@*;
-      my ($child)   = $span->spans->@*;
+      my ($child)   = children($span)->@*;
       is_deeply [
         header($request, 'sentry-trace'),
         header($request, 'baggage') =~ /\A(other=1),sentry-/ ? $1 : undef,
@@ -285,7 +289,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         $headers
         ],
         [
-          join('-', $span->trace_id, $child->span_id),
+          join('-', $span->trace_id, $child->{span_id}, 1),
           'other=1', 'kept', { Baggage => 'other=1', 'X-Custom' => 'kept' }
         ];
     };
@@ -317,8 +321,8 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       wait_for($done);
       $server->requests;
 
-      is_deeply [map { [$_->description, $_->parent_span_id] }
-          $span->spans->@*],
+      is_deeply [map { [$_->{name}, $_->{parent_span_id}] }
+          children($span)->@*],
         [
           ['GET ' . $server->url('/first'),  $span->span_id],
           ['GET ' . $server->url('/second'), $span->span_id],
@@ -360,8 +364,12 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
   };
 
   it 'records nothing without the integration' => sub {
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { default_integrations => 0 }));
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      _options => {
+        default_integrations => 0,
+        transport            => Sentry::Transport::Memory->new
+      }
+    ));
     my $server = Local::HttpServer->start(OK);
 
     fetch(GET => $server->url('/'));

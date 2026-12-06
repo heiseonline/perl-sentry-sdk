@@ -117,7 +117,7 @@ sub _record ($self, $span, $data, $response) {
     $span->set_http_status($status);
     $self->set_response_length($span, $response->{headers}{'content-length'});
   } elsif ($span) {
-    $span->status('internal_error');
+    $span->set_status('error');
   }
 
   $self->add_breadcrumb({
@@ -152,7 +152,7 @@ as span (op C<http.client>) and breadcrumb (category C<http>), like
 L<Sentry::Integration::LwpUserAgent>. A request whose redirects HTTP::Tiny
 follows is one span, with the status of the last response. A request that
 fails without response (HTTP::Tiny's status 599: connection, TLS, timeout)
-gets the span status C<internal_error> and no status code. Credentials in
+gets the span status C<error> and no status code. Credentials in
 URLs are filtered.
 
 Adds the C<sentry-trace> and C<baggage> headers (see

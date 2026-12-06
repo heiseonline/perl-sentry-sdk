@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(capture);
-use Local::Mock    qw(stub);
+use Local::Mock    qw(stub stub_env);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::SDK;
@@ -84,18 +84,25 @@ sub run_app ($class) {
 }
 
 describe 'CGI::Application::Plugin::Sentry loaded without import' => sub {
+  my $case = 0;
+
   before each => sub {
     $transport        = Mock::Sentry::Transport::HTTP->new;
     @scopes_in_prerun = ();
+
+    # A client of its own per case (the plugin initializes again when a
+    # SENTRY_* variable changes): what a client sends in batches, such as
+    # spans, goes to the transport it was created with
     stub('Sentry::Client', 'transport', sub {$transport});
+    stub_env(SENTRY_DIST => 'case ' . ++$case);
   };
 
   for my $class (qw(My::Base My::App My::OtherApp)) {
     it "reports exceptions and requests of $class once" => sub {
       run_app($class);
 
-      is_deeply [map { $_->{type} // 'error' } $transport->events_sent->@*],
-        ['error', 'transaction'];
+      is_deeply [map { $_->type }
+        map { $_->items->@* } $transport->envelopes->@*], ['event', 'span'];
     };
 
     it "starts the request of $class before cgiapp_prerun" => sub {

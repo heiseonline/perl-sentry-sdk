@@ -27,8 +27,8 @@ use constant {
 # retry of a closed keep-alive connection)
 fieldhash my %Request;
 
-# Ends the request as cancelled once the guard AnyEvent::HTTP returned is
-# gone, as it then cancels the request
+# Ends the request's span once the guard AnyEvent::HTTP returned is gone,
+# as it then cancels the request
 fieldhash my %On_cancel;
 
 sub install ($self) {
@@ -97,8 +97,7 @@ sub _start ($self, $method, $url, $headers) {
   my $span_context = $self->http_client_span_context($method, $url);
   my $data         = $span_context->{data};
   my $parent       = $self->tracing && Sentry::Scope->get_active_span;
-  my $span         = $parent
-    && $parent->start_child({ origin => $self->origin, $span_context->%* });
+  my $span         = $parent && $self->start_child_span($parent, $span_context);
 
   # Whatever the application changes in its hash later, the requests of the
   # chain start from the headers it passed
@@ -171,9 +170,9 @@ sub _record ($self, $request, $headers = undef) {
       $span->set_http_status($status);
       $self->set_response_length($span, $headers->{'content-length'});
     } else {
-      $span->status(_failure($headers));
+      $span->set_status(_failure($headers));
     }
-    $span->finish;
+    $span->end;
   }
 
   $self->add_breadcrumb({
@@ -187,10 +186,10 @@ sub _record ($self, $request, $headers = undef) {
   return;
 }
 
-# The span status of a request without response
+# The span status of a request without response: one the application
+# cancelled did not fail
 sub _failure ($headers) {
-  return !$headers
-    || $headers->{Status} == _CANCELLED_STATUS ? 'cancelled' : 'internal_error';
+  return !$headers || $headers->{Status} == _CANCELLED_STATUS ? 'ok' : 'error';
 }
 
 # AnyEvent::HTTP's own statuses come without a response (no HTTPVersion),
@@ -225,9 +224,9 @@ C<Content-Length> of the response.
 A request whose redirects AnyEvent::HTTP follows is one span, with the
 status of the last response. A request that fails without a complete
 response (AnyEvent::HTTP's statuses 595 to 597 and 599: connection, TLS,
-body, a garbled URL) gets the span status C<internal_error> and no status
-code. A request the application cancels gets the span status
-C<cancelled>: by dropping the guard C<http_request> returned, or by
+body, a garbled URL) gets the span status C<error> and no status
+code. A request the application cancels did not fail and keeps the span
+status C<ok>: by dropping the guard C<http_request> returned, or by
 returning false from C<on_header> or C<on_body> (status 598).
 
 Adds the C<sentry-trace> and C<baggage> headers (see

@@ -23,6 +23,18 @@ sub send_items ($self, @items) {
   return;
 }
 
+# Items of one trace, with its dynamic sampling context as envelope header
+# (spans require it); without one as send_items
+sub send_items_in_trace ($self, $trace, @items) {
+  return $self->send_items(@items) if !$trace;
+  while (my @batch = splice @items, 0, _MAX_ITEMS_PER_ENVELOPE) {
+    my $envelope = Sentry::Envelope->for_items($self->dsn, $self->sdk, @batch);
+    $envelope->headers->{trace} = $trace;
+    $self->transport->send_envelope($envelope);
+  }
+  return;
+}
+
 # Never fails: recording a loss must not lose more
 sub record_lost_item ($self, $reason, $item) {
   try_catch(
@@ -59,7 +71,8 @@ Sentry::Client::Sender - Internal: sends items through a client's transport
 
 Internal; not part of the public API, may change without notice.
 C<send_items> sends L<Sentry::Envelope::Item>s in envelopes of at most 100
-items. C<record_lost_item> and C<record_lost_event> pass a loss on to the
+items, C<send_items_in_trace($dynamic_sampling_context, @items)> with the
+C<trace> envelope header. C<record_lost_item> and C<record_lost_event> pass a loss on to the
 transport's client reports and log instead of dying if that fails.
 
 =cut

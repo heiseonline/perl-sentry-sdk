@@ -5,14 +5,14 @@ use Local::Spec;
 use HTTP::Tiny;
 use Local::HttpServer;
 use Local::Options  qw(with_options);
-use Local::Recorded qw(breadcrumbs);
+use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::HttpTiny;
 use Sentry::Scope;
 use Sentry::Test::Clock;
-use Sentry::Tracing::Span;
 use Sentry::Transport::Connection;
+use Sentry::Transport::Memory;
 use Sentry::Transport::Request;
 use Sentry::Transport::Sender::HttpTiny;
 
@@ -27,10 +27,16 @@ use constant OK =>
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
-# Spans as [op, description, data, status, origin]
-sub spans ($span) {
-  return [map { [$_->op, $_->description, $_->data, $_->status, $_->origin] }
-      $span->spans->@*];
+# The spans of the root as [op, name, attributes, status, origin]
+sub spans ($root) {
+  return [
+    map { [
+      $_->{attributes}{'sentry.op'}, $_->{name},
+      attributes_of($_),             $_->{status},
+      $_->{attributes}{'sentry.origin'}
+    ] }
+    grep { ($_->{parent_span_id} // '') eq $root->span_id } sent_spans()->@*
+  ];
 }
 
 sub header ($request, $name) {
@@ -52,12 +58,12 @@ describe 'Sentry::Integration::HttpTiny' => sub {
         release            => '1.0',
         traces_sample_rate => 1,
         integrations       => [$integration],
+        transport          => Sentry::Transport::Memory->new,
       }
     ));
     $integration->setup_once;
 
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    $span = start_root_span();
   };
 
   after each => sub { $clock->unfreeze };
@@ -84,7 +90,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
           'http.client',
           'GET ' . $server->url('/a'),
           { %$data, 'http.response_content_length' => 0 },
-          'not_found', 'auto.http.http_tiny'
+          'error', 'auto.http.http_tiny'
         ]],
         [{
           timestamp => EPOCH,
@@ -106,11 +112,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
     is_deeply [$response->{status}, spans($span), breadcrumbs()],
       [
         599,
-        [[
-          'http.client', "POST $url",
-          $data,         'internal_error',
-          'auto.http.http_tiny'
-        ]],
+        [['http.client', "POST $url", $data, 'error', 'auto.http.http_tiny']],
         [{
           timestamp => EPOCH,
           type      => 'http',
@@ -148,14 +150,14 @@ describe 'Sentry::Integration::HttpTiny' => sub {
       $http->get($server->url('/'), $options);
 
       my ($request) = $server->requests->@*;
-      my ($child)   = $span->spans->@*;
+      my ($child)   = grep { !$_->{is_segment} } sent_spans()->@*;
       is_deeply [
         header($request, 'sentry-trace'),
         header($request, 'baggage') =~ /\A(other=1),sentry-/ ? $1 : undef,
         $options
         ],
         [
-          join('-', $span->trace_id, $child->span_id),
+          join('-', $span->trace_id, $child->{span_id}, 1),
           'other=1',
           { headers => { Baggage => 'other=1' } }
         ];
@@ -212,8 +214,12 @@ describe 'Sentry::Integration::HttpTiny' => sub {
   };
 
   it 'records nothing without the integration' => sub {
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { default_integrations => 0 }));
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      _options => {
+        default_integrations => 0,
+        transport            => Sentry::Transport::Memory->new
+      }
+    ));
     my $server = Local::HttpServer->start(OK);
 
     HTTP::Tiny->new->get($server->url('/'));

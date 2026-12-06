@@ -80,7 +80,7 @@ sub _wrap ($self, $package, $function) {
         = Sentry::Scope->get_client->get_integration(__PACKAGE__);
       my $spec = $integration && $integration->_by_name->{$name};
 
-      # Cheap unless a transaction records it
+      # Cheap unless a span is active
       return $orig->(@_) if !$spec || !Sentry::Scope->get_active_span;
       return $integration->_traced($spec, $orig, \@_);
     },
@@ -119,7 +119,7 @@ set; it needs no configuration of its own.
 
 A function is wrapped at L<Sentry::SDK/"init"> if it is defined then,
 otherwise once its package is loaded as a module (C<My::Module::run> once
-C<My/Module.pm> is loaded). Calls outside of transactions cost one lookup.
+C<My/Module.pm> is loaded). Calls outside of spans cost one lookup.
 
 Not traced are therefore:
 
@@ -136,8 +136,8 @@ the top of the script or the startup file.
 
 =back
 
-The span (op C<function> unless given, the qualified name as description,
-origin C<manual>) is the active span during the call, so that the spans of
+The span (op C<function> unless given, named after the C<description>
+given or the qualified name, origin C<manual>) is the active span during the call, so that the spans of
 what the function does nest in it.
 
 =head1 ATTRIBUTES

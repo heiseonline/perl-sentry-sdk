@@ -111,7 +111,6 @@ sub _span_context ($operation, $params) {
   return {
     op          => 'http.client',
     description => "S3 $name",
-    tags        => { 'aws.service_id' => 'S3', 'aws.operation_name' => $name },
     data        => {
       'aws.service_id'     => 'S3',
       'aws.operation_name' => $name,
@@ -144,9 +143,9 @@ sub _record ($span, $response) {
   if ($request) {
     my $scrubber = Sentry::DataScrubber->from_current_client;
     my ($url, $query) = $scrubber->url_and_query($request->uri->as_string);
-    $span->set_data('http.request.method' => $request->method);
-    $span->set_data('aws.request.url'     => _masked_path($scrubber, $url));
-    $span->set_data('http.query'          => $scrubber->key($query))
+    $span->set_attribute('http.request.method' => $request->method);
+    $span->set_attribute('aws.request.url' => _masked_path($scrubber, $url));
+    $span->set_attribute('http.query'      => $scrubber->key($query))
       if defined $query && length $query;
   }
 
@@ -176,12 +175,12 @@ classic API with L<Net::Amazon::S3::Bucket>, and
 L<Net::Amazon::S3::Client>) as span with op C<http.client>, named after
 the operation of the S3 API like sentry-python's boto3 integration does:
 C<S3 GetObject>, C<S3 PutObject>, C<S3 CopyObject>, C<S3 HeadObject>,
-C<S3 DeleteObject>, C<S3 ListObjects>, C<S3 ListBuckets>, ... Its data are
-C<aws.service_id>, C<aws.operation_name> (also as tags), C<aws.s3.bucket>,
+C<S3 DeleteObject>, C<S3 ListObjects>, C<S3 ListBuckets>, ... Its attributes
+are C<aws.service_id>, C<aws.operation_name>, C<aws.s3.bucket>,
 C<aws.s3.key>, C<http.request.method>, C<aws.request.url> (without
 credentials and query, which is C<http.query>) and
-C<http.response.status_code>; the status follows the HTTP status (e.g.
-C<not_found>, C<permission_denied>, C<internal_error>). Errors are reported
+C<http.response.status_code>; the status is C<error> for HTTP statuses
+from 400 on. Errors are reported
 by Net::Amazon::S3's error handler as without the SDK.
 
 Without L<Sentry::SDK/"send_default_pii">, the parts of the key that look

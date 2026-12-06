@@ -9,7 +9,6 @@ BEGIN {
 
 use CGI ();
 use DBI;
-use Local::Sent qw(payloads_sent);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 
@@ -72,14 +71,9 @@ describe 'An exception passing stacked integrations' => sub {
   };
 
   it 'finishes the spans of every layer as failed' => sub {
-    my ($transaction)
-      = grep { ($_->{type} // '') eq 'transaction' }
-      payloads_sent($transport)->@*;
-    is_deeply [
-      $transaction->{contexts}{trace}{status},
-      [map { [$_->{op}, $_->{status}] } $transaction->{spans}->@*]
-      ],
-      ['internal_error', [['db', undef], ['db', 'internal_error']]];
+    is_deeply [map { [$_->{attributes}{'sentry.op'}{value}, $_->{status}] }
+        $transport->spans->@*],
+      [['db', 'ok'], ['db', 'error'], ['http.server', 'error']];
   };
 };
 

@@ -14,13 +14,9 @@ sub send_envelope ($self, $envelope) {
   return;
 }
 
-# Errors and messages, as Sentry tells them from transactions
+# Errors and messages
 sub events ($self) {
   return $self->_payloads('event');
-}
-
-sub transactions ($self) {
-  return $self->_payloads('transaction');
 }
 
 sub feedback ($self) {
@@ -47,6 +43,16 @@ sub logs ($self) {
 
 sub metrics ($self) {
   return [map { $_->{items}->@* } $self->_payloads('trace_metric')->@*];
+}
+
+# The single spans of all span items, as sent, and those of them that are
+# root spans
+sub spans ($self) {
+  return [map { $_->{items}->@* } $self->_payloads('span')->@*];
+}
+
+sub root_spans ($self) {
+  return [grep { $_->{is_segment} } $self->spans->@*];
 }
 
 # Those sent in the envelope of the event, e.g. of an error or feedback
@@ -142,12 +148,6 @@ Keeps the envelope.
 
 The payloads of the event items of all envelopes: errors and messages.
 
-=head2 transactions
-
-  my $transactions = $transport->transactions;
-
-The payloads of the transaction items of all envelopes.
-
 =head2 feedback
 
   my $feedback = $transport->feedback;
@@ -191,6 +191,16 @@ the client are not here yet.
 
 The metric values of all batches (see L<Sentry::SDK/"METRICS">), like
 L</logs>.
+
+=head2 spans, root_spans
+
+  my $spans = $transport->spans;
+  my ($request) = grep { $_->{name} eq 'GET /' } $transport->root_spans->@*;
+
+The spans of all span items (see L<Sentry::SDK/"TRACING">), oldest first,
+with their typed attributes as sent; and those of them that are root spans
+(C<is_segment> true): the spans of requests and jobs. Spans still buffered
+by the client are not here yet.
 
 =head2 attachments
 

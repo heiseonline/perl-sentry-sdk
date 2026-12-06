@@ -11,14 +11,14 @@ use IO::Select       ();
 use IO::Socket::INET ();
 use Local::Mock      qw(spy);
 use Local::Options   qw(with_options);
-use Local::Recorded  qw(breadcrumbs);
+use Local::Recorded  qw(attributes_of breadcrumbs start_root_span);
 use Local::Scopes    qw(fresh_scopes);
 use POSIX            qw(_exit);
 use Sentry::Client;
 use Sentry::Integration::NetApnsSimple;
 use Sentry::Scope;
 use Sentry::Test::Clock;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -84,23 +84,46 @@ sub start_fake_apns () {
   sub close ($self, @) { $self->SUPER::close }
 }
 
-my $integration;
+my ($integration, $transport);
 
 sub with_client (%options) {
   fresh_scopes();
   $integration = Sentry::Integration::NetApnsSimple->new;
+  $transport   = Sentry::Transport::Memory->new;
   my $client = Sentry::Client->new(
-    _options => { integrations => [$integration], %options });
+    _options => {
+      integrations       => [$integration],
+      traces_sample_rate => 1,
+      transport          => $transport,
+      %options
+    }
+  );
   Sentry::Scope->get_global_scope->set_client($client);
   return;
 }
 with_client();
 $integration->setup_once;
 
-# Spans as [op, description, data, status, origin]
-sub spans ($span) {
-  return [map { [$_->op, $_->description, $_->data, $_->status, $_->origin] }
-      $span->spans->@*];
+# The spans of the root as [op, name, attributes, status, origin], in the
+# order they ended
+sub spans ($root) {
+  Sentry::Scope->get_client->send_buffered('span');
+  my @spans = map {
+    my $attributes = $_->{attributes};
+    +{
+      $_->%*,
+      attributes =>
+        { map { ($_ => $attributes->{$_}{value}) } keys %$attributes }
+    }
+  } grep { ($_->{parent_span_id} // '') eq $root->span_id }
+    $transport->spans->@*;
+  return [
+    map { [
+      $_->{attributes}{'sentry.op'}, $_->{name},
+      attributes_of($_),             $_->{status},
+      $_->{attributes}{'sentry.origin'}
+    ] } @spans
+  ];
 }
 
 my $url = 'https://api.push.apple.com/3/device/*';
@@ -119,8 +142,7 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
   before each => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
     with_client();
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    $span = start_root_span();
     $apns = Local::APNS->new(bundle_id => 'com.example.app');
   };
 
@@ -151,7 +173,7 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
           ['http.client', "POST $url", $ok, 'ok', 'auto.http.net_apns_simple'],
           [
             'http.client', "POST $url",
-            $rejected,     'invalid_argument',
+            $rejected,     'error',
             'auto.http.net_apns_simple'
           ],
         ],
@@ -173,7 +195,7 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
     $apns->development(1);
     $apns->prepare('good-token', {})->notify;
 
-    is $span->spans->[0]->description,
+    is spans($span)->[0][1],
       'POST https://api.sandbox.push.apple.com/3/device/good-token';
   };
 
@@ -206,7 +228,7 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
         undef,
         [[
           'http.client',  "POST $url",
-          request_data(), 'internal_error',
+          request_data(), 'error',
           'auto.http.net_apns_simple'
         ]]
       ];
@@ -230,7 +252,7 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
     my @responses;
     $apns->prepare('good-token', {}, sub (@response) { push @responses, 1 })
       ->notify;
-    is_deeply [\@responses, $span->spans], [[1], []];
+    is_deeply [\@responses, spans($span)], [[1], []];
   };
 };
 

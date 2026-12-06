@@ -69,7 +69,7 @@ sub add_item ($self, $item) {
   return $self;
 }
 
-# Errors and messages matter more than transactions when time runs out
+# Errors and messages matter more than spans when time runs out
 sub has_event ($self) {
   return !!any { $_->type eq 'event' } $self->items->@*;
 }
@@ -131,7 +131,7 @@ Sentry::Envelope - The unit of data a transport sends to Sentry
   sub send_envelope ($self, $envelope) {
     my $body = $envelope->serialize;
     for my $item ($envelope->items->@*) {
-      say $item->type;    # event or transaction
+      say $item->type;    # event, span, log ...
     }
     ...
   }
@@ -141,8 +141,8 @@ Sentry::Envelope - The unit of data a transport sends to Sentry
 An L<envelope|https://develop.sentry.dev/sdk/data-model/envelopes/>: headers
 (event id, DSN, SDK, the dynamic sampling context of the trace) and items
 (L<Sentry::Envelope::Item>). The client creates one per event, with the
-event or transaction and its attachments, and one per batch of logs or
-metrics, and passes it to the
+event and its attachments, and one per batch of spans (of one trace), logs
+or metrics, and passes it to the
 L<Sentry::Transport>; L<Sentry::Transport::Http> adds client reports
 itself. L<Sentry::Transport::Memory> keeps the envelopes for tests.
 
@@ -184,7 +184,7 @@ Used by the SDK; not part of the public API, may change without notice.
   my $envelope = Sentry::Envelope->for_event(\%event, $dsn,
     \%sampling_context, @attachment_items);
 
-The envelope of an event, transaction or feedback, with further items of
+The envelope of an event or feedback, with further items of
 it (attachments).
 
 =head2 for_items

@@ -37,7 +37,7 @@ sub summary ($sentry) {
       map { [$_->{release}, $_->{exception}{values}[-1]{value}] }
         $sentry->events->@*
     ],
-    transactions => [map { $_->{transaction} } $sentry->transactions->@*],
+    root_spans => [map { $_->{name} } $sentry->root_spans->@*],
   };
 }
 
@@ -60,8 +60,8 @@ describe 'Sentry::Test with Test::Mojo' => sub {
 
     is_deeply summary($sentry),
       {
-        events       => [['app@server', 'Something failed']],
-        transactions => ['GET /fails'],
+        events     => [['app@server', 'Something failed']],
+        root_spans => ['GET /fails'],
       };
   };
 
@@ -72,8 +72,8 @@ describe 'Sentry::Test with Test::Mojo' => sub {
 
     is_deeply summary($sentry),
       {
-        events       => [['app@startup', 'Something failed']],
-        transactions => ['GET /fails'],
+        events     => [['app@startup', 'Something failed']],
+        root_spans => ['GET /fails'],
       };
   };
 };

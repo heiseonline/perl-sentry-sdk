@@ -186,8 +186,8 @@ Sentry::Guard - Internal: notices code failing without catching its exception
 
   my @result = Sentry::Guard->call(
     sub { $orig->(@args) },
-    sub ($failed, $error) { $span->status('internal_error') if $failed },
-    sub (@result) { $span->status('ok') },
+    sub ($failed, $error) { $span->set_status('error') if $failed },
+    sub (@result) { $span->set_status('ok') },
   );
 
 =head1 DESCRIPTION

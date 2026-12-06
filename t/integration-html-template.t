@@ -88,14 +88,12 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
       [
         [
           [
-            'template.parse', 'page.tmpl',
-            undef,            'auto.template.html_template',
-            'transaction'
+            'template.parse', 'page.tmpl', 'ok', 'auto.template.html_template',
+            'root'
           ],
           [
-            'template.render', 'page.tmpl',
-            undef,             'auto.template.html_template',
-            'transaction'
+            'template.render',             'page.tmpl', 'ok',
+            'auto.template.html_template', 'root'
           ],
         ],
         '<h1>Hi</h1><p>body</p>',
@@ -111,14 +109,8 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
       })->[0],
       [
         map { (
-          [
-            'template.parse', $_, undef, 'auto.template.html_template',
-            'transaction'
-          ],
-          [
-            'template.render', $_, undef, 'auto.template.html_template',
-            'transaction'
-          ]
+          ['template.parse',  $_, 'ok', 'auto.template.html_template', 'root'],
+          ['template.render', $_, 'ok', 'auto.template.html_template', 'root']
         ) } '<inline>',
         'head.tmpl'
       ];
@@ -131,14 +123,14 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
     is_deeply recorded_spans(sub { $template->output }),
       [
         [[
-          'template.render', 'loop.tmpl',
-          undef,             'auto.template.html_template',
-          'transaction'
+          'template.render', 'loop.tmpl', 'ok', 'auto.template.html_template',
+          'root'
         ]],
         '123'
       ];
   };
 
+  # In the order they end: children before their parent
   it 'makes spans of code called while rendering children of the template' =>
     sub {
       my $template = template(filename => 'calls.tmpl');
@@ -148,9 +140,9 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
       is_deeply [map { [$_->@[1, 4]] }
         recorded_spans(sub { $template->output })->[0]->@*],
       [
-        ['calls.tmpl', 'transaction'],
         ['head.tmpl',  'calls.tmpl'],
         ['head.tmpl',  'calls.tmpl'],
+        ['calls.tmpl', 'root'],
       ];
     };
 
@@ -166,8 +158,8 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
       })->[0],
       [[
         'template.parse', 'missing.tmpl',
-        'internal_error', 'auto.template.html_template',
-        'transaction'
+        'error',          'auto.template.html_template',
+        'root'
       ]];
   };
 

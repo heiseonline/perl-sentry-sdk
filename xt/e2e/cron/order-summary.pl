@@ -14,8 +14,7 @@ Sentry::SDK->init({ traces_sample_rate => 1 });
 Sentry::SDK->set_tag(e2e_run => $ENV{E2E_RUN}) if $ENV{E2E_RUN};
 
 Sentry::SDK->monitor('order-summary', sub {
-  my $transaction = Sentry::SDK->start_transaction({ name => 'order-summary', op => 'task' });
-  Sentry::SDK->get_current_scope->set_span($transaction);
+  my $root = Sentry::SDK->start_span({ name => 'order-summary', attributes => { 'sentry.op' => 'task' } });
   my $orders  = My::Shop::Schema->connect_shop->resultset('Order');
   my $summary = sprintf "%d orders, %.2f in total\n", $orders->count,
     $orders->get_column('total')->sum // 0;
@@ -31,6 +30,5 @@ Sentry::SDK->monitor('order-summary', sub {
   }
   waitpid $pid, 0;
   die "mail failed\n" if $?;
-  $transaction->status('ok');
-  $transaction->finish;
+  $root->end;
 }, { schedule => { type => 'crontab', value => '0 2 1 1 *' }, checkin_margin => 5, max_runtime => 10 });

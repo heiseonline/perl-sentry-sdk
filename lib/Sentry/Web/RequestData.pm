@@ -6,9 +6,9 @@ use Sentry::Logger       qw(logger);
 use Sentry::Try          qw(try_catch);
 use Sentry::Util         qw(trim without_empty);
 
-# Headers transactions carry: enough to tell requests apart, nothing about
+# Headers root spans carry: enough to tell requests apart, nothing about
 # the user
-use constant _TRANSACTION_HEADERS => {
+use constant _SPAN_HEADERS => {
   map { ($_ => 1) }
     qw(accept content-length content-type host referer user-agent
     x-request-id)
@@ -18,16 +18,9 @@ use constant _TRANSACTION_HEADERS => {
 # cookie of a framework, whatever the application calls it)
 has session_cookie => undef;
 
-# The request data of $event: errors get all of it, transactions only what
-# describes the request. Most requests send just a transaction, so most
-# never have their body parsed.
-sub for_event ($self, $event) {
-  return ($event->{type} // '') eq 'transaction' ? $self->reduced : $self->full;
-}
-
-# Collecting parses and scrubs the body. Most requests send neither an error
-# nor a sampled transaction, so it happens on demand, once. A failure costs
-# the request data, not the event.
+# Of errors: collecting parses and scrubs the body. Most requests send no
+# error, so it happens on demand, once. A failure costs the request data,
+# not the event.
 sub full ($self) {
   return $self->{_full} //= $self->_collect(sub ($scrubber) {
     return {
@@ -42,6 +35,8 @@ sub full ($self) {
   });
 }
 
+# Of root spans: what describes the request. Most requests send just their
+# spans, so most never have their body parsed.
 sub reduced ($self) {
   return $self->{_reduced} //= $self->_collect(sub ($scrubber) {
     my $basic   = $self->_basic($scrubber);
@@ -50,7 +45,7 @@ sub reduced ($self) {
       $basic->%*,
       headers => {
         map  { ($_ => $headers->{$_}) }
-        grep { _TRANSACTION_HEADERS->{ lc $_ } } keys $headers->%*
+        grep { _SPAN_HEADERS->{ lc $_ } } keys $headers->%*
       },
     };
   });
@@ -169,6 +164,9 @@ sub _add ($hash, $name, $value) {
 sub method ($self) { die ref($self) . ' must implement method' }
 sub url    ($self) { die ref($self) . ' must implement url' }
 
+# The query string as sent, undef without one
+sub query_string ($self) { return undef }
+
 # Hashes of name => value, or => [values] for repeated names; header names
 # in any case
 sub query_params ($self) { return {} }
@@ -217,14 +215,11 @@ request (C<method>, C<url>, C<query_params>, C<headers>, C<cookies>, C<body>,
 C<env>); this class scrubs the data and collects it only when an event needs
 it.
 
-Errors get all of it, transactions only method, URL, query string and a
-few headers (see L</"full, reduced">).
+Errors get all of it, root spans only method, URL, query string and a
+few headers (see L</"full, reduced">). C<query_string> is the query string
+as sent, for L<Sentry::SDK/"traces_sampler">.
 
 =head1 METHODS
-
-=head2 for_event
-
-  my $request = $data->for_event($event);
 
 =head2 normalized_headers
 

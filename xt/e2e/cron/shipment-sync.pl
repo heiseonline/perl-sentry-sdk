@@ -11,11 +11,10 @@ use Sentry::SDK;
 Sentry::SDK->init({ traces_sample_rate => 1, trace_propagation_targets => ['backend'] });
 Sentry::SDK->set_tag(e2e_run => $ENV{E2E_RUN}) if $ENV{E2E_RUN};
 
-my $transaction = Sentry::SDK->start_transaction({ name => 'shipment-sync', op => 'task' });
-Sentry::SDK->get_current_scope->set_span($transaction);
+my $root = Sentry::SDK->start_span({ name => 'shipment-sync', attributes => { 'sentry.op' => 'task' } });
 my $response = HTTP::Tiny->new(timeout => 5)
   ->get('http://backend:5000/shipments/4', { headers => { 'X-E2E-Run' => $ENV{E2E_RUN} // '' } });
-$transaction->status($response->{success} ? 'ok' : 'internal_error');
-$transaction->finish;
+$root->set_status($response->{success} ? 'ok' : 'error');
+$root->end;
 print $response->{content};
 exit !$response->{success};

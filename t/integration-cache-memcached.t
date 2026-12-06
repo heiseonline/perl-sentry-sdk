@@ -4,14 +4,14 @@ use Local::Spec;
 
 use Local::FakeServer;
 use Local::Match    qw(is_matching string_matching);
-use Local::Recorded qw(breadcrumbs);
+use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::CacheMemcached;
 use Sentry::JSON qw(false true);
 use Sentry::Scope;
 use Sentry::Test::Clock;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -32,23 +32,31 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
 
   before each => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
-    fresh_scopes(Sentry::Client->new);
+    fresh_scopes(Sentry::Client->new(
+      _options => {
+        traces_sample_rate => 1,
+        transport          => Sentry::Transport::Memory->new
+      }
+    ));
     $memd = Cache::Memcached->new(servers => [$server->address],
       namespace => 'app:');
     $memd->flush_all;
     Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    $span = start_root_span();
   };
 
   after each => sub { $clock->unfreeze };
 
   my $spans = sub {
-    return [map { [$_->op, $_->description, $_->data, $_->status] }
-        $span->spans->@*];
+    return [
+      map { [
+        $_->{attributes}{'sentry.op'}, $_->{name},
+        attributes_of($_),             $_->{status}
+      ] } sent_spans()->@*
+    ];
   };
-  my $cache = sub ($op, $description, %data) {
-    return [$op, $description, { %$peer, %data }, undef,];
+  my $cache = sub ($op, $name, %attributes) {
+    return [$op, $name, { %$peer, %attributes }, 'ok'];
   };
   my $breadcrumb = sub ($message, %data) {
     return {
@@ -178,7 +186,7 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
     is_matching [$error, $spans->()],
       [
         string_matching(qr/\Aappend or prepend cannot take a reference/),
-        [['cache.put', 'a', { 'cache.key' => ['a'], %$peer }, 'internal_error']]
+        [['cache.put', 'a', { 'cache.key' => ['a'], %$peer }, 'error']]
       ];
   };
 
@@ -216,7 +224,7 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
       $memd->get('a');
     }
 
-    is_deeply $span->spans->[0]->data,
+    is_deeply attributes_of(sent_spans()->[0]),
       { 'cache.key' => ['a'], 'cache.hit' => false };
   };
 
@@ -228,8 +236,12 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
   };
 
   it 'is inactive when the client does not use it' => sub {
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { default_integrations => 0 }));
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      _options => {
+        default_integrations => 0,
+        transport            => Sentry::Transport::Memory->new
+      }
+    ));
     $memd->get('a');
 
     is_deeply [$spans->(), breadcrumbs()], [[], []];

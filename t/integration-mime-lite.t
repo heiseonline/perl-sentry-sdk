@@ -3,23 +3,28 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::LineServer;
-use Local::Recorded qw(breadcrumbs);
+use Local::Recorded qw(breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::MIMELite;
 use Sentry::Integration::NetSMTP;
 use Sentry::Scope;
 use Sentry::Test::Clock;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 plan skip_all => 'MIME::Lite not installed' if !eval { require MIME::Lite; 1 };
 
-# Spans as [op, description, status, [children]]
-sub tree ($span) {
-  return [map { [$_->op, $_->description, $_->status, tree($_)] }
-      $span->spans->@*];
+# The spans sent below $parent_id as [op, name, status, [children]], in
+# the order they ended
+sub tree ($parent_id, $spans = sent_spans()) {
+  return [
+    map { [
+      $_->{attributes}{'sentry.op'}, $_->{name},
+      $_->{status},                  tree($_->{span_id}, $spans)
+    ] } grep { ($_->{parent_span_id} // '') eq $parent_id } $spans->@*
+  ];
 }
 
 describe 'Sentry::Integration::MIMELite' => sub {
@@ -32,11 +37,15 @@ describe 'Sentry::Integration::MIMELite' => sub {
     my @integrations = map { $_->new }
       qw(Sentry::Integration::MIMELite Sentry::Integration::NetSMTP);
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _options => { integrations => \@integrations }));
+      _options => {
+        integrations       => \@integrations,
+        traces_sample_rate => 1,
+        transport          => Sentry::Transport::Memory->new,
+      }
+    ));
     $_->setup_once for @integrations;
 
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    $span    = start_root_span();
     $message = MIME::Lite->new(
       From    => 'alice@example.com',
       To      => 'bob@example.com',
@@ -51,13 +60,10 @@ describe 'Sentry::Integration::MIMELite' => sub {
     my @sent = ($message->send(sub => sub (@) {1}),
       $message->send(sub => sub (@) {0}));
 
-    is_deeply [\@sent, tree($span), breadcrumbs()],
+    is_deeply [\@sent, tree($span->span_id), breadcrumbs()],
       [
-        [1, 0],
-        [
-          ['mail.send', 'sub', 'ok',             []],
-          ['mail.send', 'sub', 'internal_error', []]
-        ],
+        [1,                              0],
+        [['mail.send', 'sub', 'ok', []], ['mail.send', 'sub', 'error', []]],
         [
           { timestamp => EPOCH, category => 'mail', message => 'sent by sub' },
           {
@@ -87,7 +93,7 @@ describe 'Sentry::Integration::MIMELite' => sub {
 
     my $sent = $message->send(smtp => '127.0.0.1', Port => $server->port);
 
-    my ($send) = tree($span)->@*;
+    my ($send) = tree($span->span_id)->@*;
     is_deeply [$sent, [$send->@[0 .. 2]], [map { $_->[1] } $send->[3]->@*]],
       [
         1,

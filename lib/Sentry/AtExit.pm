@@ -18,7 +18,7 @@ our @EXPORT_OK = qw(is_exiting);
 use constant {
 
   # Requests the process still serves end (CGI, FastCGI): their
-  # transactions are sent with the rest
+  # spans are sent with the rest
   END_REQUESTS => 100,
 
   # The session of the program ends, see Sentry::SDK->end_session
@@ -116,7 +116,7 @@ order they were registered.
 =item C<END_REQUESTS> (100)
 
 Requests the process still serves end, e.g. of a CGI script or of a
-FastCGI loop left without C<Finish>. Their transactions are sent with the
+FastCGI loop left without C<Finish>. Their spans are sent with the
 rest.
 
 =item C<END_SESSIONS> (200)

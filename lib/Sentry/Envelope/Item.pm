@@ -2,8 +2,7 @@ package Sentry::Envelope::Item;
 use Sentry::Base -base;
 
 use Hash::Util   qw(lock_hashref_recurse);
-use Sentry::JSON qw(decode_json encode_json);
-use Sentry::Try  qw(try_catch);
+use Sentry::JSON qw(encode_json);
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/#definitions
 use constant INTERNAL_CATEGORY => 'internal';
@@ -49,12 +48,29 @@ has payload => sub { {} };
 # Additional item headers, e.g. filename and content_type of an attachment
 has headers => sub { {} };
 
-# The item of an error, message, transaction or feedback event
+# The item of an error, message or feedback event
 sub for_event ($class, $event) {
-  my $type = $event->{type} // '';
   return $class->new(
-    type    => $type eq 'transaction' || $type eq 'feedback' ? $type : 'event',
+    type    => ($event->{type} // '') eq 'feedback' ? 'feedback' : 'event',
     payload => $event,
+  );
+}
+
+# The item of at most 1000 spans of one trace, see
+# https://develop.sentry.dev/sdk/telemetry/spans/#span-v2-envelope-item-header.
+# Without ingest_settings: a server knows the user's address and user agent,
+# Relay would take those of the server.
+use constant MAX_SPANS => 1000;
+
+sub for_spans ($class, $spans) {
+  die "Too many spans for one item\n" if $spans->@* > MAX_SPANS;
+  return $class->new(
+    type    => 'span',
+    headers => {
+      content_type => 'application/vnd.sentry.items.span.v2+json',
+      item_count   => scalar $spans->@*,
+    },
+    payload => { version => 2, items => $spans },
   );
 }
 
@@ -79,16 +95,12 @@ sub category ($self) {
     exists _CATEGORY_OF_TYPE->{$type} ? _CATEGORY_OF_TYPE->{$type} : 'default';
 }
 
-# What a discarded item counts as in client reports: Sentry extracts a span
-# of each transaction in addition to its child spans, batches count their
-# logs or metrics and their size, attachments their size
+# What a discarded item counts as in client reports: spans and batches
+# count what they hold, batches their size as well, attachments their size
 sub quantities ($self) {
   my $type     = $self->type;
   my $category = $self->category;
-  if ($type eq 'transaction') {
-    my $spans = _data($self->payload)->{spans};
-    return ($category => 1, span => 1 + (ref $spans eq 'ARRAY' ? @$spans : 0));
-  }
+  return ($category => $self->headers->{item_count} // 0) if $type eq 'span';
   if (exists _BATCHES->{$type}) {
     my $batch = _BATCHES->{$type};
     return (
@@ -100,14 +112,6 @@ sub quantities ($self) {
   # Empty attachments count, too
   return ($category => length($self->_bytes) || 1) if $type eq 'attachment';
   return ($category => 1);
-}
-
-# A parsed envelope (Sentry::Envelope->parse) keeps the bytes
-sub _data ($payload) {
-  return $payload if ref $payload eq 'HASH';
-  return {}       if ref $payload;
-  my $data = try_catch(sub { decode_json($payload) }, sub ($) {undef});
-  return ref $data eq 'HASH' ? $data : {};
 }
 
 sub _bytes ($self) {
@@ -147,7 +151,7 @@ L<envelope items|https://develop.sentry.dev/sdk/data-model/envelopes/#items>.
 
 =head2 type
 
-The item type, e.g. C<event>, C<transaction> or C<client_report>.
+The item type, e.g. C<event>, C<span> or C<client_report>.
 
 =head2 payload
 
@@ -178,7 +182,13 @@ Used by the SDK; not part of the public API, may change without notice.
 
 =head2 for_event
 
-The item of an error, message, transaction or feedback event.
+The item of an error, message or feedback event.
+
+=head2 for_spans
+
+  my $item = Sentry::Envelope::Item->for_spans(\@spans);
+
+The item of at most L</MAX_SPANS> spans (span v2) of one trace.
 
 =head2 for_batch
 
@@ -188,9 +198,13 @@ The item of a batch of logs (C<log>) or metrics (C<trace_metric>).
 
 =head2 quantities
 
-What a discarded item counts as in client reports: a transaction also
-counts its spans, a batch its logs or metrics and their size in bytes, an
-attachment its size in bytes.
+What a discarded item counts as in client reports: the spans of a span
+item, the logs or metrics of a batch and their size in bytes, the size in
+bytes of an attachment.
+
+=head2 MAX_SPANS
+
+1000, the most spans an item may hold.
 
 =head2 INTERNAL_CATEGORY
 

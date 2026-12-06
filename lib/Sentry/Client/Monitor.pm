@@ -9,7 +9,7 @@ use Sentry::Try     qw(try_catch);
 
 # Like sentry-python's Monitor (sentry_sdk/monitor.py), without a thread:
 # the transport's health is checked when the factor is asked for, i.e. when
-# a transaction is sampled, at most once per interval. While unhealthy, the
+# a root span is sampled, at most once per interval. While unhealthy, the
 # factor grows by one per check, else it drops back to 0. Unlike
 # sentry-python, the first check is right away: short-lived workers (e.g.
 # with a request limit) would hardly get past it otherwise. A forked child
@@ -71,7 +71,7 @@ sub _adjust ($self, $healthy) {
 
 =head1 NAME
 
-Sentry::Client::Monitor - Internal: samples fewer transactions while the transport is unhealthy
+Sentry::Client::Monitor - Internal: samples fewer traces while the transport is unhealthy
 
 =head1 DESCRIPTION
 
@@ -81,7 +81,7 @@ like sentry-python's C<Monitor>: when asked for the downsample factor, at
 first and then at most every 10 seconds, it checks
 L<Sentry::Transport/"is_healthy">. Each
 negative check raises the factor by one, up to 10; a positive one resets it
-to 0. Transactions are sampled with their rate divided by 2 to the power
+to 0. Root spans are sampled with their rate divided by 2 to the power
 of the factor.
 
 =cut

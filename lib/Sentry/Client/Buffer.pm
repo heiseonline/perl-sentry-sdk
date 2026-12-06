@@ -50,6 +50,14 @@ sub take_items ($self) {
   return @items;
 }
 
+# What to send: { items => [...] } of envelopes without trace header, or
+# with { trace => $dynamic_sampling_context } (see Sentry::Client::Buffer::Spans).
+# %args: all (also what is not due yet, e.g. at a flush).
+sub take_batches ($self, %args) {
+  my @items = $self->take_items or return ();
+  return ({ items => \@items });
+}
+
 # The content, kept by subclasses
 sub keep           ($self, $item) { die ref($self) . " does not keep items\n" }
 sub envelope_items ($self) { die ref($self) . " has no envelope items\n" }
@@ -81,10 +89,12 @@ Sentry::Client::Buffer - Internal: items waiting to be sent in a batch
 
 Internal; not part of the public API, may change without notice. The base
 of what a client collects until it is due: logs and metrics
-(L<Sentry::Client::Buffer::Batch>, see L<Sentry::SDK/LOGS>) and ended
+(L<Sentry::Client::Buffer::Batch>, see L<Sentry::SDK/LOGS>), ended
 sessions (L<Sentry::Client::Buffer::Sessions>, see
-L<Sentry::SDK/"RELEASE HEALTH">). C<add> returns whether the buffer is
-due, C<take_items> empties it into envelope items; subclasses implement
-C<keep($item)>, C<envelope_items> and C<forget>.
+L<Sentry::SDK/"RELEASE HEALTH">) and spans
+(L<Sentry::Client::Buffer::Spans>). C<add> returns whether the buffer is
+due, C<take_items> empties it into envelope items, C<take_batches> into
+what goes into one envelope each; subclasses implement C<keep($item)>,
+C<envelope_items> and C<forget>.
 
 =cut

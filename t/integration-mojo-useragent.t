@@ -5,6 +5,7 @@ use Local::NeedsMojolicious;
 
 use Local::HttpStatus qw(HTTP_CREATED);
 use Local::Match      qw(is_matching timestamp);
+use Local::Recorded   qw(attributes_of sent_spans start_root_span);
 use Local::Scopes     qw(fresh_scopes);
 use Mojo::IOLoop;
 use Mojo::UserAgent;
@@ -12,7 +13,7 @@ use Mojolicious;
 use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Integration::MojoUserAgent;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 use Sentry::Integration::Patcher qw(restore_all);
 
 # The breadcrumb of a request to the application's own server (relative)
@@ -30,12 +31,23 @@ sub http_crumb (%data) {
   };
 }
 
+# The spans sent of the root span
+sub children ($root) {
+  return [grep { ($_->{parent_span_id} // '') eq $root->span_id }
+      sent_spans()->@*];
+}
+
 describe 'Sentry::Integration::MojoUserAgent' => sub {
   my $ua;
   my $span;
 
   before each => sub {
-    fresh_scopes(Sentry::Client->new);
+    fresh_scopes(Sentry::Client->new(
+      _options => {
+        traces_sample_rate => 1,
+        transport          => Sentry::Transport::Memory->new,
+      }
+    ));
 
     Sentry::Integration::MojoUserAgent->new->setup_once;
 
@@ -49,7 +61,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
     $ua = Mojo::UserAgent->new;
     $ua->server->app($app);
 
-    $span = Sentry::Tracing::Span->new;
+    $span = start_root_span();
   };
 
   after each => sub {
@@ -57,16 +69,14 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
   };
 
   it 'records blocking requests' => sub {
-    Sentry::Scope->get_current_scope->set_span($span);
-
     $ua->get('/created');
 
-    my ($child) = $span->spans->@*;
+    my ($child) = children($span)->@*;
     is_matching [
-      Sentry::Scope->get_isolation_scope->breadcrumbs, $child->status,
-      defined $child->timestamp
+      Sentry::Scope->get_isolation_scope->breadcrumbs, $child->{status},
+      $child->{end_timestamp}
       ],
-      [[http_crumb()], 'ok', !!1];
+      [[http_crumb()], 'ok', timestamp()];
   };
 
   it 'finishes the span of a blocking request that dies as failed' => sub {
@@ -75,15 +85,13 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
 
     my $error = eval { $ua->get('/created'); 1 } ? undef : $@;
 
-    my ($child) = $span->spans->@*;
-    is_deeply [$error, $child->status, defined $child->timestamp],
-      ["refused\n", 'internal_error', !!1];
+    my ($child) = children($span)->@*;
+    is_deeply [$error, $child->{status}, defined $child->{end_timestamp}],
+      ["refused\n", 'error', !!1];
   };
 
   # Relative: the request goes to the application's own server
   it 'records the query apart from the URL' => sub {
-    Sentry::Scope->get_current_scope->set_span($span);
-
     $ua->get('/created?token=abc&page=2');
 
     my $data = {
@@ -92,10 +100,10 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       'http.request.method'       => 'GET',
       'http.response.status_code' => HTTP_CREATED,
     };
+    my ($child) = children($span)->@*;
     is_matching [
-      Sentry::Scope->get_isolation_scope->breadcrumbs,
-      $span->spans->[0]->description,
-      $span->spans->[0]->data,
+      Sentry::Scope->get_isolation_scope->breadcrumbs, $child->{name},
+      attributes_of($child),
       ],
       [
         [http_crumb(%$data)],
@@ -105,29 +113,27 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
 
   describe 'non-blocking requests' => sub {
     my $request_scope;
-    my $span_finished_before_response;
+    my $span_sent_before_response;
 
     before each => sub {
       Sentry::Scope->with_isolation_scope(sub ($scope) {
         $request_scope = $scope;
-        Sentry::Scope->get_current_scope->set_span($span);
-
         $ua->get(
           '/created' => sub ($ua, $tx) {
             Mojo::IOLoop->stop;
           }
         );
-        $span_finished_before_response = defined $span->spans->[0]->timestamp;
+        $span_sent_before_response = !!children($span)->@*;
       });
 
       Mojo::IOLoop->start;
     };
 
     it 'finishes the span when the response arrives' => sub {
-      my ($child) = $span->spans->@*;
+      my ($child) = children($span)->@*;
       is_deeply [
-        $span_finished_before_response, $child->status,
-        defined $child->timestamp
+        $span_sent_before_response, $child->{status},
+        defined $child->{end_timestamp}
         ],
         [!!0, 'ok', 1];
     };

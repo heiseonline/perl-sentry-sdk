@@ -2,14 +2,15 @@ package Sentry::Web::Request;
 use Sentry::Base -base;
 
 use Exporter                          qw(import);
+use Scalar::Util                      qw(weaken);
 use Sentry::Logger                    qw(logger);
 use Sentry::Runtime                   ();
+use Sentry::Attributes                qw(header_attributes);
 use Sentry::Scope                     ();
 use Sentry::Session                   qw(REQUEST);
-use Sentry::Tracing::Status           ();
 use Sentry::Transport::Queue          ();
 use Sentry::Try                       qw(try_catch);
-use Sentry::Util                      qw(parameterize_segment);
+use Sentry::Util                      qw(parameterize_segment without_empty);
 use Sentry::Web::Request::Handle      ();
 use Sentry::Web::RequestData::Adopted ();
 
@@ -19,16 +20,18 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(guarded http_transaction_name);
 
-has data        => undef;    # Sentry::Web::RequestData
-has transaction => undef;
-has session     => undef;    # of release health
-has failed      => 0;
-has cancelled   => 0;
-has finished    => 0;
+has data     => undef;    # Sentry::Web::RequestData
+has span     => undef;    # the root span of the request
+has session  => undef;    # of release health
+has failed   => 0;
+has finished => 0;
 
 # Of servers that read the HTTP status from the CGI header the application
 # prints (CGI, FastCGI): the status a nested adapter falls back to
 has response_header => undef;    # Sentry::Web::CGIHeader
+
+# The isolation scope of the request, which holds the request: weakly
+has _isolation => undef;
 
 # The request being served in the scopes in effect, if any
 sub current ($class) {
@@ -46,7 +49,7 @@ sub in_scopes ($class, $cb) {
 
 # Starts a request in the isolation scope in effect, which belongs to it, or
 # adopts the one already started there. %args: data, name, source, origin
-# (of the transaction), response_header and hold (hold sending until
+# (of the span), response_header and hold (hold sending until
 # release, default 1). Returns the adapter's Sentry::Web::Request::Handle.
 sub begin ($class, %args) {
   if (my $outer = $class->current) {
@@ -54,8 +57,8 @@ sub begin ($class, %args) {
 
     # The framework handles the request, as sentry-python's Django
     # integration names itself although the WSGI middleware started it
-    $outer->transaction->origin($args{origin})
-      if defined $args{origin} && $outer->transaction;
+    $outer->span->set_attribute('sentry.origin' => $args{origin})
+      if defined $args{origin} && $outer->span;
 
     $outer->_adopt_data($args{data}) if $args{data};
     return Sentry::Web::Request::Handle->new(request => $outer);
@@ -76,31 +79,35 @@ sub begin ($class, %args) {
   $isolation->continue_trace(_headers($args{data}))->clear_breadcrumbs;
   $isolation->last_event_id(undef);
   $isolation->request($self);
+  weaken($self->_isolation($isolation)->{_isolation});
   $self->session(_start_session($isolation));
   guarded(sub {
     my $request_id = $args{data} && $args{data}->request_id;
     $isolation->set_tag(request_id => $request_id) if defined $request_id;
   });
 
-  # Also without incoming trace: errors outside the transaction belong to
-  # its trace
-  my $transaction = $current->start_transaction(
-    {
-      propagation_context => $isolation->propagation_context,
-      name                =>
-        _parameterize($args{name} // '<unlabeled transaction>', $args{source}),
-      op     => 'http.server',
-      source => $args{source},
-      origin => $args{origin} // 'auto.http',
-    },
-    _sampling_context($args{data})
-  );
-  $self->transaction($transaction);
-  $current->set_span($transaction);
+  # Events of a request whose span is not recorded get its name, too
+  my $source = $args{source} // 'custom';
+  my $name   = _parameterize($args{name} // '<unlabeled request>', $source);
+  $isolation->transaction_name($name)->transaction_source($source);
 
-  # The hold stays with the adapter: the scope and the transaction refer to
-  # each other until the transaction ends, and an abandoned request must not
-  # hold sending back for the rest of the process
+  # Also without incoming trace: errors outside the span belong to its trace
+  my $span = $current->start_span({
+    name        => $name,
+    parent_span => undef,
+    attributes  => {
+      'sentry.op'                  => 'http.server',
+      'sentry.origin'              => $args{origin} // 'auto.http',
+      'sentry.segment.name.source' => $source,
+    },
+    propagation_context => $isolation->propagation_context,
+    sampling_context    => _sampling_context($args{data}),
+  });
+  $self->span($span);
+
+  # The hold stays with the adapter: the scope and the span refer to each
+  # other until the span ends, and an abandoned request must not hold
+  # sending back for the rest of the process
   return Sentry::Web::Request::Handle->new(
     request => $self,
     owner   => 1,
@@ -123,21 +130,29 @@ sub _start_session ($isolation) {
   );
 }
 
-# For traces_sampler, which may sample by URL or header, like the WSGI
-# environ sentry-python passes. Unscrubbed: it stays in the process. Only
-# made for a sampler, as reading the request costs.
+# For traces_sampler, which may sample by URL or header: the request as
+# span attributes, like sentry-python 3. Unscrubbed: it stays in the
+# process. Only made for a sampler, as reading the request costs.
 sub _sampling_context ($data) {
   return undef
     if !$data || !Sentry::Scope->get_client->get_options->{traces_sampler};
-  return guarded(sub {
-    return {
-      request => {
-        method  => $data->method,
-        url     => $data->url,
-        headers => _headers($data),
-      }
-    };
-  });
+  return try_catch(
+    sub {
+      my $url     = $data->url;
+      my $headers = _headers($data);
+      return without_empty({
+        'url.full'            => defined $url ? "$url" : undef,
+        'url.query'           => $data->query_string,
+        'http.request.method' => $data->method,
+        header_attributes($headers),
+      });
+    },
+    sub ($error) {
+      logger->error(
+        "Sentry::SDK failed to read the request for traces_sampler: $error");
+      return undef;
+    }
+  );
 }
 
 sub _headers ($data) {
@@ -185,16 +200,21 @@ sub _http_method ($method) {
   return _KNOWN_METHODS->{$known} ? $known : '_OTHER';
 }
 
-# Names the transaction once the integration knows what the request is
-# about (e.g. its route). $source: how the name was made, see
+# Names the request once the integration knows what it is about (e.g. its
+# route). $source: how the name was made, see
 # https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations
 # Integrations nest (server, router, framework) and each knows the request
 # better than the URL: a less telling name does not replace a more telling
 # one, and the one the application gave (custom) is the one it groups by.
+# The name is the one of the isolation scope (see set_transaction_name in
+# Sentry::Scope), whose events get it, and of the request's span.
 sub set_name ($self, $name, $source) {
-  my $transaction = $self->transaction or return $self;
-  return $self if _rank($transaction->source) > _rank($source);
-  $transaction->set_name(_parameterize($name, $source), $source);
+  my $isolation = $self->_isolation // Sentry::Scope->get_isolation_scope;
+  return $self if _rank($isolation->transaction_source) > _rank($source);
+  $isolation->transaction_name(_parameterize($name, $source))
+    ->transaction_source($source);
+  my $span = $self->span;
+  $span->set_name($isolation->transaction_name, $source) if $span;
   return $self;
 }
 
@@ -203,23 +223,19 @@ use constant _RANK_OF_SOURCE =>
 
 sub _rank ($source) { return _RANK_OF_SOURCE->{ $source // '' } // 0 }
 
-# For requests that turn out not to need one, e.g. static files: the
-# transaction is neither finished nor sent
-sub drop_transaction ($self) {
-  my $transaction = $self->transaction or return $self;
-  $self->transaction(undef);
+# For requests that turn out not to need one, e.g. static files: the span
+# is neither ended nor sent
+sub drop_span ($self) {
+  my $span = $self->span or return $self;
+  $self->span(undef);
 
   my $current = Sentry::Scope->get_current_scope;
-  $current->set_span(undef) if ($current->span // 0) == $transaction;
+  $current->set_span(undef) if ($current->span // 0) == $span;
   return $self;
 }
 
-# A failed request ends with internal_error, whatever its HTTP status
+# A failed request ends with status error, whatever its HTTP status
 sub fail ($self) { return $self->failed(1) }
-
-# The client went away before the response was complete: no error of the
-# application, but the transaction did not end as its status says
-sub cancel ($self) { return $self->cancelled(1) }
 
 # Ends the request with the HTTP status of the response, if known. Only
 # the adapter that began the request calls it, through its handle.
@@ -231,28 +247,25 @@ sub finish ($self, $http_status = undef) {
   # With the request's events, after the response, instead of whenever the
   # next log comes: a worker may wait long for its next request
   guarded(sub { Sentry::Scope->get_client->send_buffered });
-  return $self->finish_transaction($http_status);
+  return $self->finish_span($http_status);
 }
 
-# An adapter inside another one ends the transaction once its application
-# has answered: before_send and event processors still have the
-# application's objects (e.g. closures over a weakened CGI::Application),
-# which are gone when the outer adapter ends the request. What the outer
-# one learns later (e.g. mod_perl's aborted connection) and spans after
-# that no longer reach the transaction. The CGI header the server has seen
-# is the response, whatever the application meant to send.
-sub finish_transaction ($self, $http_status = undef) {
-  my $transaction = $self->transaction or return $self;
-  return $self if defined $transaction->timestamp;
+# An adapter inside another one ends the span once its application has
+# answered: the integrations processing spans still have the application's
+# objects (e.g. closures over a weakened CGI::Application), which are gone
+# when the outer adapter ends the request. What the outer one learns later
+# (e.g. mod_perl's aborted connection) no longer reaches the span. The CGI
+# header the server has seen is the response, whatever the application
+# meant to send. Ending the request's span sends its trace.
+sub finish_span ($self, $http_status = undef) {
+  my $span = $self->span or return $self;
+  return $self if $span->has_ended;
 
   $http_status = _status_of($self->response_header) // $http_status;
-  $transaction->set_http_status($http_status) if $http_status;
-  if ($self->failed) {
-    $transaction->status(Sentry::Tracing::Status->InternalError);
-  } elsif ($self->cancelled) {
-    $transaction->status(Sentry::Tracing::Status->Cancelled);
-  }
-  $transaction->finish;
+  # A request the client went away from keeps the status of its response
+  $span->set_http_status($http_status) if $http_status;
+  $span->set_status('error')           if $self->failed;
+  $span->end;
   return $self;
 }
 
@@ -315,19 +328,20 @@ Sentry::Web::Request - Internal: the request core of the web integrations
 Internal. What the official SDKs do in their WSGI or Rack middleware, for
 the adapters of web frameworks and servers: one request in one isolation
 scope, its request data (see L<Sentry::Web::RequestData>) in the scope's
-C<request> slot, an C<http.server> transaction, and sending held back until
-the response is complete.
+C<request> slot, an C<http.server> root span (whose name events get, also
+if it is not recorded), and sending held back until the response is
+complete.
 
 L</begin> returns the adapter's L<Sentry::Web::Request::Handle>. An adapter
 running inside another one (e.g. L<CGI::Application> under mod_perl) adopts
 the outer request: it may rename and fail the request, names itself as the
-transaction's origin, and its request data
+span's origin, and its request data
 replaces that of the outer adapter (frameworks parse the body, servers do
 not), or only adds the body where the server's view outlives the
 framework's (see L<Sentry::Web::RequestData::Adopted>). When it finishes,
-its application has answered: it ends the transaction, while its objects
-are still alive for C<before_send> and event processors. Without an HTTP
-status of its own, the transaction gets the one the outer adapter has seen
+its application has answered: it ends the span, while its objects are
+still alive for the integrations processing it. Without an HTTP status of
+its own, the span gets the one the outer adapter has seen
 so far (the CGI header printed under CGI or FastCGI). Ending the request
 (its session, sending) stays with the outer adapter.
 
@@ -356,36 +370,33 @@ Exportable. See L<Sentry::SDK/http_transaction_name>.
 
   $request->set_name('GET /users/:id', 'route');
 
-Names the transaction, unless it has a name of a more telling source:
+Names the request (its span, and the events of its isolation scope),
+unless it has a name of a more telling source:
 C<custom> (the application's, see L<Sentry::Scope/"set_transaction_name">)
 over C<route> over C<component>, C<view> and C<task> over C<url>.
 
-=head2 drop_transaction
+=head2 drop_span
 
-Drops the transaction of a request that turns out not to need one (e.g. a
-static file): it is neither finished nor sent.
+Drops the span of a request that turns out not to need one (e.g. a static
+file): it is neither ended nor sent.
 
 =head2 fail
 
 Marks the request as failed.
 
-=head2 cancel
-
-Marks the request as cancelled by the client.
-
 =head2 finish
 
   $request->finish($http_status);
 
-Ends the request and its transaction, unless that has ended already;
-adapters call it through their handle.
+Ends the request and its span, unless that has ended already; adapters
+call it through their handle.
 
-=head2 finish_transaction
+=head2 finish_span
 
-  $request->finish_transaction($http_status);
+  $request->finish_span($http_status);
 
-Ends only the transaction; adapters inside another one call it through
-their handle's C<finish>.
+Ends only the span; adapters inside another one call it through their
+handle's C<finish>.
 
 =head2 guarded
 

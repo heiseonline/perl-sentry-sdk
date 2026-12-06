@@ -189,7 +189,7 @@ sub _send ($self, $command, $call, $reply_of) {
 
   my $on_db_finish = sub ($span, $error, @result) {
     my (undef, $reply_error) = $reply_of->($name, $want, @result);
-    $span->status('internal_error') if $span && defined $reply_error;
+    $span->set_status('error') if $span && defined $reply_error;
   };
   return $self->in_span($command->{db}, $send, $on_db_finish) if !$cache;
 
@@ -203,7 +203,7 @@ sub _send ($self, $command, $call, $reply_of) {
       my ($reply, $reply_error) = $reply_of->($name, $want, @result);
       _set_cache_data($span, $name, $args,
         defined $error || defined $reply_error, $reply);
-      $span->status('internal_error') if defined $reply_error;
+      $span->set_status('error') if defined $reply_error;
     }
   );
 }
@@ -211,19 +211,17 @@ sub _send ($self, $command, $call, $reply_of) {
 # A non-blocking command: its spans end when the reply arrives. Returns
 # the callback ending them.
 sub _start ($self, $command, $parent, $cb) {
-  my $origin     = $self->origin;
-  my $cache_span = $command->{cache}
-    && $parent->start_child({ origin => $origin, $command->{cache}->%* });
-  my $db_span = ($cache_span || $parent)
-    ->start_child({ origin => $origin, $command->{db}->%* });
+  my $cache_span
+    = $command->{cache} && $self->start_child_span($parent, $command->{cache});
+  my $db_span = $self->start_child_span($cache_span || $parent, $command->{db});
 
   my $finish = sub ($failed, $reply = undef) {
     _set_cache_data($cache_span, $command->{name}, $command->{args}, $failed,
       $reply)
       if $cache_span;
     for my $span (grep {defined} $db_span, $cache_span) {
-      $span->status('internal_error') if $failed;
-      $span->finish;
+      $span->set_status('error') if $failed;
+      $span->end;
     }
   };
   my $unanswered = Sentry::Guard->new(sub (@) { $finish->(1) });
@@ -302,16 +300,17 @@ sub _set_cache_data ($span, $name, $args, $failed, $reply) {
 
   if ($op eq 'cache.get') {
     my @values = grep {defined} $name eq 'MGET' ? ($reply // [])->@* : $reply;
-    $span->set_data('cache.hit'       => @values ? true : false);
-    $span->set_data('cache.item_size' => byte_size(@values)) if @values;
+    $span->set_attribute('cache.hit'       => @values ? true : false);
+    $span->set_attribute('cache.item_size' => byte_size(@values)) if @values;
   } elsif ($op eq 'cache.put') {
     my $written = _written($name, $args, $reply);
-    $span->set_data('cache.write' => $written ? true : false)
+    $span->set_attribute('cache.write' => $written ? true : false)
       if defined $written;
     my $value = $args->[$VALUE_INDEX{$name}];
-    $span->set_data('cache.item_size' => byte_size($value)) if defined $value;
+    $span->set_attribute('cache.item_size' => byte_size($value))
+      if defined $value;
   } else {
-    $span->set_data('cache.write' => $reply ? true : false);
+    $span->set_attribute('cache.write' => $reply ? true : false);
   }
   return;
 }
@@ -346,7 +345,7 @@ Sentry::Integration::Redis - Spans and breadcrumbs for Redis commands
 
 Enabled by default. Records every command sent by L<Redis> or
 L<Redis::Fast> as span (op C<db.redis>) and breadcrumb (category C<redis>),
-like sentry-python. The description is the command with its first
+like sentry-python. The span is named after the command with its first
 argument, usually the key; further arguments, i.e. values, are replaced by
 C<[Filtered]>, as are the arguments of C<AUTH>. Without
 L<Sentry::SDK/send_default_pii>, the parts of the key that look like ids or
@@ -355,10 +354,10 @@ subcommand count it to the command, e.g. C<OBJECT ENCODING 'user:*'>.
 Spans carry the attributes sentry-python sends: C<db.system.name>
 (C<redis>), C<db.driver.name> (the client class), C<db.operation.name> (the
 command), C<db.namespace> (the database index), C<db.query.text> (the
-description) and C<server.address> and C<server.port> of TCP connections;
+span's name) and C<server.address> and C<server.port> of TCP connections;
 cache spans C<db.query.text> as well. Breadcrumbs carry C<db.operation>, as
 in sentry-python. Failed commands
-get the status C<internal_error>.
+get the status C<error>.
 
 Commands with a callback (pipelining) are recorded as well: their spans end
 when the reply has been read, e.g. by C<wait_all_responses>. Each command
@@ -385,7 +384,7 @@ get a span for Sentry's Caches insight as well, around their C<db.redis>
 span: C<cache.get> for C<GET> and C<MGET> (with C<cache.hit> and
 C<cache.item_size>), C<cache.put> for C<SET> and C<SETEX> (with
 C<cache.write> and C<cache.item_size>), C<cache.remove> for C<DEL> and
-C<UNLINK> (with C<cache.write>). Their description and C<cache.key> are
+C<UNLINK> (with C<cache.write>). Their name and C<cache.key> are
 the keys. Failed commands record neither C<cache.hit> nor C<cache.write>,
 and C<SET> with C<NX> or C<XX> and C<GET> no C<cache.write>, as its reply
 does not tell. An array reference; default: none.

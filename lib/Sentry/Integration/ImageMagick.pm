@@ -111,7 +111,7 @@ sub _patch_alias ($self, $module, $name, $method) {
         },
         sub ($) { $orig->(@args) },
         sub ($span, $error, @result) {
-          $span->status('internal_error') if $span && _failed(@result);
+          $span->set_status('error') if $span && _failed(@result);
         },
       );
     }
@@ -196,7 +196,7 @@ C<*>. Blobs, geometry and other arguments are never recorded.
 
 PerlMagick reports errors as return value (C<Exception 4xx: ...>): a
 call returning an error (code 400 or higher, not a warning) gets status
-C<internal_error>. Return values are unchanged. Outside of a span, calls
+C<error>. Return values are unchanged. Outside of a span, calls
 are not recorded.
 
 Graphics::Magick is not on CPAN: GraphicsMagick builds it from its

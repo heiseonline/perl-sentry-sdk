@@ -6,13 +6,13 @@ use Local::Capture  qw(capture);
 use IPC::Cmd        ();
 use IPC::Open2      qw(open2);
 use IPC::Open3      qw(open3);
-use Local::Recorded qw(breadcrumbs);
+use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::Subprocess qw(command_description);
 use Sentry::Scope;
 use Sentry::Test::Clock;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 use Sentry::Util qw(as_sdk_io);
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
@@ -23,7 +23,12 @@ my $init = sub (%options) {
   fresh_scopes();
   $integration = Sentry::Integration::Subprocess->new;
   Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-    _options => { integrations => [$integration], %options }
+    _options => {
+      integrations       => [$integration],
+      traces_sample_rate => 1,
+      transport          => Sentry::Transport::Memory->new,
+      %options
+    }
   ));
 };
 $init->();
@@ -38,17 +43,23 @@ sub shell_command ($command) {
   return join ' ', map {"'$_'"} $command->@*;
 }
 
-# Spans as [op, description, origin, data, status]
-sub spans ($span) {
-  return [map { [$_->op, $_->description, $_->origin, $_->data, $_->status] }
-      $span->spans->@*];
+# The spans of the root as [op, name, origin, attributes, status], in the
+# order they ended
+sub spans ($root) {
+  return [
+    map { [
+      $_->{attributes}{'sentry.op'},     $_->{name},
+      $_->{attributes}{'sentry.origin'}, attributes_of($_),
+      $_->{status}
+    ] }
+    grep { ($_->{parent_span_id} // '') eq $root->span_id } sent_spans()->@*
+  ];
 }
 
-sub in_transaction ($code) {
-  my $transaction = Sentry::Tracing::Span->new;
-  Sentry::Scope->get_current_scope->set_span($transaction);
+sub in_root_span ($code) {
+  my $root = start_root_span();
   $code->();
-  return $transaction;
+  return $root;
 }
 
 describe 'Backticks' => sub {
@@ -62,18 +73,18 @@ describe 'Backticks' => sub {
   after each => sub { $clock->unfreeze };
 
   it 'are recorded as span until the command has ended' => sub {
-    my $command     = shell_command(perl_command('exit 3'));
-    my $transaction = in_transaction(sub { my $output = `$command` });
+    my $command = shell_command(perl_command('exit 3'));
+    my $root    = in_root_span(sub { my $output = `$command` });
 
-    is_deeply spans($transaction),
+    is_deeply spans($root),
       [[
         'subprocess', $command,
         'auto.subprocess.readpipe', { 'process.exit.code' => 3 },
-        'internal_error'
+        'error'
       ]];
   };
 
-  it 'are recorded as breadcrumb, also without transaction' => sub {
+  it 'are recorded as breadcrumb, also without span' => sub {
     my $command = shell_command(perl_command('print 1'));
     my $output  = qx{$command};
 
@@ -88,19 +99,19 @@ describe 'Backticks' => sub {
   };
 
   it 'give the command the trace of their span' => sub {
-    $init->(traces_sample_rate => 1);
     my $command = shell_command(
       perl_command('print "$ENV{SENTRY_TRACE} $ENV{SENTRY_BAGGAGE}"'));
     my $output;
-    my $transaction = in_transaction(sub { $output = `$command` });
+    my $root = in_root_span(sub { $output = `$command` });
 
     my ($trace, $baggage) = split / /, $output;
+    my ($span) = grep { !$_->{is_segment} } sent_spans()->@*;
     is_deeply [
       $trace,
       $baggage =~ /\bsentry-trace_id=([0-9a-f]{32})\b/,
       exists $ENV{SENTRY_TRACE},
       ],
-      [$transaction->spans->[0]->to_trace_parent, $transaction->trace_id, !!0];
+      [join('-', $root->trace_id, $span->{span_id}, 1), $root->trace_id, !!0];
   };
 
   it 'keep context, return values and $?' => sub {
@@ -115,10 +126,10 @@ describe 'Backticks' => sub {
 
   it 'are passed through without the integration' => sub {
     $init->(default_integrations => 0, integrations => []);
-    my $command     = shell_command(perl_command('print 1'));
-    my $transaction = in_transaction(sub { my $output = `$command` });
+    my $command = shell_command(perl_command('print 1'));
+    my $root    = in_root_span(sub { my $output = `$command` });
 
-    is_deeply [spans($transaction), breadcrumbs()], [[], []];
+    is_deeply [spans($root), breadcrumbs()], [[], []];
   };
 
   it "are left alone when run by the SDK's own I/O" => sub {
@@ -134,30 +145,30 @@ describe 'IPC::Open3' => sub {
 
   it 'records starting the process, with its id' => sub {
     my ($pid, $output);
-    my $transaction = in_transaction(sub {
+    my $root = in_root_span(sub {
       $pid    = open3(my $in, my $out, undef, perl_command('print 1')->@*);
       $output = <$out>;
       waitpid $pid, 0;
     });
 
-    is_deeply [$output, spans($transaction)],
+    is_deeply [$output, spans($root)],
       [
         1,
         [[
           'subprocess', join(' ', perl_command('print 1')->@*),
           'auto.subprocess.ipc_open3', { 'process.pid' => $pid },
-          undef
+          'ok'
         ]]
       ];
   };
 
   it 'records open2 alike' => sub {
-    my $transaction = in_transaction(sub {
+    my $root = in_root_span(sub {
       my $pid = open2(my $out, my $in, perl_command('print 1')->@*);
       waitpid $pid, 0;
     });
 
-    is_deeply [map { $_->[2] } spans($transaction)->@*],
+    is_deeply [map { $_->[2] } spans($root)->@*],
       ['auto.subprocess.ipc_open3'];
   };
 
@@ -177,16 +188,16 @@ describe 'IPC::Cmd' => sub {
   it 'records run until the command has ended, as one span' => sub {
     my $command = perl_command('exit 2');
     my @result;
-    my $transaction
-      = in_transaction(sub { @result = IPC::Cmd::run(command => $command) });
+    my $root
+      = in_root_span(sub { @result = IPC::Cmd::run(command => $command) });
 
-    is_deeply [!!$result[0], spans($transaction)],
+    is_deeply [!!$result[0], spans($root)],
       [
         !!0,
         [[
           'subprocess', join(' ', $command->@*),
           'auto.subprocess.ipc_cmd', { 'process.exit.code' => 2 },
-          'internal_error'
+          'error'
         ]]
       ];
   };
@@ -226,10 +237,11 @@ describe 'With the SDK loaded first' => sub {
     'require Sentry::Transport::Memory;',
     'Sentry::SDK->init({ transport => Sentry::Transport::Memory->new,',
     'traces_sample_rate => 1 });',
-    'our $tx = Sentry::SDK->start_transaction({ name => "test" });',
-    'Sentry::SDK->configure_scope(sub { $_[0]->set_span($tx) }) }',
-    'END { print STDERR "spans: ",',
-    'join(",", map { $_->origin } $main::tx->spans->@*), "\n" }';
+    'our $root = Sentry::SDK->start_span({ name => "test" }) }',
+    'END { my $client = Sentry::SDK->get_client;',
+    '$client->send_buffered("span"); print STDERR "spans: ",',
+    'join(",", map { $_->{attributes}{"sentry.origin"}{value} }',
+    'grep { !$_->{is_segment} } $client->transport->spans->@*), "\n" }';
 
   # [stdout, stderr, exit code, origins of the spans]
   my $run = sub ($with_sdk, $code, %options) {

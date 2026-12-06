@@ -39,8 +39,8 @@ my $sentry;
 my $path = tempdir(CLEANUP => 1);
 my $cwd  = getcwd;
 
-sub span_of ($op, $description, $status = undef) {
-  return [$op, $description, $status, 'auto.image.image_magick', 'transaction'];
+sub span_of ($op, $description, $status = 'ok') {
+  return [$op, $description, $status, 'auto.image.image_magick', 'root'];
 }
 
 describe 'Sentry::Integration::ImageMagick' => sub {
@@ -122,15 +122,12 @@ describe 'Sentry::Integration::ImageMagick' => sub {
     });
 
     is_deeply [$result->[0], $result->[1] =~ /\A(Exception 4[0-9]{2}):/],
-      [
-        [span_of('image.read', "Read missing.png", 'internal_error')],
-        'Exception 435'
-      ];
+      [[span_of('image.read', "Read missing.png", 'error')], 'Exception 435'];
     is_deeply [Sentry::Integration::ImageMagick::_failed('Exception 350: x')],
       [''];
   };
 
-  it 'calls Image::Magick directly outside of a transaction' => sub {
+  it 'calls Image::Magick directly outside of a span' => sub {
     is_deeply [
       $image->Read('rose:'), $image->Get('columns'),
       scalar $sentry->envelopes->@*

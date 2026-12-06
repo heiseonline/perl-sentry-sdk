@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Local::Options    qw(with_options);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
-use Local::Recorded   qw(breadcrumbs);
+use Local::Recorded   qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes     qw(fresh_scopes);
 use Mock::LWP::UserAgent;
 use Sentry::Client;
@@ -12,7 +12,12 @@ use Sentry::Scope;
 use Sentry::Integration::LwpUserAgent;
 use Sentry::JSON qw(encode_json);
 use Sentry::Test::Clock;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
+
+# The spans sent but the root, in the order they ended
+sub children () {
+  return [grep { !$_->{is_segment} } sent_spans()->@*];
+}
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -34,8 +39,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
     fresh_scopes();
     $integration = Sentry::Integration::LwpUserAgent->new;
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { integrations => [$integration] }));
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      _options => {
+        integrations       => [$integration],
+        traces_sample_rate => 1,
+        transport          => Sentry::Transport::Memory->new,
+      }
+    ));
 
     $integration->setup_once;
 
@@ -58,19 +68,17 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   };
 
   it 'sets the Sentry-Trace request header' => sub {
-    my $scope = Sentry::Scope->get_current_scope;
-    my $span  = Sentry::Tracing::Span->new(tags => { foo => 'bar' });
-    $scope->set_span($span);
+    start_root_span();
 
     $http->get('http://example.com/');
 
     like $http->requests->[0]->header('Sentry-Trace'),
-      qr{\A [a-z0-9]{32} - [a-z0-9]{16} \z}xms;
+      qr{\A [a-z0-9]{32} - [a-z0-9]{16} - 1 \z}xms;
   };
 
   describe 'trace_propagation_targets' => sub {
     my $sentry_trace_header_for = sub ($url) {
-      Sentry::Scope->get_current_scope->set_span(Sentry::Tracing::Span->new);
+      start_root_span();
       $http->get($url);
       return defined $http->requests->[-1]->header('Sentry-Trace');
     };
@@ -113,8 +121,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   # Sentry's own scrubber would replace the whole URL if its query had an
   # escaped placeholder
   it 'records the query apart from the URL, both without credentials' => sub {
-    my $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    start_root_span();
 
     $http->get('https://user:pass@example.com/a?token=abc&page=2#frag');
 
@@ -124,16 +131,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       'http.request.method'       => 'GET',
       'http.response.status_code' => HTTP_CREATED,
     };
-    is_deeply [
-      breadcrumbs(), $span->spans->[0]->description,
-      $span->spans->[0]->data,
-      ],
+    my ($child) = children()->@*;
+    is_deeply [breadcrumbs(), $child->{name}, attributes_of($child)],
       [[breadcrumb($data)], 'GET https://example.com/a', $data];
   };
 
   it 'records the length of the response on the span' => sub {
-    my $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    start_root_span();
     push $http->responses->@*,
       HTTP::Response->new(200, 'OK', ['Content-Length' => 5], 'hello');
 
@@ -144,14 +148,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       'http.request.method'       => 'GET',
       'http.response.status_code' => HTTP_OK,
     };
-    is_deeply [$span->spans->[0]->data, breadcrumbs()],
+    is_deeply [attributes_of(children()->[0]), breadcrumbs()],
       [{ %$data, 'http.response_content_length' => 5 }, [breadcrumb($data)]];
   };
 
   # As parsed from the status line
   it 'records the status code as number' => sub {
-    my $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    start_root_span();
     $http->next_status_code('201');
 
     $http->get('http://example.com/');
@@ -161,17 +164,23 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       'http.request.method'       => 'GET',
       'http.response.status_code' => 201,
     };
-    is encode_json([breadcrumbs(), $span->spans->[0]->data]),
-      encode_json([[breadcrumb($data)], $data]);
+    sent_spans();
+    my $sent = Sentry::Scope->get_client->transport->spans->[0];
+    is encode_json([
+      breadcrumbs(), $sent->{attributes}{'http.response.status_code'}
+      ]),
+      encode_json([[breadcrumb($data)], { type => 'integer', value => 201 }]);
   };
 
-  it 'records serializable span data' => sub {
-    my $span = Sentry::Tracing::Span->new();
-    Sentry::Scope->get_current_scope->set_span($span);
+  it 'records serializable span attributes' => sub {
+    start_root_span();
 
     $http->get('http://example.com/');
 
-    is_deeply [map { $_->op, $_->data, $_->status } $span->spans->[0]],
+    is_deeply [
+      map { $_->{attributes}{'sentry.op'}, attributes_of($_), $_->{status} }
+        children()->[0]
+      ],
       [
         'http.client',
         {
@@ -184,8 +193,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   };
 
   it 'records each request of a redirect chain' => sub {
-    my $span = Sentry::Tracing::Span->new();
-    Sentry::Scope->get_current_scope->set_span($span);
+    start_root_span();
     $http->responses([
       HTTP::Response->new(302, 'Found', [Location => 'http://example.com/b']),
       HTTP::Response->new(HTTP_OK),
@@ -193,13 +201,12 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     $http->get('http://example.com/a');
 
-    is_deeply [map { $_->description } $span->spans->@*],
+    is_deeply [map { $_->{name} } children()->@*],
       ['GET http://example.com/a', 'GET http://example.com/b'];
   };
 
-  it 'finishes the span and rethrows when the request dies' => sub {
-    my $span = Sentry::Tracing::Span->new();
-    Sentry::Scope->get_current_scope->set_span($span);
+  it 'ends the span and rethrows when the request dies' => sub {
+    start_root_span();
     $http->die_with("connection exploded\n");
 
     my $error = do {
@@ -208,9 +215,9 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       $@;
     };
 
-    my ($child) = $span->spans->@*;
-    is_deeply [$error, $child->status, defined $child->timestamp],
-      ["connection exploded\n", 'internal_error', 1];
+    my ($child) = children()->@*;
+    is_deeply [$error, $child->{status}, defined $child->{end_timestamp}],
+      ["connection exploded\n", 'error', 1];
   };
 
   describe 'trace propagation' => sub {
@@ -227,39 +234,43 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
           environment        => 'staging',
           traces_sample_rate => 1,
           integrations       => [$integration],
+          transport          => Sentry::Transport::Memory->new,
         }
       ));
     };
 
     it 'continues the span of the request and passes on the trace' => sub {
-      my $transaction = Sentry::Scope->get_current_scope->start_transaction(
-        { name => 'GET /users/:id', source => 'route' });
-      Sentry::Scope->get_current_scope->set_span($transaction);
+      my $root = Sentry::Scope->get_current_scope->start_span({
+        name        => 'GET /users/:id',
+        parent_span => undef,
+        attributes  => { 'sentry.segment.name.source' => 'route' },
+      });
 
       $http->get('http://example.com/',
         baggage => 'other=1;prop, sentry-release=foreign,sentry-x=y');
 
-      my ($child) = $transaction->spans->@*;
+      my ($child) = children()->@*;
       is_deeply $trace_headers->($http->requests->[0]),
         {
-          'sentry-trace' =>
-          join('-', $transaction->trace_id, $child->span_id, 1),
-          baggage => 'other=1;prop,sentry-environment=staging'
+          'sentry-trace' => join('-', $root->trace_id, $child->{span_id}, 1),
+          baggage        => 'other=1;prop,sentry-environment=staging'
           . ',sentry-org_id=42,sentry-public_key=public'
           . ',sentry-release=1.0'
           . sprintf(',sentry-sample_rand=%.6f',
-            $transaction->propagation_context->sample_rand)
+            $root->propagation_context->sample_rand)
           . ',sentry-sample_rate=1,sentry-sampled=true'
           . ',sentry-trace_id='
-          . $transaction->trace_id
+          . $root->trace_id
           . ',sentry-transaction=GET%20%2Fusers%2F%3Aid',
         };
     };
 
     it 'leaves out transaction names made from URLs' => sub {
-      my $transaction = Sentry::Scope->get_current_scope->start_transaction(
-        { name => 'GET /users/42', source => 'url' });
-      Sentry::Scope->get_current_scope->set_span($transaction);
+      Sentry::Scope->get_current_scope->start_span({
+        name        => 'GET /users/42',
+        parent_span => undef,
+        attributes  => { 'sentry.segment.name.source' => 'url' },
+      });
 
       $http->get('http://example.com/');
 

@@ -212,8 +212,8 @@ sub _record ($self, $origin, $command, $start, $outcome) {
       my %outcome = defined $error ? () : $outcome->(@result);
       my $data    = _data(%outcome);
       if ($span) {
-        $span->set_data($_ => $data->{$_}) for sort keys $data->%*;
-        $span->status(_failed(%outcome) ? 'internal_error' : 'ok')
+        $span->set_attribute($_ => $data->{$_}) for sort keys $data->%*;
+        $span->set_status(_failed(%outcome) ? 'error' : 'ok')
           if exists $outcome{status};
       }
 
@@ -328,7 +328,7 @@ sentry-python's stdlib integration:
 
 =item * backticks, C<qx//> and C<readpipe>: the span lasts until the
 command has ended, with its exit code (C<process.exit.code>) and status
-C<internal_error> if it failed;
+C<error> if it failed;
 
 =item * L<IPC::Open2>'s C<open2> and L<IPC::Open3>'s C<open3>: the span
 covers starting the process, with its id (C<process.pid>); the application
@@ -340,7 +340,7 @@ with its exit code.
 
 =back
 
-The description is the command, with the values of options and
+The span is named after the command, with the values of options and
 assignments named like credentials (C<--password=...>, C<--token ...>,
 C<API_KEY=...>, see L<Sentry::SDK/"denylist">), the password of
 C<-u>/C<--user user:password>, header arguments like
@@ -354,7 +354,7 @@ as well).
 The started process gets the trace in the environment variables
 C<SENTRY_TRACE> and C<SENTRY_BAGGAGE>, which this SDK (see
 L<Sentry::SDK/"init">) and sentry-python continue it from, so that its
-events and transactions belong to the trace of the span.
+events and spans belong to the trace of the span.
 
 Return values, C<$?>, C<$!>, the calling context, errors and warnings
 (with the location of the application's statement) are as without the SDK,

@@ -8,11 +8,27 @@ BEGIN {
 }
 
 use Local::HttpServer;
-use Local::Client qw(init_db_client);
-use Local::Scopes qw(fresh_scopes);
+use Local::Client   qw(init_db_client);
+use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Integration::Elasticsearch;
 use Sentry::Scope;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
+
+# A client keeping the spans it sends
+sub init_client (%options) {
+  init_db_client(
+    traces_sample_rate => 1,
+    transport          => Sentry::Transport::Memory->new,
+    %options
+  );
+  return;
+}
+
+# The spans sent but the root, in the order they ended
+sub children () {
+  return [grep { !$_->{is_segment} } sent_spans()->@*];
+}
 
 Sentry::Integration::Elasticsearch->new->setup_once;
 
@@ -27,8 +43,6 @@ sub response ($status, $body) {
 }
 
 describe 'Sentry::Integration::Elasticsearch' => sub {
-  my $span;
-
   my $client_of = sub ($server) {
     return Search::Elasticsearch->new(
       nodes    => '127.0.0.1:' . $server->port,
@@ -39,14 +53,17 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
 
   before each => sub {
     fresh_scopes();
-    init_db_client();
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    init_client();
+    start_root_span();
   };
 
   my $recorded = sub {
-    return [map { [$_->op, $_->description, $_->data, $_->status] }
-        $span->spans->@*];
+    return [
+      map { [
+        $_->{attributes}{'sentry.op'}, $_->{name},
+        attributes_of($_),             $_->{status}
+      ] } children()->@*
+    ];
   };
 
   it 'records requests, never their body' => sub {
@@ -108,21 +125,23 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
   };
 
   it 'shows ids with send_default_pii' => sub {
-    init_db_client(send_default_pii => 1);
+    init_client(send_default_pii => 1);
+    start_root_span();
     my $server
       = Local::HttpServer->start(response('200 OK', '{"found":true}'));
     $client_of->($server)->get(index => 'articles', id => '4711');
     $server->requests;
 
-    is_deeply [map { $_->description } $span->spans->@*],
+    is_deeply [map { $_->{name} } children()->@*],
       ['GET /articles/_doc/4711'];
   };
 
   it 'names the code of slow requests' => sub {
-    init_db_client(
+    init_client(
       enable_db_query_source       => 1,
       db_query_source_threshold_ms => 0
     );
+    start_root_span();
     my $server
       = Local::HttpServer->start(response('200 OK', '{"found":true}'));
     my $es   = $client_of->($server);
@@ -130,7 +149,7 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
     $es->get(index => 'articles', id => '4711');
     $server->requests;
 
-    my %data = $span->spans->[0]->data->%*;
+    my %data = children()->[0]{attributes}->%*;
     my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
     is_deeply \%code,
       {
@@ -155,14 +174,10 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
 
     is_deeply [
       ref $error,
-      map { [$_->status, $_->data->{'http.response.status_code'}] }
-        $span->spans->@*
+      map { [$_->{status}, $_->{attributes}{'http.response.status_code'}] }
+        children()->@*
       ],
-      [
-        'Search::Elasticsearch::Error::Request',
-        ['invalid_argument', 400],
-        ['not_found',        404]
-      ];
+      ['Search::Elasticsearch::Error::Request', ['error', 400], ['error', 404]];
   };
 
   it 'adds breadcrumbs' => sub {

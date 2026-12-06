@@ -153,10 +153,10 @@ describe 'Sentry::SDK->logger' => sub {
 
   it 'links logs to the active span' => sub {
     init(traces_sample_rate => 1);
-    my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
-    Sentry::SDK->with_scope(sub ($scope) {
-      $scope->set_span($transaction);
+    my $transaction = Sentry::SDK->with_scope(sub ($scope) {
+      my $span = Sentry::SDK->start_span({ name => 'job' });
       Sentry::SDK->logger->info('in the job');
+      return $span;
     });
     my ($log) = sent_logs->@*;
 

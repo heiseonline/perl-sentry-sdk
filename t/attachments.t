@@ -79,14 +79,21 @@ describe 'Attachments' => sub {
       ];
   };
 
-  it 'are not sent with transactions' => sub {
+  it 'are not sent with spans' => sub {
     init(traces_sample_rate => 1);
     Sentry::SDK->configure_scope(sub ($scope) {
       $scope->add_attachment({ bytes => 'x', filename => 'x.bin' });
     });
-    Sentry::SDK->start_transaction({ name => 'job' })->finish;
+    Sentry::SDK->start_span({ name => 'job' })->end;
 
-    is_deeply sent, [[[transaction => {}, '(event)']]];
+    is_deeply sent,
+      [[[
+        span => {
+          content_type => 'application/vnd.sentry.items.span.v2+json',
+          item_count   => 1
+        },
+        '(event)'
+      ]]];
   };
 
   it 'are in the hint of before_send, which may change them' => sub {

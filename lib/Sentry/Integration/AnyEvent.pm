@@ -30,7 +30,7 @@ use constant _HANDLE_SETTERS => map {"on_$_"}
 # AnyEvent's own packages, which create watchers for the application's
 # callbacks, bound on their way in (e.g. a handle's read watcher, the
 # resolver's socket, the signal pipe). Bound, the watchers would keep the
-# scopes of the first caller, its transaction among them, as long as they
+# scopes of the first caller, its active span among them, as long as they
 # live: some for the life of the process.
 use constant _BINDS_ITSELF =>
   qr/\A(?:AE|AnyEvent(?:::(?:Base|DNS|Handle|Loop|Strict|Debug|Impl::\w+))?)\z/;

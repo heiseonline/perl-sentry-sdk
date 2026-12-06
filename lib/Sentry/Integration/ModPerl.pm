@@ -41,7 +41,7 @@ sub missing_dsn_hint ($self) {
     . ' "PerlPassEnv SENTRY_DSN"';
 }
 
-# Every request of the server gets its own scopes and transaction, whatever
+# Every request of the server gets its own scopes and root span, whatever
 # handles it (ModPerl::Registry or PerlRun scripts, handlers of any kind),
 # without changes to the application: Sentry::SDK->init in the startup file
 # is enough. A phase handler on the server starts the request as early as
@@ -165,7 +165,7 @@ sub _post_read_request ($r) {
 
 # Apache's parent wakes its children with requests of its own (at graceful
 # restarts and stops, and when it reaps idle ones): no one's request, so no
-# transaction and no session
+# root span and no session
 sub _is_dummy_connection ($r) {
   return
        $r->method eq 'OPTIONS'
@@ -232,7 +232,6 @@ sub _finish ($r, $request) {
       level    => 'info',
       message  => 'The client closed the connection',
     });
-    $request->cancel;
   } elsif ($status >= _HTTP_INTERNAL_SERVER_ERROR && !$request->failed) {
     _capture_handler_error($last, $r, $request);
   }
@@ -296,22 +295,24 @@ Sentry::Integration::ModPerl - Requests of a mod_perl 2 server
 
 A default integration, active when the process runs under mod_perl 2.
 Initialized in the startup file, every request of the server runs in its
-own isolation and current scope and gets a transaction (op
+own isolation and current scope and gets a root span (op
 C<http.server>), whatever handles it: L<ModPerl::Registry> or
 L<ModPerl::PerlRun> scripts, response handlers of any kind. Applications
 need no changes. Applications instrumented on their own, such as
 L<CGI::Application> (see L<Sentry::Integration::CGIApplication>), adopt
-the request: the transaction is renamed after their run mode. Apache's
+the request: its span is renamed after their run mode. Apache's
 internal dummy connections (C<OPTIONS *>, which the parent sends its
 children at graceful restarts and stops and when it reaps idle ones) are
-no one's requests: they get neither transaction nor session.
+no one's requests: they get neither span nor session.
 
-The transaction is named after method and path (C<GET /perl/hello.pl>,
-source C<url>; ids and tokens in the path become C<*>) and ends with the HTTP status of the response; after an
-internal redirect (e.g. C<$r-E<gt>internal_redirect>, C<ErrorDocument>),
-with that of its target. If the
-client closed the connection before the response was complete, it ends
-with C<cancelled> and a breadcrumb says so. If a handler died (a 5xx
+The span of the request is named after method and path (C<GET /perl/hello.pl>,
+source C<url>; ids and tokens in the path become C<*>) and ends with the
+HTTP status of the response (attribute C<http.response.status_code>,
+status C<error> from 400 on); after an internal redirect (e.g.
+C<$r-E<gt>internal_redirect>, C<ErrorDocument>), with that of its target.
+Ending it sends it with the spans of the request. If the client closed the
+connection before the response was complete, it keeps the HTTP status of
+the response, and a breadcrumb says so. If a handler died (a 5xx
 status and an C<error-notes> note, as mod_perl and L<ModPerl::Registry>
 leave them), its message is captured as unhandled exception (mechanism
 C<auto.http.mod_perl>), unless the application captured the error itself.

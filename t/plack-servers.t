@@ -144,8 +144,7 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
         die $error if $error;
 
         # Nothing queued or held in the worker, and Sentry has both
-        is_deeply [$status, $queued, $sent],
-        [500, '0 free', ['event', 'transaction']];
+        is_deeply [$status, $queued, $sent], [500, '0 free', ['event', 'span']];
       };
 
     # Sentry answers only once the test has the response: a worker sending
@@ -167,7 +166,7 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
       die $error if $error;
 
       is_deeply [$response->@{qw(status content)}, $sent],
-        [200, 'hello', [('transaction') x 2]];
+        [200, 'hello', [('span') x 2]];
     };
 
     # Each worker hands its events to a sender process of its own, which
@@ -190,7 +189,7 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
       waitpid $pid, 0;
       die $error if $error;
 
-      is_deeply [$statuses, $sent], [[200, 200, 200], [('transaction') x 4]];
+      is_deeply [$statuses, $sent], [[200, 200, 200], [('span') x 4]];
     };
   }
 };

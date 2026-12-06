@@ -79,9 +79,9 @@ use constant { _COMPARE_FALSE => 5, _COMPARE_TRUE => 6 };
 sub _set_result ($span, $message) {
   my $code = blessed $message && $message->can('code') ? $message->code : undef;
   return if !defined $code;
-  $span->status(_failed($code) ? 'internal_error' : 'ok');
-  $span->set_data('db.response.status_code'   => "$code");
-  $span->set_data('db.response.returned_rows' => $message->count)
+  $span->set_status(_failed($code) ? 'error' : 'ok');
+  $span->set_attribute('db.response.status_code'   => "$code");
+  $span->set_attribute('db.response.returned_rows' => $message->count)
     if $message->can('count') && $message->isa('Net::LDAP::Search');
   return;
 }
@@ -168,8 +168,8 @@ Sentry::Integration::NetLDAP - Spans and breadcrumbs for Net::LDAP operations
 
 Enabled by default. Records the operations C<bind>, C<search>, C<add>,
 C<modify>, C<delete>, C<moddn>, C<compare> and C<start_tls> of L<Net::LDAP>
-as spans (op C<db.ldap>) and breadcrumbs (category C<ldap>). The
-description is the operation with the DN it works on, and for searches the
+as spans (op C<db.ldap>) and breadcrumbs (category C<ldap>). The span is
+named after the operation with the DN it works on, and for searches the
 base, the scope and the filter, e.g.
 C<search ou=people,dc=example,dc=com scope=one (uid=?)>.
 
@@ -180,11 +180,11 @@ entry become C<*> (C<uid=*,ou=people,dc=example,dc=com>); those of
 C<dc>, C<ou>, C<o>, C<c>, C<l> and C<st> stay, as they name the place in the
 tree.
 
-Spans carry C<db.system.name> (C<ldap>), C<db.operation.name>, C<server.address>,
+Spans carry the attributes C<db.system.name> (C<ldap>), C<db.operation.name>, C<server.address>,
 C<server.port>, the result code as C<db.response.status_code> and, for
 searches, the number of entries as C<db.response.returned_rows>. Failed
 operations (a result code other than success, compareFalse and
-compareTrue) get the status C<internal_error>, the others C<ok>.
+compareTrue) get the status C<error>, the others C<ok>.
 
 Operations of connections in asynchronous mode (C<async =E<gt> 1>) are not
 recorded, as they return before the server answered.

@@ -18,6 +18,12 @@ sub url ($self) {
   return $self->req->url->to_abs->query(Mojo::Parameters->new);
 }
 
+sub query_string ($self) {
+  my $url   = $self->req->url;
+  my $query = $url->query->to_string;
+  return length $query ? $query : undef;
+}
+
 sub query_params ($self) {
   return $self->req->url->query->to_hash;
 }

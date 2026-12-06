@@ -9,7 +9,7 @@ use Scalar::Util qw(blessed);
 use Sentry::JSON qw(encode_json false true);
 use Sentry::Try  qw(try_catch);
 
-our @EXPORT_OK = qw(typed_attributes);
+our @EXPORT_OK = qw(header_attributes typed_attribute typed_attributes);
 
 # https://develop.sentry.dev/sdk/telemetry/attributes/
 # Perl does not tell 42 from "42" by type, but by how the value was made:
@@ -20,11 +20,24 @@ our @EXPORT_OK = qw(typed_attributes);
 # The attributes as the protocol sends them: { value => ..., type => ... }.
 # Undefined values are left out.
 sub typed_attributes ($attributes) {
-  return { map { ($_ => _typed($attributes->{$_})) }
+  return { map { ($_ => typed_attribute($attributes->{$_})) }
     grep { defined $attributes->{$_} } keys $attributes->%* };
 }
 
-sub _typed ($value) {
+# https://develop.sentry.dev/sdk/telemetry/spans/#http-headers: lowercase
+# names, lists of strings. Returns the pairs; headers without value are
+# left out.
+sub header_attributes ($headers) {
+  return
+    map { ("http.request.header.\L$_" => _strings($headers->{$_})) }
+    grep { defined $headers->{$_} } keys $headers->%*;
+}
+
+sub _strings ($value) {
+  return [map {"$_"} ref $value eq 'ARRAY' ? $value->@* : $value];
+}
+
+sub typed_attribute ($value) {
   my $type = _type($value);
   return { value => _value($value, $type), type => $type } if defined $type;
 
@@ -90,16 +103,17 @@ sub _string ($object) {
 
 =head1 NAME
 
-Sentry::Attributes - Internal: typed attributes of logs and metrics
+Sentry::Attributes - Internal: typed attributes of logs, metrics and spans
 
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Turns
-plain attribute values into the
+plain attribute values (C<typed_attributes>, one by C<typed_attribute>) into the
 L<typed attributes|https://develop.sentry.dev/sdk/telemetry/attributes/>
 of logs and metrics: strings, integers, doubles, booleans (JSON booleans
 and references to scalars, as in events) and lists of one of them. A value
 is typed by how it was made (a string or a number), not by what it looks
-like; other data is sent as text.
+like; other data is sent as text. C<header_attributes> names HTTP
+headers as span attributes.
 
 =cut

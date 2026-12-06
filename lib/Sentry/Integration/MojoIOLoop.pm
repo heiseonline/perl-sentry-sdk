@@ -280,19 +280,17 @@ sub _subprocess_span ($self, $parent) {
   my $span = Sentry::Integration::Base::guarded(sub {
     return if !$self->tracing;
     my $active = Sentry::Scope->get_active_span or return;
-    return $active->start_child({
-      op          => 'subprocess',
-      description => 'Mojo::IOLoop::Subprocess',
-      origin      => $self->origin
-    });
+    return $self->start_child_span($active,
+      { op => 'subprocess', description => 'Mojo::IOLoop::Subprocess' });
   }) or return $parent;
 
   return sub ($subprocess, $error, @results) {
     Sentry::Integration::Base::guarded(sub {
       # No pid when it could not fork
-      $span->data({ 'process.pid' => $subprocess->pid }) if $subprocess->pid;
-      $span->status($error ? 'internal_error' : 'ok');
-      $span->finish;
+      $span->set_attribute('process.pid' => $subprocess->pid)
+        if $subprocess->pid;
+      $span->set_status($error ? 'error' : 'ok');
+      $span->end;
     });
     return $subprocess->$parent($error, @results);
   };
@@ -340,7 +338,7 @@ Runs of L<Mojo::IOLoop::Subprocess> are recorded as span (op C<subprocess>)
 of the active span. The span ends when the parent callback gets the
 results. The child runs in clones of the scopes the subprocess was started
 in, and sends its events before it exits. Spans it starts are lost: their
-transaction lives in the parent. The child never sends events its parent
+root span lives in the parent, which sends its span tree. The child never sends events its parent
 held back or had pending. Events captured in the child before its callback
 starts are dropped: with Mojolicious before 9, resetting the loop in the
 child runs callbacks of the parent's pending requests there (with

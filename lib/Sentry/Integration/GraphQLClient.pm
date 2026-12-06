@@ -227,7 +227,7 @@ sub _graphql_request ($scrubber, $client, $request) {
   };
 }
 
-# Errors and messages, not transactions or feedback
+# Errors and messages, not feedback
 sub process_event ($self, $event, $hint, $client) {
   return $event if defined $event->{type};
   my $failed = $Failed{ Sentry::Scope->get_isolation_scope } or return $event;
@@ -260,8 +260,8 @@ integration:
 The span (op C<http.client>) and breadcrumb of the HTTP request, recorded by
 the integration of the HTTP client GraphQL::Client uses (L<HTTP::Tiny> by
 default, L<Mojo::UserAgent>, L<LWP::UserAgent>, L<AnyEvent::HTTP>), get the
-operation: C<graphql.operation.type> and C<graphql.operation.name> as data,
-and in parentheses after the URL in the description, e.g. C<POST
+operation: C<graphql.operation.type> and C<graphql.operation.name> as
+attributes, and in parentheses after the URL in the span's name, e.g. C<POST
 https://api.example.com/graphql (query GetUser)>. The name is the operation
 name passed to C<execute>, else that of the only operation of the query
 document, whose type is taken from the document. Of a document with several
@@ -286,8 +286,8 @@ L<Sentry::SDK/"max_request_body_size">), and the C<response> context the
 errors. So the application's own error after checking the response, or the
 C<GraphQL::Client::Error> it lets end the request, is reported once, with
 the GraphQL request. Only the last request that failed is kept, until a
-later one succeeds or the unit of work ends; transactions and feedback do
-not get it.
+later one succeeds or the unit of work ends; spans and feedback do not get
+it.
 
 That includes errors of the transport, which GraphQL::Client reports as
 GraphQL errors (e.g. an HTTP status 500). A Future that C<execute> returns

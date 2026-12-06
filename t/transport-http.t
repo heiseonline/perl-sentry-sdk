@@ -57,8 +57,11 @@ sub network_error () {
   return Sentry::Transport::Response->new(error => 'refused');
 }
 
-sub transaction () {
-  return { type => 'transaction', transaction => '/' };
+sub send_span ($transport) {
+  return $transport->send_envelope(Sentry::Envelope->for_items(
+    $transport->dsn, undef,
+    Sentry::Envelope::Item->for_spans([{ name => '/' }])
+  ));
 }
 
 sub sent_as ($message, %options) {
@@ -213,10 +216,10 @@ describe 'Sentry::Transport::Http' => sub {
         [["gzip", "\x1f\x8b", !!1], [undef, '{"', !!1], [undef, '{"', !!1]];
     };
 
-    it 'sends transactions as envelopes' => sub {
-      send_event($transport, transaction());
+    it 'sends spans as envelopes' => sub {
+      send_span($transport);
 
-      is_deeply sent_types($http), ['transaction'];
+      is_deeply sent_types($http), ['span'];
     };
 
     it 'reports server errors without suspending sending' => sub {
@@ -255,7 +258,7 @@ describe 'Sentry::Transport::Http' => sub {
       my $stderr = stderr_of {
         send_event($transport, {});
         send_event($transport, {});
-        send_event($transport, transaction());
+        send_span($transport);
       };
 
       is_deeply [
@@ -269,11 +272,6 @@ describe 'Sentry::Transport::Http' => sub {
           [
             { reason => 'network_error', category => 'error', quantity => 2 },
             { reason => 'network_error', category => 'span',  quantity => 1 },
-            {
-              reason   => 'network_error',
-              category => 'transaction',
-              quantity => 1
-            },
           ]
         ];
     };
@@ -373,7 +371,7 @@ describe 'Sentry::Transport::Http' => sub {
 
       my $stderr = stderr_of {
         send_event($transport, {});
-        send_event($transport, transaction());
+        send_span($transport);
       };
 
       is_deeply [sent_types($http), !!($stderr =~ /Rate limited/)],
@@ -395,25 +393,25 @@ describe 'Sentry::Transport::Http' => sub {
       is_deeply sent_types($http), ['event'];
     };
 
-    it 'does not let a limit on transactions block errors' => sub {
-      $http->next_response(response(
-        status => 429, rate_limits => '3600:transaction:org'));
-      stderr_of { send_event($transport, transaction()) };
+    it 'does not let a limit on spans block errors' => sub {
+      $http->next_response(
+        response(status => 429, rate_limits => '3600:span:org'));
+      stderr_of { send_span($transport) };
       $http->next_response(response());
 
-      send_event($transport, transaction());
+      send_span($transport);
       send_event($transport, {});
 
-      is_deeply sent_types($http), ['transaction', 'event'];
+      is_deeply sent_types($http), ['span', 'event'];
     };
 
     it 'applies rate limits of successful responses' => sub {
       $http->next_response(response(rate_limits => '3600:error:key'));
       send_event($transport, {});
       send_event($transport, {});
-      send_event($transport, transaction());
+      send_span($transport);
 
-      is_deeply sent_types($http), ['event', 'transaction'];
+      is_deeply sent_types($http), ['event', 'span'];
     };
 
     it 'applies rate limits to sessions and check-ins' => sub {
@@ -801,12 +799,15 @@ describe 'Sentry::Transport::Http' => sub {
         [[0.2, 0.2 - 0.15], 1];
     };
 
-    it 'sends held errors before held transactions' => sub {
+    it 'sends held errors before held spans' => sub {
       my $hold = Sentry::Transport::Queue->hold;
-      send_event($transport, $_) for transaction(), {}, transaction(), {};
+      for (1 .. 2) {
+        send_span($transport);
+        send_event($transport, {});
+      }
       $hold->release;
 
-      is_deeply sent_types($http), [qw(event event transaction transaction)];
+      is_deeply sent_types($http), [qw(event event span span)];
     };
 
     # E.g. flush($end - time) in an END block that came late
@@ -848,11 +849,10 @@ describe 'Sentry::Transport::Http' => sub {
   };
 
   describe 'is_healthy()' => sub {
-    it 'is false while Sentry rate-limits transactions' => sub {
+    it 'is false while Sentry rate-limits spans' => sub {
       my $clock   = Sentry::Test::Clock->freeze(EPOCH);
       my @healthy = ($transport->is_healthy);
-      $http->next_response(
-        response(rate_limits => '60:transaction:organization'));
+      $http->next_response(response(rate_limits => '60:span:organization'));
       send_event($transport, {});
       push @healthy, $transport->is_healthy;
       $clock->advance(60);

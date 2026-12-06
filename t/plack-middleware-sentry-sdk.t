@@ -7,8 +7,7 @@ BEGIN {
     or Test::More::plan(skip_all => 'Plack is not installed');
 }
 
-use CGI         ();
-use Local::Sent qw(payloads_sent);
+use CGI ();
 use Mock::Sentry::Sender;
 use Sentry::DSN;
 use Sentry::JSON qw(decode_json encode_json);
@@ -22,20 +21,55 @@ use Scalar::Util qw(weaken);
 my $transport;
 my @held;    # whether sending was held at points of interest
 
+# The events and spans sent, in this order; spans (type span, root spans
+# type root) with their attributes as plain values
+sub sent () {
+  Sentry::SDK->get_client->send_buffered('span');
+  return [
+    map {
+          $_->type eq 'event' ? $_->payload
+        : $_->type eq 'span'  ? map { _span($_) }
+        $_->payload->{items}->@*
+        : ()
+    } map { $_->items->@* } $transport->envelopes->@*
+  ];
+}
+
+sub _span ($span) {
+  my $attributes = $span->{attributes};
+  return {
+    $span->%*,
+    type       => $span->{is_segment} ? 'root' : 'span',
+    attributes =>
+      { map { ($_ => $attributes->{$_}{value}) } keys $attributes->%* },
+  };
+}
+
+# The events and root spans sent
+sub sent_roots () {
+  return [grep { ($_->{type} // 'event') ne 'span' } sent()->@*];
+}
+
+sub _is_root ($sent) { return ($sent->{type} // '') eq 'root' }
+
 sub summaries () {
   return [
-    map { {
-      type    => $_->{type} // 'event',
-      name    => $_->{transaction},
-      source  => $_->{transaction_info}{source},
-      status  => $_->{contexts}{trace}{status},
-      message => $_->{message}
-        // ($_->{exception} ? $_->{exception}{values}[-1]{value} : undef),
-      mechanism => $_->{exception}
-      ? $_->{exception}{values}[-1]{mechanism}{type}
-      : undef,
-      user => $_->{user},
-    } } payloads_sent($transport)->@*
+    map {
+      my $root = _is_root($_);
+      +{
+        type   => $_->{type} // 'event',
+        name   => $root ? $_->{name} : $_->{transaction},
+        source => $root ? $_->{attributes}{'sentry.segment.name.source'}
+        : undef,
+        status  => $root ? $_->{status} : undef,
+        message => $_->{message}
+          // ($_->{exception} ? $_->{exception}{values}[-1]{value} : undef),
+        mechanism => $_->{exception}
+        ? $_->{exception}{values}[-1]{mechanism}{type}
+        : undef,
+        user => $root ? $_->{attributes}{'user.id'} : $_->{user},
+      }
+    } sent_roots()->@*
   ];
 }
 
@@ -145,7 +179,7 @@ sub client_of_error () {
     env =>
       { REMOTE_ADDR => '203.0.113.7', HTTP_X_FORWARDED_FOR => '198.51.100.1', }
   );
-  my $request = payloads_sent($transport)->[0]{request};
+  my $request = sent()->[0]{request};
   return {
     env       => $request->{env},
     forwarded => $request->{headers}{'X-Forwarded-For'},
@@ -184,7 +218,30 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       ]];
   };
 
-  it 'gives every request a transaction and its scopes' => sub {
+  it 'gives traces_sampler the request' => sub {
+    my @requests;
+    Sentry::SDK->init({
+      transport      => $transport,
+      traces_sampler => sub ($context) {
+        push @requests,
+          { map { ($_ => $context->{$_}) }
+            grep {/\A(?:url|http\.request)\./} keys $context->%* };
+        return 0;
+      },
+    });
+    serve(uri => '/missing?page=2', env => { HTTP_X_PROBE => 'health' });
+
+    is_deeply \@requests,
+      [{
+        'url.full'                    => 'http://example.com/missing',
+        'url.query'                   => 'page=2',
+        'http.request.method'         => 'GET',
+        'http.request.header.host'    => ['example.com'],
+        'http.request.header.x-probe' => ['health'],
+      }];
+  };
+
+  it 'gives every request a root span and its scopes' => sub {
     serve(uri => '/capture?user=jane');
     serve(uri => '/missing');
 
@@ -200,19 +257,19 @@ describe 'Plack::Middleware::SentrySDK' => sub {
           user      => { id => 'jane' },
         },
         {
-          type      => 'transaction',
+          type      => 'root',
           name      => 'GET /capture',
           source    => 'url',
           status    => 'ok',
           message   => undef,
           mechanism => undef,
-          user      => { id => 'jane' },
+          user      => 'jane',
         },
         {
-          type      => 'transaction',
+          type      => 'root',
           name      => 'GET /missing',
           source    => 'url',
-          status    => 'not_found',
+          status    => 'error',
           message   => undef,
           mechanism => undef,
           user      => undef,
@@ -220,27 +277,27 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       ];
   };
 
-  it 'marks the transaction as made by the middleware' => sub {
+  it 'marks the root span as made by the middleware' => sub {
     serve(uri => '/missing');
 
-    is_deeply [map { $_->{contexts}{trace}{origin} }
-        payloads_sent($transport)->@*], ['auto.http.plack'];
+    is_deeply [map { $_->{attributes}{'sentry.origin'} } sent()->@*],
+      ['auto.http.plack'];
   };
 
-  it 'gives the transaction and errors the name the application gave' => sub {
+  it 'gives the root span and errors the name the application gave' => sub {
     serve(uri => '/renamed');
     eval { serve(uri => '/renamed-dies'); 1 } and fail 'serve must die';
 
     is_deeply [map { [$_->@{qw(type name source message)}] } summaries->@*],
       [
-        ['event',       'GET My::Page', undef,    'hello'],
-        ['transaction', 'GET My::Page', 'custom', undef],
-        ['event',       'GET My::Page', undef,    'app died'],
-        ['transaction', 'GET My::Page', 'custom', undef],
+        ['event', 'GET My::Page', undef,    'hello'],
+        ['root',  'GET My::Page', 'custom', undef],
+        ['event', 'GET My::Page', undef,    'app died'],
+        ['root',  'GET My::Page', 'custom', undef],
       ];
   };
 
-  # Transactions get only the headers that describe the request
+  # Root spans get only the headers that describe the request
   it 'names the headers as HTTP does' => sub {
     serve(
       uri => '/capture',
@@ -258,8 +315,26 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       'Content-Type'   => 'text/plain',
       'Content-Length' => 0,
     );
-    is_deeply [map { $_->{request}{headers} } payloads_sent($transport)->@*],
-      [{ %described, 'X-Forwarded-Proto' => 'https' }, \%described];
+    my ($event, $root) = sent()->@*;
+    is_deeply [
+      $event->{request}{headers},
+      {
+        map {
+          /\Ahttp\.request\.header\.(.+)/
+            ? ($1 => $root->{attributes}{$_})
+            : ()
+        } keys $root->{attributes}->%*
+      }
+      ],
+      [
+        { %described, 'X-Forwarded-Proto' => 'https' },
+        {
+          host             => ['example.com'],
+          'user-agent'     => ['test'],
+          'content-type'   => ['text/plain'],
+          'content-length' => ['0'],
+        }
+      ];
   };
 
   it 'captures exceptions and rethrows them' => sub {
@@ -271,8 +346,8 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       ],
       [
         "app died\n",
-        ['event',       'app died', 'auto.http.plack', undef],
-        ['transaction', undef,      undef,             'internal_error'],
+        ['event', 'app died', 'auto.http.plack', undef],
+        ['root',  undef,      undef,             'error'],
       ];
   };
 
@@ -301,15 +376,14 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       map { [
         $_->{type} // 'event',
         $_->{exception} && $_->{exception}{values}[-1]{mechanism}{type},
-        $_->{contexts}{trace}->@{qw(status data)},
-      ] } payloads_sent($transport)->@*
+        _is_root($_)
+        ? ($_->{status}, $_->{attributes}{'http.response.status_code'})
+        : (undef, undef),
+      ] } sent()->@*
       ],
       [
-        ['event', 'auto.http.cgi_application', undef, undef],
-        [
-          'transaction', undef,
-          'internal_error', { 'http.response.status_code' => 500 }
-        ],
+        ['event', 'auto.http.cgi_application', undef,   undef],
+        ['root',  undef,                       'error', 500],
       ];
   };
 
@@ -318,10 +392,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       eval { serve(uri => '/renamed-cgiapp') };
 
       is_deeply [map { [$_->@{qw(type name source)}] } summaries->@*],
-      [
-        ['event',       'GET My::Page', undef],
-        ['transaction', 'GET My::Page', 'custom'],
-      ];
+      [['event', 'GET My::Page', undef], ['root', 'GET My::Page', 'custom'],];
     };
 
   describe 'personal data' => sub {
@@ -373,11 +444,11 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       [
         ['hello', 'nope'],
         2,
-        ['event',       'GET /capture', 'hello',    undef, undef],
-        ['transaction', 'GET /capture', undef,      undef, 'ok'],
-        ['transaction', 'GET /missing', undef,      undef, 'not_found'],
-        ['event',       'GET /dies',    'app died', 'auto.http.plack', undef],
-        ['transaction', 'GET /dies',    undef,      undef, 'internal_error'],
+        ['event', 'GET /capture', 'hello',    undef,             undef],
+        ['root',  'GET /capture', undef,      undef,             'ok'],
+        ['root',  'GET /missing', undef,      undef,             'error'],
+        ['event', 'GET /dies',    'app died', 'auto.http.plack', undef],
+        ['root',  'GET /dies',    undef,      undef,             'error'],
       ];
   };
 
@@ -456,7 +527,9 @@ describe 'Plack::Middleware::SentrySDK' => sub {
     local $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
       Sentry::SDK->set_tag(request => $env->{PATH_INFO});
       return sub ($responder) {
-        Sentry::SDK->start_span({ op => 'function', name => 'wait' })->finish;
+        Sentry::SDK->start_span(
+          { name => 'wait', attributes => { 'sentry.op' => 'function' } })
+          ->end;
         Sentry::SDK->set_tag(answered => 1);
         Sentry::SDK->capture_message('waited');
         $responder->([200, [], ['ok']]);
@@ -464,28 +537,19 @@ describe 'Plack::Middleware::SentrySDK' => sub {
     });
     serve(uri => '/delayed');
 
+    my ($event, $span, $root) = sent()->@*;
     is_deeply [
-      map { {
-        type  => $_->{type} // 'event',
-        name  => $_->{transaction},
-        tags  => $_->{tags},
-        spans => [map { $_->{description} } ($_->{spans} // [])->@*],
-      } } payloads_sent($transport)->@*
+      [$event->{transaction}, $event->{tags}],
+      [
+        $root->{name},
+        $root->{attributes}->@{qw(request answered http.response.status_code)}
+      ],
+      [$span->@{qw(type name trace_id parent_span_id)}],
       ],
       [
-        {
-          type  => 'event',
-          name  => 'GET /delayed',
-          tags  => { request => '/delayed', answered => 1 },
-          spans => [],
-        },
-        {
-          type => 'transaction',
-          name => 'GET /delayed',
-          tags =>
-          { request => '/delayed', answered => 1, 'http.status_code' => 200 },
-          spans => ['wait'],
-        },
+        ['GET /delayed', { request => '/delayed', answered => 1 }],
+        ['GET /delayed', '/delayed', 1,                 200],
+        ['span',         'wait',     $root->{trace_id}, $root->{span_id}],
       ];
   };
 
@@ -502,7 +566,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
 
       my ($event)
       = map { decode_json(encode_json($_)) }
-      grep { $_->{exception} } payloads_sent($transport)->@*;
+      grep { $_->{exception} } sent()->@*;
       # The outer object has no stack of its own: the capture's is used
       my ($inner, $outer) = $event->{exception}{values}->@*;
       is_deeply [
@@ -540,7 +604,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
 
       is_deeply [$sent->(),
         [map { defined $_->{seconds_left} } $sender->requests->@*]],
-        [['event', 'transaction'], [!!1, !!1]];
+        [['event', 'span'], [!!1, !!1]];
     };
 
     it 'sends in the cleanup phase of servers that have one' => sub {
@@ -549,7 +613,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       my $sent_when_dying = $sent->();
       $_->($env) for $env->{'psgix.cleanup.handlers'}->@*;
 
-      is_deeply [$sent_when_dying, $sent->()], [[], ['event', 'transaction']];
+      is_deeply [$sent_when_dying, $sent->()], [[], ['event', 'span']];
     };
   };
 };

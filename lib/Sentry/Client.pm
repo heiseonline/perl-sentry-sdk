@@ -9,6 +9,7 @@ use Sentry::Clock                       ();
 use Sentry::Client::Feedback            ();
 use Sentry::Client::ReleaseHealth       ();
 use Sentry::Client::Sender              ();
+use Sentry::Client::Spans               ();
 use Sentry::Client::Telemetry           ();
 use Sentry::Client::Monitor             ();
 use POSIX                               ();
@@ -73,15 +74,32 @@ has _sender => sub ($self) {
   );
 };
 has buffers => sub ($self) {
-  Sentry::Client::Buffers->new(
+
+  # The client holds the buffers: weakly back
+  Scalar::Util::weaken(my $client = $self);
+  return Sentry::Client::Buffers->new(
     sender               => $self->_sender,
     batch_flush_interval => $self->_options->{batch_flush_interval},
+    sampling_context_of  => sub ($root) {
+      return $client ? $root->dynamic_sampling_context($client) : {};
+    },
   );
 };
 has _telemetry => sub ($self) {
   Sentry::Client::Telemetry->new(
     sender  => $self->_sender,
     buffers => $self->buffers,
+  );
+};
+has _spans => sub ($self) {
+  Scalar::Util::weaken(my $client = $self);
+  Sentry::Client::Spans->new(
+    sender            => $self->_sender,
+    buffers           => $self->buffers,
+    integrations      => $self->_overriding('process_span'),
+    integration_names => sub {
+      $client ? [map { ref $_ } $client->_active_integrations] : [];
+    },
   );
 };
 has _release_health =>
@@ -142,7 +160,7 @@ has _monitor => sub ($self) {
   return Sentry::Client::Monitor->new(transport => $self->transport);
 };
 
-# Transactions are sampled with their rate divided by 2 to the power of it
+# Root spans are sampled with their rate divided by 2 to the power of it
 sub downsample_factor ($self) {
   return 0 if !$self->is_tracing_enabled;
   my $monitor = $self->_monitor or return 0;
@@ -176,15 +194,18 @@ has _integrations_by_class => sub ($self) {
 
 # Those overriding process_event: the others would return each event as is.
 # The option integrations does not require Sentry::Integration::Base.
-has _event_processing_integrations => sub ($self) {
-  my $as_is = Sentry::Integration::Base->can('process_event');
+has _event_processing_integrations =>
+  sub ($self) { $self->_overriding('process_event') };
+
+sub _overriding ($self, $method) {
+  my $as_is = Sentry::Integration::Base->can($method);
   return [
     grep {
-      my $process_event = $_->can('process_event');
-      $process_event && $process_event != $as_is
+      my $own = $_->can($method);
+      $own && $own != $as_is
     } $self->integrations->@*
   ];
-};
+}
 
 # Its own integrations only: the client may not be the one in effect, e.g.
 # one created for tests. As with event processors, undef drops the event,
@@ -207,9 +228,9 @@ sub apply_integrations ($self, $event, $hint = undef) {
 
 # Modules the application loaded past the integrations' @INC hook (e.g.
 # from a directory put in front of it after init) are patched now, so that
-# the transaction gets their spans. The client, not the scope: it sets up
-# the integrations.
-sub before_start_transaction ($self) {
+# the span tree gets their spans. The client, not the scope: it sets up the
+# integrations.
+sub before_start_root_span ($self) {
   Sentry::Integration::Patcher::run_pending();
   return;
 }
@@ -335,7 +356,7 @@ has local_variables => sub ($self) {
   return Sentry::Stacktrace::LocalVariables->new(origin => $self->_origin);
 };
 
-use constant _WITHOUT_STACKTRACE => { transaction => 1, feedback => 1 };
+use constant _WITHOUT_STACKTRACE => { feedback => 1 };
 
 # Like sentry-python with attach_stacktrace: messages get the stack of the
 # place they were captured at, as current thread. Sentry groups them by it.
@@ -382,6 +403,20 @@ sub capture_metric ($self, $metric, $scope = undef) {
   return;
 }
 
+# A span that ended, see Sentry::Client::Spans. $scope: the data of the
+# scopes it is sent with. A closed client takes no more spans.
+sub capture_span ($self, $span, $scope = Sentry::Scope->new) {
+  return if $self->_closed;
+  $self->_spans->capture($self->_options, $span, $scope, $self);
+  return;
+}
+
+# See Sentry::Tracing::Span/ignore
+sub drop_buffered_spans_of ($self, $root) {
+  $self->_spans->drop_buffered($root);
+  return;
+}
+
 # Sends what must not wait for the next request, e.g. when a request has
 # ended: the logs and metrics collected. Only the named buffers if any.
 sub send_buffered ($self, @names) {
@@ -424,13 +459,12 @@ sub _capture_event ($self, $event, $hint = undef, $scope = undef, %how) {
 }
 
 # For the client reports: what the SDK dropped instead of sending, e.g.
-# record_lost_event(sample_rate => 'transaction')
+# record_lost_event(sample_rate => 'span')
 sub record_lost_event ($self, $reason, $category, $quantity = 1) {
   $self->_sender->record_lost_event($reason, $category, $quantity);
   return;
 }
 
-# A transaction counts with its spans
 sub _record_discard ($self, $reason, $event) {
   my %quantities
     = Sentry::Envelope::Item->for_event(ref $event eq 'HASH' ? $event : {})
@@ -508,7 +542,7 @@ sub _count_for_session ($event, $scope, %how) {
 
 # The parts of the event filled with arbitrary data by the application or
 # integrations must not break serialization or bloat the event, e.g. SQL
-# statements of breadcrumbs and spans or header values
+# statements of breadcrumbs or header values
 sub _normalize_event ($self, $event) {
   my $normalizer = Sentry::Normalizer->for_event($self->_options);
   my %normalized = $event->%*;
@@ -519,10 +553,9 @@ sub _normalize_event ($self, $event) {
   }
 
   # Each item on its own: the depth limit is meant for the data inside
-  for my $key (qw(breadcrumbs spans)) {
-    $normalized{$key} = [map { $normalizer->normalize($_) } $event->{$key}->@*]
-      if ref $event->{$key} eq 'ARRAY';
-  }
+  $normalized{breadcrumbs}
+    = [map { $normalizer->normalize($_) } $event->{breadcrumbs}->@*]
+    if ref $event->{breadcrumbs} eq 'ARRAY';
 
   # Not the application's data, but the envelope header's
   my $sampling_context = _trace_context($event)->{dynamic_sampling_context};
@@ -540,23 +573,10 @@ sub _trace_context ($event) {
   return ref $trace eq 'HASH' ? $trace : {};
 }
 
-# Those of the event, of its spans and of a transaction's own span (in its
-# trace context). Copies: the callbacks may have returned data of others.
+# A copy: the callbacks may have returned data of others
 sub _with_normalized_tags ($event) {
-  my %event = $event->%*;
-  $event{tags}  = _normalize_tags($event{tags}) if ref $event{tags} eq 'HASH';
-  $event{spans} = [map { _span_with_normalized_tags($_) } $event{spans}->@*]
-    if ref $event{spans} eq 'ARRAY';
-  my $trace = _trace_context(\%event);
-  $event{contexts}
-    = { $event{contexts}->%*, trace => _span_with_normalized_tags($trace) }
-    if ref $trace->{tags} eq 'HASH';
-  return \%event;
-}
-
-sub _span_with_normalized_tags ($span) {
-  return $span if ref $span ne 'HASH' || ref $span->{tags} ne 'HASH';
-  return { $span->%*, tags => _normalize_tags($span->{tags}) };
+  return $event if ref $event->{tags} ne 'HASH';
+  return { $event->%*, tags => _normalize_tags($event->{tags}) };
 }
 
 # Sentry's protocol: tag values are strings of at most 200 characters, longer
@@ -627,14 +647,18 @@ sub get_options ($self) {
 # read-only options, and hooks may change it. Like the official SDKs, only
 # integrations that instrument something are listed.
 sub _apply_integrations_metadata ($self, $event) {
-  my @integrations
-    = grep { !$_->can('is_active') || $_->is_active } $self->integrations->@*;
-  my %sdk = ($event->{sdk} // {})->%*;
+  my @integrations = $self->_active_integrations;
+  my %sdk          = ($event->{sdk} // {})->%*;
   $sdk{packages} = [map { ref eq 'HASH' ? +{%$_} : $_ } $sdk{packages}->@*]
     if ref $sdk{packages} eq 'ARRAY';
   $sdk{integrations} = [map { ref $_ } @integrations] if @integrations;
   $event->{sdk} = \%sdk;
   return;
+}
+
+sub _active_integrations ($self) {
+  return
+    grep { !$_->can('is_active') || $_->is_active } $self->integrations->@*;
 }
 
 # Adds common information to events.
@@ -673,8 +697,7 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   }
 
   # Like sentry-python, the attachments are in the hint for before_send
-  $self->_collect_attachments($hint, $final_scope)
-    if ($event->{type} // '') ne 'transaction';
+  $self->_collect_attachments($hint, $final_scope);
 
   # Event processors get the finished event, so this comes last
   my $result
@@ -744,24 +767,17 @@ sub _attachment ($given) {
   );
 }
 
-use constant _BEFORE_SEND_OF_TYPE => {
-  ''          => 'before_send',
-  feedback    => 'before_send_feedback',
-  transaction => 'before_send_transaction',
-};
+use constant _BEFORE_SEND_OF_TYPE =>
+  { '' => 'before_send', feedback => 'before_send_feedback' };
 
 sub _process_event ($self, $event, $hint, $scope, %how) {
-  my $options        = $self->_options;
-  my $type           = $event->{type} // '';
-  my $is_transaction = $type eq 'transaction';
-  my $is_feedback    = $type eq 'feedback';
+  my $options     = $self->_options;
+  my $type        = $event->{type} // '';
+  my $is_feedback = $type eq 'feedback';
 
-  # Like sentry-python: ignored errors and transactions count as dropped by
-  # an event processor. Feedback is neither sampled nor filtered.
-  if ($is_transaction) {
-    return $self->_discard(EVENT_PROCESSOR, 'ignore_transactions', $event)
-      if $self->_is_ignored_transaction($event);
-  } elsif (!$is_feedback) {
+  # Like sentry-python: ignored errors count as dropped by an event
+  # processor. Feedback is neither sampled nor filtered.
+  if (!$is_feedback) {
     return $self->_discard(EVENT_PROCESSOR, 'ignore_errors', $event)
       if $self->_is_ignored_error($event, $hint);
     if (random() >= $options->{sample_rate}) {
@@ -774,22 +790,13 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
     // return $self->_discard(EVENT_PROCESSOR, 'an event processor', $event);
 
   my $callback_name = _BEFORE_SEND_OF_TYPE->{$type} // 'before_send';
-
-  # Deprecated 1.x behaviour, see before_send in Sentry::SDK
-  $callback_name = 'before_send'
-    if $is_transaction && !$options->{before_send_transaction};
   if (my $callback = $options->{$callback_name}) {
-    my $spans = _span_count($prepared);
     my ($result, $failed)
       = call_hook($callback_name, $callback, $prepared, $hint);
     return $self->_discard(CALLBACK_ERROR, $callback_name, $prepared)
       if $failed;
     return $self->_discard(BEFORE_SEND, $callback_name, $prepared)
       if !defined $result;
-
-    # Spans removed by the callback were dropped, too
-    $self->record_lost_event(BEFORE_SEND, span => $spans - _span_count($result))
-      if $spans > _span_count($result);
     $prepared = $result;
   }
 
@@ -797,18 +804,12 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
   $prepared = _with_normalized_tags($prepared);
   $prepared = $self->_grouped_by_context_line($prepared);
 
-  _count_for_session($prepared, $scope, %how)
-    if !$is_transaction && !$is_feedback;
+  _count_for_session($prepared, $scope, %how) if !$is_feedback;
 
   $self->_send_event(_extract_sampling_context($prepared),
     $hint->{attachments});
 
   return $prepared->{event_id};
-}
-
-sub _span_count ($event) {
-  my $spans = ref $event eq 'HASH' && $event->{spans};
-  return ref $spans eq 'ARRAY' ? scalar $spans->@* : 0;
 }
 
 # Dropping events on purpose is no error, but it is counted
@@ -870,15 +871,8 @@ sub _first_exception ($event) {
   return ref $exception eq 'HASH' && ($exception->{values} // [])->[0];
 }
 
-sub _is_ignored_transaction ($self, $event) {
-  my $name = $event->{transaction} // return 0;
-  return any { $name =~ $_ } $self->_options->{ignore_transactions}->@*;
-}
-
-# Transactions always have their (maybe empty) list of spans
 sub _send_event ($self, $event, $sampling_context, $attachments) {
   my $sent = without_empty($event);
-  $sent->{spans} = $event->{spans} if ref $event->{spans} eq 'ARRAY';
 
   # before_send may have added attachments as hashes, too
   my $max_size = $self->_options->{max_attachment_size};
@@ -1012,14 +1006,14 @@ L<Sentry::SDK/"DISTRIBUTED TRACING">.
 
 =head2 downsample_factor
 
-While the transport is unhealthy, transactions are sampled with their rate
+While the transport is unhealthy, traces are sampled with their rate
 divided by 2 to the power of this, see
 L<Sentry::SDK/"enable_backpressure_handling">. 0 while tracing is
 disabled.
 
-=head2 before_start_transaction
+=head2 before_start_root_span
 
-Called by L<Sentry::Scope/"start_transaction"> first: patches modules that
+Called by L<Sentry::Scope/"start_span"> before a root span starts: patches modules that
 were loaded without passing the integrations' C<@INC> hook (see
 L<Sentry::Integration::Patcher/"run_pending">).
 
@@ -1058,6 +1052,25 @@ L<Sentry::SDK/"capture_check_in">.
   my $event_id = $client->capture_feedback(\%feedback, \%hint, $scope);
 
 Captures feedback, see L<Sentry::SDK/"capture_feedback">.
+
+=head2 capture_span
+
+  $client->capture_span($span, $scope);
+
+Sends a span that ended (see L<Sentry::Tracing::Span/"end">) with the data
+of C<$scope>, see L<Sentry::Client::Spans>: the attributes every span
+gets, the scopes' data for the root span, the integrations'
+L<Sentry::Integration::Base/"process_span">, scrubbing,
+L<Sentry::SDK/"before_send_span">, and into the buffer of its trace.
+Spans of a root span ignored once started (see
+L<Sentry::Tracing::Span/"ignore">) are counted instead.
+
+=head2 drop_buffered_spans_of
+
+  $client->drop_buffered_spans_of($root);
+
+Drops the spans of an ignored root span that wait in the buffer, counted
+as C<ignored>.
 
 =head2 capture_log, capture_metric
 

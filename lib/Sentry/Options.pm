@@ -20,8 +20,8 @@ our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
 # instrumented calls of the application and must not die on bad values.
 # A validator returns the normalized value or dies with the reason.
 use constant _CALLBACKS => qw(before_breadcrumb before_send
-  before_send_feedback before_send_log before_send_metric
-  before_send_transaction traces_sampler);
+  before_send_feedback before_send_log before_send_metric before_send_span
+  traces_sampler);
 
 my %VALIDATORS = (
   (map { ($_ => \&_code) } _CALLBACKS),
@@ -49,12 +49,11 @@ my %VALIDATORS = (
   functions_to_trace          => \&_functions,
   event_scrubber              => \&_event_scrubber,
   ignore_errors               => \&_patterns,
-  ignore_transactions         => \&_transaction_patterns,
+  ignore_spans                => \&_span_patterns,
   integrations                => \&_integrations,
   max_attachment_size         => \&_positive_integer,
   max_breadcrumbs             => \&_count,
   max_request_body_size       => \&_body_size,
-  max_spans                   => \&_count,
   max_value_length            => \&_count,
   normalize_depth             => \&_count,
   normalize_max_breadth       => \&_count,
@@ -82,7 +81,6 @@ use constant _DEFAULT_DB_QUERY_SOURCE_MS    => 100;
 use constant _DEFAULT_MAX_ATTACHMENT_SIZE   => 20 * 1024 * 1024;
 use constant _DEFAULT_HTTP_TIMEOUT          => 2;
 use constant _DEFAULT_MAX_BREADCRUMBS       => 100;
-use constant _DEFAULT_MAX_SPANS             => 1000;
 use constant _DEFAULT_MAX_VALUE_LENGTH      => 8192;
 use constant _DEFAULT_NORMALIZE_DEPTH       => 10;
 use constant _DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
@@ -103,9 +101,8 @@ my %DEFAULTS = (
   enable_logs                 => sub {0},
   max_attachment_size         => \&_DEFAULT_MAX_ATTACHMENT_SIZE,
   ignore_errors               => sub { [] },
-  ignore_transactions         => sub { [] },
+  ignore_spans                => sub { [] },
   max_breadcrumbs             => \&_DEFAULT_MAX_BREADCRUMBS,
-  max_spans                   => \&_DEFAULT_MAX_SPANS,
   max_value_length            => \&_DEFAULT_MAX_VALUE_LENGTH,
   normalize_depth             => \&_DEFAULT_NORMALIZE_DEPTH,
   normalize_max_breadth       => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
@@ -451,14 +448,33 @@ sub _patterns ($value) {
   return [$patterns->@*];
 }
 
-# Like sentry-python: strings are regexes matching the end of the name
-sub _transaction_patterns ($value) {
-  return [map { _suffix_regex($_) } _patterns($value)->@*];
+# Strings and regexes matching the name, or filters of name and attributes:
+# { name => $pattern, attributes => { key => $value_or_pattern } }. As the
+# spec of spans says, a string matches names containing it.
+sub _span_patterns ($value) {
+  my @patterns;
+  for my $pattern (ref $value eq 'ARRAY' ? $value->@* : $value) {
+    push @patterns,
+      ref $pattern eq 'HASH'
+      ? _span_filter($pattern)
+      : _patterns([$pattern])->@*;
+  }
+  return \@patterns;
 }
 
-sub _suffix_regex ($pattern) {
-  return $pattern if ref $pattern;
-  return eval {qr/$pattern\z/} // die "invalid regex '$pattern'\n";
+sub _span_filter ($filter) {
+  my %filter = $filter->%*;
+  my ($name, $attributes) = delete @filter{qw(name attributes)};
+  die "unknown keys @{[ sort keys %filter ]} in a filter of ignore_spans\n"
+    if %filter;
+  die "a filter of ignore_spans needs a name or attributes\n"
+    if !defined $name && !defined $attributes;
+  die "the attributes of a filter of ignore_spans are no hash\n"
+    if defined $attributes && ref $attributes ne 'HASH';
+  return {
+    defined $name ? (name => _patterns($name)->[0]) : (),
+    attributes => { ($attributes // {})->%* },
+  };
 }
 
 1;

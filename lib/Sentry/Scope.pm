@@ -11,9 +11,14 @@ use Sentry::Client::NoOp                ();
 use Sentry::FeatureFlags                ();
 use Sentry::Logger                      qw(logger);
 use Sentry::Severity                    ();
+use Sentry::Options                     ();
+use Sentry::Tracing::IgnoreSpans        qw(is_ignored_span);
+use Sentry::Tracing::NoopSpan           ();
 use Sentry::Tracing::PropagationContext ();
+use Sentry::Tracing::Sampling           qw(decide_sampling);
 use Sentry::Tracing::SamplingMethod     ();
-use Sentry::Tracing::Transaction        ();
+use Sentry::Tracing::Span               ();
+use Sentry::Transport::ClientReports    ();
 use Sentry::Util                        qw(merge);
 use Sentry::Try                         qw(try_catch);
 use sort 'stable';
@@ -112,7 +117,11 @@ my %ATTRIBUTES = (
   tags =>
     { default => sub { {} }, clone => 'hash', merge => 'combine', clear => 1, },
   transaction_name => { clone => 'share', merge => 'last', clear => 1 },
-  user             => { clone => 'hash',  merge => 'last', clear => 1 },
+
+  # How transaction_name was made (see set_transaction_name), also while
+  # the root span is not recorded
+  transaction_source => { clone => 'share', merge => 'last', clear => 1 },
+  user               => { clone => 'hash',  merge => 'last', clear => 1 },
 
   # Breadcrumbs of the global and isolation scope that clear_breadcrumbs
   # hid from the events of this scope, by address. Holding them keeps the
@@ -285,25 +294,26 @@ sub set_level ($self, $level) {
   return $self;
 }
 
-# The name is the transaction's: renaming only what events of this scope
-# get would leave the transaction, and the source Sentry groups it by,
-# behind. Integrations keep a name with source custom.
+# The name is the root span's: renaming only what events of this scope get
+# would leave the span tree, and the source Sentry groups it by, behind.
+# Integrations keep a name with source custom.
 sub set_transaction_name ($self, $name, $source = 'custom') {
-  $self->transaction_name($name);
-  my $transaction = defined $name && $self->_transaction;
-  $transaction->set_name($name, $source) if $transaction;
+  $self->transaction_name($name)
+    ->transaction_source(defined $name ? $source : undef);
+  my $root = defined $name && $self->_root_span;
+  $root->set_name($name, $source) if $root;
   return $self;
 }
 
-# The transaction of this scope's span. What is set on the isolation scope
-# in effect belongs to the whole unit of work, e.g. the request, whose
-# transaction is the active span's, as for its events.
-sub _transaction ($self) {
+# The root span of this scope's span. What is set on the isolation scope in
+# effect belongs to the whole unit of work, e.g. the request, whose root is
+# the active span's, as for its events.
+sub _root_span ($self) {
   my $span
     = $self == Sentry::Scope->get_isolation_scope
     ? Sentry::Scope->get_active_span
     : $self->span;
-  return $span && $span->transaction;
+  return $span && $span->root_span;
 }
 
 sub get_span ($self) {
@@ -464,8 +474,8 @@ sub _joined ($values) {
 
 # What events and outgoing requests carry of the trace: the span while
 # tracing is enabled, else the propagation context. As in sentry-python:
-# the unsampled transactions of disabled tracing would pass on a sampling
-# decision nobody made.
+# the spans of disabled tracing would pass on a sampling decision nobody
+# made.
 sub _trace ($client, $span, $propagation_context) {
   return $span && $client->is_tracing_enabled ? $span : $propagation_context;
 }
@@ -492,7 +502,8 @@ sub trace_ids ($self) {
   my $client = $self->client // Sentry::Scope->get_client;
   my $span   = $client->is_tracing_enabled ? $self->span : undef;
   my $trace  = $span // $self->propagation_context;
-  return ("@{[ $trace->trace_id ]}", $span ? "@{[ $span->span_id ]}" : undef);
+  return ("@{[ $trace->trace_id ]}",
+    $span && $span->is_recording ? "@{[ $span->span_id ]}" : undef);
 }
 
 # The sentry-trace header and the dynamic sampling context for an
@@ -520,12 +531,9 @@ sub capture_exception ($self, $exception, $hint = undef) {
     $self->_capture(capture_exception => $exception, $hint));
 }
 
-# Transactions are no events the user could refer to, e.g. in a feedback form
 sub capture_event ($self, $event, $hint = undef) {
-  my $event_id = $self->_capture(capture_event => $event, $hint);
-  return ($event->{type} // '') eq 'transaction'
-    ? $event_id
-    : $self->_remember_event_id($event_id);
+  return $self->_remember_event_id(
+    $self->_capture(capture_event => $event, $hint));
 }
 
 # Feedback is no event the user could refer to in feedback
@@ -541,6 +549,13 @@ sub capture_log ($self, $log) {
 
 sub capture_metric ($self, $metric) {
   $self->_call_client(\&_telemetry_scope, capture_metric => $metric);
+  return;
+}
+
+# A span that ended, with the data of the scopes in effect. Event
+# processors never see it (see Sentry::Client->capture_span).
+sub capture_span ($self, $span) {
+  $self->_call_client(\&_span_scope, capture_span => $span);
   return;
 }
 
@@ -599,6 +614,13 @@ sub _telemetry_scope ($self, $client) {
     qw(client propagation_context span user request));
 }
 
+# What spans take of the scopes: the root span all of them, see
+# Sentry::Client::Spans
+sub _span_scope ($self, $client) {
+  return $self->_merged_attributes($client,
+    qw(client contexts request tags user));
+}
+
 # The name of the session cookie of the request being served, if its
 # framework tells it; none otherwise
 sub session_cookie ($self) {
@@ -643,55 +665,144 @@ sub _uniq_by_address (@scopes) {
   return grep { !$seen{ refaddr $_ }++ } @scopes;
 }
 
-# A transaction without trace_id joins the trace its isolation scope
-# continues, e.g. of an incoming request. Others start a trace of their
-# own: a process starting one per job must not put all into one trace.
-sub start_transaction ($self, $context, $custom_sampling_context = undef) {
-  my $client = Sentry::Scope->get_client;
-  $client->before_start_transaction;
+# https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans
+# A child of parent_span if given, of the active span if not, a root span
+# if there is none (or parent_span is undef). A root span joins the trace
+# its isolation scope continues (e.g. of an incoming request), or the one
+# given by an integration; others start a trace of their own: a process
+# starting one per job must not put all into one trace. Spans matching
+# ignore_spans and those of traces not sampled are not recorded.
+sub start_span ($self, $options) {
+  my %options = $options->%*;
+  my $client  = Sentry::Scope->get_client;
+  my $parent
+    = exists $options{parent_span} ? delete $options{parent_span} : $self->span
+    // Sentry::Scope->get_active_span;
+  my $active     = delete $options{active} // !!1;
+  my $links      = delete $options{links}  // [];
+  my $name       = delete $options{name}   // '';
+  my $attributes = { (delete $options{attributes} // {})->%* };
+  my %internal = map { exists $options{$_} ? ($_ => delete $options{$_}) : () }
+    qw(propagation_context sampling_context);
+  logger->warn("start_span ignores unknown options: @{[ sort keys %options ]}")
+    if %options;
 
-  my %context        = $context->%*;
-  my $parent_sampled = delete $context{parent_sampled};
-  my $propagation    = delete $context{propagation_context};
-  my $isolation      = Sentry::Scope->get_isolation_scope;
+  # A span ignored stands in for its parent
+  $parent = $parent->parent
+    while $parent && $parent->can('parent') && $parent->parent;
+
+  my $span
+    = $parent
+    ? _child_span($client, $parent, $name, $attributes)
+    : $self->_new_root_span($client, $name, $attributes, %internal);
+  $span->set_attributes($attributes)->add_links($links) if $span->is_recording;
+  return $span->_start_in(Sentry::Scope->get_isolation_scope, $self, $active);
+}
+
+sub _child_span ($client, $parent, $name, $attributes) {
+  my $root = $parent->root_span;
+  return Sentry::Tracing::NoopSpan->new(_root => $root, reason => $root->reason)
+    if !$parent->is_recording;
+  return Sentry::Tracing::NoopSpan->new(
+    parent => $parent,
+    reason => Sentry::Transport::ClientReports::IGNORED
+  ) if $root->is_ignored || _is_ignored($client, $name, $attributes);
+  return Sentry::Tracing::Span->new(
+    trace_id       => $parent->trace_id,
+    parent_span_id => $parent->span_id,
+    _root          => $root,
+    name           => $name,
+  );
+}
+
+# %internal: propagation_context (the trace of an integration's unit of
+# work) and sampling_context (for traces_sampler)
+sub _new_root_span ($self, $client, $name, $attributes, %internal) {
+  $client->before_start_root_span;
+  my $propagation = $internal{propagation_context};
+  my $isolation   = Sentry::Scope->get_isolation_scope;
   $propagation //= $isolation->propagation_context
-    if !defined $context{trace_id}
-    && $isolation->propagation_context->is_continued;
-  if ($propagation) {
-    %context = (
-      %context,
+    if $isolation->propagation_context->is_continued;
+  $propagation //= Sentry::Tracing::PropagationContext->new;
+  $attributes->{'sentry.segment.name.source'} //= 'custom';
+
+  my $options = $client->get_options;
+  if (_is_ignored($client, $name, $attributes)) {
+    # Its trace is not recorded here: callees should not record it either
+    return Sentry::Tracing::NoopSpan->new(
       propagation_context => $propagation,
-      trace_id            => $propagation->trace_id,
-      parent_span_id      => $propagation->parent_span_id,
+      name                => $name,
+      Sentry::Options->is_tracing_enabled($options)
+      ? (
+        reason             => Sentry::Transport::ClientReports::IGNORED,
+        propagated_sampled => !!0
+        )
+      : (),
     );
-    $parent_sampled = $propagation->parent_sampled;
   }
 
-  my $options     = $client->get_options;
-  my $transaction = Sentry::Tracing::Transaction->new(
-    { %context, max_spans => $options->{max_spans} });
-
-  $transaction->decide_sampling(
+  my %decision = decide_sampling(
     $options,
-    {
-      parent_sampled => $parent_sampled,
-      ($custom_sampling_context // {})->%*,
-    },
-    $client->downsample_factor
+    name                => $name,
+    attributes          => $attributes,
+    propagation_context => $propagation,
+    sampling_context    => $internal{sampling_context},
+    downsample_factor   => $client->downsample_factor,
   );
 
   # Unless it followed the incoming decision: then the incoming rate holds
-  $transaction->propagation_context->update_sample_rate(
-    $transaction->sample_rate)
-    if defined $transaction->sample_rate
-    && $transaction->sampling_method ne
+  $propagation->update_sample_rate($decision{sample_rate})
+    if defined $decision{sample_rate}
+    && $decision{sampling_method} ne
     Sentry::Tracing::SamplingMethod->Inheritance;
-  return $transaction->isolation_scope($isolation)->scope($self);
+
+  my %root = (
+    propagation_context => $propagation,
+    trace_id            => $propagation->trace_id,
+    parent_span_id      => $propagation->parent_span_id,
+    sample_rate         => $decision{sample_rate},
+    sampling_method     => $decision{sampling_method},
+  );
+  return Sentry::Tracing::Span->new(
+    %root,
+    name        => $name,
+    name_source => $attributes->{'sentry.segment.name.source'}
+  ) if $decision{sampled};
+  return Sentry::Tracing::NoopSpan->new(
+    %root,
+    name               => $name,
+    reason             => $decision{reason},
+    propagated_sampled => defined $decision{reason} ? !!0 : undef,
+  );
 }
 
-sub _transaction_request ($span) {
-  my $transaction = $span->transaction;
-  return $transaction && $transaction->request;
+sub _is_ignored ($client, $name, $attributes) {
+  my $patterns = $client->get_options->{ignore_spans};
+  return
+       $patterns
+    && $patterns->@*
+    && is_ignored_span($patterns, $name, $attributes);
+}
+
+# Events get the name of the root span (unless named already), renamed by
+# set_transaction_name, or the one set without span, else the one a root
+# span not recorded started with. The name of the scope may be stale: set
+# on another scope than the one renaming the root span later.
+sub _apply_transaction_name ($self, $event) {
+  my $root = $self->span && $self->span->root_span;
+  if ($root && $root->is_recording && length $root->get_name) {
+    $event->{transaction} //= $root->get_name;
+  } elsif (defined $self->transaction_name) {
+    $event->{transaction} = $self->transaction_name;
+  } elsif ($root && length $root->name) {
+    $event->{transaction} //= $root->name;
+  }
+  return;
+}
+
+sub _root_request ($span) {
+  my $root = $span->root_span;
+  return $root && $root->request;
 }
 
 sub _apply_fingerprint ($self, $event) {
@@ -707,12 +818,9 @@ sub _apply_fingerprint ($self, $event) {
   }
 }
 
-# Like sentry-python: the scope's values replace those of the event;
-# transactions carry the flags in their spans
+# Like sentry-python: the scope's values replace those of the event
 sub _apply_feature_flags ($self, $event) {
-  return
-    if $self->feature_flags->is_empty
-    || ($event->{type} // '') eq 'transaction';
+  return if $self->feature_flags->is_empty;
   $event->{contexts}{flags} = {
     ($event->{contexts}{flags} // {})->%*,
     $self->feature_flags->to_context->%*,
@@ -733,41 +841,28 @@ sub apply_to_event ($self, $event, $hint = undef, $client = undef) {
 
   $event->{level} = $self->level if $self->level;
 
-  # Transactions carry their own name, renamed by set_transaction_name;
-  # other events get it (unless named already), or the one set without a
-  # transaction. The name of the scope may be stale: set on another scope
-  # than the one renaming the transaction later.
-  if (($event->{type} // '') ne 'transaction') {
-    my $transaction = $self->span && $self->span->transaction;
-    if ($transaction) {
-      $event->{transaction} //= $transaction->name;
-    } elsif (defined $self->transaction_name) {
-      $event->{transaction} = $self->transaction_name;
-    }
-  }
+  $self->_apply_transaction_name($event);
 
-  # A request set on the transaction by the application, else the one served
-  my $request = $self->span && _transaction_request($self->span);
+  # A request set on the root span by the application, else the one served
+  my $request = $self->span && _root_request($self->span);
   $event->{request} //= $request if $request;
-  $event->{request} //= $self->request->data->for_event($event)
+  $event->{request} //= $self->request->data->full
     if $self->request && $self->request->data;
 
-  # Errors outside of transactions are linked by the trace of the scope.
-  # Transactions bring their own; making one would freeze the dynamic
-  # sampling context, which the client moves into the envelope.
+  # Errors are linked by the trace of the scope: of the active span, or the
+  # propagation context. Its dynamic sampling context goes into the
+  # envelope.
   my $contexts = $event->{contexts} // {};
   $event->{contexts} = { trace => $self->_trace_context, $contexts->%* }
     if !$contexts->{trace};
 
   $self->_apply_fingerprint($event);
 
-  # Like sentry-python: transactions show spans, not breadcrumbs. Copies, so
-  # that before_send can't change the breadcrumbs of the scope.
+  # Copies, so that before_send can't change the breadcrumbs of the scope
   $event->{breadcrumbs} = [
     ($event->{breadcrumbs} // [])->@*,
     map { +{ $_->%* } } $self->breadcrumbs->@*
-    ]
-    unless ($event->{type} // '') eq 'transaction';
+  ];
 
   # Error processors first, like in sentry-python; then the integrations,
   # which sentry-python registers as the first global processors
@@ -944,8 +1039,11 @@ C<error_event_processors>, C<event_processors>, C<extra>,
 C<feature_flags> (a L<Sentry::FeatureFlags>), C<fingerprint>,
 C<last_event_id>, C<level>, C<propagation_context>, C<request>, C<session>
 (of L<Sentry::SDK/"RELEASE HEALTH">), C<span>, C<tags>,
-C<transaction_name> and C<user>. They hold the data of this scope only;
-events get the data of all scopes in effect.
+C<transaction_name>, C<transaction_source> (see L</set_transaction_name>)
+and C<user>. They hold the data of this scope only; events get the data of
+all scopes in effect. C<< Sentry::SDK->get_isolation_scope->transaction_source >>
+tells whether the application named the request (C<custom>), also when its
+root span is not recorded.
 
 C<integration_data> holds what integrations keep for the unit of work, by
 package; internal to them.
@@ -977,11 +1075,12 @@ L<Sentry::Client::NoOp> to capture nothing, on a scope.
   $scope->set_transaction_name($name, $source);
 
 Names the events captured in the scope (errors, messages) and renames the
-transaction of its span, with C<$source> (default C<custom>). The
-isolation scope in effect renames the transaction of the current scope:
-the request's, while serving one. Events of a transaction get its name,
-other events the name of the scope; transactions keep their own name
-otherwise. The framework integrations keep a C<custom> name, and a
+root span of its span, with C<$source> (default C<custom>; see
+L<Sentry::Tracing::Span/"name_source">). The isolation scope in effect
+renames the root span of the current scope: the request's, while serving
+one. Events in a recorded span get the name of its root span, other events
+the name of the scope; root spans keep their own name otherwise. The
+framework integrations keep a C<custom> name, and a
 C<route> name over their names after components (e.g. run modes) or URLs.
 A name set before the request began (e.g. in C<setup> of a
 L<CGI::Application> served as plain CGI) does not apply: each request
@@ -1039,7 +1138,7 @@ C<SENTRY_TRACE>).
 
 =head2 set_new_propagation_context
 
-Starts a new trace for errors outside of transactions. Integrations call
+Starts a new trace for errors outside of spans. Integrations call
 it on the isolation scope where a unit of work begins.
 
 =head2 continue_trace
@@ -1064,6 +1163,12 @@ breadcrumbs, feature flags etc.) are copied one level deep, their values
 Captures with this scope as current scope. L<Sentry::SDK/"capture_exception">
 etc. call them on the current scope. The message is text or a
 L<Sentry::LogEntry>.
+
+=head2 capture_span
+
+Internal: L<Sentry::Tracing::Span/"end"> calls it with the span ended, in
+the scopes the span was started in, to send it with their release,
+environment, user and request.
 
 =head2 capture_log, capture_metric
 
@@ -1104,9 +1209,11 @@ The name of the session cookie of the request being served, if its
 framework tells it (see L<Sentry::Web::RequestData>), for the scrubbing
 of events and logs; an empty list otherwise.
 
-=head2 start_transaction
+=head2 start_span
 
-See L<Sentry::SDK/"start_transaction">.
+  my $span = $scope->start_span({ name => 'resize images' });
+
+Starts a span as this scope's span, see L<Sentry::SDK/"start_span">.
 
 =head2 apply_to_event
 

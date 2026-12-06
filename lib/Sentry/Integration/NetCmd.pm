@@ -80,8 +80,8 @@ sub _in_command_span ($self, %command) {
       $server = { $server->%*, $command{connected}->($result[0])->%* }
         if $ok && $command{connected};
       if ($span) {
-        $span->set_data($_ => $server->{$_}) for keys $server->%*;
-        $span->status($ok ? 'ok' : 'internal_error');
+        $span->set_attribute($_ => $server->{$_}) for keys $server->%*;
+        $span->set_status($ok ? 'ok' : 'error');
       }
 
       $self->add_breadcrumb({
@@ -146,7 +146,8 @@ breadcrumbs the protocol.
     quit => { breadcrumb => 1 },
   });
 
-Records C<new> as C<connect> and the given methods, described by their
-name unless C<describe> says otherwise.
+Records C<new> as C<connect> and the given methods, as spans named after
+the method (and breadcrumbs with it as message) unless C<describe> says
+otherwise.
 
 =cut

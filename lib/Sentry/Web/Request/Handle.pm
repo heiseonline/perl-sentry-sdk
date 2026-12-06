@@ -8,17 +8,17 @@ has owner    => 0;        # began the request, rather than adopted it
 has finished => 0;
 has _hold    => undef;
 
-sub data        ($self) { $self->request->data }
-sub transaction ($self) { $self->request->transaction }
-sub failed      ($self) { $self->request->failed }
+sub data   ($self) { $self->request->data }
+sub span   ($self) { $self->request->span }
+sub failed ($self) { $self->request->failed }
 
 sub set_name ($self, @args) {
   $self->request->set_name(@args);
   return $self;
 }
 
-sub drop_transaction ($self) {
-  $self->request->drop_transaction;
+sub drop_span ($self) {
+  $self->request->drop_span;
   return $self;
 }
 
@@ -27,17 +27,12 @@ sub fail ($self) {
   return $self;
 }
 
-sub cancel ($self) {
-  $self->request->cancel;
-  return $self;
-}
-
-# Adopting adapters end only the transaction: the owner ends the request
+# Adopting adapters end only the span: the owner ends the request
 sub finish ($self, $http_status = undef) {
   return $self if $self->finished;
   $self->finished(1);
   if   ($self->owner) { $self->request->finish($http_status) }
-  else                { $self->request->finish_transaction($http_status) }
+  else                { $self->request->finish_span($http_status) }
   return $self;
 }
 
@@ -72,9 +67,9 @@ Sentry::Web::Request::Handle - Internal: an adapter's part in a request
 =head1 DESCRIPTION
 
 Internal. What L<Sentry::Web::Request/begin> returns to a web adapter. The
-adapter that began the request finishes its transaction and holds sending
-back until L</release>; an adopting adapter (e.g. L<CGI::Application> under
-mod_perl) may rename and fail the request and ends its transaction once its
+adapter that began the request ends its span and holds sending back
+until L</release>; an adopting adapter (e.g. L<CGI::Application> under
+mod_perl) may rename and fail the request and ends its span once its
 application has answered, but leaves ending the request and sending to the
 outer one.
 
@@ -85,7 +80,7 @@ request ends it.
 
 =head2 data
 
-=head2 transaction
+=head2 span
 
 =head2 failed
 
@@ -95,26 +90,21 @@ Those of the request.
 
   $handle->set_name('GET /users/:id', 'route');
 
-=head2 drop_transaction
+=head2 drop_span
 
-See L<Sentry::Web::Request/drop_transaction>.
+See L<Sentry::Web::Request/drop_span>.
 
 =head2 fail
 
-Marks the request as failed: its transaction ends with C<internal_error>,
-whatever its HTTP status.
-
-=head2 cancel
-
-Marks the request as cancelled by the client; its transaction ends with
-status C<cancelled> unless it failed.
+Marks the request as failed: its span ends with status C<error>, whatever
+its HTTP status.
 
 =head2 finish
 
   $handle->finish($http_status);
 
 The response is complete: the owner ends the request, an adopting adapter
-its transaction (see L<Sentry::Web::Request/finish_transaction>).
+its span (see L<Sentry::Web::Request/finish_span>).
 
 =head2 release
 

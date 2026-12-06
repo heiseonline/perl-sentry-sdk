@@ -16,7 +16,8 @@ use Sentry::Scope;
 use Sentry::Integration::MojoTemplate;
 use Sentry::Stacktrace;
 use Sentry::Stacktrace::Origin;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
+use Local::Recorded              qw(attributes_of sent_spans start_root_span);
 use Sentry::Integration::Patcher qw(restore_all);
 
 my $template_dir = tempdir(CLEANUP => 1);
@@ -51,6 +52,21 @@ sub template_frames ($caller_frames) {
 
 sub take_stack { $STACK = Sentry::Stacktrace->from_caller->caller_frames }
 
+# The spans sent of a root span as hashes of description (name), op, data
+# (attributes of the integration), status and timestamp (end)
+sub children ($root) {
+  return [
+    map { {
+      description => $_->{name},
+      op          => $_->{attributes}{'sentry.op'},
+      data        => attributes_of($_),
+      status      => $_->{status},
+      timestamp   => $_->{end_timestamp},
+    } }
+    grep { ($_->{parent_span_id} // '') eq $root->span_id } sent_spans()->@*
+  ];
+}
+
 # The spans of what the renderer renders, as [description, compiled], and
 # the output
 sub rendered_by_app (@renderings) {
@@ -59,15 +75,14 @@ sub rendered_by_app (@renderings) {
   $app->renderer->paths([$template_dir])->classes(['main']);
   my $c = $app->build_controller;
 
-  my $span = Sentry::Tracing::Span->new;
-  Sentry::Scope->get_current_scope->set_span($span);
+  my $span   = start_root_span();
   my @output = map {
     my $o = eval { $c->render_to_string(@$_) };
     $o // $@
   } @renderings;
 
   return [
-    [map { [$_->{description}, $_->{data}{compiled}] } $span->spans->@*],
+    [map { [$_->{description}, $_->{data}{compiled}] } children($span)->@*],
     \@output
   ];
 }
@@ -91,8 +106,13 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       tracing        => 1,
       fix_stacktrace => 1,
     );
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { integrations => [$integration] }));
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      _options => {
+        integrations       => [$integration],
+        traces_sample_rate => 1,
+        transport          => Sentry::Transport::Memory->new,
+      }
+    ));
 
     $integration->setup_once;
   };
@@ -103,14 +123,13 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
 
   it 'creates a span when rendering template' => sub {
     my $scope = Sentry::Scope->get_current_scope;
-    my $span  = Sentry::Tracing::Span->new();
-    $scope->set_span($span);
+    my $span  = start_root_span();
 
     my $mt = Mojo::Template->new(name => 'tmpl foo');
     $mt->render('foo');
 
-    is scalar $span->spans->@*, 1;
-    my %tmpl_span = $span->spans->[0]->%*;
+    is scalar children($span)->@*, 1;
+    my %tmpl_span = children($span)->[0]->%*;
     is $tmpl_span{description}, 'tmpl foo';
     is $tmpl_span{op},          'template.render';
     is_deeply $tmpl_span{data}, { compiled => 'no' };
@@ -281,35 +300,32 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   };
 
   it 'names templates rendered on their own without directories' => sub {
-    my $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    my $span = start_root_span();
 
     Mojo::Template->new->render_file("$template_dir/page.html.ep");
     Mojo::Template->new->render('x');
     Mojo::Template->new(name => 'mail/welcome.txt.ep')->render('x');
 
-    is_deeply [map { $_->{description} } $span->spans->@*],
+    is_deeply [map { $_->{description} } children($span)->@*],
       ['page.html.ep', '<inline>', 'mail/welcome.txt.ep'];
   };
 
   it 'propagates exceptions and finishes the span' => sub {
-    my $span = Sentry::Tracing::Span->new();
-    Sentry::Scope->get_current_scope->set_span($span);
+    my $span = start_root_span();
 
     stub('Mojo::Template', 'parse', sub { die "parse failed\n" });
 
     eval { Mojo::Template->new->render('foo') };
     is_deeply [$@,
-      map { defined $_->timestamp, $_->status } $span->spans->@*],
-      ["parse failed\n", 1, 'internal_error'];
+      map { defined $_->{timestamp}, $_->{status} } children($span)->@*],
+      ["parse failed\n", 1, 'error'];
   };
 
   # Mojo::Template returns the exception of a failed template instead of
   # dying, also for cached templates (process)
   it 'marks the span of a failed template as failed' => sub {
-    my $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
-    my $app = Mojolicious->new;
+    my $span = start_root_span();
+    my $app  = Mojolicious->new;
     $app->log->level('fatal');
     $app->renderer->classes(['main']);
     my $c = $app->build_controller;
@@ -318,12 +334,12 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       for qw(fails fails order);
     Mojo::Template->new(name => 'inline fails')->render('% die "failed\n";');
 
-    is_deeply [map { [$_->{description}, $_->{status}] } $span->spans->@*],
+    is_deeply [map { [$_->{description}, $_->{status}] } children($span)->@*],
       [
-        ['fails.html.ep', 'internal_error'],
-        ['fails.html.ep', 'internal_error'],
-        ['order.html.ep', undef],
-        ['inline fails',  'internal_error'],
+        ['fails.html.ep', 'error'],
+        ['fails.html.ep', 'error'],
+        ['order.html.ep', 'ok'],
+        ['inline fails',  'error'],
       ];
   };
 
@@ -333,8 +349,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     it "fixes the stack trace of $name" => sub {
       $integration->fix_stacktrace(1);
       my $scope = Sentry::Scope->get_current_scope;
-      my $span  = Sentry::Tracing::Span->new();
-      $scope->set_span($span);
+      my $span  = start_root_span();
 
       my $mt = Mojo::Template->new(
         name      => $name,
@@ -420,8 +435,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   it 'does not fix stacktrace when fix_stacktrace is false' => sub {
     $integration->fix_stacktrace(0);
     my $scope = Sentry::Scope->get_current_scope;
-    my $span  = Sentry::Tracing::Span->new();
-    $scope->set_span($span);
+    my $span  = start_root_span();
 
     my $mt = Mojo::Template->new(
       name      => 'tmpl foo',

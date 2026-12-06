@@ -27,7 +27,7 @@ Sentry::Integration::CGIApplication->instrument_for_plugin(
   my $initialized_with;
 
   # Outside of requests (exit, cgiapp_init of the next object, an outer
-  # request's transaction begun before _prerun), as before the client kept
+  # request's root span started before _prerun), as before the client kept
   # its options: those of the latest request
   my %latest;
 
@@ -129,7 +129,8 @@ parameter C<sentry_options>:
 
 =head1 DESCRIPTION
 
-Reports exceptions of run modes and records a transaction per request.
+Reports exceptions of run modes and records a span per request (see
+L<Sentry::SDK/"TRACING">).
 
 The work is done by L<Sentry::Integration::CGIApplication>, which
 instruments every C<CGI::Application> of the process as soon as the SDK is
@@ -164,15 +165,15 @@ Options are compared by value, code references aside: the callbacks
 C<before_send_*>) of every request serve that request, so closures created
 per request work. The client and its options stay as the first request
 initialized them. Outside of requests, e.g. at exit, in C<cgiapp_init> or
-for a transaction a server integration began before C<cgiapp_prerun>, the
+for a root span a server integration began before C<cgiapp_prerun>, the
 callbacks of the latest request run. Other code references in the options are not compared and keep
 their first value.
 
 Callbacks need no closure over the application object, though: events
 captured during a request get it in the hint as C<cgiapp>, as weak
 reference. It is missing for events outside of requests. Closures over
-the application object, also weakened ones, work as well: the transaction
-ends in C<teardown>, while the object lives, also when a server
+the application object, also weakened ones, work as well: the span of the
+request ends in C<teardown>, while the object lives, also when a server
 integration (FastCGI, mod_perl, CGI, PSGI) ends the request only later.
 
   before_send => sub ($event, $hint) {
@@ -195,24 +196,25 @@ persistent process it would be kept for all later requests otherwise. The
 same holds for an application that overrides C<run>: what it does before
 or after calling the inherited C<run> happens in the scopes of the process.
 
-The transaction is named after the HTTP method, the application's class
+The request's span is named after the HTTP method, the application's class
 and the run mode (e.g. C<GET My::Article#show>, source C<component>): the
 key of the run mode in C<run_modes>, not the method or code it runs. It is
 the one C<prerun_mode> chose if any, also one registered in
 C<cgiapp_prerun> (as by L<CGI::Application::Plugin::AutoRunmode>); events
-get the tags C<runmode> and C<cgiapp.class> (the application's class). A
+get the tags C<runmode> and C<cgiapp.class> (the application's class), the
+span them as attributes. A
 run mode the application lacks counts as C<AUTOLOAD>, which runs it, or as
 C<E<lt>unknownE<gt>> without one, so that no value of the run mode
 parameter makes names and tags of its own (Sentry groups performance data
-by transaction name). Without AUTOLOAD, CGI::Application dies with "No
+by span name). Without AUTOLOAD, CGI::Application dies with "No
 such run mode", which the server answers with 500: an error of the
 request, which AUTOLOAD would answer. Under L<CGI::Application::Dispatch>,
 which answers a run mode the client asked for and nothing serves with
-404, as frameworks answer unknown routes, it is no error and the
-transaction ends as 404. Whenever a run mode other than the one asked for
+404, as frameworks answer unknown routes, it is no error and the span
+ends with 404. Whenever a run mode other than the one asked for
 runs (also one C<prerun_mode> chose, e.g. a login page), the one asked for
-is in the context C<cgiapp> (C<requested_run_mode>), and in the tag
-C<runmode.requested> if the application has it. The transaction gets the
+is in the context C<cgiapp> (C<requested_run_mode>) of events, and in the
+tag C<runmode.requested> if the application has it. The span gets the
 HTTP status from C<header_props>
 (C<-status>, default 200, or 302 for redirects). With C<header_type('none')> it gets
 the status of the CGI header printed under CGI or FastCGI, none
@@ -222,12 +224,12 @@ Request data contains form parameters (C<application/x-www-form-urlencoded>,
 C<multipart/form-data> without uploads) and JSON bodies, filtered by
 L<Sentry::DataScrubber> and limited by C<max_request_body_size>. Other
 bodies are never sent. The request data is collected and scrubbed only when
-an event or a sampled transaction needs it.
+an event or a recorded span needs it.
 
 =head2 Routes
 
 Dispatched by L<CGI::Application::Dispatch> (also its C<::Regexp> and
-C<::PSGI> variants), the transaction is named after the method and the
+C<::PSGI> variants), the request is named after the method and the
 rule of the dispatch table that matched, source C<route>, e.g.
 C<GET /:app/:rm/:id> (without the C<[post]> a rule may be restricted to;
 the rules of C<::Regexp> as written, C<qr//> ones by their pattern).
@@ -261,11 +263,11 @@ names after the run mode don't replace it:
 Report it there or later: before (e.g. in a C<mode_param> code ref) the
 request may not have begun yet, and the name would be lost.
 
-=head2 Front controllers: naming transactions at run time
+=head2 Front controllers: naming requests at run time
 
 An application whose single run mode serves all pages (a front
-controller) would get one transaction name for all of them. Name the
-transaction after what the run mode loaded, once it knows, with the source
+controller) would get one name for all of its requests. Name the request
+after what the run mode loaded, once it knows, with the source
 C<custom>, which the SDK never replaces, also when the run mode dies
 later:
 
@@ -308,21 +310,21 @@ L<Sentry::SDK/"SENDING">.
 
 Exceptions of run modes are captured as unhandled (mechanism
 C<auto.http.cgi_application>), with the stack of the place they were
-thrown, and the transaction gets the status C<internal_error>.
+thrown, and the request's span gets the status C<error>.
 
 An exception C<error_mode> turns into a redirect or a client error (status
 3xx or 4xx, e.g. 404 for a "not found" exception, set via C<header_type> or
 C<header_props>) is how the application answers, not a failure: it is not
-captured, and the transaction gets the status of the response like any
-other. As in sentry-python, only server errors count as failed requests:
+captured, and the span ends with the HTTP status of the response like
+any other. As in sentry-python, only server errors count as failed requests:
 exceptions C<error_mode> answers with status 5xx, with an error page of
 status 200 or with headers of its own (C<header_type('none')>) are
 captured. Whether the request failed is decided once the response's status
 is known, at the end of C<run>.
 
 Exceptions outside of run modes that end C<run> (e.g. in C<cgiapp_prerun>
-or C<teardown>) are captured the same way, and the transaction ends with
-C<internal_error>. If C<error_mode> dies, the exception of the run mode it
+or C<teardown>) are captured the same way, and the span ends with the
+status C<error>. If C<error_mode> dies, the exception of the run mode it
 handled is captured instead of its own. Exceptions while the application object is created (in C<cgiapp_init> or
 C<setup>) are captured as well, once the SDK has been initialized: the
 plugin does that at the first request, so only an initialization before

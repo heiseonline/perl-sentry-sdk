@@ -43,23 +43,19 @@ describe 'Sentry::Test::Server' => sub {
   it 'takes what the SDK sends over HTTP' => sub {
     Sentry::SDK->init({ dsn => $server->dsn, traces_sample_rate => 1 });
     Sentry::SDK->capture_message('hello');
-    Sentry::SDK->start_transaction({ name => 'job', op => 'task' })->finish;
+    Sentry::SDK->start_span({ name => 'job' })->end;
     Sentry::SDK->flush;
     my ($request) = $server->requests->@*;
 
     is_deeply [
       $server->last_event->{message},
-      $server->last_transaction->{transaction},
+      $server->last_root_span->{name},
       [map { [map { $_->type } $_->items->@*] } $server->envelopes->@*],
       $request->{method},
       $request->{path},
       $request->{headers}{'x-sentry-auth'} =~ /\bsentry_key=public\b/,
       ],
-      [
-        'hello',                      'job',
-        [['event'], ['transaction']], 'POST',
-        '/api/1/envelope/',           !!1
-      ];
+      ['hello', 'job', [['event'], ['span']], 'POST', '/api/1/envelope/', !!1];
   };
 
   it 'takes gzip-compressed envelopes' => sub {

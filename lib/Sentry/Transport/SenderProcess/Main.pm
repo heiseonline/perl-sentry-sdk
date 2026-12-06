@@ -85,7 +85,7 @@ sub _serve ($self) {
 }
 
 # Envelopes in the order they came, but those with events first: when
-# Sentry is slow, e.g. at exit, errors are not left behind transactions.
+# Sentry is slow, e.g. at exit, errors are not left behind spans.
 # Within what came between two other messages (a flush, say): the answer to
 # a flush comes after all envelopes before it.
 sub _next ($self) {
@@ -184,7 +184,7 @@ sub _handle ($self, $message) {
   return;
 }
 
-# Only the worker samples transactions: it sends fewer while this process
+# Only the worker samples traces: it sends fewer while this process
 # drops envelopes (see Sentry::Client::Monitor). Told on change only, not
 # with every envelope, as the seconds left: the worker's monotonic clock
 # need not be this one's.

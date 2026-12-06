@@ -2,9 +2,11 @@ package Local::Recorded;
 use Sentry::Base;
 
 use Exporter 'import';
+use List::Util qw(first);
 use Sentry::Scope;
 
-our @EXPORT_OK = qw(breadcrumbs recorded_spans spans_of);
+our @EXPORT_OK = qw(attributes_of breadcrumbs recorded_spans sent_spans
+  spans_of start_root_span);
 
 # What the integration tests compare of what the SDK recorded
 
@@ -14,36 +16,80 @@ sub breadcrumbs () {
   return [map { +{%$_} } Sentry::Scope->get_isolation_scope->breadcrumbs->@*];
 }
 
-# The spans of the transaction (an event) as [op, description, status,
-# origin, parent's description], in the order they were started
-sub spans_of ($transaction) {
-  my %description_of
-    = map { ($_->{span_id} => $_->{description}) } $transaction->{spans}->@*;
-  $description_of{ $transaction->{contexts}{trace}{span_id} } = 'transaction';
+# A root span, active in the current scope, as a request's would be
+sub start_root_span (%attributes) {
+  return Sentry::Scope->get_current_scope->start_span({
+    name        => 'GET /',
+    parent_span => undef,
+    attributes  => { 'sentry.op' => 'http.server', %attributes },
+  });
+}
 
+# The spans the client in effect sent (its transport keeps them, e.g. a
+# Sentry::Transport::Memory as with Sentry::Test), those it still holds
+# sent first, oldest first, with plain attribute values
+sub sent_spans () {
+  my $client = Sentry::Scope->get_client;
+  $client->send_buffered('span');
   return [
-    map { [
-      $_->@{qw(op description status origin)},
-      $description_of{ $_->{parent_span_id} }
-    ] } $transaction->{spans}->@*
+    map {
+      my $attributes = $_->{attributes};
+      +{
+        $_->%*,
+        attributes =>
+          { map { ($_ => $attributes->{$_}{value}) } keys $attributes->%* },
+      }
+    } $client->transport->spans->@*
   ];
 }
 
-# Runs $code in a transaction and returns the spans it recorded (see
-# spans_of), followed by what $code returned. The client's transport must
-# keep what it sends, e.g. a Sentry::Transport::Memory (as with
-# Sentry::Test).
-sub recorded_spans ($code) {
-  my $transaction = Sentry::Scope->get_current_scope->start_transaction(
-    { name => 'GET /', op => 'http.server' });
-  my @result = Sentry::Scope->with_scope(sub ($scope) {
-    $scope->set_span($transaction);
-    return $code->();
-  });
-  $transaction->finish;
+# What every span gets, of the client and the scopes: not what an
+# integration recorded
+use constant _COMMON => {
+  map { ($_ => 1) }
+    qw(sentry.segment.id sentry.segment.name sentry.trace_lifecycle
+    sentry.sdk.name sentry.sdk.version sentry.origin sentry.op
+    sentry.platform sentry.release sentry.environment os.name user.id
+    user.email user.ip_address user.name user_agent.original)
+};
 
-  my $sent = Sentry::Scope->get_client->transport->transactions->[-1];
-  return [spans_of($sent), @result];
+# The attributes of a sent span (see sent_spans) an integration recorded
+sub attributes_of ($span) {
+  my $attributes = $span->{attributes};
+  return { map { ($_ => $attributes->{$_}) }
+    grep { !_COMMON->{$_} } keys $attributes->%* };
+}
+
+# The spans of the trace of a root span (see sent_spans) but that root as
+# [op, name, status, origin, parent's name], in the order they ended. The
+# root is called "root".
+sub spans_of ($root, $spans = sent_spans()) {
+  my @trace   = grep { $_->{trace_id} eq $root->{trace_id} } $spans->@*;
+  my %name_of = map  { ($_->{span_id} => $_->{name}) } @trace;
+  $name_of{ $root->{span_id} } = 'root';
+  return [
+    map { [
+      $_->{attributes}->@{qw(sentry.op)},
+      $_->{name},
+      $_->{status},
+      $_->{attributes}{'sentry.origin'},
+      $name_of{ $_->{parent_span_id} // '' }
+    ] } grep { $_->{span_id} ne $root->{span_id} } @trace
+  ];
+}
+
+# Runs $code in a root span and returns the spans it recorded (see
+# spans_of), followed by what $code returned
+sub recorded_spans ($code) {
+  my ($root, @result) = Sentry::Scope->with_scope(sub ($scope) {
+    my $root   = start_root_span();
+    my @result = $code->();
+    $root->end;
+    return ($root, @result);
+  });
+  my $spans = sent_spans();
+  my $sent  = first { $_->{span_id} eq "@{[ $root->span_id ]}" } $spans->@*;
+  return [spans_of($sent, $spans), @result];
 }
 
 1;

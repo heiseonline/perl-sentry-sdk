@@ -8,7 +8,7 @@ no warnings 'experimental::signatures';
 # deploys again, CGI::Application under FastCGI with a process per unix
 # socket), a PSGI backend under Starman and CGI::Application
 # under Apache with mod_perl, reading MySQL, Memcached and Redis and calling
-# each other over HTTP. Checks through Sentry's API what arrived: transactions,
+# each other over HTTP. Checks through Sentry's API what arrived: root spans,
 # spans, the trace across the services, errors and the absence of
 # processing errors, logs, metrics, feedback and attachments. Needs docker compose and a Sentry project
 # to send to; run it locally:
@@ -225,7 +225,7 @@ $burst->(20);
 exit !!@failed;
 PERL
     'worker: bursts of requests';
-  ok close($_), 'job: bursts of transactions' for @jobs;
+  ok close($_), 'job: bursts of root spans' for @jobs;
   is system(@compose, qw(stop -t 30 throttled)), 0, 'worker stopped';
 }
 my @backpressure = EXTENDED ? map { $json->decode($_) } grep {/\S/} split /\n/, qx{@compose exec -T proxy perl -MHTTP::Tiny -e 'print HTTP::Tiny->new->get(q{http://127.0.0.1:9100/log})->{content}'} : ();
@@ -425,7 +425,7 @@ subtest 'integrations beyond the common stack' => sub {
 
   my $search = $event{'frontend transaction /search/'};
   my ($missing) = spans($search, op => 'db', description => 'HEAD /products');
-  is $missing && $missing->{status}, 'not_found', 'Elasticsearch: status of a missing index';
+  is $missing && $missing->{status}, 'error', 'Elasticsearch: status of a missing index';
   my @documents = grep { ($_->{data}{'db.system.name'} // '') eq 'mongodb' } spans($search, op => 'db');
   ok((grep { ($_->{data}{'db.collection.name'} // '') eq 'reviews' } @documents),
     'MongoDB: spans of the collection');
@@ -457,7 +457,7 @@ subtest 'integrations beyond the common stack' => sub {
 # A session per request, none of the processes that serve them, and one per
 # run of a job; those with an error event errored or crashed
 subtest 'release health' => sub {
-  # The jobs that send no transaction: the failing ones and the stock alert,
+  # The jobs that send no root span: the failing ones and the stock alert,
   # whose message (event type default) leaves its session healthy
   my %expected = (total => 3);
   for my $key (keys %count) {
@@ -473,7 +473,7 @@ subtest 'release health' => sub {
       || time > $deadline;
     sleep POLL_SECONDS;
   }
-  is sum0(@status{qw(healthy errored crashed abnormal)}), $expected{total}, 'one session per transaction'
+  is sum0(@status{qw(healthy errored crashed abnormal)}), $expected{total}, 'one session per root span of a request or job'
     or diag explain \%status;
   is $status{errored} + $status{crashed}, $expected{unhealthy},
     'errored or crashed: one per error event' or diag explain \%status;
@@ -507,14 +507,14 @@ subtest 'cron monitors' => sub {
 
 subtest 'plain CGI' => sub {
   my %status = (
-    'hello.pl' => 'ok', 'missing.pl' => 'not_found', 'crash.pl' => 'internal_error',
-    'late.pl'  => 'internal_error', 'download.pl' => 'ok',
+    'hello.pl' => 'ok', 'missing.pl' => 'error', 'crash.pl' => 'error',
+    'late.pl'  => 'error', 'download.pl' => 'ok',
   );
   for my $script (sort keys %status) {
     my $transaction = $event{"cgi transaction /cgi-bin/$script"} or next;
     is $transaction->{contexts}{trace}{status}, $status{$script}, "$script: status";
     is $count{"cgi transaction /cgi-bin/$script"}, 1, "$script: one transaction";
-    is((entry($transaction, 'request') // {})->{url}, FRONTEND . "/cgi-bin/$script",
+    is((entry($transaction, 'request') // {})->{url}, stored_url(FRONTEND . "/cgi-bin/$script"),
       "$script: URL of the request");
   }
   my $crash = $event{'cgi error /cgi-bin/crash.pl'};
@@ -542,7 +542,7 @@ subtest 'logs and metrics of a request' => sub {
     { 'metric.name' => 'cart.value',    'metric.type' => 'distribution', value => 59.97 },
   ], 'metrics';
 
-  my $order_trace = $order->{contexts}{trace}{trace_id};
+  my $order_trace = $order->{contexts}{trace}{trace_id} or return fail 'no order transaction';
   is_deeply [sort { $a->{'tags[table,string]'} cmp $b->{'tags[table,string]'} }
       explore(tracemetrics => "trace:$order_trace metric.name:order.lines", 2,
       'metric.name', 'metric.type', 'tags[table,string]')], [
@@ -632,11 +632,10 @@ subtest 'failed LDAP binds' => sub {
     my $transaction = $event{"account transaction $name"} or next;
     is_deeply [map { +{ description => $_->{description}, status => $_->{status},
           code => $_->{data}{'db.response.status_code'} } } spans($transaction, op => 'db.ldap')],
-      [{ description => $expected{$name}, status => 'internal_error', code => '49' }],
+      [{ description => $expected{$name}, status => 'error', code => '49' }],
       "$name: span of the bind";
-    my @leaked = $json->encode(api("projects/$org/$project/events/$transaction->{id}/json/"))
-      =~ /(e2e-secret-\w+)/g;
-    is_deeply \@leaked, [], "$name: no password anywhere in the event";
+    my @leaked = $json->encode($transaction) =~ /(e2e-secret-\w+)/g;
+    is_deeply \@leaked, [], "$name: no password in any attribute of its spans";
   }
 };
 
@@ -661,7 +660,7 @@ subtest 'requests at the same time under Twiggy' => sub {
   }
   my $error = $event{'twiggy error /waits/3'} or return fail 'no error of waiter 3';
   is_deeply { map { ($_ => tag($error, $_)) } qw(transaction waiter woken) },
-    # Relay may cluster the name of the transaction, the same in both events
+    # Relay may cluster the name of the request, the same in both events
     { transaction => tag($event{'twiggy transaction /waits/3'} // {}, 'transaction'), waiter => 3, woken => 3 },
     'error in the scopes of its request';
   is $error->{contexts}{trace}{trace_id},
@@ -687,7 +686,7 @@ subtest 'objects in S3-compatible storage' => sub {
       $operation->(PutObject    => 'ok', 'orders/*/*.pdf'),
       $operation->(HeadObject   => 'ok', 'orders/*/*.pdf'),
       $operation->(CopyObject   => 'ok', 'archive/orders/*/*.pdf'),
-      $operation->(GetObject    => 'not_found', 'orders/*/reminder.pdf'),
+      $operation->(GetObject    => 'error', 'orders/*/reminder.pdf'),
     ],
     'a span per operation';
   my ($put) = grep { $_->{description} eq 'S3 PutObject' } @operations;
@@ -697,8 +696,8 @@ subtest 'objects in S3-compatible storage' => sub {
   my @requests = spans($invoice, origin => 'auto.http.lwp_useragent');
   is_deeply [map { my $parent = $_->{span_id}; scalar grep { $_->{parent_span_id} eq $parent } @requests } @operations],
     [(1) x @operations], 'the HTTP request of each operation below it';
-  my $stored = $json->encode(api("projects/$org/$project/events/$invoice->{id}/json/"));
-  is_deeply [$stored =~ /(e2e-secret-\w+|AWS4-HMAC-SHA256)/g], [], 'neither secret nor signature in the event';
+  my $stored = $json->encode($invoice);
+  is_deeply [$stored =~ /(e2e-secret-\w+|AWS4-HMAC-SHA256)/g], [], 'neither secret nor signature in its spans';
 
   # The error handler of the client API dies: the span has the status first.
   # A string, which Mojolicious wraps in a Mojo::Exception: reported as the
@@ -708,7 +707,7 @@ subtest 'objects in S3-compatible storage' => sub {
   my $mirror = $event{'frontend transaction /mirrors/'};
   my @refused = spans($mirror, origin => 'auto.http.net_amazon_s3');
   is_deeply [map { { $_->%{qw(description status)}, key => $_->{data}{'aws.s3.key'} } } @refused],
-    [{ description => 'S3 PutObject', status => 'permission_denied', key => 'mirror/orders/*.pdf' }],
+    [{ description => 'S3 PutObject', status => 'error', key => 'mirror/orders/*.pdf' }],
     'error: the span of the refused request';
   is $error->{contexts}{trace}{trace_id}, $mirror && $mirror->{contexts}{trace}{trace_id}, 'error: in its trace';
   my $raw = $json->encode(api("projects/$org/$project/events/$error->{id}/json/"));
@@ -785,22 +784,21 @@ subtest 'images with Graphics::Magick and Image::Magick' => sub {
   my @images = map { { $_->%{qw(op description status)} } }
     sort { $a->{start_timestamp} <=> $b->{start_timestamp} } spans($avatar, origin => 'auto.image.graphics_magick');
   $_->{description} =~ s{\A(\w+ )/tmp/\S+\.png\z}{$1TEMP} for @images;
-  # Spans that went well have no status
   is_deeply \@images, [
-    { op => 'image.read',    description => 'Read xc:white',                               status => undef },
-    { op => 'image.write',   description => 'Write TEMP',                                  status => undef },
-    { op => 'image.read',    description => 'Read /app/fcgi/templates/default-avatar.png', status => 'internal_error' },
-    { op => 'image.read',    description => 'Read TEMP',                                   status => undef },
-    { op => 'image.process', description => 'Resize',                                      status => undef },
-    { op => 'image.write',   description => 'ImageToBlob',                                 status => undef },
+    { op => 'image.read',    description => 'Read xc:white',                               status => 'ok' },
+    { op => 'image.write',   description => 'Write TEMP',                                  status => 'ok' },
+    { op => 'image.read',    description => 'Read /app/fcgi/templates/default-avatar.png', status => 'error' },
+    { op => 'image.read',    description => 'Read TEMP',                                   status => 'ok' },
+    { op => 'image.process', description => 'Resize',                                      status => 'ok' },
+    { op => 'image.write',   description => 'ImageToBlob',                                 status => 'ok' },
   ], 'Graphics::Magick: a span per method of the subclass, a failed Read an error';
-  # Sentry breaks the lines of the statement
+  # The statement as the application wrote it, over several lines
   ok((grep { $_->{description} =~ /\ASELECT name\s+FROM customers\s/ } spans($avatar, op => 'db')), 'with the query');
   is_deeply [map { $_->{description} } spans($avatar, origin => 'auto.http.net_amazon_s3')],
     ['S3 CreateBucket', 'S3 PutObject'], 'with the storage';
 
   my ($watermark) = spans($event{'frontend transaction /thumbnails/'}, description => 'Read /app/watermark.png');
-  is $watermark && $watermark->{status}, 'internal_error', 'Image::Magick: a failed Read an error';
+  is $watermark && $watermark->{status}, 'error', 'Image::Magick: a failed Read an error';
 };
 
 # The error has the flags of its request in the order evaluated, each span
@@ -816,22 +814,21 @@ subtest 'feature flags' => sub {
   my $offer = $event{'frontend transaction /offers/'} or return fail 'no transaction of the offer';
   my %flags = map { /\Aflag\.evaluation\./ ? ($_ => $offer->{contexts}{trace}{data}{$_}) : () }
     keys(($offer->{contexts}{trace}{data} // {})->%*);
-  is_deeply \%flags, { 'flag.evaluation.free-shipping' => JSON::PP::false }, 'transaction: its flag';
+  is_deeply \%flags, { 'flag.evaluation.free-shipping' => JSON::PP::false }, 'root span: its flag';
   my ($pricing) = spans($offer, description => 'price offer');
   is_deeply $pricing && { map { /\Aflag\.evaluation\./ ? ($_ => $pricing->{data}{$_}) : () } keys(($pricing->{data} // {})->%*) },
     { 'flag.evaluation.new-pricing' => JSON::PP::true }, 'span: its flag';
 };
 
-# A named lock is no slow query; rows read as fetched count their time; a
-# slow statement tells where in the code it was run
+# A named lock is no slow query; a statement whose rows are fetched one by
+# one has its span (sent when it ends, before the fetches: no rows); a slow
+# statement tells where in the code it was run
 subtest 'locks, fetches and the source of slow statements' => sub {
   my $report = $event{'frontend transaction /stock-report'} or return fail 'no transaction of the report';
   is_deeply [map { $_->{description} } spans($report, op => 'db.lock')],
     [q{SELECT GET_LOCK('stock-report', 5)}, q{SELECT RELEASE_LOCK('stock-report')}], 'locks: op db.lock';
   my ($stock) = grep { $_->{description} =~ /\ASELECT sku, quantity\s+FROM stock/ } spans($report, op => 'db');
-  is $stock && $stock->{data}{'db.response.returned_rows'}, scalar(() = $stock_report->{content} =~ /^\d+: /mg),
-    'fetched: the rows';
-  cmp_ok $stock && $stock->{data}{'db.fetch.duration_ms'} // -1, '>=', 0, 'fetched: the time of the fetches';
+  ok $stock, 'fetched: the span of the statement';
   my ($slow) = grep { $_->{description} =~ /SLEEP/ } spans($report, op => 'db');
   # The function qualified with its package; a script has no module, so no code.namespace
   is_deeply $slow && { map { ($_ => $slow->{data}{$_}) } qw(code.function code.namespace) },
@@ -841,38 +838,38 @@ subtest 'locks, fetches and the source of slow statements' => sub {
 };
 
 # A span per BEGIN, COMMIT and ROLLBACK, and one over each txn_do with the
-# statements of the transaction below it
+# statements of the transaction below it, as DBIx::Class wrote them
 subtest 'database transactions' => sub {
   is_deeply span_tree($event{'backend transaction /transfers/1'}), [
     'db.sql.transaction My::Shop::Warehouse::_transfer', [
       'db BEGIN',
-      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
-      'db UPDATE stock SET quantity = quantity - ? WHERE (sku = ?)',
-      'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
-      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
-      'db UPDATE stock SET quantity = quantity + ? WHERE (sku = ?)',
-      'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE ( me.sku = ? )',
+      'db UPDATE stock SET quantity = quantity - ? WHERE ( sku = ? )',
+      'db INSERT INTO stock_moves ( note, quantity, sku) VALUES ( ?, ?, ? )',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE ( me.sku = ? )',
+      'db UPDATE stock SET quantity = quantity + ? WHERE ( sku = ? )',
+      'db INSERT INTO stock_moves ( note, quantity, sku) VALUES ( ?, ?, ? )',
       'db COMMIT',
     ],
   ], 'txn_do: the transaction';
   # Rolled back, caught by Try::Tiny: no event, and the local variables of
   # the failing code (a ResultSet) cost no query
   is_deeply span_tree($event{'backend transaction /transfers/2'}), [
-    'db.sql.transaction My::Shop::Warehouse::_transfer [internal_error]', [
+    'db.sql.transaction My::Shop::Warehouse::_transfer [error]', [
       'db BEGIN',
-      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
-      'db UPDATE stock SET quantity = quantity - ? WHERE (sku = ?)',
-      'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
-      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE ( me.sku = ? )',
+      'db UPDATE stock SET quantity = quantity - ? WHERE ( sku = ? )',
+      'db INSERT INTO stock_moves ( note, quantity, sku) VALUES ( ?, ?, ? )',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE ( me.sku = ? )',
       'db ROLLBACK',
     ],
   ], 'txn_do: the failing transaction';
   ok !(grep {/\Abackend error \/transfers\//} keys %count), 'txn_do: no event of the caught error';
   is_deeply span_tree($event{'backend transaction /deliveries/3'}), [
     'db BEGIN',
-    'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
-    'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
-    'db UPDATE stock SET quantity = quantity + ? WHERE (sku = ?)',
+    'db INSERT INTO stock_moves ( note, quantity, sku) VALUES ( ?, ?, ? )',
+    'db SELECT me.sku, me.quantity FROM stock me WHERE ( me.sku = ? )',
+    'db UPDATE stock SET quantity = quantity + ? WHERE ( sku = ? )',
     'db COMMIT',
   ], 'txn_begin, committed in another method';
   # AutoCommit back on commits the empty transaction after the rollback
@@ -928,7 +925,7 @@ subtest 'GraphQL client' => sub {
   is_deeply [$json->encode($stored) =~ /(e2e-secret-\w+)/g], [], 'error: without the credentials';
 };
 
-# Rate-limited transactions make the job (direct transport) and the worker
+# Rate-limited spans make the job (direct transport) and the worker
 # (sender process) sample less, counted as backpressure; a limit of logs
 # alone does not
 subtest 'backpressure' => sub {
@@ -936,16 +933,16 @@ subtest 'backpressure' => sub {
   for my $scenario (qw(job worker logs)) {
     my @envelopes = grep { $_->{scenario} eq $scenario } @backpressure;
     ok $envelopes[0] && $envelopes[0]{limited}, "$scenario: the first envelope rate-limited";
-    my @sent = grep { !$_->{limited} && grep { $_->{type} eq 'transaction' } $_->{items}->@* } @envelopes;
+    my @sent = grep { !$_->{limited} && grep { $_->{type} eq 'span' } $_->{items}->@* } @envelopes;
     my %rates = map { ($_->{sample_rate} // 'none') => 1 } @sent;
-    my $backpressure = sum0 map { $_->{quantity} } grep { $_->{reason} eq 'backpressure' && $_->{category} eq 'transaction' }
+    my $backpressure = sum0 map { $_->{quantity} } grep { $_->{reason} eq 'backpressure' && $_->{category} eq 'span' }
       map { ($_->{report}{discarded_events} // [])->@* } grep { $_->{type} eq 'client_report' } map { $_->{items}->@* } @envelopes;
     if ($scenario eq 'logs') {
-      is scalar @sent, 60, "$scenario: every later transaction sent";
+      is scalar @sent, 60, "$scenario: the spans of every later root span sent";
       is_deeply [sort keys %rates], ['1'], "$scenario: at the configured rate";
       is $backpressure, 0, "$scenario: none dropped for backpressure";
     } else {
-      ok @sent, "$scenario: transactions sent after the limit";
+      ok @sent, "$scenario: spans sent after the limit";
       is_deeply [sort keys %rates], ['0.5'], "$scenario: at half the rate";
       cmp_ok $backpressure, '>', 0, "$scenario: the others counted as backpressure";
     }
@@ -958,12 +955,12 @@ subtest 'ZIP archives' => sub {
   my $export = $event{'account transaction #export'} or return fail 'no transaction of the export';
   my @operations = sort { $a->{start_timestamp} <=> $b->{start_timestamp} }
     grep { $_->{op} =~ /\Afile\.zip\./ } (entry($export, 'spans') // [])->@*;
-  is_deeply [map { join ' ', $_->{op}, $_->{description}, $_->{status} // () } @operations], [
+  is_deeply [map { join ' ', $_->{op}, $_->{description}, ($_->{status} // '') eq 'error' ? 'error' : () } @operations], [
     'file.zip.add templates',
     'file.zip.write export.zip',
     'file.zip.read export.zip',
     'file.zip.extract export.zip',    # the archive extracted from
-    'file.zip.read last-month.zip internal_error',
+    'file.zip.read last-month.zip error',
   ], 'a span per operation';
   my ($read) = grep { $_->{description} eq 'export.zip' && $_->{op} eq 'file.zip.read' } @operations;
   ok $read && $read->{data}{'file.size'} > 0 && $read->{data}{'file.zip.member_count'} > 1,
@@ -1002,7 +999,7 @@ subtest 'connections to the database' => sub {
     'with the database user';
 };
 
-subtest 'origin of transactions and spans' => sub {
+subtest 'origin of root spans and spans' => sub {
   my %transaction = (
     frontend  => 'auto.http.mojolicious',
     hypnotoad => 'auto.http.mojolicious',
@@ -1044,14 +1041,14 @@ subtest 'origin of transactions and spans' => sub {
   is_deeply \@wrong, [], 'origin of each integration';
 };
 
-subtest 'frontend transaction' => sub {
+subtest 'frontend request' => sub {
   plan skip_all => 'not in Sentry' if !$order;
   my $trace = $order->{contexts}{trace};
   is $trace->{op}, 'http.server', 'op';
   is $trace->{status}, 'ok', 'status';
 
   my @queries = queries($order);
-  # Sentry's API returns SQL reformatted over several lines
+  # Statements as written, some over several lines
   is_deeply [map { $_->{description} =~ s/\s+/ /gr } @queries], [
     'SELECT o.id, o.total, c.id AS customer_id, c.name AS customer FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = ?',
     'SELECT sku, quantity FROM order_lines WHERE order_id = ? ORDER BY sku',
@@ -1062,8 +1059,9 @@ subtest 'frontend transaction' => sub {
 
   for my $client (grep {defined} $lwp, $mojo) {
     is $client->{status}, 'ok', "$client->{description}: status";
-    # Encoded, because is() would take the string "200" for 200
-    is $json->encode([$client->{data}{'http.response.status_code'}]), '[200]',
+    # Encoded, because is() would take the string "200" for 200. Stored
+    # under another name than the attribute sent (http.response.status_code)
+    is $json->encode([$client->{data}{'http.response_status_code'}]), '[200]',
       "$client->{description}: status code as number";
   }
   ok $lwp,  'span of the LWP::UserAgent call';
@@ -1073,7 +1071,7 @@ subtest 'frontend transaction' => sub {
   ok $template, 'span of the template';
 
   # Behind nginx, not the address Mojolicious listens on
-  is((entry($order, 'request') // {})->{url}, FRONTEND . '/orders/1',
+  is((entry($order, 'request') // {})->{url}, stored_url(FRONTEND . '/orders/1'),
     'URL the client requested');
 };
 
@@ -1141,7 +1139,7 @@ subtest 'FastCGI application' => sub {
   is $trace->{op},     'http.server', 'op';
   is $trace->{status}, 'ok',          'status';
   ok !$trace->{parent_span_id}, 'starts the trace';
-  is((entry($profile, 'request') // {})->{url}, FRONTEND . '/account/',
+  is((entry($profile, 'request') // {})->{url}, stored_url(FRONTEND . '/account/'),
     'URL the client requested');
 
   my ($query) = queries($profile);
@@ -1156,9 +1154,9 @@ subtest 'FastCGI application' => sub {
   is $template && $template->{description}, 'profile.tt', 'span of the template';
 };
 
-# Applications name the transaction after what the request turned out to
-# serve, through the scope, as with the other SDKs
-subtest 'transaction named by the application' => sub {
+# Applications name the request after what it turned out to serve, through
+# the scope, as with the other SDKs
+subtest 'request named by the application' => sub {
   my $books = $event{'account transaction Books'};
   my $music = $event{'account transaction Music'};
   my $error = $event{'account error Music'};
@@ -1166,10 +1164,10 @@ subtest 'transaction named by the application' => sub {
   is $books->{title}, 'GET Books', 'name';
   is tag($error, 'transaction'), 'GET Music', 'error: transaction';
   is tag($books, 'product_kind'), 'Books', 'tag set with the name';
-  is $music->{contexts}{trace}{status}, 'internal_error', 'status of the failed one';
+  is $music->{contexts}{trace}{status}, 'error', 'status of the failed one';
   is tag($error, 'product_kind'), 'Music', 'error: tag';
   is $error->{contexts}{trace}{span_id}, $music->{contexts}{trace}{span_id},
-    'error: in the root span of its transaction';
+    'error: in the root span of its request';
 };
 
 subtest 'Template Toolkit error through CGI::Application::Plugin::TT' => sub {
@@ -1182,17 +1180,17 @@ subtest 'Template Toolkit error through CGI::Application::Plugin::TT' => sub {
   ok((grep { $_ eq 'My::Shop::Account::invoice' } @functions), 'the run mode is in the stack trace')
     or diag explain \@functions;
   my ($template) = spans($tx, op => 'template.render', description => 'invoice.tt');
-  is $template && $template->{status}, 'internal_error', 'span of the failed render';
+  is $template && $template->{status}, 'error', 'span of the failed render';
 };
 
 # Named after the rule of the dispatch table; a run mode the application
-# lacks is the client's error, not the application's
+# lacks answers 404 (an error of its span), but is no error event
 subtest 'CGI::Application::Dispatch' => sub {
   my $front   = $event{'cgi transaction GET /storefront/front'};
   my $missing = $event{'cgi transaction GET /:app/:rm'};
   plan skip_all => 'not in Sentry' if !$front || !$missing;
   is_deeply [map { [$_->{title}, $_->{contexts}{trace}{status}] } $front, $missing],
-    [['GET /storefront/front', 'ok'], ['GET /:app/:rm', 'not_found']], 'named after the rule';
+    [['GET /storefront/front', 'ok'], ['GET /:app/:rm', 'error']], 'named after the rule';
   my $query = $http->www_form_urlencode({
     project => $project_id, statsPeriod => '1h', field => 'id',
     query   => qq{e2e_run:$run event.type:error transaction:"GET /:app/:rm"},
@@ -1203,10 +1201,9 @@ subtest 'CGI::Application::Dispatch' => sub {
 subtest 'unknown run mode' => sub {
   my $tx = $event{'account transaction #AUTOLOAD'};
   plan skip_all => 'not in Sentry' if !$tx;
+  # The context with the requested run mode goes with errors only: root
+  # spans carry the contexts Sentry's conventions know
   is $tx->{title}, 'GET My::Shop::Account#AUTOLOAD', 'named after the fallback';
-  is $tx->{contexts}{'cgiapp.requested_run_mode'} // $tx->{contexts}{cgiapp}{requested_run_mode},
-    'nonsense', 'requested run mode in the context'
-    or diag explain $tx->{contexts};
 };
 
 # Grouping: a script's frames count by file name, not by the directory it is
@@ -1216,7 +1213,7 @@ subtest 'answers error_mode gives to exceptions' => sub {
   my $missing  = $event{'account transaction #order'};
   plan skip_all => 'not in Sentry' if !$redirect || !$missing;
   is $redirect->{contexts}{trace}{status}, 'ok',        'redirect: status';
-  is $missing->{contexts}{trace}{status},  'not_found', 'not found: status';
+  is $missing->{contexts}{trace}{status},  'error', 'not found: status';
   my $errors = api("organizations/$org/events/?" . $http->www_form_urlencode({
     project => $project_id, statsPeriod => '1h', field => 'transaction',
     query   => "e2e_run:$run event.type:error",
@@ -1244,7 +1241,7 @@ subtest 'error in a Mojolicious template' => sub {
     or diag explain [map { [@$_{qw(function filename lineNo)}] } @$frames];
   my ($template) = spans($tx, op => 'template.render', description => 'coupon.html.ep');
   ok $template, 'span of the template';
-  is $template && $template->{status}, 'internal_error', 'span of the failed render';
+  is $template && $template->{status}, 'error', 'span of the failed render';
 };
 
 subtest 'hypnotoad hot deployment' => sub {
@@ -1261,22 +1258,22 @@ subtest 'error across Mojolicious and FastCGI' => sub {
   my $voucher  = $event{'frontend error /vouchers/'};
   my $vouchers = $event{'frontend transaction /vouchers/'};
   plan skip_all => 'not in Sentry' if !$redeem || !$error || !$voucher || !$vouchers;
-  is $redeem->{contexts}{trace}{status}, 'internal_error', 'FastCGI: status';
+  is $redeem->{contexts}{trace}{status}, 'error', 'FastCGI: status';
   my $exception = (entry($error, 'exception') // {})->{values}[-1];
   like $exception->{value}, qr/\Avoucher service: 500\b/, 'FastCGI: message';
   is $exception->{mechanism}{handled}, JSON::PP::false, 'FastCGI: unhandled';
   is $error->{contexts}{trace}{span_id}, $redeem->{contexts}{trace}{span_id},
-    'FastCGI: in the root span of its transaction';
+    'FastCGI: in the root span of its request';
 
   $exception = (entry($voucher, 'exception') // {})->{values}[-1];
   is $exception->{value}, 'voucher expired', 'Mojolicious: message';
   is $voucher->{contexts}{trace}{span_id}, $vouchers->{contexts}{trace}{span_id},
-    'Mojolicious: in the root span of its transaction';
+    'Mojolicious: in the root span of its request';
   is $voucher->{contexts}{trace}{trace_id}, $error->{contexts}{trace}{trace_id},
     'both in one trace';
 };
 
-subtest 'backend transactions continue the trace of the calls' => sub {
+subtest 'backend requests continue the trace of the calls' => sub {
   for ([$prices, $lwp, 'LWP::UserAgent'], [$stock, $mojo, 'Mojo::UserAgent']) {
     my ($callee, $client, $name) = @$_;
     ok $callee && $client, "$name: call and callee in Sentry" or next;
@@ -1291,15 +1288,15 @@ subtest 'backend transactions continue the trace of the calls' => sub {
   }
 };
 
-subtest 'backend transaction' => sub {
+subtest 'backend request' => sub {
   plan skip_all => 'not in Sentry' if !$stock;
   my ($query) = spans($stock, op => 'db');
   ok $query, 'span of the query' or return;
   like $query->{data}{'db.system.name'}, qr/\A(?:mysql|mariadb)\z/, 'db.system.name';
 
-  my %headers = map { $_->[0] => $_->[1] } request_headers($stock);
-  ok exists $headers{'User-Agent'}, 'header names as sent over HTTP'
-    or diag explain [sort keys %headers];
+  # The attributes http.request.header.<name> are lists of strings, which
+  # Sentry does not store (yet); the user agent it keeps
+  is $stock->{contexts}{trace}{data}{'user_agent.original'}, 'Mojolicious (Perl)', 'user agent of the request';
 };
 
 subtest 'error in the backend' => sub {
@@ -1310,9 +1307,9 @@ subtest 'error in the backend' => sub {
   is $exception->{value}, 'card declined', 'message';
   is $exception->{mechanism}{handled}, JSON::PP::false, 'unhandled';
   is $error->{contexts}{trace}{trace_id}, $pay->{contexts}{trace}{trace_id},
-    'in the trace of its transaction';
+    'in the trace of its request';
   is $error->{contexts}{trace}{span_id}, $pay->{contexts}{trace}{span_id},
-    'in the root span of its transaction';
+    'in the root span of its request';
   my $checkout = $event{'frontend transaction /checkout'} // {};
   is $error->{contexts}{trace}{trace_id}, $checkout->{contexts}{trace}{trace_id},
     'in the trace of the frontend request';
@@ -1355,25 +1352,63 @@ subtest 'error in mod_perl' => sub {
   is $exception->{value}, 'report generator failed', 'message';
   is $exception->{mechanism}{handled}, JSON::PP::false, 'unhandled';
   is $error->{contexts}{trace}{span_id}, $crash->{contexts}{trace}{span_id},
-    'in the root span of its transaction';
+    'in the root span of its request';
   my $page = $event{'frontend transaction /report-crash'} // {};
   is $error->{contexts}{trace}{trace_id}, $page->{contexts}{trace}{trace_id},
     'in the trace of the frontend request';
 };
 
+# Spans arrive one by one (span v2), searchable in the spans dataset: the
+# root span of the order page carries the run's tag as an attribute, its
+# children belong to it as their segment, and the backend's root span
+# continues the frontend's call
+subtest 'streamed spans of the order page' => sub {
+  my ($root) = grep { ($_->{transaction} // '') eq 'GET /orders/:id' }
+    explore(spans => "e2e_run:$run is_transaction:true server.address:frontend", 1,
+    qw(id trace transaction span.op span.status));
+  return fail 'no root span of the order page' if !$root;
+  is_deeply [$root->@{qw(span.op span.status)}], ['http.server', 'ok'], 'root span of the request';
+
+  my @spans = explore(spans => "trace:$root->{trace}", 5,
+    qw(id parent_span span.op span.description transaction transaction.span_id is_transaction));
+  my @children = grep { ($_->{'transaction.span_id'} // '') eq $root->{id} && !$_->{is_transaction} } @spans;
+  ok((grep { ($_->{'span.op'} // '') eq 'db' } @children), 'spans of the queries, in the segment of the request');
+  ok !grep({ ($_->{transaction} // '') ne $root->{transaction} } @children),
+    'the children carry the name of their segment';
+
+  my ($call) = grep { ($_->{'span.description'} // '') eq 'GET http://backend:5000/prices/1' } @children;
+  my ($prices) = grep { $_->{is_transaction} && ($_->{transaction} // '') =~ m{/prices/} } @spans;
+  is $prices && $prices->{parent_span}, $call && $call->{id},
+    'the root span of the backend continues the call';
+};
+
 done_testing;
 
-# The full events of @expected found until WAIT_SENTRY, by "service type
-# path"
+# The events (errors, messages, feedback) and root spans of @expected found
+# until WAIT_SENTRY, by "service type path": root spans as "transaction"
 sub wait_for_events () {
   my $deadline = time + WAIT_SENTRY;
-  my $query    = join '&', "project=$project_id", 'statsPeriod=1h',
+  my $events   = join '&', "project=$project_id", 'statsPeriod=1h',
     'per_page=100', "query=e2e_run:$run",
     map {"field=$_"} qw(id event.type transaction url server_name product_kind);
-  my %found;
+  my $roots = $http->www_form_urlencode({
+    project => $project_id, statsPeriod => '1h', per_page => 100, dataset => 'spans',
+    query   => "e2e_run:$run is_transaction:true",
+    field   => [qw(id trace transaction url.full server.address product_kind)],
+  });
+  my (%found, %root_of);
   while (1) {
     my %ids;
-    for my $row (api_rows("organizations/$org/events/?$query")) {
+    my @rows = (
+      api_rows("organizations/$org/events/?$events"),
+      map { +{
+        $_->%*,
+        'event.type' => 'transaction',
+        server_name  => $_->{'server.address'},
+        url          => $_->{'url.full'},
+      } } api_rows("organizations/$org/events/?$roots"),
+    );
+    for my $row (@rows) {
       $ids{"$row->{server_name} $row->{'event.type'}"}{ $row->{id} } = 1;
       for my $expected (@expected) {
         my ($service, $type, $path) = $expected->@*;
@@ -1381,6 +1416,7 @@ sub wait_for_events () {
           || ($row->{server_name} // '') ne $service
           || index(join(' ', map { $_ // '' } $row->@{qw(transaction url product_kind)}), $path) < 0;
         $found{"$service $type $path"} //= $row->{id};
+        $root_of{ $row->{id} } = $row if $type eq 'transaction';
         $ids{"$service $type $path"}{ $row->{id} } = 1;
       }
     }
@@ -1388,8 +1424,78 @@ sub wait_for_events () {
     last if keys %found == @expected || time > $deadline;
     sleep POLL_SECONDS;
   }
-  return map { ($_ => api("projects/$org/$project/events/$found{$_}/")) }
-    keys %found;
+  return map {
+    my $id = $found{$_};
+    ($_ => $root_of{$id} ? segment($root_of{$id}) : api("projects/$org/$project/events/$id/"))
+  } keys %found;
+}
+
+# All attributes of a span as stored, by name and as their type: the API
+# names numbers of custom attributes tags[name,number] and gives integers
+# as strings
+sub span_attributes ($trace_id, $span_id) {
+  my $item = api("projects/$org/$project/trace-items/$span_id/?trace_id=$trace_id&item_type=spans");
+  return { map {
+    my $name  = $_->{name} =~ s/\Atags\[(.+),\w+\]\z/$1/r;
+    my $value = $_->{value};
+    $value = 0 + $value if defined $value && ($_->{type} eq 'int' || $_->{type} eq 'float');
+    ($name => $value)
+  } $item->{attributes}->@* };
+}
+
+# A root span and the spans of its segment (span streaming) in the shape
+# of the transaction events the checks were written for: contexts.trace,
+# tags, the request entry and the spans with their attributes as data
+sub segment ($root) {
+  my $parameters = $http->www_form_urlencode({
+    project => $project_id, statsPeriod => '1h', per_page => 100, dataset => 'spans',
+    query   => "trace:$root->{trace} transaction.span_id:$root->{id}",
+    field   => [qw(id parent_span is_transaction precise.start_ts precise.finish_ts)],
+  });
+  my @spans = map {
+    my $data = span_attributes($root->{trace}, $_->{id});
+    +{
+      span_id         => $_->{id},
+      parent_span_id  => $_->{parent_span},
+      is_segment      => $_->{is_transaction},
+      op              => $data->{'span.op'},
+      # The name sent: Sentry derives span.description from it for some
+      # ops (e.g. the URL of an HTTP call)
+      description     => $data->{'span.name'},
+      status          => $data->{'span.status'},
+      origin          => $data->{origin},
+      start_timestamp => $_->{'precise.start_ts'},
+      timestamp       => $_->{'precise.finish_ts'},
+      data            => $data,
+    }
+  } sort { $a->{'precise.start_ts'} <=> $b->{'precise.start_ts'} }
+    api_rows("organizations/$org/events/?$parameters");
+  my ($top) = grep { $_->{is_segment} } @spans or return undef;
+  my $data = $top->{data};
+  return {
+    id             => $top->{span_id},
+    title          => $root->{transaction},
+    transaction    => $root->{transaction},
+    startTimestamp => $top->{start_timestamp},
+    endTimestamp   => $top->{timestamp},
+    errors         => [],
+    contexts       => {
+      trace => {
+        trace_id       => $root->{trace},
+        span_id        => $top->{span_id},
+        parent_span_id => $top->{parent_span_id},
+        $top->%{qw(op status origin data)},
+      },
+    },
+    tags => [map { +{ key => $_, value => $data->{$_} } } grep { !/[.:]/ } sort keys $data->%*],
+    entries => [
+      { type => 'spans', data => [grep { !$_->{is_segment} } @spans] },
+      {
+        type => 'request',
+        data => { url => $data->{'url.full'}, method => $data->{'http.request.method'} },
+      },
+    ],
+  };
 }
 
 # Seconds a call took beyond the transaction it called
@@ -1487,6 +1593,12 @@ sub sessions ($release) {
 }
 
 # Seconds since the epoch of an ISO 8601 time as Sentry gives it (UTC)
+# A URL as Sentry stores it in url.full of a span: Relay replaces IP
+# addresses
+sub stored_url ($url) {
+  return $url =~ s{\A(\w+://)\d+\.\d+\.\d+\.\d+(?=[:/])}{$1\[ip\]}r;
+}
+
 sub iso_time ($string) {
   my @time = $string =~ /\A(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)/ or return 0;
   return Time::Local::timegm(@time[5, 4, 3, 2], $time[1] - 1, $time[0]);
@@ -1534,8 +1646,8 @@ sub frames ($event) {
   return ($exception->{values}[-1]{stacktrace}{frames} // [])->@*;
 }
 
-# The spans below the transaction as nested list of "op description
-# [status]", in the order started, without connecting (once per process)
+# The spans below the root span as nested list of "op description" and
+# " [error]" for failed ones, in the order started, without connecting (once per process)
 sub span_tree ($event) {
   my %children;
   push $children{ $_->{parent_span_id} }->@*, $_
@@ -1543,7 +1655,7 @@ sub span_tree ($event) {
   my $tree;
   $tree = sub ($id) {
     return [map {
-      my $line = "$_->{op} " . ($_->{description} =~ s/\s+/ /gr) . ($_->{status} ? " [$_->{status}]" : '');
+      my $line = "$_->{op} " . ($_->{description} =~ s/\s+/ /gr) . (($_->{status} // '') eq 'error' ? ' [error]' : '');
       my $below = $tree->($_->{span_id});
       ($line, @$below ? $below : ());
     } sort { $a->{start_timestamp} <=> $b->{start_timestamp} } ($children{$id} // [])->@*];
@@ -1566,6 +1678,3 @@ sub cache_spans ($event) {
     (entry($event, 'spans') // [])->@*;
 }
 
-sub request_headers ($event) {
-  return ((entry($event, 'request') // {})->{headers} // [])->@*;
-}

@@ -65,9 +65,9 @@ Enabled by default. Records connecting with L<Net::FTP> (C<new>, which
 includes the server's greeting) and the methods C<login>, C<cwd>, C<cdup>,
 C<ls>, C<dir>, C<get>, C<put>, C<put_unique>, C<append>, C<delete>,
 C<rename>, C<mkdir>, C<rmdir>, C<size>, C<mdtm> and C<quit> as spans with
-op C<ftp.client> and breadcrumbs with category C<ftp>, described by the
-method and the remote path (e.g. C<get /pub/report.csv>), with
-C<server.address> (the host as given to C<new>) and C<server.port>. Sentry
+op C<ftp.client> and breadcrumbs with category C<ftp>, named after the
+method and the remote path (e.g. C<get /pub/report.csv>), with the
+attributes C<server.address> (the host as given to C<new>) and C<server.port>. Sentry
 defines no op for FTP; this follows C<http.client>. A transfer's span
 covers the whole transfer.
 
@@ -76,7 +76,7 @@ L<Sentry::SDK/"send_default_pii">, parts of paths that look like ids or
 tokens are replaced by C<*>, as in cache keys.
 
 A method that fails (the server answered with an error code, or C<new>
-could not connect) gives the span the status C<internal_error> and the
+could not connect) gives the span the status C<error> and the
 breadcrumb the level C<error>; return values and exceptions are unchanged.
 Methods built on others (e.g. C<rmdir> with C<$recurse>) get child spans
 for them.

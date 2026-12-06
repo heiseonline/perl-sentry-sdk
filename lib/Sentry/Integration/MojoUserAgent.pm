@@ -43,7 +43,7 @@ sub install ($self) {
   return;
 }
 
-# What _start uses of the transaction
+# What _start uses of the transaction (of Mojo::Transaction)
 use constant _USED_API => (
   ['Mojo::Transaction',       qw(req res error)],
   ['Mojo::Message::Request',  qw(method url headers)],
@@ -69,8 +69,7 @@ sub _start ($self, $tx) {
     = $self->http_client_span_context($method, $req->url->to_string);
   my $data   = $span_context->{data};
   my $parent = $self->tracing && Sentry::Scope->get_active_span;
-  my $span   = $parent
-    && $parent->start_child({ origin => $self->origin, $span_context->%* });
+  my $span   = $parent && $self->start_child_span($parent, $span_context);
 
   $self->propagate_trace(
     $span,
@@ -91,14 +90,14 @@ sub _start ($self, $tx) {
 
     return unless $span;
     if ($died) {
-      $span->status('internal_error');
+      $span->set_status('error');
     } elsif ($status) {
       $span->set_http_status($status);
       $self->set_response_length($span, $tx->res->headers->content_length);
     } elsif ($tx->error) {
-      $span->status('internal_error');
+      $span->set_status('error');
     }
-    $span->finish;
+    $span->end;
   };
 }
 
@@ -114,7 +113,10 @@ Sentry::Integration::MojoUserAgent - Spans and breadcrumbs for Mojo::UserAgent
 
 Enabled by default. Records blocking and non-blocking requests of
 L<Mojo::UserAgent> as span (op C<http.client>) and breadcrumb (category
-C<http>). Non-blocking requests are recorded when the response arrives,
+C<http>), with the attributes C<url>, C<http.request.method>,
+C<http.query>, C<http.response.status_code> and
+C<http.response_content_length>; responses from 400 on and requests
+that fail get status C<error>. Non-blocking requests are recorded when the response arrives,
 their breadcrumb goes to the isolation scope that was in effect when the
 request was started. Credentials in URLs are filtered. Adds the C<sentry-trace> and C<baggage>
 headers, see L<Sentry::SDK/"trace_propagation_targets">.

@@ -10,7 +10,7 @@ use Sentry::Util             qw(random);
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
 
 # The trace of a unit of work (e.g. a request): errors without span are
-# linked by it, transactions continuing it join it, outgoing requests
+# linked by it, root spans continuing it join it, outgoing requests
 # propagate it.
 has trace_id => sub { Sentry::Tracing::TraceId->generate };
 
@@ -22,7 +22,7 @@ has span_id => sub { Sentry::Tracing::SpanId->generate };
 has parent_span_id => undef;
 has parent_sampled => undef;
 
-# Decides the sampling of all transactions of the trace (sample_rand <
+# Decides the sampling of all root spans of the trace (sample_rand <
 # sample_rate), so that services with the same rate keep or drop a trace
 # together
 has sample_rand => sub { _sample_rand(0, 1) };
@@ -157,16 +157,16 @@ sub to_trace_parent ($self) {
     defined $sampled ? ($sampled ? 1 : 0) : ();
 }
 
-# Of a trace without transaction: tracing is disabled, or errors are
-# captured outside of transactions
+# Of a trace without recorded span: tracing is disabled, or errors are
+# captured outside of spans
 sub dynamic_sampling_context ($self, $client) {
   return $self->freeze_dynamic_sampling_context($client,
     sample_rate => $client->get_options->{traces_sample_rate});
 }
 
-# Like sentry-python's start_transaction: a context frozen before (e.g. the
-# incoming one) gets the rate a transaction was sampled with, so that
-# Sentry extrapolates this service's transactions with it
+# Like sentry-python: a context frozen before (e.g. the incoming one) gets
+# the rate the root span was sampled with, so that Sentry extrapolates this
+# service's spans with it
 sub update_sample_rate ($self, $sample_rate) {
   my $frozen = $self->_dynamic_sampling_context or return;
   $frozen->{sample_rate} = "$sample_rate";
@@ -174,7 +174,7 @@ sub update_sample_rate ($self, $sample_rate) {
 }
 
 # Frozen once made: a trace has one dynamic sampling context. Made by the
-# client from the given values of the trace (e.g. its transaction's
+# client from the given values of the trace (e.g. its root span's
 # sampling decision) unless the trace came with one.
 sub freeze_dynamic_sampling_context ($self, $client, %trace) {
   my $frozen = $self->_dynamic_sampling_context;
@@ -212,8 +212,7 @@ Internal. The
 L<propagation context|https://develop.sentry.dev/sdk/foundations/trace-propagation/>
 of the isolation scope: the trace a unit of work (e.g. a request) belongs
 to, continued from incoming C<sentry-trace> and C<baggage> headers or new.
-Errors outside of transactions carry it, transactions continuing it join
-it, and outgoing requests propagate it while no span is active or tracing
+Errors outside of spans carry it, root spans continuing it join it, and outgoing requests propagate it while no span is active or tracing
 is disabled. It holds the dynamic sampling context of the trace, which is
 frozen once it is used.
 
@@ -265,14 +264,14 @@ stays the same from then on.
   $propagation->update_sample_rate(0.25);
 
 Sets the sample rate of a frozen dynamic sampling context, e.g. the
-incoming one, to the rate a transaction was sampled with, as
-sentry-python does unless the transaction followed the incoming decision.
+incoming one, to the rate a root span was sampled with, as sentry-python
+does unless the root span followed the incoming decision.
 
 =head2 dynamic_sampling_context
 
   my $context = $propagation->dynamic_sampling_context($client);
 
-The same for a trace without transaction, with the C<traces_sample_rate>
+The same for a trace without recorded span, with the C<traces_sample_rate>
 of the client as sample rate.
 
 =cut

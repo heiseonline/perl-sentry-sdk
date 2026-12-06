@@ -7,13 +7,15 @@ use Local::LinearTime qw(linear_ok);
 use Local::Match      qw(is_matching timestamp);
 use Local::Mock       qw(spy);
 use Local::Client     qw(init_db_client);
+use Local::Mock       qw(spy);
+use Local::Recorded   qw(attributes_of sent_spans start_root_span);
 use Local::Scopes     qw(fresh_scopes);
 use Scalar::Util      qw(refaddr weaken);
 use Sentry::Scope;
 use Sentry::Integration::DBI;
 use Sentry::Integration::DieHandler;
 use Sentry::Stacktrace::Registry;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 
 Sentry::Integration::DBI->new->setup_once;
 
@@ -34,6 +36,28 @@ sub install_wrapping_handler () {
 }
 
 my $INSERT = 'INSERT INTO users VALUES (?, ?)';
+
+# A client keeping the spans it sends
+sub init_client (%options) {
+  init_db_client(
+    traces_sample_rate => 1,
+    transport          => Sentry::Transport::Memory->new,
+    %options
+  );
+  return;
+}
+
+# The spans sent but the root, in the order they ended
+sub children () {
+  return [grep { !$_->{is_segment} } sent_spans()->@*];
+}
+
+# Leaves out the spans sent so far
+sub forget_spans () {
+  sent_spans();
+  Sentry::Scope->get_client->transport->clear;
+  return;
+}
 
 sub My::DBError::message ($self) { $self->{message} }
 
@@ -58,22 +82,25 @@ describe 'Sentry::Integration::DBI' => sub {
     $dbh->do('CREATE TABLE users (name TEXT, password TEXT)');
 
     fresh_scopes();
-    init_db_client();
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    init_client();
+    $span = start_root_span();
   };
 
   my $recorded = sub {
     return [
       Sentry::Scope->get_isolation_scope->breadcrumbs,
-      [map { [$_->op, $_->description, $_->data] } $span->spans->@*],
+      [
+        map { [$_->{attributes}{'sentry.op'}, $_->{name}, attributes_of($_)] }
+          children()->@*
+      ],
     ];
   };
 
   it 'marks its spans as made by the integration' => sub {
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
-    is_deeply [map { $_->origin } $span->spans->@*], ['auto.db.dbi'];
+    is_deeply [map { $_->{attributes}{'sentry.origin'} } children()->@*],
+      ['auto.db.dbi'];
   };
 
   it 'records statements without bind values by default' => sub {
@@ -95,12 +122,12 @@ describe 'Sentry::Integration::DBI' => sub {
   };
 
   it 'records bind values with record_sql_params' => sub {
-    init_db_client(record_sql_params => 1);
+    init_client(record_sql_params => 1);
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
     is_matching [
       Sentry::Scope->get_isolation_scope->breadcrumbs,
-      $span->spans->[0]->data
+      attributes_of(children()->[0])
       ],
       [
         [query_crumb($INSERT, data => { 'db.params' => ['jane', 'secret'] })],
@@ -116,17 +143,17 @@ describe 'Sentry::Integration::DBI' => sub {
 
   it 'records the bind values of selectall_hashref after its attributes' =>
     sub {
-      init_db_client(record_sql_params => 1);
+      init_client(record_sql_params => 1);
       $dbh->selectall_hashref('SELECT ? AS k', 'k', {}, 42);
 
-      is_deeply [map { $_->data->{'db.params'} } $span->spans->@*], [[42]];
+      is_deeply [map { $_->{attributes}{'db.params'} } children()->@*], [[42]];
     };
 
   it 'records one span for statements that run execute internally' => sub {
     $dbh->do($INSERT, undef, 'jane', 'secret');
     $dbh->selectall_arrayref('SELECT * FROM users');
 
-    is_deeply [map { $_->description } $span->spans->@*],
+    is_deeply [map { $_->{name} } children()->@*],
       [$INSERT, 'SELECT * FROM users'];
   };
 
@@ -134,8 +161,7 @@ describe 'Sentry::Integration::DBI' => sub {
     my $sth = $dbh->prepare('SELECT name FROM users');
     $dbh->selectall_arrayref($sth);
 
-    is_deeply [map { $_->description } $span->spans->@*],
-      ['SELECT name FROM users'];
+    is_deeply [map { $_->{name} } children()->@*], ['SELECT name FROM users'];
   };
 
   it 'marks failing statements and rethrows' => sub {
@@ -147,9 +173,9 @@ describe 'Sentry::Integration::DBI' => sub {
 
     is_deeply [
       !!($error =~ /no such table/),
-      map { [$_->status, defined $_->timestamp] } $span->spans->@*
+      map { [$_->{status}, defined $_->{end_timestamp}] } children()->@*
       ],
-      [!!1, ['internal_error', 1]];
+      [!!1, ['error', 1]];
   };
 
   it 'passes the arguments of do and select* to the driver as given' => sub {
@@ -189,7 +215,7 @@ describe 'Sentry::Integration::DBI' => sub {
       $@;
     };
 
-    is_deeply [$errsv, scalar $span->spans->@*], ["earlier\n", 2];
+    is_deeply [$errsv, scalar children()->@*], ["earlier\n", 2];
   };
 
   describe 'transactions' => sub {
@@ -206,10 +232,10 @@ describe 'Sentry::Integration::DBI' => sub {
     };
     my $insert = q{INSERT INTO users VALUES ('jane', 'secret')};
 
-    # Of the spans: description, status and whether it finished
+    # Of the spans: name, status and whether it ended
     my $outcome = sub {
-      [map { [$_->description, $_->status, defined $_->timestamp] }
-          $span->spans->@*];
+      [map { [$_->{name}, $_->{status}, defined $_->{end_timestamp}] }
+          children()->@*];
     };
 
     # A commit failing: a deferred foreign key violated
@@ -220,7 +246,7 @@ describe 'Sentry::Integration::DBI' => sub {
           . ' DEFERRABLE INITIALLY DEFERRED)');
       $dbh->begin_work;
       $dbh->do('INSERT INTO posts VALUES (42)');
-      $span->spans([]);
+      forget_spans();
     };
 
     it 'records begin_work, commit and rollback as operations' => sub {
@@ -264,7 +290,7 @@ describe 'Sentry::Integration::DBI' => sub {
     };
 
     it 'records nothing new for connections and commits without one' => sub {
-      $span->spans([]);
+      forget_spans();
       local $SIG{__WARN__} = sub (@) { };
       my $manual = DBI->connect('dbi:SQLite::memory:', '', '',
         { AutoCommit => 0, RaiseError => 1, PrintError => 0 });
@@ -274,7 +300,7 @@ describe 'Sentry::Integration::DBI' => sub {
       $automatic->rollback;
       $manual->commit;
 
-      is_deeply [map { $_->description } $span->spans->@*],
+      is_deeply [map { $_->{name} } children()->@*],
         ['connect', 'connect', 'COMMIT'];
     };
 
@@ -283,7 +309,7 @@ describe 'Sentry::Integration::DBI' => sub {
       my $error = eval { $dbh->commit; 1 } ? undef : $@;
 
       is_deeply [!!($error =~ /FOREIGN KEY constraint failed/), $outcome->()],
-        [!!1, [['COMMIT', 'internal_error', 1]]];
+        [!!1, [['COMMIT', 'error', 1]]];
     };
 
     it 'marks a commit returning false without RaiseError' => sub {
@@ -291,12 +317,11 @@ describe 'Sentry::Integration::DBI' => sub {
       local $dbh->{RaiseError} = 0;
       my $committed = $dbh->commit;
 
-      is_deeply [!!$committed, $outcome->()],
-        [!!0, [['COMMIT', 'internal_error', 1]]];
+      is_deeply [!!$committed, $outcome->()], [!!0, [['COMMIT', 'error', 1]]];
     };
 
     it 'is inactive when the client does not use it' => sub {
-      init_db_client(default_integrations => 0);
+      init_client(default_integrations => 0);
       $dbh->begin_work;
       $dbh->commit;
       $dbh->{AutoCommit} = 0;
@@ -306,84 +331,17 @@ describe 'Sentry::Integration::DBI' => sub {
     };
   };
 
-  describe 'fetching' => sub {
+  describe 'rows' => sub {
     my $returned = sub {
-      [map { $_->data->{'db.response.returned_rows'} } $span->spans->@*];
+      [map { $_->{attributes}{'db.response.returned_rows'} } children()->@*];
     };
 
     before each => sub {
       $dbh->do($INSERT, undef, $_, 'secret') for qw(jane john);
-      $span->spans([]);
+      forget_spans();
     };
 
-    it 'records the rows fetched and the time it took' => sub {
-      my $sth = $dbh->prepare('SELECT name FROM users');
-      $sth->execute;
-      my @names;
-      while (my $row = $sth->fetchrow_arrayref) { push @names, $row->[0] }
-      my $data = $span->spans->[0]->data;
-
-      is_deeply [
-        \@names,
-        $data->{'db.response.returned_rows'},
-        $data->{'db.fetch.duration_ms'} > 0
-        ],
-        [['jane', 'john'], 2, !!1];
-    };
-
-    it 'counts each fetch method once' => sub {
-      my %fetch = (
-        fetch          => sub ($sth) { $sth->fetch while $sth->{Active} },
-        fetchrow_array =>
-          sub ($sth) { 1 while my @row = $sth->fetchrow_array },
-        fetchrow_hashref      => sub ($sth) { 1 while $sth->fetchrow_hashref },
-        fetchall_arrayref     => sub ($sth) { $sth->fetchall_arrayref },
-        fetchall_hashref      => sub ($sth) { $sth->fetchall_hashref('name') },
-        scalar_fetchrow_array =>
-          sub ($sth) { 1 while defined scalar $sth->fetchrow_array },
-        batches => sub ($sth) {
-          1 while ($sth->fetchall_arrayref(undef, 1) // [])->@*;
-        },
-      );
-      for my $name (sort keys %fetch) {
-        my $sth = $dbh->prepare('SELECT name, password FROM users');
-        $sth->execute;
-        $fetch{$name}->($sth);
-      }
-
-      is_deeply $returned->(), [(2) x keys %fetch];
-    };
-
-    it 'counts rows of NULL columns' => sub {
-      $dbh->do('INSERT INTO users VALUES (NULL, NULL)');
-      $span->spans([]);
-      my $sth = $dbh->prepare('SELECT name FROM users');
-      $sth->execute;
-      while ($sth->{Active}) { my $name = $sth->fetchrow_array }
-
-      is_deeply $returned->(), [3];
-    };
-
-    it 'starts counting again with each execution' => sub {
-      my $sth = $dbh->prepare('SELECT name FROM users WHERE name = ?');
-      for my $name (qw(jane nobody)) {
-        $sth->execute($name);
-        $sth->fetchall_arrayref;
-      }
-
-      is_deeply $returned->(), [1, 0];
-    };
-
-    it 'leaves the span of an earlier execution alone' => sub {
-      my $sth = $dbh->prepare('SELECT name FROM users');
-      $sth->execute;
-      $sth->fetch;
-      my $rows = $dbh->selectall_arrayref($sth);
-
-      is_deeply $returned->(), [1, 2];
-    };
-
-    it 'records the rows of the select methods' => sub {
+    it 'are those the select methods returned' => sub {
       my $sql     = 'SELECT name, password FROM users';
       my @results = (
         scalar $dbh->selectall_arrayref($sql),
@@ -400,6 +358,15 @@ describe 'Sentry::Integration::DBI' => sub {
       $dbh->do('DELETE FROM users WHERE 0');
 
       is_deeply $returned->(), [2, 2, 2, 2, 2, 1, 0, 1, undef, undef, undef];
+    };
+
+    # Fetched after the span of execute was sent
+    it 'are not recorded for statement handles' => sub {
+      my $sth = $dbh->prepare('SELECT name FROM users');
+      $sth->execute;
+      my $names = $sth->fetchall_arrayref;
+
+      is_deeply [$names, $returned->()], [[['jane'], ['john']], [undef]];
     };
   };
 
@@ -425,16 +392,16 @@ describe 'Sentry::Integration::DBI' => sub {
       eval { $dbh->do($sql, undef, ('x') x ($sql =~ tr/?//)) };
     }
 
-    is_deeply [map { $_->op } $span->spans->@*],
+    is_deeply [map { $_->{attributes}{'sentry.op'} } children()->@*],
       [('db.lock') x 10, ('db') x 3];
   };
 
   describe 'query source' => sub {
     my $source = sub (%options) {
-      init_db_client(enable_db_query_source => 1, %options);
+      init_client(enable_db_query_source => 1, %options);
       my $line = __LINE__ + 1;
       $dbh->selectall_arrayref('SELECT name FROM users');
-      my %data = $span->spans->[0]->data->%*;
+      my %data = children()->[0]{attributes}->%*;
       return { map { ($_ => $data{$_}) } grep {/^code\./} keys %data }, $line;
     };
 
@@ -467,8 +434,12 @@ describe 'Sentry::Integration::DBI' => sub {
 
   describe 'connecting' => sub {
     my $spans = sub {
-      [map { [$_->op, $_->description, $_->data, $_->status] }
-          $span->spans->@*];
+      [
+        map { [
+          $_->{attributes}{'sentry.op'}, $_->{name},
+          attributes_of($_),             $_->{status}
+        ] } children()->@*
+      ];
     };
 
     it 'records connections made, not cached ones reused' => sub {
@@ -485,7 +456,7 @@ describe 'Sentry::Integration::DBI' => sub {
             'db.namespace'   => ':memory:',
             'db.user'        => 'app'
           },
-          undef
+          'ok'
         ]];
     };
 
@@ -507,7 +478,7 @@ describe 'Sentry::Integration::DBI' => sub {
               'db.driver.name' => 'DBD::SQLite',
               'db.namespace'   => '/nonexistent/dir/x.db'
             },
-            'internal_error'
+            'error'
           ]]
         ];
     };
@@ -579,7 +550,7 @@ describe 'Sentry::Integration::DBI' => sub {
   };
 
   it 'is inactive when the client does not use it' => sub {
-    init_db_client(default_integrations => 0);
+    init_client(default_integrations => 0);
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
     is_deeply $recorded->(), [[], []];

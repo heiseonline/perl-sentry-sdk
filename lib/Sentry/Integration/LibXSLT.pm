@@ -111,7 +111,7 @@ grouped like those of template engines.
 
 Spans of Perl functions the stylesheet calls (C<register_function>) are
 children of the stylesheet's span. A transformation that fails gets status
-C<internal_error>; return values and errors are unchanged. Serializing the
+C<error>; return values and errors are unchanged. Serializing the
 result (C<output_as_bytes> and the like) is not recorded.
 
 =head1 ATTRIBUTES

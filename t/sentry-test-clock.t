@@ -26,28 +26,29 @@ describe 'Sentry::Test::Clock' => sub {
   };
 
   it 'stops the time of what the SDK sends, until advanced' => sub {
-    my $clock       = Sentry::Test::Clock->freeze(EPOCH);
-    my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
+    my $clock = Sentry::Test::Clock->freeze(EPOCH);
+    my $root  = Sentry::SDK->start_span({ name => 'job' });
     Sentry::SDK->add_breadcrumb({ message => 'started' });
     $clock->advance(0.5);
-    my $span = $transaction->start_child({ op => 'db' });
+    my $span = Sentry::SDK->start_span({ name => 'query' });
     $clock->advance(0.25);
-    $span->finish;
+    $span->end;
     Sentry::SDK->capture_message('done');
-    $transaction->finish;
-    my ($event, $sent) = ($sentry->last_event, $sentry->last_transaction);
+    $root->end;
+    my $event = $sentry->last_event;
 
     is_deeply [
       $event->{timestamp},
       [map { $_->{timestamp} } $event->{breadcrumbs}->@*],
-      $sent->@{qw(start_timestamp timestamp)},
-      [map { [$_->@{qw(start_timestamp timestamp)}] } $sent->{spans}->@*],
+      [
+        map { [$_->@{qw(name start_timestamp end_timestamp)}] }
+          $sentry->spans->@*
+      ],
       ],
       [
         EPOCH + 0.75,
-        [EPOCH], EPOCH,
-        EPOCH + 0.75,
-        [[EPOCH + 0.5, EPOCH + 0.75]]
+        [EPOCH],
+        [['query', EPOCH + 0.5, EPOCH + 0.75], ['job', EPOCH, EPOCH + 0.75]]
       ];
   };
 
@@ -90,17 +91,17 @@ describe 'Sentry::Test::Clock' => sub {
 
   # As NTP stepping the system's time back does
   it 'sets the wall clock alone' => sub {
-    my $clock       = Sentry::Test::Clock->freeze(EPOCH);
-    my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
+    my $clock = Sentry::Test::Clock->freeze(EPOCH);
+    my $root  = Sentry::SDK->start_span({ name => 'job' });
     $clock->advance(2)->set_wall_clock(EPOCH - 3600);
     my $timestamp = Sentry::Clock::now();
-    $transaction->finish;
-    my $sent = $sentry->last_transaction;
+    $root->end;
+    my $sent = $sentry->last_root_span;
 
     is_deeply [
       $timestamp,
       Sentry::Clock::monotonic(),
-      $sent->@{qw(start_timestamp timestamp)},
+      $sent->@{qw(start_timestamp end_timestamp)},
       error_of(sub { $clock->set_wall_clock('yesterday') }),
       ],
       [

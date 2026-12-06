@@ -32,13 +32,12 @@ and pending events are sent when the process exits.
 
   Sentry::SDK->init({ traces_sample_rate => 1.0 });
 
-  my $transaction = Sentry::SDK->start_transaction(
-    { name => 'nightly import', op => 'task' });
-  Sentry::SDK->get_current_scope->set_span($transaction);
+  my $span = Sentry::SDK->start_span(
+    { name => 'nightly import', attributes => { 'sentry.op' => 'task' } });
 
   eval { run_import(); 1 } or Sentry::SDK->capture_exception($@);
 
-  $transaction->finish;
+  $span->end;
 
 An exception that ends the script is reported, too (see
 L<Sentry::Integration::DieHandler>); the exit status is the same as
@@ -67,15 +66,20 @@ next:
   while (my $job = $queue->next) {
     Sentry::SDK->with_isolation_scope(sub ($scope) {
       Sentry::SDK->set_tag(job_type => $job->type);
-      my $transaction = Sentry::SDK->start_transaction(
-        { name => $job->type, op => 'queue.process', source => 'task' });
-      Sentry::SDK->get_current_scope->set_span($transaction);
+      my $span = Sentry::SDK->start_span({
+        name        => $job->type,
+        parent_span => undef,
+        attributes  => {
+          'sentry.op'                  => 'queue.process',
+          'sentry.segment.name.source' => 'component',
+        },
+      });
 
       eval { $job->run; 1 } or do {
         Sentry::SDK->capture_exception($@);
-        $transaction->status('internal_error');
+        $span->set_status('error');
       };
-      $transaction->finish;
+      $span->end;
     });
   }
 
@@ -96,7 +100,7 @@ L</"Distributed tracing">.
 Exceptions that end the script are reported, also with
 C<use CGI::Carp qw(fatalsToBrowser)>, whose error page still shows. From
 C<init> on, the script is one request (see L<Sentry::Integration::CGI>):
-its events carry the request data, and it gets a transaction named after
+its events carry the request data, and it gets a root span named after
 method and path, which ends with the HTTP status the script printed when
 the process exits. Initialize the SDK before the script changes C<%ENV>.
 Without a DSN, C<init> warns in a CGI request, as that is a
@@ -110,7 +114,7 @@ misconfiguration there.
   use CGI::Application::Plugin::Sentry;
 
 That is all: the plugin initializes the SDK at the first request from the
-C<SENTRY_*> environment variables. Every request gets a transaction named
+C<SENTRY_*> environment variables. Every request gets a root span named
 after the class and run mode (C<My::App#show>) and its exceptions are
 reported. Options go into the application parameter C<sentry_options>:
 
@@ -145,7 +149,7 @@ FastCGI loop (see L<Sentry::Integration::CGIApplication>).
   }
 
 Initialize before the loop. Every request gets its own scopes and a
-transaction; L<CGI::Application> applications in the loop adopt it. Events
+root span; L<CGI::Application> applications in the loop adopt it. Events
 are handed to a sender process, so the next request does not wait for
 Sentry (see L</SENDING>). With a process manager such as
 L<FCGI::ProcManager>, initialize in the manager, before it forks. Details:
@@ -176,7 +180,7 @@ C<STDIN>:
 mod_perl hides the environment of the server from Perl: pass the
 C<SENTRY_*> variables with C<PerlPassEnv> or C<PerlSetEnv>. Initialized in
 the startup file, every request of the server gets its own scopes and a
-transaction, whatever handles it:
+root span, whatever handles it:
 
 =over
 
@@ -199,11 +203,11 @@ script groups its errors on its own.
   </Location>
 
 A handler that dies is reported with its message; status 500 and the
-transaction's C<internal_error> follow.
+root span's status C<error> follow.
 
 =item L<CGI::Application> applications
 
-They adopt the request and name its transaction after their run mode.
+They adopt the request and name its root span after their run mode.
 
 =back
 
@@ -226,7 +230,7 @@ L<Sentry::Integration::ModPerl/"Setup">.
 
 The middleware initializes the SDK with the options given to C<enable>
 (without options, call C<init> yourself before). Every request gets its
-own scopes and a transaction named after method and path; L<Mojolicious>
+own scopes and a root span named after method and path; L<Mojolicious>
 and L<CGI::Application> applications inside adopt it. Under servers with
 persistent workers (Starman, Starlet...) each worker hands its
 events to a sender process of its own (see L</SENDING>). Details:
@@ -247,8 +251,8 @@ Register the plugin first, before plugins that add hooks or a
 C<reply.exception> helper. It initializes the SDK at once, so commands and
 job queue workers of the application report as well; pass
 C<< dsn => '' >> or a L<Sentry::Transport::Memory> in a test configuration,
-as C<SENTRY_DSN> would be read otherwise. Every request gets a transaction named after method
-and route (C<GET /users/:id>); callbacks of promises, timers and
+as C<SENTRY_DSN> would be read otherwise. Every request gets a root span
+named after method and route (C<GET /users/:id>); callbacks of promises, timers and
 non-blocking requests keep the scopes of their request (see
 L<Sentry::Integration::MojoIOLoop>). Details:
 L<Mojolicious::Plugin::SentrySDK>.
@@ -443,7 +447,7 @@ excerpt, go with the errors and messages captured in a scope:
     { path => '/var/log/myapp/import.log' });
 
 Files are read only when an event is sent, so attaching costs nothing
-until something fails; transactions carry none. Larger than
+until something fails; spans carry none. Larger than
 L<Sentry::SDK/"max_attachment_size"> (20 MiB) or unreadable, a file is
 left out with a warning. See L<Sentry::Attachment>.
 
@@ -489,11 +493,13 @@ L<Sentry::SDK/"add_feature_flag">.
 =head1 TRACING
 
 Tracing is enabled by L<Sentry::SDK/"traces_sample_rate"> or
-L<Sentry::SDK/"traces_sampler">. The web integrations then record a
-transaction per request, and the integrations of databases, caches, HTTP
-clients and templates add spans to it.
+L<Sentry::SDK/"traces_sampler">. The web integrations then record a root
+span per request, and the integrations of databases, caches, HTTP
+clients and templates add child spans to it. Spans are sent as they end,
+grouped by trace, so Sentry needs to be 26.8 or newer (also self-hosted);
+see L<Sentry::SDK/"TRACING">.
 
-Sentry groups performance data by transaction name, so the web
+Sentry groups performance data by the names of root spans, so the web
 integrations keep their names few: a route or run mode where the framework
 has one, else the path with ids and tokens as C<*>. The HTTP method in
 front is one of RFC 9110 or C<PATCH> in upper case, others are C<_OTHER>
@@ -501,40 +507,36 @@ front is one of RFC 9110 or C<PATCH> in upper case, others are C<_OTHER>
 keeps the method sent. Applications that route requests themselves name
 them alike with L<Sentry::SDK/http_transaction_name>.
 
-=head2 Transactions and spans of your own
+=head2 Spans of your own
 
-  my $transaction = Sentry::SDK->start_transaction(
-    { name => 'rebuild search index', op => 'task' });
-  Sentry::SDK->get_current_scope->set_span($transaction);
+  my $span = Sentry::SDK->start_span(
+    { name => 'rebuild search index', attributes => { 'sentry.op' => 'task' } });
 
   for my $shard (@shards) {
-    my $span = $transaction->start_child(
-      { op => 'index.shard', description => "shard $shard" });
+    my $child = Sentry::SDK->start_span(
+      { name => "shard $shard", attributes => { 'sentry.op' => 'index.shard' } });
     rebuild($shard);
-    $span->finish;
+    $child->end;
   }
 
-  $transaction->finish;
+  $span->end;
 
-Within a request, add spans to the request's transaction with
-L<Sentry::SDK/"start_span">, which starts a child of the active span (or a
-transaction if none is active):
+L<Sentry::SDK/"start_span"> starts a child of the active span, or a root
+span if none is active (e.g. in a script). The new span is the active one
+until it ends, so spans started meanwhile, also those of the
+integrations, are its children. Within a request, spans are children of
+the request's root span:
 
-  my $span = Sentry::SDK->start_span({ op => 'pdf.render', name => 'invoice' });
-  my $pdf  = render_invoice($order);
-  $span->set_data('pdf.pages' => $pdf->pages);
-  $span->finish;
+  my $span = Sentry::SDK->start_span(
+    { name => 'invoice', attributes => { 'sentry.op' => 'pdf.render' } });
+  my $pdf = render_invoice($order);
+  $span->set_attribute('pdf.pages' => $pdf->pages);
+  $span->end;
 
-A span is not the active one by starting it; to nest spans in it, make it
-active in a block of its own:
-
-  Sentry::SDK->with_scope(sub ($scope) {
-    $scope->set_span($span);
-    ...;    # spans of the integrations are children of $span
-  });
-
-Spans not finished when their transaction finishes are not sent. See
-L<Sentry::Tracing::Transaction> and L<Sentry::Tracing::Span>.
+Pass C<< active => 0 >> for a span that should not be the parent of what
+follows, and C<< parent_span => undef >> for a root span of its own, e.g.
+per job of a worker. Spans not ended are not sent. See
+L<Sentry::Tracing::Span>.
 
 =head2 Tracing functions without changing them
 
@@ -553,7 +555,7 @@ references to them. See L<Sentry::SDK/"functions_to_trace">.
 =head2 Sampling
 
 L<Sentry::SDK/"traces_sample_rate"> sends the same share of all
-transactions. L<Sentry::SDK/"traces_sampler"> decides per transaction:
+traces. L<Sentry::SDK/"traces_sampler"> decides per root span:
 
   Sentry::SDK->init({
     traces_sampler => sub ($context) {
@@ -602,11 +604,10 @@ and the consumer continues the trace in a scope of its own:
   Sentry::SDK->continue_trace(
     { 'sentry-trace' => $job->{sentry_trace}, baggage => $job->{baggage} },
     sub ($scope) {
-      my $transaction = Sentry::SDK->start_transaction(
-        { name => 'process job', op => 'queue.process' });
-      Sentry::SDK->get_current_scope->set_span($transaction);
+      my $span = Sentry::SDK->start_span(
+        { name => 'process job', attributes => { 'sentry.op' => 'queue.process' } });
       process($job->{payload});
-      $transaction->finish;
+      $span->end;
     }
   );
 
@@ -658,7 +659,7 @@ The integrations of the modules an application uses switch on by
 themselves once the module is loaded, before or after C<init>; they never
 load a module themselves. Nothing has to be configured: the examples
 below are plain application code, and what the comments name is what
-Sentry gets. Spans are recorded within a transaction (of a request, or
+Sentry gets. Spans are recorded under the active span (of a request, or
 your own), breadcrumbs are attached to the errors that follow. The full
 list is in L<Sentry::SDK/"INTEGRATIONS">; each integration's module
 describes the details.
@@ -722,7 +723,7 @@ Transactions show where they begin and end and whether they were rolled
 back: C<begin_work>, C<commit>, C<rollback> and turning C<AutoCommit> off
 and on are spans C<BEGIN>, C<COMMIT> and C<ROLLBACK>
 (L<Sentry::Integration::DBI/"Transactions">); C<txn_do> of DBIx::Class
-is a span around its transaction, with the status C<internal_error> if
+is a span around its transaction, with the status C<error> if
 its code dies, which stays the application's exception.
 
   my $users = $mongo->get_database('shop')->get_collection('users');
@@ -846,7 +847,7 @@ after the template file, never its content or parameters.
 
 L<Image::Magick> and C<Graphics::Magick>, subclasses included
 (L<Sentry::Integration::ImageMagick>): reading, writing and the expensive
-operations; a call returning an error gets the status C<internal_error>.
+operations; a call returning an error gets the status C<error>.
 
   my $zip = Archive::Zip->new;
   $zip->addTree('export/');
@@ -998,8 +999,8 @@ See L<Sentry::SDK/"capture_check_in"> for the configuration keys.
     # Exceptions to drop: class names (and subclasses) or message patterns
     ignore_errors => ['My::Exception::NotFound', qr/^Client closed connection/],
 
-    # Transactions to drop by name; strings match the end of the name
-    ignore_transactions => ['/health', qr{^GET /static/}],
+    # Spans not to record; strings match names containing them
+    ignore_spans => ['/health', qr{^GET /static/}],
 
     # The last word on errors and messages
     before_send => sub ($event, $hint) {
@@ -1008,10 +1009,10 @@ See L<Sentry::SDK/"capture_check_in"> for the configuration keys.
       return $event;
     },
 
-    # The last word on transactions
-    before_send_transaction => sub ($transaction, $hint) {
-      return undef if $transaction->{transaction} =~ m{\AGET /metrics};
-      return $transaction;
+    # The last word on spans: names and attributes, no dropping
+    before_send_span => sub ($span, $hint) {
+      delete $span->{attributes}{'db.query.text'};
+      return $span;
     },
 
     # Breadcrumbs, before they are added
@@ -1021,12 +1022,13 @@ See L<Sentry::SDK/"capture_check_in"> for the configuration keys.
     },
   });
 
-Order: L<Sentry::SDK/"sample_rate"> and L<Sentry::SDK/"ignore_errors">
-(errors) or L<Sentry::SDK/"ignore_transactions"> (transactions), then the
-event processors and the scrubbing, then C<before_send> or
-C<before_send_transaction>. Whatever is dropped is counted in Sentry's
-statistics (see L<Sentry::SDK/"send_client_reports">). A callback that
-dies drops the event and logs the error.
+Order for errors: L<Sentry::SDK/"sample_rate"> and
+L<Sentry::SDK/"ignore_errors">, then the event processors and the
+scrubbing, then C<before_send>; a C<before_send> that dies drops the event
+and logs the error. Spans: L<Sentry::SDK/"ignore_spans"> when they start,
+the scrubbing when they end, then C<before_send_span>, which cannot drop
+them. Whatever is dropped is counted in Sentry's statistics (see
+L<Sentry::SDK/"send_client_reports">).
 
 Single integrations are turned off with
 L<Sentry::SDK/"disabled_integrations">, or configured by passing an
@@ -1219,12 +1221,13 @@ DSN. Nothing is sent and nothing runs in the background.
 
   is $sentry->last_event->{exception}{values}[-1]{type},
     'My::Exception::Timeout';
-  is scalar $sentry->transactions->@*, 1;
+  is $sentry->last_root_span->{name}, 'run_failing_job';
   is_deeply $sentry->discarded_events, [];
 
   $sentry->clear;    # before the next case
 
-C<events> holds errors and messages, C<transactions> the transactions;
+C<events> holds errors and messages, C<spans> the spans and
+C<root_spans> those of requests and jobs (C<last_root_span> the last);
 C<logs>, C<metrics>, C<check_ins>, C<sessions>, C<feedback> and
 C<attachments($event)> show the rest, C<exceptions($event)> the
 exceptions of an event.
@@ -1286,7 +1289,7 @@ Run with debug output, which goes to STDERR:
   SENTRY_DEBUG=1 perl script.pl
 
 or C<< debug => 1 >> in the options. It shows every envelope sent (ids and
-sizes, not the data), the sampling decisions of transactions and why
+sizes, not the data), the sampling decisions of root spans and why
 events were dropped. C<SENTRY_DEBUG> also takes a comma separated list
 of contexts with C<*> as wildcard, e.g.
 C<SENTRY_DEBUG=Tracing,Sentry::Transport::*>.
@@ -1305,10 +1308,10 @@ integration that does not fit its module's version) are printed to STDERR
 also without debug output, the same message at most once a minute. The
 SDK never dies because of them.
 
-=item Fewer transactions than sampled
+=item Fewer traces than sampled
 
 While Sentry rate-limits the project, cannot be reached or does not keep
-up, the SDK samples fewer transactions on its own
+up, the SDK samples fewer traces on its own
 (L<Sentry::SDK/"enable_backpressure_handling">). Debug output then says
 C<Health check negative>, and Sentry's statistics count them as
 C<backpressure>.
@@ -1334,7 +1337,7 @@ C<plugin SentrySDK>. Load it first (see L</Mojolicious>).
 
 =head1 SEE ALSO
 
-L<Sentry::SDK>, L<Sentry::Scope>, L<Sentry::Tracing::Transaction>,
+L<Sentry::SDK>, L<Sentry::Scope>, L<Sentry::Tracing::Span>,
 L<Sentry::DataScrubber>, L<Sentry's documentation|https://docs.sentry.io>.
 
 =cut

@@ -3,7 +3,6 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Mock qw(stub);
-use Local::Sent qw(payloads_sent);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
@@ -17,6 +16,7 @@ use Sentry::Web::Request qw(http_transaction_name);
   sub method       ($self) {'POST'}
   sub url          ($self) {'https://example.com/users/1'}
   sub query_params ($self) { { page => 2, token => 'secret' } }
+  sub query_string ($self) {'page=2&token=secret'}
 
   sub headers ($self) {
     return {
@@ -47,19 +47,28 @@ use Sentry::Web::Request qw(http_transaction_name);
 
 my $transport;
 
-sub sent () { payloads_sent($transport) }
+sub sent () { $transport->events }
 
-# The fields of the events that describe the request
+sub attribute ($span, $key) { $span->{attributes}{$key}{value} }
+
+# The root spans sent, with what describes the request
 sub summaries () {
+  Sentry::SDK->flush;
   return [
     map { {
-      type        => $_->{type} // 'event',
-      transaction => $_->{transaction},
-      source      => $_->{transaction_info}{source},
-      status      => $_->{contexts}{trace}{status},
-      op          => $_->{contexts}{trace}{op},
-    } } sent->@*
+      name   => $_->{name},
+      source => attribute($_, 'sentry.segment.name.source'),
+      status => $_->{status},
+      op     => attribute($_, 'sentry.op'),
+    } } $transport->root_spans->@*
   ];
+}
+
+# Of the root span sent
+sub request_attributes () {
+  my $root = summaries() && $transport->root_spans->[0];
+  return { map { ($_ => attribute($root, $_)) }
+    grep {/\A(?:http\.request|url)\./} keys $root->{attributes}->%* };
 }
 
 sub begin (%args) {
@@ -95,19 +104,71 @@ describe 'Sentry::Web::Request' => sub {
     Sentry::Transport::Queue->reset_all;
   };
 
-  it 'sends the transaction with name, source and HTTP status' => sub {
+  it 'sends its root span with name, source and HTTP status' => sub {
     Sentry::Web::Request->in_scopes(sub ($) {
       begin()->set_name('POST /users/:id', 'route')->finish(201);
     });
 
     is_deeply summaries,
       [{
-        type        => 'transaction',
-        transaction => 'POST /users/:id',
-        source      => 'route',
-        status      => 'ok',
-        op          => 'http.server',
+        name   => 'POST /users/:id',
+        source => 'route',
+        status => 'ok',
+        op     => 'http.server',
       }];
+  };
+
+  # As sentry-python 3: the attributes of the request, unscrubbed, so that
+  # it can drop requests by URL or header
+  it 'gives traces_sampler the request' => sub {
+    my @contexts;
+    Sentry::SDK->init({
+      transport      => $transport,
+      traces_sampler => sub ($context) { push @contexts, $context; 0 },
+    });
+    Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
+    my %attributes = (
+      'sentry.op'                  => 'http.server',
+      'sentry.origin'              => 'auto.http',
+      'sentry.segment.name.source' => 'url',
+    );
+
+    is_deeply \@contexts,
+      [{
+        %attributes,
+        'url.full'                          => 'https://example.com/users/1',
+        'url.query'                         => 'page=2&token=secret',
+        'http.request.method'               => 'POST',
+        'http.request.header.host'          => ['example.com'],
+        'http.request.header.user-agent'    => ['test'],
+        'http.request.header.x-custom'      => ['custom'],
+        'http.request.header.authorization' => ['Basic abc'],
+        parent_sampled                      => undef,
+        transaction_context                 => {
+          name     => 'POST /users/*',
+          op       => 'http.server',
+          source   => 'url',
+          origin   => 'auto.http',
+          data     => \%attributes,
+          trace_id => $contexts[0]{transaction_context}{trace_id},
+        },
+      }];
+  };
+
+  it 'sends its root span when it ends, with the HTTP status' => sub {
+    my $before;
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      $before = scalar $transport->envelopes->@*;
+      $request->finish(404);
+    });
+
+    my $root = $transport->root_spans->[0];
+    is_deeply [
+      $before, $root->{status},
+      attribute($root, 'http.response.status_code')
+      ],
+      [0, 'error', 404];
   };
 
   # Clients may send any method: invented ones must not make names
@@ -135,7 +196,7 @@ describe 'Sentry::Web::Request' => sub {
       Sentry::Web::Request->in_scopes(sub ($) {
         begin()->set_name($first->@*)->set_name($then->@*)->finish(200);
       });
-      return [map { [$_->@{qw(transaction source)}] } summaries->@*];
+      return [map { [$_->@{qw(name source)}] } summaries->@*];
     };
 
     it 'keeps a route over a component' => sub {
@@ -183,10 +244,10 @@ describe 'Sentry::Web::Request' => sub {
       $sent_before_finish,
       [map { [map { $_->type } $_->items->@*] } $transport->envelopes->@*]
       ],
-      [0, [['log'], ['transaction']]];
+      [0, [['log'], ['span']]];
   };
 
-  it 'gives errors the request data and the transaction name' => sub {
+  it 'gives errors the request data and its name' => sub {
     Sentry::Web::Request->in_scopes(sub ($) {
       my $request = begin();
       Sentry::SDK->capture_message('oops');
@@ -214,7 +275,7 @@ describe 'Sentry::Web::Request' => sub {
       begin()->set_name('/users/:id/42', 'route')->finish(200);
     });
 
-    is_deeply [map { $_->{transaction} } sent->@*],
+    is_deeply [map { $_->{name} } summaries->@*],
       [
         'GET /users/*/posts',
         'GET /files/*',
@@ -232,22 +293,47 @@ describe 'Sentry::Web::Request' => sub {
       ];
   };
 
-  it 'gives transactions only what describes the request' => sub {
+  it 'gives its root span only what describes the request' => sub {
     Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
 
-    is_deeply sent->[0]{request},
+    is_deeply request_attributes(),
       {
-        url          => 'https://example.com/users/1',
-        method       => 'POST',
-        query_string => { page => 2,             token        => '[Filtered]' },
-        headers      => { Host => 'example.com', 'User-Agent' => 'test' },
+        'url.full'                       => 'https://example.com/users/1',
+        'url.query'                      => 'page=2&token=[Filtered]',
+        'http.request.method'            => 'POST',
+        'http.request.header.host'       => ['example.com'],
+        'http.request.header.user-agent' => ['test'],
       };
+  };
+
+  it 'gives all its spans the user agent' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      Sentry::SDK->start_span({ name => 'step' })->end;
+      $request->finish(200);
+    });
+    Sentry::SDK->flush;
+
+    is_deeply [map { attribute($_, 'user_agent.original') }
+        $transport->spans->@*], ['test', 'test'];
+  };
+
+  it 'names errors of a request whose span is not recorded' => sub {
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 0 });
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      $request->set_name('POST /users/:id', 'route');
+      Sentry::SDK->capture_message('oops');
+      $request->finish(200);
+    });
+
+    is_deeply [map { $_->{transaction} } sent->@*], ['POST /users/:id'];
   };
 
   it 'leaves the request data to the application if it sets it' => sub {
     Sentry::Web::Request->in_scopes(sub ($) {
       my $request = begin();
-      $request->transaction->request({ url => 'https://example.com/' });
+      $request->span->request({ url => 'https://example.com/' });
       Sentry::SDK->capture_message('oops');
       $request->finish(200);
     });
@@ -264,7 +350,11 @@ describe 'Sentry::Web::Request' => sub {
       $request->finish(200);
     });
 
-    is_deeply [map { $_->{tags}{request_id} } sent->@*],
+    is_deeply [
+      (map { $_->{tags}{request_id} } sent->@*),
+      map { attribute($_, 'request_id') }
+        summaries() && $transport->root_spans->@*
+      ],
       ['abc-123', 'abc-123'];
   };
 
@@ -283,8 +373,12 @@ describe 'Sentry::Web::Request' => sub {
     }
 
     is_deeply [
-      sort keys { map { ($_->{tags}{request_id} => 1) } sent->@* }->%*
-    ], ['first'];
+      sort keys {
+        map { (attribute($_, 'request_id') => 1) }
+          summaries() && $transport->root_spans->@*
+      }->%*
+      ],
+      ['first'];
   };
 
   it 'starts a trace of its own without the breadcrumbs of the process' =>
@@ -318,10 +412,10 @@ describe 'Sentry::Web::Request' => sub {
     is_deeply [@current, Sentry::Web::Request->current], [1, undef, undef];
   };
 
-  it 'fails with internal_error whatever the HTTP status' => sub {
+  it 'fails with status error whatever the HTTP status' => sub {
     Sentry::Web::Request->in_scopes(sub ($) { begin()->fail->finish(200) });
 
-    is summaries->[0]{status}, 'internal_error';
+    is summaries->[0]{status}, 'error';
   };
 
   it 'holds sending until it is released' => sub {
@@ -370,7 +464,7 @@ describe 'Sentry::Web::Request' => sub {
             request_after_inner => !!Sentry::Web::Request->current,
           );
         });
-        $state{sent_after_inner} = scalar sent->@*;
+        $state{sent_after_inner} = scalar $transport->envelopes->@*;
         $outer->finish(200)->release;
         $state{held_after_outer} = Sentry::Transport::Queue->is_held;
       });
@@ -382,25 +476,23 @@ describe 'Sentry::Web::Request' => sub {
 
     # Its callbacks may need the framework's objects, gone when the outer
     # request ends
-    it 'ends the transaction, leaving the request and sending to the outer' =>
-      sub {
-        is_deeply \%state,
+    it 'ends the span, leaving the request and sending to the outer' => sub {
+      is_deeply \%state,
         {
           held_after_inner    => !!1,
           request_after_inner => !!1,
           sent_after_inner    => 1,
           held_after_outer    => !!0,
         };
-      };
+    };
 
-    it 'renames and fails the outer transaction' => sub {
+    it 'renames and fails the outer span' => sub {
       is_deeply summaries,
         [{
-          type        => 'transaction',
-          transaction => 'GET show',
-          source      => 'component',
-          status      => 'internal_error',
-          op          => 'http.server',
+          name   => 'GET show',
+          source => 'component',
+          status => 'error',
+          op     => 'http.server',
         }];
     };
   };
@@ -414,7 +506,8 @@ describe 'Sentry::Web::Request' => sub {
       $outer->finish(200);
     });
 
-    is_deeply [map { $_->{contexts}{trace}{origin} } sent->@*],
+    is_deeply [map { attribute($_, 'sentry.origin') }
+        summaries() && $transport->root_spans->@*],
       ['auto.http.cgi_application'];
   };
 
@@ -427,8 +520,8 @@ describe 'Sentry::Web::Request' => sub {
       $outer->finish(200);
     });
 
-    is_deeply sent->[0]{request},
-      { url => 'http://localhost/', method => 'GET' };
+    is_deeply request_attributes(),
+      { 'url.full' => 'http://localhost/', 'http.request.method' => 'GET' };
   };
 
   it 'describes adopted requests as a server outliving them saw them' => sub {
@@ -442,14 +535,15 @@ describe 'Sentry::Web::Request' => sub {
       $outer->finish(200);
     });
 
-    is_deeply [map { $_->{request} } sent->@*],
+    is_deeply [(map { $_->{request} } sent->@*), request_attributes()],
       [
         $full_request,
         {
-          url          => 'https://example.com/users/1',
-          method       => 'POST',
-          query_string => { page => 2,             token => '[Filtered]' },
-          headers      => { Host => 'example.com', 'User-Agent' => 'test' },
+          'url.full'                       => 'https://example.com/users/1',
+          'url.query'                      => 'page=2&token=[Filtered]',
+          'http.request.method'            => 'POST',
+          'http.request.header.host'       => ['example.com'],
+          'http.request.header.user-agent' => ['test'],
         }
       ];
   };

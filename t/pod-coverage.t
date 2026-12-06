@@ -28,8 +28,6 @@ pod_coverage_ok($_) for qw(
   Sentry::Metrics
   Sentry::Severity
   Sentry::Tracing::Span
-  Sentry::Tracing::Status
-  Sentry::Tracing::Transaction
 );
 pod_coverage_ok($_)
   for qw(Sentry::Transport Sentry::Transport::Http Sentry::Transport::Memory);

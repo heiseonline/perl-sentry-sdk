@@ -7,30 +7,47 @@ BEGIN {
 }
 
 use Local::FakeServer;
-use Local::Client qw(init_db_client);
-use Local::Scopes qw(fresh_scopes);
+use Local::Client   qw(init_db_client);
+use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Integration::NetLDAP;
 use Sentry::Scope;
 use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 
 Sentry::Integration::NetLDAP->new->setup_once;
 
 my $server = Local::FakeServer->ldap;
+
+# Spans are sent to memory, as with Sentry::Test
+sub client (%options) {
+  init_db_client(
+    traces_sample_rate => 1,
+    transport          => Sentry::Transport::Memory->new,
+    %options
+  );
+  return;
+}
+
+# The spans of the root, in the order they ended
+sub children ($root) {
+  return
+    grep { ($_->{parent_span_id} // '') eq $root->span_id } sent_spans()->@*;
+}
 
 describe 'Sentry::Integration::NetLDAP' => sub {
   my ($span, $ldap);
 
   before each => sub {
     fresh_scopes();
-    init_db_client();
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    client();
+    $span = start_root_span();
     $ldap = Net::LDAP->new('127.0.0.1', port => $server->port, timeout => 5)
       or die "Cannot connect: $@";
   };
 
   my $recorded = sub {
-    return [map { [$_->description, $_->status] } $span->spans->@*];
+    return [map { [$_->{name}, $_->{status}] } children($span)];
   };
 
   it 'records operations, without values or passwords by default' => sub {
@@ -76,7 +93,7 @@ describe 'Sentry::Integration::NetLDAP' => sub {
     $ldap->search(base => 'dc=example,dc=com', filter => $_)
       for 'uid=jane', '&(uid=jane)(cn=J*)';
 
-    is_deeply [map { $_->description } $span->spans->@*],
+    is_deeply [map { $_->{name} } children($span)],
       [
         'search dc=example,dc=com (uid=?)',
         'search dc=example,dc=com (&(uid=?)(cn=?))'
@@ -91,7 +108,7 @@ describe 'Sentry::Integration::NetLDAP' => sub {
   it 'records the server and the result' => sub {
     $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
 
-    is_deeply $span->spans->[0]->data,
+    is_deeply attributes_of((children($span))[0]),
       {
         'db.system.name'            => 'ldap',
         'db.operation.name'         => 'search',
@@ -103,7 +120,7 @@ describe 'Sentry::Integration::NetLDAP' => sub {
   };
 
   it 'records values with send_default_pii' => sub {
-    init_db_client(send_default_pii => 1);
+    client(send_default_pii => 1);
     $ldap->bind('cn=admin,dc=example,dc=com', password => 'secret');
     $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
 
@@ -115,14 +132,11 @@ describe 'Sentry::Integration::NetLDAP' => sub {
   };
 
   it 'names the code of slow operations' => sub {
-    init_db_client(
-      enable_db_query_source       => 1,
-      db_query_source_threshold_ms => 0
-    );
+    client(enable_db_query_source => 1, db_query_source_threshold_ms => 0);
     my $line = __LINE__ + 1;
     $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
 
-    my %data = $span->spans->[0]->data->%*;
+    my %data = attributes_of((children($span))[0])->%*;
     my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
     is_deeply \%code,
       {
@@ -137,14 +151,16 @@ describe 'Sentry::Integration::NetLDAP' => sub {
       = $ldap->bind('cn=admin,dc=example,dc=com', password => 'wrong');
 
     is_deeply [$result->code, $recorded->()],
-      [49, [['bind cn=*,dc=example,dc=com', 'internal_error']]];
+      [49, [['bind cn=*,dc=example,dc=com', 'error']]];
   };
 
   it 'leaves the status open without a result code' => sub {
     my $unknown = Sentry::Tracing::Span->new;
+    my $before  = $unknown->get_attributes;
     Sentry::Integration::NetLDAP::_set_result($unknown, undef);
 
-    is_deeply [$unknown->status, $unknown->data], [undef, undef];
+    is_deeply [$unknown->has_status, $unknown->get_attributes],
+      [!!0, $before];
   };
 
   it 'adds breadcrumbs' => sub {

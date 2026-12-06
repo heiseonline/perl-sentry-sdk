@@ -37,8 +37,13 @@ sub path ($self) {
   return ($env->{SCRIPT_NAME} // '') . ($env->{PATH_INFO} // '') || '/';
 }
 
+sub query_string ($self) {
+  my $query = $self->environment->{QUERY_STRING};
+  return defined $query && length $query ? $query : undef;
+}
+
 sub query_params ($self) {
-  return $self->parse_query($self->environment->{QUERY_STRING});
+  return $self->parse_query($self->query_string);
 }
 
 sub headers ($self) {

@@ -8,7 +8,7 @@ BEGIN {
 
 use Coro;
 use Local::Event qw(message_event);
-use Local::Match qw(hex_id is_matching timestamp);
+use Local::Match qw(hex_id is_matching of_type timestamp);
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
@@ -170,26 +170,34 @@ describe 'Sentry::Integration::Coro' => sub {
 
   it 'makes spans of coros children of the span active at their creation' =>
     sub {
-      my $transaction = Sentry::SDK->start_transaction({ name => 'jobs' });
-      Sentry::SDK->configure_scope(
-        sub ($scope) { $scope->set_span($transaction) });
-      my $coro = async {
-        my $span = Sentry::Scope->get_active_span->start_child({ op => 'job' });
-        $span->finish;
-      };
+      my $root = Sentry::SDK->start_span({ name => 'jobs' });
+      my $coro = async { Sentry::SDK->start_span({ name => 'job' })->end };
       $coro->join;
-      $transaction->finish;
+      $root->end;
 
-      is_matching $sentry->last_transaction->{spans},
-      [{
-        op              => 'job',
-        origin          => 'manual',
-        parent_span_id  => $transaction->span_id->to_string,
-        trace_id        => $transaction->trace_id->to_string,
-        span_id         => hex_id(16),
+      my %common = (
+        trace_id        => "@{[ $root->trace_id ]}",
+        status          => 'ok',
         start_timestamp => timestamp(),
-        timestamp       => timestamp(),
-      }];
+        end_timestamp   => timestamp(),
+        attributes      => of_type('HASH'),
+      );
+      is_matching $sentry->spans,
+      [
+        {
+          %common,
+          name           => 'job',
+          span_id        => hex_id(16),
+          parent_span_id => "@{[ $root->span_id ]}",
+          is_segment     => !!0,
+        },
+        {
+          %common,
+          name       => 'jobs',
+          span_id    => "@{[ $root->span_id ]}",
+          is_segment => !!1,
+        },
+      ];
     };
 };
 

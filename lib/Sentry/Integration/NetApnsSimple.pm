@@ -65,8 +65,8 @@ sub _notify ($integration, $orig, $apns, @args) {
       for my $notification ($notifications->@*) {
         delete $notification->@{qw(parent next)};
         my $span = delete $notification->{span} or next;
-        $span->status('internal_error') if !$span->status;
-        $span->finish;
+        $span->set_status('error') if !$span->has_status;
+        $span->end;
       }
     }
   );
@@ -76,12 +76,14 @@ sub _start ($self, $notification) {
   Sentry::Integration::Base::guarded(sub {
     my $parent = $notification && $notification->{parent} or return;
     my $data   = $notification->{data};
-    $notification->{span} = $parent->start_child({
-      op          => 'http.client',
-      description => "POST $data->{url}",
-      origin      => $self->origin,
-      data        => {%$data},
-    });
+    $notification->{span} = $self->start_child_span(
+      $parent,
+      {
+        op          => 'http.client',
+        description => "POST $data->{url}",
+        data        => {%$data},
+      }
+    );
   });
   return;
 }
@@ -98,9 +100,9 @@ sub _finish ($self, $notification, $headers = [], $body = undef, @) {
       : undef;
 
     if (my $span = delete $notification->{span}) {
-      $span->set_http_status($status)           if $status;
-      $span->set_data('apns.reason' => $reason) if defined $reason;
-      $span->finish;
+      $span->set_http_status($status)                if $status;
+      $span->set_attribute('apns.reason' => $reason) if defined $reason;
+      $span->end;
     }
 
     $self->add_breadcrumb({
@@ -144,7 +146,7 @@ request to the response of its notification, with the HTTP status of the
 response and, for rejected notifications, the reason APNs gives
 (C<apns.reason>, e.g. C<BadDeviceToken>). Notifications without a
 response when C<notify> ends (e.g. the connection failed) get the status
-C<internal_error>.
+C<error>.
 
 The URL names the device token only with L<Sentry::SDK/"send_default_pii">
 (C<https://api.push.apple.com/3/device/*> otherwise); the payload is never

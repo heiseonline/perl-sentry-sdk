@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Capture               qw(stderr_of);
 use Local::Mock                  qw(stub);
+use Local::Recorded              qw(sent_spans);
 use Sentry::Integration::Patcher ();
 use Sentry::SDK;
 use Sentry::Scope;
@@ -37,19 +38,25 @@ sub init (@functions) {
   return;
 }
 
-# [op, description, origin, status, children] of each span
-sub tree ($span) {
-  return [map { [$_->op, $_->description, $_->origin, $_->status, tree($_)] }
-      $span->spans->@*];
+# [op, name, origin, status, children] of each span sent, in the order
+# they ended
+sub tree ($span, $spans = sent_spans()) {
+  my $id = "@{[ ref $span ? $span->span_id : $span ]}";
+  return [
+    map { [
+      $_->{attributes}{'sentry.op'},     $_->{name},
+      $_->{attributes}{'sentry.origin'}, $_->{status},
+      tree($_->{span_id}, $spans)
+    ] } grep { ($_->{parent_span_id} // '') eq $id } $spans->@*
+  ];
 }
 
-sub in_transaction ($code) {
-  my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
-  Sentry::SDK->with_scope(sub ($scope) {
-    $scope->set_span($transaction);
+sub in_root_span ($code) {
+  return Sentry::SDK->with_scope(sub ($scope) {
+    my $root = Sentry::SDK->start_span({ name => 'job' });
     $code->();
+    return $root;
   });
-  return $transaction;
 }
 
 describe 'functions_to_trace' => sub {
@@ -63,19 +70,19 @@ describe 'functions_to_trace' => sub {
 
   it 'records nested spans, in the caller context' => sub {
     my @results;
-    my $transaction = in_transaction(sub {
+    my $root = in_root_span(sub {
       push @results, [My::Jobs->outer(1, 2)], scalar My::Jobs->inner(1, 2);
     });
 
-    is_deeply [\@results, tree($transaction)],
+    is_deeply [\@results, tree($root)],
       [
         [[1, 2, 'outer'], 2],
         [
           [
-            'job', 'My::Jobs::outer', 'manual', undef,
-            [['function', 'My::Jobs::inner', 'manual', undef, []]]
+            'job', 'My::Jobs::outer', 'manual', 'ok',
+            [['function', 'My::Jobs::inner', 'manual', 'ok', []]]
           ],
-          ['function', 'My::Jobs::inner', 'manual', undef, []],
+          ['function', 'My::Jobs::inner', 'manual', 'ok', []],
         ]
       ];
   };
@@ -83,35 +90,32 @@ describe 'functions_to_trace' => sub {
   it 'lets functions change their arguments, as without the SDK' => sub {
     my @texts = ('  outside', '  inside');
     My::Jobs->strip($texts[0]);
-    in_transaction(sub { My::Jobs->strip($texts[1]) });
+    in_root_span(sub { My::Jobs->strip($texts[1]) });
 
     is_deeply \@texts, ['outside', 'inside'];
   };
 
   it 'passes exceptions through and marks the span' => sub {
     my $error;
-    my $transaction = in_transaction(sub {
+    my $root = in_root_span(sub {
       eval { My::Jobs->fails; 1 } or $error = $@;
     });
 
-    is_deeply [$error, tree($transaction)],
-      [
-        "failed\n",
-        [['function', 'failing job', 'manual', 'internal_error', []]]
-      ];
+    is_deeply [$error, tree($root)],
+      ["failed\n", [['function', 'failing job', 'manual', 'error', []]]];
   };
 
-  it 'records nothing outside of transactions' => sub {
+  it 'records nothing outside of spans' => sub {
     is_deeply [My::Jobs->outer(3), Sentry::SDK->get_current_span],
       [3, 'outer', undef];
   };
 
   it 'wraps functions of modules loaded later' => sub {
     require Lazy::Module;
-    my $transaction = in_transaction(sub { Lazy::Module->hello });
+    my $root = in_root_span(sub { Lazy::Module->hello });
 
-    is_deeply tree($transaction),
-      [['function', 'Lazy::Module::hello', 'manual', undef, []]];
+    is_deeply tree($root),
+      [['function', 'Lazy::Module::hello', 'manual', 'ok', []]];
   };
 
   it 'waits for a module with one callback, however often init runs' => sub {
@@ -127,9 +131,9 @@ describe 'functions_to_trace' => sub {
 
   it 'stops tracing with a client without the option' => sub {
     init();
-    my $transaction = in_transaction(sub { My::Jobs->inner(1) });
+    my $root = in_root_span(sub { My::Jobs->inner(1) });
 
-    is_deeply tree($transaction), [];
+    is_deeply tree($root), [];
   };
 
   it 'warns once about names that are no function' => sub {

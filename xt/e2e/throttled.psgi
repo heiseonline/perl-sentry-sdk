@@ -1,4 +1,4 @@
-# A PSGI application under Starman whose transactions go through the SDK's
+# A PSGI application under Starman whose spans go through the SDK's
 # sender process to the rate-limiting proxy
 use strict;
 use warnings;
