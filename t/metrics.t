@@ -12,6 +12,20 @@ use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 use Sentry::Unit;
 use Sys::Hostname qw(hostname);
+use Time::Piece   ();
+
+# Like DateTime
+package Local::HiresEpoch {
+  sub new         ($class, $epoch) { return bless { epoch => $epoch }, $class }
+  sub hires_epoch ($self)          { return $self->{epoch} }
+  sub epoch       ($self)          { return int $self->{epoch} }
+}
+
+# Like Time::Moment
+package Local::Epoch {
+  sub new   ($class, $epoch) { return bless { epoch => $epoch }, $class }
+  sub epoch ($self)          { return $self->{epoch} }
+}
 
 my $transport;
 
@@ -92,6 +106,46 @@ describe 'Sentry::SDK->metrics' => sub {
         },
       ];
     };
+
+  # https://develop.sentry.dev/sdk/telemetry/metrics/#metrics-module: Perl
+  # has no date and time type of its own, so epoch seconds, and the objects
+  # of the usual modules
+  it 'takes the timestamp as epoch seconds or date and time object' => sub {
+    my @timestamps = (
+      1_700_000_000.25,
+      '1700000000',
+      scalar Time::Piece::gmtime(1_700_000_000),
+      Local::HiresEpoch->new(1_700_000_000.5),
+      Local::Epoch->new(1_700_000_000),
+    );
+    Sentry::SDK->metrics->count('a', 1, { timestamp => $_ }) for @timestamps;
+
+    is_deeply [map { $_->{timestamp} } sent_metrics->@*],
+      [
+        1_700_000_000.25, 1_700_000_000, 1_700_000_000, 1_700_000_000.5,
+        1_700_000_000
+      ];
+  };
+
+  it 'records a metric with an invalid timestamp now, with a warning' => sub {
+    my $clock  = Sentry::Test::Clock->freeze(1_767_225_600);
+    my $stderr = stderr_of {
+      Sentry::SDK->metrics->count('a', 1, { timestamp => $_ })
+        for 'yesterday', -1, 9**9**9, [], Local::Epoch->new('soon');
+    };
+
+    is_deeply [[map { $_->{timestamp} } sent_metrics->@*], $stderr], [
+      [(1_767_225_600) x 5],
+      join '',
+      map {
+            "[Sentry] WARNING: Sentry::Metrics: ignoring timestamp $_, neither"
+          . " epoch seconds nor a date and time object\n"
+      } q{'yesterday'},
+      q{'-1'}, q{'Inf'},
+      'a ARRAY reference',
+      'a Local::Epoch object',
+    ];
+  };
 
   it 'drops values that are no finite number and unknown options' => sub {
     my $stderr = stderr_of {

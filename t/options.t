@@ -356,7 +356,7 @@ describe 'Sentry::Options' => sub {
       [
         undef, undef,
         map {
-          "Invalid option batch_flush_interval, '$_': not a number of seconds above 0, at most 30"
+        "Invalid option batch_flush_interval, '$_': not a number of seconds above 0, at most 30"
         } 30.5,
         0
       ];
