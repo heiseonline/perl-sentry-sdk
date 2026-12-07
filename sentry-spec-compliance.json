@@ -1,13 +1,11 @@
 {
   "$schema": "https://develop.sentry.dev/schemas/spec-compliance.json",
   "sdk": "perl-sentry-sdk",
-  "last_updated": "2026-12-06",
+  "last_updated": "2026-12-07",
   "specs": {
     "sdk/foundations/client": {
-      "version": "3.0.0",
+      "version": "0.0.0",
       "sections": {
-        "client-lifecycle": "3.0.0",
-        "client-resolution": "3.0.0",
         "event-pipeline": "3.0.0"
       }
     },
@@ -15,7 +13,6 @@
       "version": "0.0.0",
       "sections": {
         "debug-mode": "1.0.0",
-        "environment-variables": "1.0.0",
         "event-sampling": "1.0.0",
         "log-context": "1.0.0"
       }
@@ -24,7 +21,9 @@
       "version": "0.0.0",
       "sections": {
         "before-breadcrumb-hook": "1.1.1",
-        "before-send-check-in-hook": "1.1.1"
+        "before-send-check-in-hook": "1.1.1",
+        "before-send-hook": "1.1.1",
+        "callback-error-isolation": "1.1.1"
       },
       "non_applicable": {
         "before-send-transaction-hook": "Applies to transaction events; the SDK sends no transactions, only streamed spans."
@@ -42,6 +41,9 @@
         "add-feature-flag": "1.0.2",
         "clear-feature-flags": "1.0.2",
         "feature-flag-tracking": "1.0.2"
+      },
+      "non_applicable": {
+        "feature-flag-integrations": "Perl has no feature flag SDK with evaluation hooks to integrate with (no OpenFeature SDK, no LaunchDarkly, Unleash or Statsig client); applications record evaluations with add_feature_flag."
       }
     },
     "sdk/foundations/client/integrations/graphql": {
@@ -68,10 +70,8 @@
     "sdk/foundations/state-management/scopes": {
       "version": "0.0.0",
       "sections": {
-        "client-resolution": "1.15.0",
         "copy-on-write": "1.15.0",
         "current-scope": "1.15.0",
-        "global-scope": "1.15.0",
         "isolation-scope": "1.15.0",
         "propagation-context": "1.15.0",
         "scope-attributes": "1.15.0",
@@ -84,12 +84,13 @@
       }
     },
     "sdk/foundations/state-management/scopes/attributes": {
-      "version": "0.0.0",
+      "version": "1.6.0",
       "sections": {
         "attribute-structure": "1.6.0",
         "complex-types": "1.6.0",
         "primitive-types": "1.6.0",
         "removing-attributes": "1.6.0",
+        "scope-precedence": "1.6.0",
         "setting-attributes": "1.6.0"
       },
       "non_applicable": {
@@ -100,14 +101,17 @@
       "version": "0.0.0",
       "sections": {
         "before-breadcrumb": "1.1.0",
-        "breadcrumb-types": "1.1.0"
+        "breadcrumb-structure": "1.1.0",
+        "breadcrumb-types": "1.1.0",
+        "event-payload": "1.1.0",
+        "ring-buffer": "1.1.0",
+        "scope-behavior": "1.1.0"
       }
     },
     "sdk/foundations/trace-propagation": {
-      "version": "1.9.0",
+      "version": "0.0.0",
       "sections": {
         "continue-trace": "1.9.0",
-        "default-propagation": "1.9.0",
         "deferred-sampling": "1.9.0",
         "environment-variables": "1.9.0",
         "get-trace-data": "1.9.0",
@@ -138,8 +142,6 @@
       "version": "0.0.0",
       "sections": {
         "attachment-types": "1.8.1",
-        "configuration-options": "1.8.1",
-        "sdk-api": "1.8.1",
         "standard-attachments": "1.8.1",
         "wire-standard-attachment": "1.8.1"
       },
@@ -161,25 +163,26 @@
         "schedule-config": "1.6.0",
         "trace-context-linking": "1.6.0",
         "zero-uuid-update": "1.6.0"
+      },
+      "non_applicable": {
+        "auto-instrumentation": "Only permits integrations for scheduling libraries; its requirements apply to such integrations, and the SDK provides none."
       }
     },
     "sdk/telemetry/client-reports": {
       "version": "0.0.0",
       "sections": {
         "configuration": "1.26.0",
-        "core-operation": "1.26.0",
         "discard-reasons": "1.26.0",
         "log-byte-outcomes": "1.26.0",
         "metric-byte-outcomes": "1.26.0",
+        "network-413": "1.26.0",
         "network-429": "1.26.0",
         "network-discarded-quantity": "1.26.0",
         "network-error-responses": "1.26.0",
-        "network-processing-failures": "1.26.0",
         "network-success": "1.26.0",
         "network-transport-errors": "1.26.0",
         "payload-structure": "1.26.0",
-        "relay-outcome-types": "1.26.0",
-        "sdk-recommendations": "1.26.0"
+        "relay-outcome-types": "1.26.0"
       },
       "non_applicable": {
         "custom-transports": "Makes client reports optional for custom transports and requires no behavior.",
@@ -193,7 +196,6 @@
         "chained-exceptions": "1.8.1",
         "exception-groups": "1.8.1",
         "in-app-frames": "1.8.1",
-        "local-variables": "1.8.1",
         "source-context": "1.8.1",
         "uncaught-exception-handler": "1.8.1"
       },
@@ -206,7 +208,9 @@
       "version": "0.0.0",
       "sections": {
         "backend-platforms": "1.5.0",
+        "capture-feedback": "1.5.0",
         "feedback-payload": "1.5.0",
+        "feedback-pipeline": "1.5.0",
         "file-attachments": "1.5.0"
       },
       "non_applicable": {
@@ -219,7 +223,6 @@
     "sdk/telemetry/logs": {
       "version": "0.0.0",
       "sections": {
-        "auto-emitted-logs": "4.0.0",
         "backend-attributes": "4.0.0",
         "buffering": "4.0.0",
         "client-reports": "4.0.0",
@@ -288,10 +291,13 @@
       "version": "0.0.0",
       "sections": {
         "data-scrubbing": "1.2.0",
+        "filtering": "1.2.0",
         "noop-span": "1.2.0",
+        "sampling": "1.2.0",
         "span-buffer": "1.2.0",
         "span-links": "1.2.0",
         "span-on-scope": "1.2.0",
+        "span-starting": "1.2.0",
         "trace-propagation": "1.2.0"
       },
       "non_applicable": {
