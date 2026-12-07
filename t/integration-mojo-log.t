@@ -27,6 +27,10 @@ my $HAS_TRACE     = Mojo::Log->can('trace');
 my $transport;
 my $output = '';
 
+package My::MojoLog {
+  use parent -norequire, 'Sentry::Integration::MojoLog';
+}
+
 sub init (%options) {
   my $sdk_options = delete $options{sdk} // {};
   $transport = Sentry::Transport::Memory->new;
@@ -293,6 +297,34 @@ describe 'Sentry::Integration::MojoLog' => sub {
           [error => 'failed',       'main', 'auto.log.mojo_log'],
         ]
       ];
+  };
+
+  # Spec: telemetry/logs/#auto-emitted-logs (an opt-in per integration)
+  it 'sends no Sentry logs if enable_logs names other integrations' => sub {
+    init(sdk => { enable_logs => ['Log4perl'] }, logs_level => 'info');
+    new_log(level => 'debug')->error('failed');
+
+    is_deeply integration_logs($transport), [];
+  };
+
+  # Of a subclass, e.g. of an application, the base integration's name
+  it 'sends Sentry logs of a subclass named like its base' => sub {
+    my sub wants_logs ($enable_logs) {
+      my $integration = My::MojoLog->new(
+        level       => undef,
+        event_level => undef,
+        logs_level  => 'info'
+      );
+      Sentry::SDK->init({
+        transport            => Sentry::Transport::Memory->new,
+        default_integrations => 0,
+        integrations         => [$integration],
+        enable_logs          => $enable_logs,
+      });
+      return $integration->wants('info');
+    }
+
+    is_deeply [wants_logs(['MojoLog']), wants_logs(['Log4perl'])], [!!1, !!0];
   };
 
   it 'scrubs credentials in messages, breadcrumbs and Sentry logs' => sub {

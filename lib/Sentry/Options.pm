@@ -240,8 +240,10 @@ use constant _ENV_OPTIONS => qw(dist dsn enable_logs environment
   max_breadcrumbs release sample_rate send_default_pii server_name
   traces_sample_rate);
 
-my %ENV_PARSERS
-  = (enable_logs => \&_env_list, send_default_pii => \&_env_flag,);
+my %ENV_PARSERS = (
+  enable_logs      => \&_env_logging_integrations,
+  send_default_pii => \&_env_flag,
+);
 
 # A copy of the options with values from the environment for missing ones.
 # Invalid values are left out quietly: this also runs where nothing is
@@ -286,12 +288,10 @@ sub _env_flag ($value) {
     // die "not a flag (${\ Sentry::Env::FLAG_WORDS })\n";
 }
 
-# Names separated by commas or spaces; a flag word as such, to be refused
-# or to turn logs off
-sub _env_list ($value) {
-  my $flag = Sentry::Env::flag($value);
-  return $flag if defined $flag;
-  return [grep {length} split /[\s,]+/, $value];
+# Names separated by commas or spaces, or a flag word to turn logs off
+sub _env_logging_integrations ($value) {
+  return _logging_integrations(Sentry::Env::flag($value)
+      // [grep {length} split /[\s,]+/, $value]);
 }
 
 # Spec: telemetry/traces/#sdk-configuration
@@ -339,15 +339,20 @@ use constant LOGGING_INTEGRATIONS => qw(Log4perl MojoLog);
 sub _logging_integrations ($value) {
   my $valid = 'a list of logging integrations ('
     . join(', ', LOGGING_INTEGRATIONS) . ')';
+  my %known = map { ($_ => 1) } LOGGING_INTEGRATIONS;
   if (ref $value ne 'ARRAY') {
     my $flag = Sentry::Env::flag($value);
     return []                  if defined $flag && !$flag;
     die "$valid, not a flag\n" if $flag;
+    die "$valid, not a string: use ['$value']\n"
+      if !ref $value && $known{$value};
     die "$valid\n";
   }
-  my %known   = map  { ($_ => 1) } LOGGING_INTEGRATIONS;
   my @unknown = grep { !defined || ref || !$known{$_} } $value->@*;
-  die "$valid; unknown: @{[ map { $_ // 'undef' } @unknown ]}\n" if @unknown;
+  die "$valid; unknown: "
+    . join(', ', map { defined && !ref ? "'$_'" : $_ // 'undef' } @unknown)
+    . "\n"
+    if @unknown;
   return [uniq sort $value->@*];
 }
 

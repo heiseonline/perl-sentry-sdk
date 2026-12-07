@@ -338,8 +338,18 @@ describe 'Sentry::Options' => sub {
 
     is_deeply [map { Sentry::Options->for_init($_) } {},
       { enable_logs => [] }],
-      [{ enable_logs => ['MojoLog', 'Log4perl'] }, { enable_logs => [] }];
+      [{ enable_logs => ['Log4perl', 'MojoLog'] }, { enable_logs => [] }];
   };
+
+  it 'reads no integration from a SENTRY_ENABLE_LOGS that turns logs off' =>
+    sub {
+      my @given;
+      for my $value ('false', '0', 'OFF', ' , ') {
+        local $ENV{SENTRY_ENABLE_LOGS} = $value;
+        push @given, Sentry::Options->for_init({})->{enable_logs};
+      }
+      is_deeply \@given, [[], [], [], []];
+    };
 
   # Spec: telemetry/logs/#auto-emitted-logs (an opt-in per integration)
   it 'takes the logging integrations to send logs of for enable_logs' => sub {
@@ -358,18 +368,18 @@ describe 'Sentry::Options' => sub {
   it 'refuses enable_logs that turns on what it does not name' => sub {
     my $valid = 'a list of logging integrations (Log4perl, MojoLog)';
     is_deeply [
-      map { error_of({ enable_logs => $_ }) } 1, !!1,
+      map { error_of({ enable_logs => $_ }) } 1, JSON::PP::true,
       'Log4perl',                                ['Logging'],
-      ['Sentry::Integration::Log4perl'],         [undef]
+      ['Sentry::Integration::Log4perl'],         [undef, '']
       ],
       [
         "Invalid option enable_logs, '1': $valid, not a flag",
-        "Invalid option enable_logs, '1': $valid, not a flag",
-        "Invalid option enable_logs, 'Log4perl': $valid",
-        "Invalid option enable_logs, an ARRAY reference: $valid; unknown: Logging",
+        "Invalid option enable_logs, a JSON::PP::Boolean object: $valid, not a flag",
+        "Invalid option enable_logs, 'Log4perl': $valid, not a string: use ['Log4perl']",
+        qq{Invalid option enable_logs, an ARRAY reference: $valid; unknown: 'Logging'},
         'Invalid option enable_logs, an ARRAY reference: '
-        . "$valid; unknown: Sentry::Integration::Log4perl",
-        "Invalid option enable_logs, an ARRAY reference: $valid; unknown: undef",
+        . qq{$valid; unknown: 'Sentry::Integration::Log4perl'},
+        qq{Invalid option enable_logs, an ARRAY reference: $valid; unknown: undef, ''},
       ];
   };
 
@@ -384,7 +394,7 @@ describe 'Sentry::Options' => sub {
     is_deeply [map {s/ at .*//sr} @errors],
       [
         "Invalid SENTRY_ENABLE_LOGS 'yes': $valid, not a flag",
-        "Invalid SENTRY_ENABLE_LOGS 'Log4perl,Nope': $valid; unknown: Nope",
+        "Invalid SENTRY_ENABLE_LOGS 'Log4perl,Nope': $valid; unknown: 'Nope'",
       ];
   };
 
@@ -441,7 +451,7 @@ describe 'Sentry::Options' => sub {
       [
         join("\n",
             q{Invalid SENTRY_ENABLE_LOGS 'sometimes': }
-          . 'a list of logging integrations (Log4perl, MojoLog); unknown: sometimes',
+          . q{a list of logging integrations (Log4perl, MojoLog); unknown: 'sometimes'},
           q{Invalid SENTRY_SEND_DEFAULT_PII 'maybe': }
           . 'not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)',
           q{Invalid SENTRY_TRACES_SAMPLE_RATE 'often': }
