@@ -1792,7 +1792,7 @@ C<https://elsewhere.example/?example.com>.
 Also add the W3C Trace Context header C<traceparent> to outgoing requests,
 where the C<sentry-trace> header goes (see L</trace_propagation_targets>),
 so that services traced with OpenTelemetry continue the trace (see
-L<propagateTraceparent|https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagate-traceparent>).
+L<propagateTraceparent|https://develop.sentry.dev/sdk/foundations/trace-propagation/#spec-propagate-traceparent>).
 Its flags are C<01> for a sampled trace, C<00> otherwise. Disabled by
 default, as the spec says.
 
@@ -1801,9 +1801,11 @@ default, as the spec says.
   Sentry::SDK->init({ org_id => '1234' });
 
 The id of the Sentry organization. It defaults to the one in the host of
-a DSN of sentry.io (C<o1234.ingest.sentry.io>); set it for a self-hosted
-Sentry. Incoming traces of another organization are not continued, as
-their ids and sampling decision mean nothing to this one.
+a DSN of sentry.io (C<o1234.ingest.sentry.io>); set it for a
+self-hosted Sentry and when events go through a local Relay, whose DSN
+has no organization in its host. Incoming traces of another organization
+are not continued, as their ids and sampling decision mean nothing to
+this one.
 
 =head3 strict_trace_continuation
 
@@ -2936,7 +2938,7 @@ C<error> unless the block set one, and the exception passes unchanged: it is
 not caught and rethrown, so C<$SIG{__DIE__}> runs once per C<die>, and C<$@>
 is what it would be without the span. C<$!> and C<$?> are what the block
 left. Afterwards the span active before is active again (see
-L<setting spans on scope|https://develop.sentry.dev/sdk/telemetry/spans/#span-on-scope>).
+L<setting spans on scope|https://develop.sentry.dev/sdk/telemetry/spans/#spec-span-on-scope>).
 The block runs also if the span is not recorded (it gets a
 L<Sentry::Tracing::NoopSpan>), and while the SDK is not initialized.
 

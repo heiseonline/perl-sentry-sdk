@@ -379,6 +379,33 @@ describe 'Continuing a trace' => sub {
     isnt "$trace_ids[0]", "$trace_ids[1]";
   };
 
+  # Spec: foundations/trace-propagation/#strict-trace-continuation
+  describe 'of another organization' => sub {
+    my sub continued_trace_ids (%options) {
+      init(traces_sample_rate => 1, %options);
+      my $baggage_without_org = INCOMING_BAGGAGE =~ s/,sentry-org_id=42//r;
+      return [
+        map {
+          $continued->(TRACE_ID . '-' . SPAN_ID . '-1', $_)->trace_id eq
+            TRACE_ID
+        } INCOMING_BAGGAGE,
+        $baggage_without_org
+      ];
+    }
+
+    it 'is continued only for the org_id of the options, else of the DSN' =>
+      sub {
+        is_deeply [
+          continued_trace_ids(),
+          continued_trace_ids(org_id => '7'),
+          continued_trace_ids(org_id => '42', dsn => DSN =~ s/o42\.//r),
+          continued_trace_ids(strict_trace_continuation => 1),
+          continued_trace_ids(org_id => '7', strict_trace_continuation => 1),
+        ],
+        [[!!1, !!1], [!!0, !!1], [!!1, !!1], [!!1, !!0], [!!0, !!0],];
+      };
+  };
+
   describe 'of a web request' => sub {
     my $request_with = sub (%environment) {
       return Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
