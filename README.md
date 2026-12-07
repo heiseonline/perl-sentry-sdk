@@ -38,15 +38,18 @@ disabled SDK. Functions returning objects or names
 them as with a client; the others return:
 
 - `undef`: the `capture_*` functions, ["capture\_check\_in"](#capture_check_in),
-["last\_event\_id"](#last_event_id), ["get\_current\_span"](#get_current_span), ["get\_traceparent"](#get_traceparent),
-["get\_baggage"](#get_baggage)
+["last\_event\_id"](#last_event_id), [get\_traceparent](#get_traceparent-get_baggage),
+[get\_baggage](#get_traceparent-get_baggage), and
+["get\_current\_span"](#get_current_span) outside of a span (in a request served by a web
+integration: the request's [Sentry::Tracing::NoopSpan](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ANoopSpan))
 - a [Sentry::Tracing::NoopSpan](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ANoopSpan), which records and sends nothing when it
 ends: ["start\_span"](#start_span)
 - true: ["flush"](#flush), ["close"](#close) (nothing is pending)
 - what the callback returns: ["with\_scope"](#with_scope), ["with\_isolation\_scope"](#with_isolation_scope),
 ["continue\_trace"](#continue_trace), ["new\_trace"](#new_trace), ["monitor"](#monitor) (which sends no check-ins)
 - nothing: the functions setting data, ["add\_breadcrumb"](#add_breadcrumb),
-["start\_session"](#start_session), ["end\_session"](#end_session), the methods of ["logger"](#logger) and
+[start\_session](#start_session-end_session),
+[end\_session](#start_session-end_session), the methods of ["logger"](#logger) and
 ["metrics"](#metrics)
 
 ["get\_client"](#get_client) returns a client that is not active: a
@@ -215,7 +218,10 @@ whose callers are not trusted can decide with its own rate anyway (see
 trace decide with the same random number, so services with the same rate
 keep or drop a trace together. With tracing disabled (no
 ["traces\_sample\_rate"](#traces_sample_rate)), a service still passes the trace on, and its
-errors are linked to it.
+errors are linked to it; outside of spans, it leaves the decision to the
+services it calls. With a ["traces\_sample\_rate"](#traces_sample_rate) of 0, it passes on a
+negative decision there as well
+([spec](https://develop.sentry.dev/sdk/foundations/trace-propagation/#spec-default-propagation)).
 
 The [dynamic sampling context](https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/)
 (release, environment, name of the root span, sample rate etc. of the
@@ -320,30 +326,43 @@ A forked child never sends events of its parent.
 A request that fails without response for a reason that may be gone a
 moment later (a refused, reset or unreachable connection, one closed
 without response, e.g. a kept connection Sentry closed meanwhile) is sent
-again: in the background (by a sender process, or in a [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop) on
-a timer of the loop) after about 0.2 and once more after about 1 second,
-where the application waits for it only once, after about 0.2 seconds,
-so that an outage costs a CGI script, which no suspension outlives, little
-with every event. The pauses vary by up to a quarter, so that the workers
-of a server do not come back at once. All attempts together stay within
-["http\_timeout"](#http_timeout) from the first one, or less where ["flush"](#flush) or
-["shutdown\_timeout"](#shutdown_timeout) leave less, and a retry starts only with a quarter of
-a second left. So waiting for a request takes no longer than without
-retries, at most ["http\_timeout"](#http_timeout), though a refused connection now costs
-about 0.2 seconds instead of none; a timeout uses up that time and is not
-retried where the application waits. Only when the last attempt failed is
-the envelope lost (`network_error`), and only then does it count for the
-suspension below. Not retried are failed name resolution, which no
-timeout bounds, TLS failures (e.g. an untrusted certificate), and
-whatever Sentry answered: a rejected envelope (`send_error`) or a rate
-limited one is never sent again. Neither are failures of the SDK or its
-HTTP client (an unusable URL or proxy, missing TLS modules or
-certificates, a response too large to read): the envelope is lost as
-`internal_sdk_error` and sending is not suspended, as such a failure says
-nothing about Sentry. A broken configuration, which fails every envelope
-alike (an unusable URL or proxy, missing TLS modules or certificates), is
-warned about once per process; other such failures are logged with debug
-only. The protocol allows retrying network errors. A retried
+again, as the
+[spec](https://develop.sentry.dev/sdk/foundations/client-reports/#how-to-handle-failed-requests)
+allows for network errors. In the background, where no application waits
+(a sender process, or a [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop) on a timer of the loop), the
+pauses double from about 0.2 seconds (0.2, 0.4, 0.8, ...) as long as the
+attempts end within 30 seconds of the first one, so that an envelope
+outlives a restart of Sentry or its proxy. Meanwhile the envelope still
+counts as pending: the sender process sends the envelopes behind it
+afterwards, in a [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop) it is one of the 30 requests at most.
+Where the application waits for the request, it is sent again once only,
+after about 0.2 seconds, and all attempts together stay within
+["http\_timeout"](#http_timeout) from the first one, so that an outage costs a CGI script,
+which no suspension outlives, little with every event: waiting for a
+request takes no longer than without retries, though a refused connection
+now costs about 0.2 seconds instead of none, and a timeout uses up that
+time. The pauses vary by up to a quarter, so that the workers of a server
+do not come back at once. ["flush"](#flush) waits for them at most its timeout,
+while they go on; at exit ["shutdown\_timeout"](#shutdown_timeout) ends them, also those of a
+sender process whose worker ended, and of a Mojolicious worker leaving its
+loop. A retry starts only with a quarter of a second left, and not once
+other requests found Sentry unreachable (see the suspension below) or
+rate limiting what the envelope holds. During a longer outage, envelopes
+pile up behind the ones retried: they wait in the queue of the sender
+process or are dropped once 30 are pending in a [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop)
+(`queue_overflow`), until the retries give up and sending is suspended. Only when the
+last attempt failed is the envelope lost (`network_error`), and only then
+does it count for the suspension below. Not retried are failed name
+resolution, which no timeout bounds, TLS failures (e.g. an untrusted
+certificate), and whatever Sentry answered, as the spec has it: a rejected
+envelope (`send_error`, also for a 5xx response) or a rate limited one is
+never sent again. Neither are failures of the SDK or its HTTP client (an
+unusable URL or proxy, missing TLS modules or certificates, a response too
+large to read): the envelope is lost as `internal_sdk_error` and sending
+is not suspended, as such a failure says nothing about Sentry. A broken
+configuration, which fails every envelope alike (an unusable URL or
+proxy, missing TLS modules or certificates), is warned about once per
+process; other such failures are logged with debug only. A retried
 envelope may arrive twice if Sentry took it but the connection broke
 before its response: Sentry discards an event whose id it already has,
 logs, metrics and spans would arrive twice.
@@ -674,11 +693,19 @@ configuration (["auto\_session\_tracking"](#auto_session_tracking)).
     `unhandled` after an error captured as unhandled that the program survived
     (e.g. one of a [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop) callback), or as `crashed` after an
     uncaught exception, which ends it at once; it counts the errors captured
-    meanwhile. It is sent at exit (or by ["close"](#close)) as a `session` item, a
-    crashed one with the event of the exception: both arrive, also if sending
-    at exit fails. A child forked without `exec` does not end the session of
-    its parent. A program that turns out to serve web requests sends no session
-    of its own, only those of the requests: also the parent process of
+    meanwhile. Its state is sent as `session` items: its start a minute
+    after it began (by then a program serving requests has told so), and from
+    then on with each event that changes it, and at exit (or by ["close"](#close)).
+    The SDK has no timer: event loops send the start while they wait (see
+    ["send\_due" in Sentry::Client](https://metacpan.org/pod/Sentry%3A%3AClient#send_due)), else the next event or ["flush"](#flush) does. A
+    crash goes with the event of the exception at once: both arrive, also if
+    sending at exit fails. Sentry takes no update of a session that started
+    more than five days before, so the session of a long-running program (a
+    daemon, a queue worker) lasts at most a day: with the first event or
+    event loop pass after that, it ends as `exited` and the program goes on
+    in a new one. A child forked without `exec` does not end the session of
+    its parent. A program that turns out to serve web requests sends no
+    session of its own, only those of the requests: also the parent process of
     preforking servers, which serves none itself. Applications with
     [Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK) count as web applications from the start:
     their commands (hypnotoad hot deploys and stops, `routes`, `eval`, job
@@ -699,8 +726,9 @@ purpose: a process that dies of an exception ends its session as
 `crashed` even if a filter dropped the exception's event. The process is
 gone whatever the filter says; dropping the event must not make the
 release look healthier than it is. A program that is killed
-(`kill -9`, `POSIX::_exit`) sends no session, nor does a request the
-integration never sees the end of.
+(`kill -9`, `POSIX::_exit`) sends no end of its session (a start sent
+before counts as healthy), nor does a request the integration never sees
+the end of.
 
 A session names its user by the `id` of ["set\_user"](#set_user), else the
 `username`, else the `email` (as `did`), whatever ["send\_default\_pii"](#send_default_pii)
@@ -708,6 +736,10 @@ says; set an id to send no address there. Sentry hashes it before storing
 it and computes the crash-free rate of users from it, for requests, too
 (see
 [pre-aggregation](https://develop.sentry.dev/sdk/telemetry/sessions/#pre-aggregation)).
+The attributes of a session must not change once it was sent
+([spec](https://develop.sentry.dev/sdk/telemetry/sessions/#attribute-immutability)):
+a user set later ends the session of a program, which goes on in a new
+one with that user from its next event or event loop pass.
 
 Sessions are rate limited and counted in client reports as data category
 `session`.
@@ -1309,9 +1341,11 @@ without timeout, and a timeout of its own would take a signal or a process
 per request. Workers with a sender process (see ["SENDING"](#sending)) wait for it at
 most ["shutdown\_timeout"](#shutdown_timeout) at exit; elsewhere a reliable resolver, a short
 resolver timeout or an IP address in the DSN keep a failing DNS from
-holding the application. All retries of a request (see ["SENDING"](#sending)) stay
-within this time as well, but for name resolution. A request taking longer
-counts as failed, and after repeated failures the SDK drops events for a
+holding the application. Where the application waits for a request, its
+retries (see ["SENDING"](#sending)) stay within this time as well, but for name
+resolution; in a sender process, each attempt gets this time, within the
+30 seconds all its retries take. A request taking longer counts as
+failed, and after repeated failures the SDK drops events for a
 while (see ["SENDING"](#sending)) instead of letting an unreachable Sentry slow down
 every request. A slow but successful response is no failure. Requests in
 the background of [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop) get generous timeouts instead (10 seconds
@@ -1338,11 +1372,16 @@ why (sampling, ["before\_send"](#before_send), rate limits, network errors, full
 and others; see
 [client reports](https://develop.sentry.dev/sdk/telemetry/client-reports/)),
 so that Sentry's statistics show them. The counts travel with the next
-envelope at most every 30 seconds, and on their own on ["flush"](#flush) and
-["close"](#close), at most 4 KiB per report as the spec of their envelope item
-says; what does not fit follows with the next one. They are counted per
-DSN, shared by the clients of a process that use the same DSN. Enabled by default; set to 0 to send none, which
-also stops counting.
+envelope, later ones at most every 30 seconds, and on their own on
+["flush"](#flush) and ["close"](#close) if no envelope took them along: as the
+[spec recommends](https://develop.sentry.dev/sdk/telemetry/client-reports/#sdk-recommendations),
+a short-lived process such as a CGI script sends no envelope of its own
+for them. A report in an envelope Sentry rejected (also with `429`) or
+that failed on the way is sent again with the next one. At most 4 KiB go
+in a report, as the spec of their envelope item says; what does not fit
+follows with the next one. They are counted per DSN, shared by the
+clients of a process that use the same DSN. Enabled by default; set to 0
+to send none, which also stops counting.
 
 ### shutdown\_timeout
 
@@ -1831,19 +1870,22 @@ values are taken when it is thrown, by the die handler (see
 object lives longer because of it. That happens at every `die`, also of
 exceptions caught right away, which must be cheap:
 
-- The innermost 5 frames of application code (see
-["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude)); never those of libraries or the
-SDK.
+- Every frame of application code (see
+["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude)), up to the innermost 50 of a deep
+recursion; never those of libraries or the SDK.
 - Up to 10 variables per frame. Arrays and hashes are sent with their first
 10 items or keys, and so are the structures in them, up to 3 levels deep,
 while about 50 such nested values per frame last, shared among the
-variables; further ones are sent as `[Array]` or `[Object]`. Strings are
-cut after 1024 characters. Objects are sent as their string, without
+variables; further ones are sent as `[Array]` or `[Object]`. Strings and
+keys are cut after 1024 characters. Objects are sent as their string, without
 calling `TO_JSON`: an object overloading `""` as that string, others as
 `Class=HASH(0x...)`. No other overload is called (through `fallback`,
 stringifying a [DBIx::Class::ResultSet](https://metacpan.org/pod/DBIx%3A%3AClass%3A%3AResultSet) would count its rows in the
 database). Tied variables and hashes a loop iterates over with `each` are
 not looked into.
+- About 100,000 characters of strings and keys per stack trace, so that
+events stay small: further values are left out like those beyond the
+first 10, and the frames further out carry none.
 - Variables are taken for up to 200 exceptions thrown per second and
 process, also those caught right away; the frames of further exceptions
 carry none, so that code throwing and catching in a loop stays cheap.
@@ -2249,6 +2291,12 @@ without DSN it is a [Sentry::Client::NoOp](https://metacpan.org/pod/Sentry%3A%3A
 options are readable with `Sentry::SDK->get_client->get_options` (see
 [Sentry::Options](https://metacpan.org/pod/Sentry%3A%3AOptions)).
 
+    return if !Sentry::SDK->get_client->is_active;
+
+Whether the SDK is initialized and sends: the client is
+[active](https://develop.sentry.dev/sdk/foundations/client/#active-state)
+from ["init"](#init) with a DSN or transport until it is closed.
+
 ## get\_current\_span
 
     my $span = Sentry::SDK->get_current_span;
@@ -2416,11 +2464,15 @@ meta tags of a browser SDK (`<meta name="sentry-trace">` and
     my $all_sent = Sentry::SDK->flush($timeout);
 
 Sends what is pending within `$timeout` seconds (default:
-["shutdown\_timeout"](#shutdown_timeout)): the events held back during a request, the client
-reports, and the events sent in the background, by the sender process or
-by [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop). Returns whether all of them were sent (or dropped, e.g.
-by rate limits, which client reports count). This happens automatically
-when the process exits normally.
+["shutdown\_timeout"](#shutdown_timeout)): the logs, metrics and spans the client buffers, the
+events held back during a request, the client reports, and the events sent
+in the background, by the sender process or by [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop). It takes
+no longer than `$timeout`, as the
+[spec](https://develop.sentry.dev/sdk/foundations/client/#client-lifecycle)
+demands: what it leaves no time for waits for the next flush, or the exit.
+Returns whether all of them were sent (or dropped, e.g. by rate limits,
+which client reports count). This happens automatically when the process
+exits normally.
 
 `flush` runs the event loop to wait for background requests, i.e. other
 events of the loop are processed meanwhile; at exit, callbacks of timers

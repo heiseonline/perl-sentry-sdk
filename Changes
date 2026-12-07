@@ -3,6 +3,8 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+2.1.0 2026-12-07T07:55:17Z
+
   2.1.0 streams spans instead of transactions (tracing needs Sentry 26.8
   or newer) and follows the SDK specification more closely
   (https://develop.sentry.dev/sdk/). Details: the docs of Sentry::SDK.
