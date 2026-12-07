@@ -811,18 +811,18 @@ subtest 'message with stack trace' => sub {
 };
 
 # Graphics::Magick through a subclass, under FastCGI, next to the database
-# and the storage; a failed Read of either module is an error of its span
+# and the storage; a failed Read of either module is an error of its span.
+# Without send_default_pii, paths keep only their extension.
 subtest 'images with Graphics::Magick and Image::Magick' => sub {
   plan skip_all => 'needs E2E_EXTENDED' if !EXTENDED;
   my $avatar = $event{'account transaction #avatar'} or return fail 'no transaction of the avatar';
   my @images = map { { $_->%{qw(op description status)} } }
     sort { $a->{start_timestamp} <=> $b->{start_timestamp} } spans($avatar, origin => 'auto.image.graphics_magick');
-  $_->{description} =~ s{\A(\w+ )/tmp/\S+\.png\z}{$1TEMP} for @images;
   is_deeply \@images, [
     { op => 'image.read',    description => 'Read xc:white',                               status => 'ok' },
-    { op => 'image.write',   description => 'Write TEMP',                                  status => 'ok' },
-    { op => 'image.read',    description => 'Read /app/fcgi/templates/default-avatar.png', status => 'error' },
-    { op => 'image.read',    description => 'Read TEMP',                                   status => 'ok' },
+    { op => 'image.write',   description => 'Write [Filtered].png',                        status => 'ok' },
+    { op => 'image.read',    description => 'Read [Filtered].png',                         status => 'error' },
+    { op => 'image.read',    description => 'Read [Filtered].png',                         status => 'ok' },
     { op => 'image.process', description => 'Resize',                                      status => 'ok' },
     { op => 'image.write',   description => 'ImageToBlob',                                 status => 'ok' },
   ], 'Graphics::Magick: a span per method of the subclass, a failed Read an error';
@@ -831,7 +831,8 @@ subtest 'images with Graphics::Magick and Image::Magick' => sub {
   is_deeply [map { $_->{description} } spans($avatar, origin => 'auto.object.net_amazon_s3')],
     ['S3 CreateBucket', 'S3 PutObject'], 'with the storage';
 
-  my ($watermark) = spans($event{'frontend transaction /thumbnails/'}, description => 'Read /app/watermark.png');
+  my ($watermark) = grep { $_->{description} eq 'Read [Filtered].png' }
+    spans($event{'frontend transaction /thumbnails/'}, origin => 'auto.image.image_magick');
   is $watermark && $watermark->{status}, 'error', 'Image::Magick: a failed Read an error';
 };
 
@@ -1492,7 +1493,7 @@ sub session_of ($row) {
 sub is_client_error ($row) {
   my $types = $row->{'error.type'} // [];
   return $row->{'event.type'} eq 'error'
-    && any { $_ eq 'HTTPClientError' || $_ eq 'GraphQLClientError' }
+    && any { defined && ($_ eq 'HTTPClientError' || $_ eq 'GraphQLClientError') }
     ref $types ? $types->@* : $types;
 }
 
