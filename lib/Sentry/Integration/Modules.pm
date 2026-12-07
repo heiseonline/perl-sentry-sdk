@@ -1,14 +1,15 @@
 package Sentry::Integration::Modules;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util qw(blessed);
+use Scalar::Util       qw(blessed);
+use Sentry::Stacktrace ();
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/modules/
 # The modules the process has loaded, from %INC, with their $VERSION.
 # Built again only once more are loaded: most events of a process find
 # them as the last one did. Those without version are asked again, as a
-# module still compiling has none yet. Copied per event, as event
-# processors and before_send may change it.
+# module still compiling has none yet; not the SDK's own, which have none.
+# Copied per event, as event processors and before_send may change it.
 my ($Modules, $Unversioned, $Loaded) = ({}, [], -1);
 
 sub setup_once ($self) {
@@ -33,7 +34,12 @@ sub _modules () {
       # Files a require failed for, or loaded by path (scripts, .pl)
       next if !defined $INC{$file};
       my ($path) = $file =~ m{\A(\w+(?:/\w+)*)\.pm\z} or next;
-      push $Unversioned->@*, $path =~ s{/}{::}gr;
+      my $module = $path =~ s{/}{::}gr;
+
+      # The SDK's own modules but Sentry::SDK have no version, and there
+      # are more than a hundred
+      push $Unversioned->@*, $module
+        if !_add_version($module) && !Sentry::Stacktrace->is_sdk_module($file);
     }
   }
   $Unversioned = [grep { !_add_version($_) } $Unversioned->@*];
