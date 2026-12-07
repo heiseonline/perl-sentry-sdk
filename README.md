@@ -1636,15 +1636,23 @@ by their text then.
 
 ### enable\_logs
 
-What the application logs with [Mojo::Log](https://metacpan.org/pod/Mojo%3A%3ALog) or [Log::Log4perl](https://metacpan.org/pod/Log%3A%3ALog4perl) is sent as
-Sentry logs as well (see ["LOGS"](#logs)), from the `logs_level` of
-the logging integration on (default `info`, see
-["logs\_level" in Sentry::Integration::Logging](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ALogging#logs_level)). Off by default: logs count
-against a quota of their own, and an application may log a lot. Logs sent
-with ["logger"](#logger) do not need it.
+    Sentry::SDK->init({ enable_logs => ['Log4perl'] });
 
-Defaults to the `SENTRY_ENABLE_LOGS` environment variable, which takes the
-same words as `SENTRY_SEND_DEFAULT_PII` (see ["send\_default\_pii"](#send_default_pii)). So a
+The logging integrations whose messages are sent as Sentry logs as well
+(see ["LOGS"](#logs)), by their name in `Sentry::Integration::`: `Log4perl`
+([Log::Log4perl](https://metacpan.org/pod/Log%3A%3ALog4perl)) and `MojoLog` ([Mojo::Log](https://metacpan.org/pod/Mojo%3A%3ALog)). Each sends from the
+`logs_level` of the integration on (default `info`, see
+["logs\_level" in Sentry::Integration::Logging](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ALogging#logs_level)). None by default: logs count
+against a quota of their own, and an application may log a lot. As the
+[spec](https://develop.sentry.dev/sdk/telemetry/logs/#spec-auto-emitted-logs)
+asks, each integration is turned on by name, so that a logging
+integration added in a later version sends nothing until it is named.
+`init` dies on a true value instead of a list, and on unknown names; a
+false value is the same as `[]`. Logs sent with ["logger"](#logger) do not need
+it.
+
+Defaults to the `SENTRY_ENABLE_LOGS` environment variable, the names
+separated by commas (`SENTRY_ENABLE_LOGS=Log4perl,MojoLog`). So a
 deployment can turn logs on per host or environment without changing the
 application's code; the option given to `init` takes precedence.
 

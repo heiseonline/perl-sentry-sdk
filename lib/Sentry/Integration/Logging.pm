@@ -19,7 +19,7 @@ has event_level => undef;
 # Sentry logs from this severity on, with the option enable_logs
 has logs_level => Sentry::Severity::INFO;
 
-# enable_logs of the client, asked for each message logged
+# Whether enable_logs of the client names it, asked for each message logged
 has _logs_enabled => !!0;
 
 use constant _RANK => {
@@ -72,8 +72,11 @@ sub new ($class, @args) {
   return $self;
 }
 
+# Spec: telemetry/logs/#auto-emitted-logs (an opt-in per integration)
 sub setup ($self, $client) {
-  $self->_logs_enabled(!!$client->get_options->{enable_logs});
+  my $name = ref($self) =~ s/\ASentry::Integration:://r;
+  $self->_logs_enabled(any { $_ eq $name }
+      ($client->get_options->{enable_logs} // [])->@*);
   return;
 }
 
@@ -258,8 +261,9 @@ The logging integrations (L<Sentry::Integration::MojoLog>,
 L<Sentry::Integration::Log4perl>) record what the application logs:
 messages from L</"level"> on as breadcrumbs (type C<log>, category the
 logger's name), messages from L</"event_level"> on as events (C<logger> and
-C<logentry> set), and with L<Sentry::SDK/"enable_logs"> messages from
-L</"logs_level"> on as Sentry logs (see L<SDK
+C<logentry> set), and, if L<Sentry::SDK/"enable_logs"> names the
+integration (C<Log4perl>, C<MojoLog>), messages from L</"logs_level"> on
+as Sentry logs (see L<SDK
 integrations|https://develop.sentry.dev/sdk/telemetry/logs/#sdk-integrations>).
 The event of a message comes before its breadcrumb, so it does not contain
 it.
@@ -325,8 +329,8 @@ well.
 =head2 logs_level
 
 The severity from which on messages are sent as Sentry logs (see
-L<Sentry::SDK/LOGS>) with the option L<Sentry::SDK/"enable_logs">, default
-C<info>. undef sends none. The logs have the level of the message (C<warn>
+L<Sentry::SDK/LOGS>) if the option L<Sentry::SDK/"enable_logs"> names the
+integration, default C<info>. undef sends none. The logs have the level of the message (C<warn>
 for C<warning>), the message as body and the attributes C<logger.name> (the
 category of the breadcrumbs) and C<sentry.origin> (the integration's
 L<Sentry::Integration::Base/"origin">).
@@ -357,7 +361,8 @@ Undoes L</"ignore_logger"> of the same pattern.
 
 =head2 setup
 
-Takes L<Sentry::SDK/"enable_logs"> from the options of the client, see
+Takes from L<Sentry::SDK/"enable_logs"> of the client whether it names
+the integration, see
 L<Sentry::Integration::Base/"setup">.
 
 =head2 wants

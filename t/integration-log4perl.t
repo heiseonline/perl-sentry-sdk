@@ -283,7 +283,7 @@ describe 'Sentry::Integration::Log4perl' => sub {
     };
 
     it 'sends each as one Sentry log, with the stack trace' => sub {
-      init(sdk => { enable_logs => 1, environment => 'test' });
+      init(sdk => { enable_logs => ['Log4perl'], environment => 'test' });
       call_tracing(Log::Log4perl->get_logger('My::App'), 'logcluck');
       my ($message, $stack) = written_trace();
       Sentry::SDK->flush;
@@ -313,7 +313,7 @@ describe 'Sentry::Integration::Log4perl' => sub {
     # The SDK collects the stack trace: scrubbed like the message, also
     # where the event has it as extra data, which is not scrubbed
     it 'scrubs credentials in the stack trace' => sub {
-      init(event_level => 'warning', sdk => { enable_logs => 1 });
+      init(event_level => 'warning', sdk => { enable_logs => ['Log4perl'] });
       configure_log4perl();
       call_tracing(Log::Log4perl->get_logger('My::App'),
         'logcluck', 'Bearer abc123def');
@@ -554,7 +554,7 @@ PERL
     my $log = Log::Log4perl->get_logger('My::App');
     $log->error('not sent');
     my $without = integration_logs($transport);
-    init(sdk => { enable_logs => 1 });
+    init(sdk => { enable_logs => ['Log4perl'] });
     configure_log4perl('DEBUG');
     $log->debug('below');
     $log->info('started');
@@ -568,6 +568,15 @@ PERL
           [fatal => 'dying',   'My.App', 'auto.log.log4perl'],
         ]
       ];
+  };
+
+  # Spec: telemetry/logs/#auto-emitted-logs (an opt-in per integration)
+  it 'sends no Sentry logs if enable_logs names other integrations' => sub {
+    init(sdk => { enable_logs => ['MojoLog'] });
+    configure_log4perl('DEBUG');
+    Log::Log4perl->get_logger('My::App')->error('failed');
+
+    is_deeply integration_logs($transport), [];
   };
 
   # A misspelt option would silently do nothing

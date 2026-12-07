@@ -374,7 +374,7 @@ describe 'Sentry::Test' => sub {
   describe 'run' => sub {
     it 'runs a case of its own and keeps what it captured' => sub {
       my $sentry = Sentry::Test->run(
-        { enable_logs => 1 },
+        {},
         sub ($sentry) {
           Sentry::SDK->set_tag(case => 1);
           Sentry::SDK->logger->info('held by the client');

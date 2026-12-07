@@ -2227,15 +2227,23 @@ by their text then.
 
 =head3 enable_logs
 
-What the application logs with L<Mojo::Log> or L<Log::Log4perl> is sent as
-Sentry logs as well (see L</LOGS>), from the C<logs_level> of
-the logging integration on (default C<info>, see
-L<Sentry::Integration::Logging/"logs_level">). Off by default: logs count
-against a quota of their own, and an application may log a lot. Logs sent
-with L</logger> do not need it.
+  Sentry::SDK->init({ enable_logs => ['Log4perl'] });
 
-Defaults to the C<SENTRY_ENABLE_LOGS> environment variable, which takes the
-same words as C<SENTRY_SEND_DEFAULT_PII> (see L</send_default_pii>). So a
+The logging integrations whose messages are sent as Sentry logs as well
+(see L</LOGS>), by their name in C<Sentry::Integration::>: C<Log4perl>
+(L<Log::Log4perl>) and C<MojoLog> (L<Mojo::Log>). Each sends from the
+C<logs_level> of the integration on (default C<info>, see
+L<Sentry::Integration::Logging/"logs_level">). None by default: logs count
+against a quota of their own, and an application may log a lot. As the
+L<spec|https://develop.sentry.dev/sdk/telemetry/logs/#spec-auto-emitted-logs>
+asks, each integration is turned on by name, so that a logging
+integration added in a later version sends nothing until it is named.
+C<init> dies on a true value instead of a list, and on unknown names; a
+false value is the same as C<[]>. Logs sent with L</logger> do not need
+it.
+
+Defaults to the C<SENTRY_ENABLE_LOGS> environment variable, the names
+separated by commas (C<SENTRY_ENABLE_LOGS=Log4perl,MojoLog>). So a
 deployment can turn logs on per host or environment without changing the
 application's code; the option given to C<init> takes precedence.
 

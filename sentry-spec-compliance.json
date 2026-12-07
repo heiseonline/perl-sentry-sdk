@@ -223,6 +223,7 @@
     "sdk/telemetry/logs": {
       "version": "0.0.0",
       "sections": {
+        "auto-emitted-logs": "4.0.0",
         "backend-attributes": "4.0.0",
         "buffering": "4.0.0",
         "client-reports": "4.0.0",

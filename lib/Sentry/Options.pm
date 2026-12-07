@@ -4,7 +4,7 @@ use Sentry::Internal::Base;
 use Carp                          ();
 use Cwd                           ();
 use Hash::Util                    qw(lock_hashref);
-use List::Util                    qw(any);
+use List::Util                    qw(any uniq);
 use Scalar::Util                  qw(blessed looks_like_number refaddr);
 use Sentry::Env                   ();
 use Sentry::DSN                   ();
@@ -33,7 +33,7 @@ my %VALIDATORS = (
     map { ($_ => \&_flag) }
       qw(attach_stacktrace auto_session_tracking background_sender
       capture_failed_requests debug default_integrations enable_backpressure_handling
-      enable_db_query_source enable_http_request_source enable_logs
+      enable_db_query_source enable_http_request_source
       group_by_context_line
       include_local_variables
       include_source_context propagate_traceparent record_sql_params
@@ -52,6 +52,7 @@ my %VALIDATORS = (
   denylist                    => \&_patterns,
   disabled_integrations       => \&_integration_classes,
   dsn                         => \&_dsn,
+  enable_logs                 => \&_logging_integrations,
   functions_to_trace          => \&_functions,
   event_scrubber              => \&_event_scrubber,
   failed_request_status_codes => \&_status_codes,
@@ -117,7 +118,7 @@ my %DEFAULTS = (
   http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
   include_local_variables     => sub {1},
   include_source_context      => sub {1},
-  enable_logs                 => sub {0},
+  enable_logs                 => sub { [] },
   failed_request_status_codes => \&_DEFAULT_FAILED_REQUEST_STATUS_CODES,
   max_attachment_size         => \&_DEFAULT_MAX_ATTACHMENT_SIZE,
   ignore_errors               => sub { [] },
@@ -239,7 +240,8 @@ use constant _ENV_OPTIONS => qw(dist dsn enable_logs environment
   max_breadcrumbs release sample_rate send_default_pii server_name
   traces_sample_rate);
 
-my %ENV_PARSERS = map { ($_ => \&_env_flag) } qw(enable_logs send_default_pii);
+my %ENV_PARSERS
+  = (enable_logs => \&_env_list, send_default_pii => \&_env_flag,);
 
 # A copy of the options with values from the environment for missing ones.
 # Invalid values are left out quietly: this also runs where nothing is
@@ -284,6 +286,14 @@ sub _env_flag ($value) {
     // die "not a flag (${\ Sentry::Env::FLAG_WORDS })\n";
 }
 
+# Names separated by commas or spaces; a flag word as such, to be refused
+# or to turn logs off
+sub _env_list ($value) {
+  my $flag = Sentry::Env::flag($value);
+  return $flag if defined $flag;
+  return [grep {length} split /[\s,]+/, $value];
+}
+
 # Spec: telemetry/traces/#sdk-configuration
 sub is_tracing_enabled ($package, $options) {
   return defined $options->{traces_sample_rate}
@@ -317,6 +327,28 @@ sub _code ($value) {
 sub _flag ($value) {
   return Sentry::Env::flag($value)
     // die "not a boolean or flag (${\ Sentry::Env::FLAG_WORDS })\n";
+}
+
+# The logging integrations whose messages become Sentry logs (see
+# Sentry::Integration::Logging), by their name in Sentry::Integration::.
+# The spec wants an opt-in per integration: true for all would also turn
+# on logging integrations added later.
+# Spec: telemetry/logs/#auto-emitted-logs
+use constant LOGGING_INTEGRATIONS => qw(Log4perl MojoLog);
+
+sub _logging_integrations ($value) {
+  my $valid = 'a list of logging integrations ('
+    . join(', ', LOGGING_INTEGRATIONS) . ')';
+  if (ref $value ne 'ARRAY') {
+    my $flag = Sentry::Env::flag($value);
+    return []                  if defined $flag && !$flag;
+    die "$valid, not a flag\n" if $flag;
+    die "$valid\n";
+  }
+  my %known   = map  { ($_ => 1) } LOGGING_INTEGRATIONS;
+  my @unknown = grep { !defined || ref || !$known{$_} } $value->@*;
+  die "$valid; unknown: @{[ map { $_ // 'undef' } @unknown ]}\n" if @unknown;
+  return [uniq sort $value->@*];
 }
 
 sub _rate ($value) {

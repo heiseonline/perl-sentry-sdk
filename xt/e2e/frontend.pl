@@ -30,7 +30,7 @@ use Sentry::SDK;
 # Mojo::Log goes to Sentry Logs as well, the prefork manager's too
 # Every outgoing request names the code that sent it, however fast
 plugin SentrySDK =>
-  { traces_sample_rate => 1, enable_logs => 1, http_request_source_threshold_ms => 0 };
+  { traces_sample_rate => 1, enable_logs => ['MojoLog'], http_request_source_threshold_ms => 0 };
 plugin 'TtRenderer';
 app->renderer->paths(['/app/templates']);
 

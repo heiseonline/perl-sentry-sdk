@@ -279,7 +279,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
   it 'sends Sentry logs from logs_level on, with enable_logs only' => sub {
     new_log->error('not sent');
     my $without = integration_logs($transport);
-    init(sdk => { enable_logs => 1 }, logs_level => 'warning');
+    init(sdk => { enable_logs => ['MojoLog'] }, logs_level => 'warning');
     my $log = new_log(level => 'debug');
     $log->info('below');
     $log->warn('slow', 'request');
@@ -296,7 +296,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
   };
 
   it 'scrubs credentials in messages, breadcrumbs and Sentry logs' => sub {
-    init(sdk => { enable_logs => 1 }, logs_level => 'info');
+    init(sdk => { enable_logs => ['MojoLog'] }, logs_level => 'info');
     my $log = new_log(level => 'debug');
     $log->info('fetching', 'https://jane:pw@example.com/?token=t');
     $log->error('failed with Bearer abc123');
@@ -327,7 +327,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
   # What it collects is scrubbed when collected, whatever the event scrubber
   it 'scrubs credentials in Sentry logs without event scrubber' => sub {
     init(
-      sdk        => { enable_logs => 1, event_scrubber => 0 },
+      sdk        => { enable_logs => ['MojoLog'], event_scrubber => 0 },
       logs_level => 'info'
     );
     new_log(level => 'debug')
