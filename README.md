@@ -1748,6 +1748,12 @@ code: 503`, with the stack of the call), the request (method, URL as
 spans record it, query) and the `response` context (status code, body
 size).
 
+Only responses of a server count: a request that got none (connection,
+TLS, timeout) is a span with status `error`, not an event, even if its
+client makes up a status for it (LWP::UserAgent's 500 with
+`Client-Warning: Internal response`, HTTP::Tiny's 599, AnyEvent::HTTP's
+59x).
+
 Enabled by default, unlike the spec, which keeps it off for privacy
 reasons until a major version: without ["send\_default\_pii"](#send_default_pii), the event
 carries no headers of request and response (so no cookies) and no values

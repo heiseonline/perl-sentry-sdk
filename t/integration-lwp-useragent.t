@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::HttpServer;
 use Local::Options    qw(with_options);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
 use Local::Recorded
@@ -281,6 +282,39 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
         http_attributes($data),
         [breadcrumb($data, 'error')],
         { method => 'GET', url => $data->{url} }
+      ];
+  };
+
+  # Only responses of a server are failed requests (the spec's HTTP client
+  # errors), not the 500 LWP makes up for a connection error
+  it 'records a request that got no response as internal error' => sub {
+    my $client = Sentry::Scope->get_client;
+    start_root_span();
+    my $server = Local::HttpServer->start;
+    my $url    = $server->url('/');
+    $server->stop;
+
+    my $response = LWP::UserAgent->new(timeout => 2)->get($url);
+
+    my $data = { url => $url, 'http.request.method' => 'GET' };
+    my ($child) = children()->@*;
+    is_deeply [
+      $response->code,       scalar $response->header('Client-Warning'),
+      attributes_of($child), $child->{status},
+      breadcrumbs(),         $client->transport->events
+      ],
+      [
+        500,
+        'Internal response',
+        http_attributes($data),
+        'error',
+        [{
+          timestamp => EPOCH,
+          type      => 'http',
+          category  => 'http',
+          data      => $data
+        }],
+        []
       ];
   };
 

@@ -3,6 +3,10 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - LWP::UserAgent: a request that got no response (connection error,
+    timeout) is no longer captured as a failed request because of the
+    500 LWP makes up for it; its span has status error and no status
+    code, its breadcrumb no level.
   - Tokens joined with ":", ";", ",", "=" or "|" in a URL path segment
     (e.g. /api/<id>:<token>/, ;jsessionid=<token>) are masked like other
     tokens, part by part; this also applies to cache and Redis keys and

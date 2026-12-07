@@ -125,6 +125,34 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       [[http_crumb(%$data)], 'GET /created', http_attributes($data)];
   };
 
+  it 'records a request that got no response as failed, not captured' => sub {
+    my $url = 'http://127.0.0.1:' . Mojo::IOLoop::Server->generate_port . '/';
+
+    my $tx = $ua->get($url);
+
+    my $data = { url => $url, 'http.request.method' => 'GET' };
+    my ($child) = children($span)->@*;
+    is_matching [
+      defined $tx->error,
+      $child->{status},
+      attributes_of($child),
+      Sentry::Scope->get_isolation_scope->breadcrumbs,
+      Sentry::Scope->get_client->transport->events,
+      ],
+      [
+        !!1,
+        'error',
+        http_attributes($data),
+        [{
+          type      => 'http',
+          category  => 'http',
+          timestamp => timestamp(),
+          data      => $data
+        }],
+        []
+      ];
+  };
+
   it 'captures a failed request with capture_failed_requests' => sub {
     my %hint;
     my $client = with_options(

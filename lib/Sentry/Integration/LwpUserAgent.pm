@@ -5,6 +5,14 @@ sub origin ($self) {'auto.http.lwp_useragent'}
 
 sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
 
+# LWP::UserAgent's response to a request that failed without one
+# (connection, TLS, timeout: a 500; an unsupported scheme: 501), marked by
+# a header
+use constant {
+  _INTERNAL_HEADER => 'Client-Warning',
+  _INTERNAL_VALUE  => 'Internal response',
+};
+
 # simple_request sends exactly one HTTP request; request() calls it for
 # every redirect and authentication round trip
 sub install ($self) {
@@ -33,11 +41,14 @@ sub install ($self) {
           return $orig->($ua, $request, @args);
         },
         sub ($span, $error, $response = undef) {
+          my $status
+            = $response && !_is_internal($response) ? $response->code : undef;
+          $span->set_status('error') if $span && !$status;
           $http->record_response(
             $span,
             $recorded,
-            status    => $response && $response->code,
-            body_size => $response
+            status    => $status,
+            body_size => $status
               && scalar $response->header('Content-Length'),
             for_event => sub {
               return (
@@ -53,6 +64,10 @@ sub install ($self) {
   );
 
   return;
+}
+
+sub _is_internal ($response) {
+  return ($response->header(_INTERNAL_HEADER) // '') eq _INTERNAL_VALUE;
 }
 
 # Repeated headers as list
@@ -81,6 +96,11 @@ Enabled by default. Records every HTTP request sent by L<LWP::UserAgent>
 (and modules built on it, like L<LWP::Simple> and L<WWW::Mechanize>) as span
 (op C<http.client>) and breadcrumb (category C<http>), each request of a
 redirect chain separately, see L<Sentry::SDK/"Outgoing HTTP requests">.
+A request that fails without response (connection, TLS, timeout, an
+unsupported scheme: LWP::UserAgent then makes up a response itself, with
+the header C<Client-Warning: Internal response>) gets the span status
+C<error> and no status code, and is not a failed request (see
+L<Sentry::SDK/"capture_failed_requests">).
 Adds the C<sentry-trace> and C<baggage> headers, see
 L<Sentry::SDK/"trace_propagation_targets">.
 
