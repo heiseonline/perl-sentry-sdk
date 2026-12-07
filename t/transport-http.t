@@ -1295,7 +1295,6 @@ describe 'Sentry::Transport::Http' => sub {
       Sentry::SDK->init({
         dsn                => 'https://key@sentry.example.com/1',
         transport          => $transport,
-        enable_logs        => 1,
         traces_sample_rate => 1,
         http_timeout       => 2,
       });
