@@ -597,6 +597,12 @@ describe 'Sentry::DataScrubber' => sub {
         ];
     };
 
+    it 'keeps the extensions of common image formats' => sub {
+      is_deeply [map { $scrubber->file_name("jane.$_") }
+          qw(avif eps heic heif ico psd)],
+        [map {"[Filtered].$_"} qw(avif eps heic heif ico psd)];
+    };
+
     it 'gives the base name with send_default_pii' => sub {
       is_deeply [map { $pii_scrubber->file_name($_) } @paths],
         [

@@ -3,11 +3,11 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use B                                ();
-use List::Util                       qw(any);
-use mro                              ();
-use Sentry::DataScrubber             ();
-use Sentry::Instrumentation::Patcher ();
+use B                                   ();
+use List::Util                          qw(any);
+use mro                                 ();
+use Sentry::Internal::DataScrubber::Url qw(FILTERED);
+use Sentry::Instrumentation::Patcher    ();
 
 # Its wrappers sit between the application and PerlMagick: croak reports
 # the application's line, as without the SDK
@@ -39,6 +39,17 @@ use constant _OPS => {
 
 # Methods whose arguments name files; those of the others may be blobs
 use constant _FILE_METHODS => { map { ($_ => 1) } qw(Read Ping Write) };
+
+# Formats whose argument names no file: built-in images, colors, patterns,
+# a file descriptor
+use constant _PSEUDO_FORMATS => {
+  map { ($_ => 1) }
+    qw(canvas fd fractal gradient granite hald logo magick netscape null
+    pattern plasma radial-gradient rose wizard xc)
+};
+
+# Formats whose argument is text drawn into the image: it may name anyone
+use constant _TEXT_FORMATS => { map { ($_ => 1) } qw(caption label pango) };
 
 # PerlMagick reports errors as return values: "Exception <code>: ...",
 # codes from 400 on are errors, those below warnings
@@ -107,9 +118,10 @@ sub _patch_alias ($self, $module, $name, $method) {
         {
           op          => $op,
           origin      => $origin,
-          description => guarded(
-            sub { _description($name, $canonical, @args[1 .. $#args]) }
-          ),
+          description => guarded(sub {
+            _description($instrumentation->scrubber,
+              $name, $canonical, @args[1 .. $#args]);
+          }),
         },
         sub ($) { $orig->(@args) },
         sub ($span, $error, @result) {
@@ -121,21 +133,45 @@ sub _patch_alias ($self, $module, $name, $method) {
   return;
 }
 
-# The method as called, with the files read or written (masked like cache
-# keys without send_default_pii) or the operation Mogrify applies. Never
-# blobs or other arguments.
-sub _description ($name, $method, @args) {
-  my @details = _details($name, $method, @args);
+# The method as called, with the files read or written or the operation
+# Mogrify applies. Never blobs or other arguments.
+sub _description ($scrubber, $name, $method, @args) {
+  my @details = _details($scrubber, $name, $method, @args);
   return @details ? "$name " . join(', ', @details) : $name;
 }
 
-sub _details ($name, $method, @args) {
+sub _details ($scrubber, $name, $method, @args) {
   if (_FILE_METHODS->{$method}) {
-    my $scrubber = Sentry::DataScrubber->from_current_client;
-    return map { $scrubber->key($_) } _files(@args);
+    return map { _file($scrubber, $_) // () } _files(@args);
   }
   return $args[0] if $name =~ /\Amogrify(?:image)?\z/i && _is_name($args[0]);
   return;
+}
+
+# A file as ImageMagick reads it: [format:]name[frames or size], or a URL.
+# The format prefix and the suffix tell nothing about the file; its name
+# only with send_default_pii. The path of a URL names files and people as
+# well: of a URL, scheme and host stay.
+# Spec: foundations/client/data-collection/#file-path-collection
+sub _file ($scrubber, $name) {
+  if (my ($scheme, $host, $path)
+    = $name =~ m{\A([a-z][a-z0-9+.-]*)://(?:[^/?#@]*@)?([^/?#]*)([^?#]*)}i) {
+    return _file($scrubber, $path) if lc $scheme eq 'file';
+    return "$scheme://$host/" . ($scrubber->file_name($path) // '');
+  }
+  return $name if $name eq '-';    # standard input or output
+
+  # One letter is a drive of Windows
+  if (my ($format, $argument) = $name =~ /\A([a-z0-9-]{2,}):(.*)\z/si) {
+    return $name if _PSEUDO_FORMATS->{ lc $format };
+    return "$format:" . ($scrubber->send_default_pii ? $argument : FILTERED)
+      if _TEXT_FORMATS->{ lc $format };
+    return "$format:" . (_file($scrubber, $argument) // '');
+  }
+
+  my ($path, $suffix) = $name =~ /\A(.*?)(\[[0-9x,+\-%!<>^\@#.]*\])?\z/s;
+  my $file = $scrubber->file_name($path) // return undef;
+  return $file . ($suffix // '');
 }
 
 # Files are given as list or as filename option
@@ -194,9 +230,15 @@ Graphics::Magick, as far as the module has them.
 =back
 
 Attribute access (C<Get>, C<Set>), C<Clone> and analysis methods get no
-span. File names are masked like cache keys: without
-L<Sentry::SDK/"send_default_pii">, parts looking like ids or tokens become
-C<*>. Blobs, geometry and other arguments are never recorded.
+span. Files are named by their base name only with
+L<Sentry::SDK/"send_default_pii">, else by a common extension (see
+L<Sentry::DataScrubber/"file_name">): C<Write [Filtered].png>. Format
+prefixes and frame or size suffixes stay (C<png:[Filtered]>,
+C<[Filtered].gif[0]>), as do built-in images, colors and patterns
+(C<rose:>, C<xc:red>); the text of C<label:>, C<caption:> and C<pango:>
+only with C<send_default_pii>. Of URLs, scheme and host stay and the file
+is named the same way (C<https://cdn.example.com/[Filtered].jpg>). Blobs,
+geometry and other arguments are never recorded.
 
 PerlMagick reports errors as return value (C<Exception 4xx: ...>): a
 call returning an error (code 400 or higher, not a warning) gets status

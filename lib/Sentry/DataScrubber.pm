@@ -225,9 +225,9 @@ sub key ($self, $key) {
 # any other suffix (".janedoe", ".2024") may be part of the name
 use constant _FILE_EXTENSIONS => {
   map { ($_ => 1) }
-    qw(7z bmp bz2 csv doc docx eml gif gz htm html ics jpeg
-    jpg js json log md mp3 mp4 odp ods odt pdf png ppt pptx rar rtf svg tar
-    tgz tif tiff tsv txt wav webp xls xlsx xml xz yaml yml zip zst)
+    qw(7z avif bmp bz2 csv doc docx eml eps gif gz heic heif htm html ico ics
+    jpeg jpg js json log md mp3 mp4 odp ods odt pdf png ppt pptx psd rar rtf
+    svg tar tgz tif tiff tsv txt wav webp xls xlsx xml xz yaml yml zip zst)
 };
 
 # Spec: foundations/client/data-collection/#file-path-collection
