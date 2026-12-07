@@ -16,6 +16,9 @@ Revision history for Sentry-SDK
     names and attributes, breadcrumbs and failed-request events of
     incoming and outgoing requests; in span and transaction names (URLs,
     cache and Redis keys) always.
+  - set_attributes with a cyclic structure no longer recurses until perl
+    runs out of memory: cycles become "[Circular ~]" wherever scope
+    attributes go (logs, metrics, spans); nested lists are copied too.
 
 2.1.0 2026-12-07T07:55:17Z
 

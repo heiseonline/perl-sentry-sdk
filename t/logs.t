@@ -375,6 +375,34 @@ describe 'Sentry::SDK->logger' => sub {
       ['', [map { { type => 'string', value => $tree } } 1 .. 2]];
   };
 
+  it 'sends cyclic attributes of the scope' => sub {
+    my %node = (name => 'a');
+    $node{self}     = \%node;
+    $node{children} = [\%node];
+    # Copying the cycle would recurse until memory runs out: stopped at
+    # perl's warning about deep recursion, or after 5 seconds
+    local $SIG{__WARN__} = sub ($warning) { die $warning };
+    local $SIG{ALRM}
+      = sub { print STDERR "endless recursion\n"; POSIX::_exit(1) };
+    alarm 5;
+    my $sent = eval {
+      Sentry::Scope->get_isolation_scope->set_attributes({ tree => \%node });
+      Sentry::SDK->logger->info('Tree');
+      sent_logs->[0]{attributes}{tree};
+    };
+    alarm 0;
+
+    is_deeply [$@, $sent],
+      [
+        '',
+        {
+          type  => 'string',
+          value =>
+          '{"children":["[Circular ~]"],"name":"a","self":"[Circular ~]"}'
+        }
+      ];
+  };
+
   it 'passes logs to before_send_log, which may change or drop them' => sub {
     my $stderr = stderr_of {
       init(

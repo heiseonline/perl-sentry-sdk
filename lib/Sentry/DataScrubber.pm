@@ -13,6 +13,7 @@ use Sentry::Internal::DataScrubber::Names
 use Sentry::Internal::DataScrubber::Text ();
 use Sentry::Internal::DataScrubber::Url  qw(FILTERED);
 use Sentry::Internal::JSON               qw(decode_json encode_json);
+use Sentry::Internal::Normalizer         ();
 use Sentry::Internal::Parameterize       qw(parameterize_key);
 use Sentry::Internal::Text               qw(base_name);
 use Sentry::Internal::Try                qw(try_catch);
@@ -344,7 +345,7 @@ sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
   return $data                        if $type ne 'HASH' && $type ne 'ARRAY';
 
   my $address = refaddr $data;
-  return '[Circular ~]' if $ancestors->{$address};
+  return Sentry::Internal::Normalizer::CIRCULAR if $ancestors->{$address};
   local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   return $self->_scrubbed_list($data, $scrubbed_value, $ancestors)
