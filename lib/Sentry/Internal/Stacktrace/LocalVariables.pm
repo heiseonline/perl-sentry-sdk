@@ -105,7 +105,12 @@ sub _guarded_capture ($self, $frames, %options) {
 sub _capture ($self, $frames, $skip_sdk_callers) {
   my $first = $self->_first_frame_to_take($frames, $skip_sdk_callers)
     // return undef;
-  $frames = [$frames->@[$first .. $frames->$#*]];
+
+  # Levels are counted frame by frame: not across frames left out of a
+  # deep stack, nor for the frame next to them, whose subroutine they name
+  my $omitted = Sentry::Internal::Stacktrace->omitted_frames($frames);
+  $frames = [$frames->@[$first .. ($omitted ? $omitted->[0] - 2 : $#$frames)]];
+  return undef if !@$frames;
 
   my $level = _pad_level_of($frames->[0]) // return undef;
 

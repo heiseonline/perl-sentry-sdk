@@ -14,6 +14,8 @@ use Sentry::Scope;
 use Sentry::Internal::Stacktrace;
 use Sentry::Internal::Stacktrace::TemplateFile;
 use Sentry::Internal::Stacktrace::Origin;
+use Sentry::Internal::Stacktrace::Registry;
+use Sentry::Integration::DieHandler;
 
 Sentry::Internal::Stacktrace->register_frame_filter(
   'My::Plugin',
@@ -945,6 +947,95 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         ['main', __FILE__, $CALL_LINE, 'main::inner_sub'];
     };
   };
+
+  # caller() walks the stack from the top for each level: taking every
+  # frame of a recursion tens of thousands deep took seconds. Only the
+  # frames at both ends are taken, 1000 each.
+  describe 'deep stacks' => sub {
+    my ($taken, $all);
+    before all => sub {
+      deep(
+        2999,
+        sub {
+          $taken = Sentry::Internal::Stacktrace->frames_from_caller;
+          $all   = all_frames();
+        }
+      );
+    };
+
+    it 'take the frames at both ends' => sub {
+      is_deeply $taken, [$all->@[0 .. 999], $all->@[-1000 .. -1]];
+    };
+
+    it 'give the same stack trace' => sub {
+      my %stack    = (origin => $origin, include_source_context => 0);
+      my @payloads = map {
+        Sentry::Internal::Stacktrace->new(%stack, caller_frames => $_)
+          ->to_payload
+      } $taken, $all;
+
+      is_deeply $payloads[0], $payloads[1];
+    };
+
+    # The height of the eval catching it: one near either end
+    it 'tell where the exception is caught' => sub {
+      my @heights;
+      for my $eval_depth (2990, 5) {
+        deep(
+          2999,
+          sub {
+            my ($taken, $all)
+              = (Sentry::Internal::Stacktrace->frames_from_caller,
+                all_frames());
+            push @heights,
+              [
+                map { Sentry::Integration::DieHandler::_catching_height($_) }
+                $taken,
+                $all
+              ];
+          },
+          $eval_depth
+        );
+      }
+
+      is_deeply \@heights, [map { [$_->[0], $_->[0]] } @heights];
+    };
+
+    it 'are told rethrown further out' => sub {
+      my $exception = "deep rethrow\n";
+      my ($original, $rethrown);
+      eval {
+        deep(
+          2999,
+          sub { $original = Sentry::Internal::Stacktrace->frames_from_caller }
+        );
+      };
+      $rethrown = Sentry::Internal::Stacktrace->frames_from_caller;
+      Sentry::Internal::Stacktrace::Registry->record($exception, $_)
+        for $original, $rethrown;
+
+      is(Sentry::Internal::Stacktrace::Registry->frames_for($exception),
+        $original);
+    };
+  };
 };
+
+# Recurses $depth times, then runs $code; inside an eval at $eval_depth
+sub deep ($depth, $code, $eval_depth = -1) {
+  no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  return $code->() if !$depth;
+  return eval { deep($depth - 1, $code, $eval_depth); 1 }
+    if $depth == $eval_depth;
+  return deep($depth - 1, $code, $eval_depth);
+}
+
+# Every frame of the caller, as frames_from_caller takes them
+sub all_frames () {
+  my ($level, @frames) = (1);
+  while (my @caller = caller $level++) {
+    push @frames, \@caller;
+  }
+  return \@frames;
+}
 
 runtests;

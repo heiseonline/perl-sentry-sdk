@@ -394,6 +394,27 @@ describe 'Local variables of stack frames' => sub {
       [0 .. 49, (undef) x 12];
   };
 
+  # Their levels are counted frame by frame: the frames of the application
+  # beyond those left out of a deep stack (see Sentry::Internal::Stacktrace)
+  # get none rather than another frame's
+  it 'are not taken beyond frames left out of a deep stack' => sub {
+    init(in_app_exclude => ['Local::Spec', 'My::DeepLibrary']);
+
+    package My::DeepLibrary {
+      no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+
+      sub recurses ($depth) {
+        my $library = $depth;
+        return $depth ? recurses($depth - 1) : die "deep library\n";
+      }
+    }
+    my $calls_library
+      = sub { my $application = 1; My::DeepLibrary::recurses(2500) };
+    eval { $calls_library->() };
+
+    is_deeply [grep {defined} variables_of($@)->@*], [];
+  };
+
   # About 100,000 characters for a stack: a frame is taken whole while some
   # are left. Each frame here has 10 strings cut to 1024 characters, and
   # the name of its hash's key.
