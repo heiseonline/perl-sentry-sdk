@@ -98,12 +98,13 @@ sub end ($self, @) {
 sub get_trace_context ($self) { return $self->_trace->get_trace_context }
 
 # Outgoing requests carry the trace: the decision of a root sampled out
-# here, else that of the trace
-sub to_trace_parent ($self) {
+# here, else that of the trace, which the options of the client may make
+sub to_trace_parent ($self, $client = undef) {
   my $trace = $self->_trace;
-  return $trace->to_trace_parent if $self->parent;
+  return $trace->to_trace_parent($client) if $self->parent;
   my $sampled = $self->root_span->propagated_sampled;
-  return $trace->to_trace_parent if !defined $sampled;
+  return $trace->to_trace_parent($client // Sentry::Scope->get_client)
+    if !defined $sampled;
   return join '-', $trace->trace_id, $trace->span_id, $sampled ? 1 : 0;
 }
 

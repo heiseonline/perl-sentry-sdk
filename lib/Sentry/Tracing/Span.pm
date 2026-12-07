@@ -400,7 +400,7 @@ sub get_trace_context ($self) {
   };
 }
 
-sub to_trace_parent ($self) {
+sub to_trace_parent ($self, $client = undef) {
   return join '-', $self->trace_id, $self->span_id, 1;
 }
 
@@ -620,8 +620,13 @@ forked child, which has copies of its parent's spans.
 
 =head2 get_trace_context, to_trace_parent, dynamic_sampling_context
 
+  my $sentry_trace = $span->to_trace_parent;
+  my $context      = $span->dynamic_sampling_context($client);
+
 The C<trace> context of events, the C<sentry-trace> header and the
-dynamic sampling context of the trace.
+dynamic sampling context of the trace. C<to_trace_parent> takes the
+client as well, optionally: the options of the one in effect decide what
+a span that is not recorded passes on (see L<Sentry::Tracing::NoopSpan>).
 
 =head2 to_payload
 

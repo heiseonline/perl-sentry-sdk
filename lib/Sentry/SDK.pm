@@ -756,7 +756,10 @@ L</trust_incoming_sampling>). All services of a
 trace decide with the same random number, so services with the same rate
 keep or drop a trace together. With tracing disabled (no
 L</traces_sample_rate>), a service still passes the trace on, and its
-errors are linked to it.
+errors are linked to it; outside of spans, it leaves the decision to the
+services it calls. With a L</traces_sample_rate> of 0, it passes on a
+negative decision there as well
+(L<spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#spec-default-propagation>).
 
 The L<dynamic sampling context|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/>
 (release, environment, name of the root span, sample rate etc. of the
