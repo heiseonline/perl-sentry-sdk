@@ -5,7 +5,6 @@ use Config     qw(%Config);
 use Cwd        ();
 use File::Spec ();
 use List::Util qw(any first);
-use Sub::Util  qw(set_subname);
 
 # Tells whether the code of a frame belongs to the application or to a
 # library, and how to name its file.
@@ -24,29 +23,33 @@ my $Start_dir = Cwd::getcwd();
 # server. Taken at loading, before applications set a process title.
 my $Program = $0;
 
-has project_root   => sub { Cwd::getcwd() };
-has program        => $Program;
-has library_dirs   => sub { $Library_dirs //= [_detect_library_dirs()] };
+# What a file tells (see _file) follows from these three: they are taken
+# by the constructor and cannot change, so that no answer remembered goes
+# stale. library_dirs returns a copy.
+has [qw(project_root program library_dirs)];
 has in_app_include => sub { [] };
 has in_app_exclude => sub { [] };
 
-# What a file tells is asked for every frame of every stack trace, and is
-# the same each time: it is remembered per file, and forgotten when one of
-# the attributes it follows from is set, or now and then, as each string
-# eval is a file of its own. Whether a relative name is an existing file is
-# remembered, too.
-use constant _MAX_REMEMBERED_FILES => 1000;
-
-for my $name (qw(project_root program library_dirs)) {
-  my $accessor   = __PACKAGE__->can($name);
-  my $forgetting = sub ($self, @value) {
-    delete $self->{_files} if @value;
-    return $self->$accessor(@value);
-  };
-  no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
-  no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
-  *{$name} = set_subname(__PACKAGE__ . "::$name", $forgetting);
+sub new ($class, @arguments) {
+  my $self = $class->SUPER::new(@arguments);
+  $self->{project_root} //= Cwd::getcwd();
+  $self->{program}      //= $Program;
+  $self->{library_dirs}
+    = [($self->{library_dirs} // ($Library_dirs //= [_detect_library_dirs()]))
+      ->@*
+    ];
+  return $self;
 }
+
+sub project_root ($self) { return $self->{project_root} }
+sub program      ($self) { return $self->{program} }
+sub library_dirs ($self) { return [$self->{library_dirs}->@*] }
+
+# What a file tells is asked for every frame of every stack trace, and is
+# the same each time: it is remembered per file, and forgotten now and
+# then, as each string eval is a file of its own. Whether a relative name
+# is an existing file is remembered, too.
+use constant _MAX_REMEMBERED_FILES => 1000;
 
 # Modules named by in_app_include/in_app_exclude override the location
 sub is_in_app ($self, $module, $filename) {
@@ -131,7 +134,7 @@ sub is_at_or_below ($self, $filename, $path) {
 
 sub _library_dir_of ($self, $filename) {
   my $path = _path(_abs($filename));
-  return first { _is_below($path, $_) } $self->library_dirs->@*;
+  return first { _is_below($path, $_) } $self->{library_dirs}->@*;
 }
 
 # Perl's own and CPAN directories plus those of local::lib and Carton, which
