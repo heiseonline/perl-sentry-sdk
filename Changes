@@ -51,6 +51,15 @@ Revision history for Sentry-SDK
       on as if configured, e.g. sending bodies an invalid
       max_request_body_size meant to keep back. Unknown options still
       only warn (and die with debug).
+    - enable_logs takes the logging integrations to send Sentry logs of,
+      by name (enable_logs => ['Log4perl'], SENTRY_ENABLE_LOGS=Log4perl,MojoLog),
+      instead of turning on all of them: the logs spec wants an opt-in per
+      integration, and a logging integration added later must not start
+      sending logs, which count against a quota, unasked
+      (https://develop.sentry.dev/sdk/telemetry/logs/#spec-auto-emitted-logs).
+      init dies on a true value or an unknown name, naming the valid ones;
+      a false value is no integration. Sentry::SDK->logger never needed
+      the option.
     - CGI::Application::Plugin::Sentry, which initializes the SDK at the
       first request, serves the request without Sentry if init dies on
       its options: it logs the error once per process and error, also
@@ -632,9 +641,9 @@ Revision history for Sentry-SDK
     Configuration
 
     - enable_logs defaults to the environment variable SENTRY_ENABLE_LOGS
-      (true/false, yes/no, on/off, 1/0, like SENTRY_SEND_DEFAULT_PII), so
-      a deployment turns logs on per host or environment without changing
-      the application. The option given to init takes precedence.
+      (the names separated by commas), so a deployment turns logs on per
+      host or environment without changing the application. The option
+      given to init takes precedence.
     - The options dist, server_name and sample_rate default to the
       environment variables SENTRY_DIST, SENTRY_SERVER_NAME and
       SENTRY_SAMPLE_RATE. SENTRY_DEBUG takes the words true/false, yes/no,
@@ -908,8 +917,8 @@ Revision history for Sentry-SDK
       send_default_pii: they sent the cookies of names the SDK did not know
       (other session cookies) in full. With send_default_pii the cookies are
       still sent apart, sensitive ones filtered.
-    - Options that turn something on or off (send_default_pii, debug,
-      enable_logs ...) take Perl's and JSON booleans and the words
+    - Options that turn something on or off (send_default_pii, debug
+      ...) take Perl's and JSON booleans and the words
       true/false, t/f, yes/no, y/n, on/off, 1/0 (any case), like
       SENTRY_SEND_DEFAULT_PII: send_default_pii => "false" sent personal
       data. init dies on other values.

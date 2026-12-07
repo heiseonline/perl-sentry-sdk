@@ -4,7 +4,7 @@
 
 **Errors, traces, logs and metrics from Perl applications to Sentry, built to Sentry's SDK specification.**
 
-One line of setup, no instrumentation code. Errors arrive right away; traces, release health and logs as soon as you set a sample rate, a release and `enable_logs`.
+One line of setup, no instrumentation code. Errors arrive right away; traces, release health and logs as soon as you set a sample rate, a release and the loggers for `enable_logs`.
 
 [![CI](https://github.com/heiseonline/perl-sentry-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/heiseonline/perl-sentry-sdk/actions/workflows/ci.yml)
 [![CPAN](https://img.shields.io/cpan/v/Sentry-SDK?label=CPAN)](https://metacpan.org/dist/Sentry-SDK)
@@ -161,7 +161,7 @@ SENTRY_DSN=... perl -MSentry::SDK::Auto import.pl
 - **Spans for 25 libraries** inside it, from [`DBI`](https://metacpan.org/pod/DBI) and [`Redis`](https://metacpan.org/pod/Redis) to [`HTTP::Tiny`](https://metacpan.org/pod/HTTP::Tiny) and [`Template`](https://metacpan.org/pod/Template), plus external commands (see [Integrations](#integrations)).
 - **Distributed traces:** requests continue the trace of incoming `sentry-trace` and `baggage` headers, and the HTTP clients pass them on to the next service.
 - **Release health:** with a release set (`SENTRY_RELEASE`), every request and program run is a session, and Sentry shows the crash-free rate per release.
-- **Logs** from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) become Sentry logs, linked to their trace, with `enable_logs => 1` (or `SENTRY_ENABLE_LOGS=1`).
+- **Logs** from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) become Sentry logs, linked to their trace, with `enable_logs => ['MojoLog', 'Log4perl']` (or `SENTRY_ENABLE_LOGS=MojoLog,Log4perl`), each logger named on its own.
 
 A few lines more tell Sentry what only your application knows, such as who was affected or which business events happened. The [recipes](#recipes) show how. For example:
 
@@ -263,7 +263,7 @@ The same spans fill Sentry's Insights pages for backends, without further setup:
 <p align="center">
   <img src="images/logs.png" width="820" alt="The logs of an application in Sentry: a count over an hour and an error log expanded with its logger, release, user and the trace and span it was logged in">
   <br>
-  <sub>Logs from Mojo::Log, Log::Log4perl (with <code>enable_logs</code>) or the SDK's logger, each linked to the trace and span it was written in.</sub>
+  <sub>Logs from Mojo::Log, Log::Log4perl (named in <code>enable_logs</code>) or the SDK's logger, each linked to the trace and span it was written in.</sub>
 </p>
 
 ### At a glance
@@ -277,7 +277,7 @@ The same spans fill Sentry's Insights pages for backends, without further setup:
 | **Distributed tracing** | incoming and outgoing `sentry-trace` and `baggage`, W3C `traceparent` for OpenTelemetry services (`propagate_traceparent`), `continue_trace` for job queues, `SENTRY_TRACE` / `SENTRY_BAGGAGE` for child processes, `trace_propagation_targets` | automatic over HTTP and to child processes; job queues: [recipe](#recipe-job-queue) |
 | **Release health** | sessions of requests and program runs, crash-free rates per release (with `release` set) | automatic with a release: [recipe](#recipe-release) |
 | **Crons** | check-ins of cron jobs with `monitor` or `capture_check_in`, monitors created from the code | a few lines: [recipe](#recipe-cron) |
-| **Logs and metrics** | structured logs with `Sentry::SDK->logger` (and, with `enable_logs`, what [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) log); counters, gauges and distributions with `Sentry::SDK->metrics`; linked to the trace, sent in batches | logs with `enable_logs` ([Log4perl recipe](#recipe-log4perl-logs)); metrics: [recipe](#recipe-business-events) |
+| **Logs and metrics** | structured logs with `Sentry::SDK->logger` (and, named in `enable_logs`, what [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) log); counters, gauges and distributions with `Sentry::SDK->metrics`; linked to the trace, sent in batches | logs with `enable_logs => ['Log4perl']` ([Log4perl recipe](#recipe-log4perl-logs)); metrics: [recipe](#recipe-business-events) |
 | **User feedback and attachments** | `capture_feedback` linked to the error a user saw; files attached to the events of a scope | a few lines: [recipe](#recipe-feedback) |
 | **Context** | request data, user, tags, contexts, breadcrumbs (also from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl)), feature flags evaluated (`add_feature_flag`), release and environment | request data and breadcrumbs automatic; user and tenant: [recipe](#recipe-user-and-tenant), feature flags: [recipe](#recipe-feature-flags) |
 | **Delivery** | sender process for persistent workers, rate limits, backoff, fewer traces while Sentry is slow or rate-limits (`enable_backpressure_handling`), client reports, gzip for large envelopes, proxies | automatic |
@@ -612,14 +612,14 @@ More: [Metrics](https://metacpan.org/pod/Sentry::SDK::Manual#METRICS) · [Applic
 <details>
 <summary><a id="recipe-log4perl-logs"></a><b>Send Log4perl warnings as Sentry logs</b></summary>
 
-The warnings an application logs tell what went wrong before an error, but they are scattered over servers. With `enable_logs`, the [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) integration sends them as Sentry logs; configured with an instance, it sends only warnings and worse:
+The warnings an application logs tell what went wrong before an error, but they are scattered over servers. Named in `enable_logs`, the [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) integration sends them as Sentry logs; configured with an instance, it sends only warnings and worse:
 
 <!-- recipe: log4perl-logs -->
 ```perl
 use Sentry::Integration::Log4perl;
 
 Sentry::SDK->init({
-  enable_logs  => 1,
+  enable_logs  => ['Log4perl'],
   integrations => [Sentry::Integration::Log4perl->new(logs_level => 'warning')],
 });
 ```
@@ -808,7 +808,7 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `capture_failed_requests` | on (the spec: off) | responses with a status of `failed_request_status_codes` (500–599) become errors; headers and query values only with `send_default_pii` |
 | `in_app_include` | | modules that are your application's code |
 | `db_query_source_threshold_ms`, `http_request_source_threshold_ms` | 100 | slower queries and outgoing requests name the line of your code that made them |
-| `enable_logs` | `SENTRY_ENABLE_LOGS`, else off | send what the application logs as Sentry logs |
+| `enable_logs` | `SENTRY_ENABLE_LOGS` (`Log4perl,MojoLog`), else none | the logging integrations whose messages are sent as Sentry logs, e.g. `['Log4perl']` |
 | `debug` | `SENTRY_DEBUG` | diagnostic output on STDERR |
 
 ## Testing your application
@@ -867,7 +867,7 @@ What the SDK adds, measured with [`xt/bench`](../xt/bench) on an Apple M5 Pro wi
 | DBI query | 37 µs | 230 µs |
 | HTTP::Tiny request | 93 µs | 280 µs |
 
-A breadcrumb costs 1.4 µs, a Mojo::Log line 20 µs (it becomes a breadcrumb) or 76 µs with `enable_logs`, `capture_exception` 0.72 ms.
+A breadcrumb costs 1.4 µs, a Mojo::Log line 20 µs (it becomes a breadcrumb) or 76 µs with `enable_logs => ['MojoLog']`, `capture_exception` 0.72 ms.
 
 Loading the SDK takes about 42 ms and 20 MB per process, `init` with a DSN another 17 ms and 8 MB (it loads the client). Preforking servers (hypnotoad, Starman, FastCGI process managers) that load it before forking share part of that memory between their workers (copy-on-write; not measured here).
 

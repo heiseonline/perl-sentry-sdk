@@ -302,13 +302,12 @@ my %STATE = (
   'without DSN'     => sub { Sentry::SDK->init({ dsn => '' }); () },
   'closed'          => sub {
     Sentry::SDK->init({
-      transport   => Sentry::Transport::Memory->new,
-      enable_logs => 1,
-      release     => '1.0',                            # sessions
+      transport => Sentry::Transport::Memory->new,
+      release   => '1.0',                            # sessions
     });
     my $client = Sentry::SDK->get_client;
     Sentry::SDK->close;
-    $client->transport->clear;                         # the session close sent
+    $client->transport->clear;                       # the session close sent
     return $client;
   },
 );

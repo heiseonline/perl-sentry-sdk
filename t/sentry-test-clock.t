@@ -17,8 +17,7 @@ describe 'Sentry::Test::Clock' => sub {
   my $sentry;
 
   before each => sub {
-    $sentry
-      = Sentry::Test->start({ traces_sample_rate => 1, enable_logs => 1 });
+    $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
   };
 
   after all => sub {

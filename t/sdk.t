@@ -34,7 +34,7 @@ sub default_options () {
     batch_flush_interval        => 5,
     capture_failed_requests     => 1,
     context_tags                => [],
-    enable_logs                 => 0,
+    enable_logs                 => [],
     failed_request_status_codes => [[500, 599]],
     environment                 => 'production',
     http_timeout                => 2,
@@ -180,7 +180,7 @@ describe 'Sentry::SDK' => sub {
       local $ENV{SENTRY_SAMPLE_RATE}        = '0.25';
       local $ENV{SENTRY_SERVER_NAME}        = 'web7';
       local $ENV{SENTRY_DIST}               = '42';
-      local $ENV{SENTRY_ENABLE_LOGS}        = 'on';
+      local $ENV{SENTRY_ENABLE_LOGS}        = 'MojoLog,Log4perl';
 
       Sentry::SDK->init();
 
@@ -189,7 +189,7 @@ describe 'Sentry::SDK' => sub {
           default_options(),
           dist               => '42',
           dsn                => 'https://env@example.com/1',
-          enable_logs        => !!1,
+          enable_logs        => [qw(Log4perl MojoLog)],
           environment        => 'environment from env',
           max_breadcrumbs    => 5,
           release            => 'release from env',

@@ -357,6 +357,10 @@ POSIX::_exit(0);
   `SENTRY_SAMPLE_RATE`, `SENTRY_SEND_DEFAULT_PII` and `SENTRY_ENABLE_LOGS`
   for options it is not given, and continues the trace of
   `SENTRY_TRACE` and `SENTRY_BAGGAGE`: check what the deployment sets.
+- What `Log::Log4perl` or `Mojo::Log` log becomes Sentry logs only for
+  the integrations named in `enable_logs`:
+  `enable_logs => ['Log4perl']`, or `SENTRY_ENABLE_LOGS=Log4perl,MojoLog`
+  in the deployment. `Sentry::SDK->logger` needs no option.
 - An integration configured by passing an instance in `integrations` needs
   its class loaded first (`use Sentry::Integration::DBI;`): the SDK loads
   an integration only once the module it instruments is loaded.
@@ -492,6 +496,12 @@ Sentry::Test->stop;
   `SENTRY_SAMPLE_RATE` and `SENTRY_ENABLE_LOGS`. Constructors of SDK
   classes die on unknown arguments. An integration passed as instance
   needs its class loaded first.
+- `enable_logs` takes the logging integrations to send logs of instead of
+  a flag, as the logs spec wants an opt-in per integration:
+  `enable_logs => 1` becomes `enable_logs => ['Log4perl', 'MojoLog']` (or
+  the one the application uses), `SENTRY_ENABLE_LOGS=1` becomes
+  `SENTRY_ENABLE_LOGS=Log4perl,MojoLog`. `init` dies on a true value or an
+  unknown name. `Sentry::SDK->logger` never needed the option.
 - Hooks and processors: `before_send` and event processors get stack
   traces as hashes, not objects, and no
   `contexts.trace.dynamic_sampling_context`; events carry breadcrumbs as

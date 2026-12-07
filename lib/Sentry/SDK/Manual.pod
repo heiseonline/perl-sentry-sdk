@@ -332,7 +332,7 @@ Options not passed to C<init> are read from these environment variables:
   SENTRY_TRACES_SAMPLE_RATE  traces_sample_rate
   SENTRY_MAX_BREADCRUMBS     max_breadcrumbs
   SENTRY_SEND_DEFAULT_PII    send_default_pii (true/false, yes/no, on/off, 1/0)
-  SENTRY_ENABLE_LOGS         enable_logs (true/false, yes/no, on/off, 1/0)
+  SENTRY_ENABLE_LOGS         enable_logs (Log4perl,MojoLog)
   SENTRY_DEBUG               debug output (1 or a list of contexts,
                              see TROUBLESHOOTING)
   SENTRY_TRACE, SENTRY_BAGGAGE  continue a trace (see Distributed tracing)
@@ -637,8 +637,9 @@ and span they were written in:
   $log->warn('Payment provider slow', { provider => 'acme' });
 
 To send what the application already logs with L<Mojo::Log> or
-L<Log::Log4perl>, turn on L<Sentry::SDK/"enable_logs">; the logging
-integrations then send messages from C<info> on (their C<logs_level>).
+L<Log::Log4perl>, name their integrations in L<Sentry::SDK/"enable_logs">
+(C<< enable_logs => ['Log4perl'] >>); they then send messages from C<info>
+on (their C<logs_level>).
 Logs are sent in batches, at the latest when a request ends and when the
 process exits. See L<Sentry::SDK/"LOGS">.
 
@@ -931,7 +932,8 @@ Other callbacks can be bound with L<Sentry::Scope/"bind_scopes">.
 
 Log messages of L<Mojo::Log> and L<Log::Log4perl> become breadcrumbs;
 with C<event_level>, logged errors become events, too, and with
-L<Sentry::SDK/"enable_logs"> messages become Sentry logs (see L</LOGS> and
+L<Sentry::SDK/"enable_logs"> naming the integration, messages become
+Sentry logs (see L</LOGS> and
 L<Sentry::Integration::Logging>).
 
 =head1 RELEASE HEALTH

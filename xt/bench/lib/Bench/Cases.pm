@@ -18,7 +18,7 @@ our @EXPORT_OK = qw(cases find_case);
 #   rate0  initialized, traces_sample_rate 0: errors only
 #   rate1  initialized, traces_sample_rate 1: every request traced
 #   on     initialized (for cases where sampling does not matter)
-#   logs   initialized with enable_logs
+#   logs   initialized with enable_logs => ['MojoLog']
 
 use constant DSN => 'https://public@sentry.invalid/1';
 
@@ -90,8 +90,8 @@ sub _options ($mode, %extra) {
   return {
     dsn                => DSN,
     transport          => 'Bench::NullTransport',
-    traces_sample_rate => $mode eq 'rate1' ? 1 : 0,
-    enable_logs        => $mode eq 'logs',
+    traces_sample_rate => $mode eq 'rate1' ? 1           : 0,
+    enable_logs        => $mode eq 'logs'  ? ['MojoLog'] : [],
     %extra,
   };
 }

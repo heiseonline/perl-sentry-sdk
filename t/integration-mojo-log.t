@@ -27,6 +27,10 @@ my $HAS_TRACE     = Mojo::Log->can('trace');
 my $transport;
 my $output = '';
 
+package My::MojoLog {
+  use parent -norequire, 'Sentry::Integration::MojoLog';
+}
+
 sub init (%options) {
   my $sdk_options = delete $options{sdk} // {};
   $transport = Sentry::Transport::Memory->new;
@@ -279,7 +283,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
   it 'sends Sentry logs from logs_level on, with enable_logs only' => sub {
     new_log->error('not sent');
     my $without = integration_logs($transport);
-    init(sdk => { enable_logs => 1 }, logs_level => 'warning');
+    init(sdk => { enable_logs => ['MojoLog'] }, logs_level => 'warning');
     my $log = new_log(level => 'debug');
     $log->info('below');
     $log->warn('slow', 'request');
@@ -295,8 +299,36 @@ describe 'Sentry::Integration::MojoLog' => sub {
       ];
   };
 
+  # Spec: telemetry/logs/#auto-emitted-logs (an opt-in per integration)
+  it 'sends no Sentry logs if enable_logs names other integrations' => sub {
+    init(sdk => { enable_logs => ['Log4perl'] }, logs_level => 'info');
+    new_log(level => 'debug')->error('failed');
+
+    is_deeply integration_logs($transport), [];
+  };
+
+  # Of a subclass, e.g. of an application, the base integration's name
+  it 'sends Sentry logs of a subclass named like its base' => sub {
+    my sub wants_logs ($enable_logs) {
+      my $integration = My::MojoLog->new(
+        level       => undef,
+        event_level => undef,
+        logs_level  => 'info'
+      );
+      Sentry::SDK->init({
+        transport            => Sentry::Transport::Memory->new,
+        default_integrations => 0,
+        integrations         => [$integration],
+        enable_logs          => $enable_logs,
+      });
+      return $integration->wants('info');
+    }
+
+    is_deeply [wants_logs(['MojoLog']), wants_logs(['Log4perl'])], [!!1, !!0];
+  };
+
   it 'scrubs credentials in messages, breadcrumbs and Sentry logs' => sub {
-    init(sdk => { enable_logs => 1 }, logs_level => 'info');
+    init(sdk => { enable_logs => ['MojoLog'] }, logs_level => 'info');
     my $log = new_log(level => 'debug');
     $log->info('fetching', 'https://jane:pw@example.com/?token=t');
     $log->error('failed with Bearer abc123');
@@ -327,7 +359,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
   # What it collects is scrubbed when collected, whatever the event scrubber
   it 'scrubs credentials in Sentry logs without event scrubber' => sub {
     init(
-      sdk        => { enable_logs => 1, event_scrubber => 0 },
+      sdk        => { enable_logs => ['MojoLog'], event_scrubber => 0 },
       logs_level => 'info'
     );
     new_log(level => 'debug')

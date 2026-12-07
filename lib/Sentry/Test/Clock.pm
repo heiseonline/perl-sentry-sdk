@@ -76,7 +76,7 @@ Sentry::Test::Clock - Stops the SDK's time in tests, and moves it on
   use Sentry::Test::Clock;
 
   my $clock  = Sentry::Test::Clock->freeze(1_767_225_600);
-  my $sentry = Sentry::Test->start({ enable_logs => 1 });
+  my $sentry = Sentry::Test->start;
 
   Sentry::SDK->logger->info('started');
   $clock->run_due;              # nothing: logs wait 5 seconds for more
