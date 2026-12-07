@@ -76,7 +76,6 @@ describe 'The envelope of' => sub {
       environment          => 'golden',
       server_name          => 'golden-host',
       default_integrations => 0,
-      enable_logs          => 1,
       traces_sample_rate   => 1,
     })->reset;
     Sentry::SDK->set_context(os      => { name => 'GoldenOS', version => '1' });

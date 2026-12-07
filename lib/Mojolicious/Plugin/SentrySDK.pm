@@ -447,9 +447,9 @@ app.pl>), the plugin initializes the SDK in the manager, and the workers
 fork from it. Before they do, the manager closes the connection it may
 have opened for events captured at startup. As it serves no requests, the
 manager sends its logs and metrics (e.g. of L<Mojo::Log> with
-L<Sentry::SDK/enable_logs>) while it waits for the heartbeats of its
-workers, once they are due (see L<Sentry::Client/send_due>), and closes
-the connection again. Each worker sends its events on connections of its own, in the background of its event loop, and
+C<< enable_logs => ['MojoLog'] >>, see L<Sentry::SDK/enable_logs>) while
+it waits for the heartbeats of its workers, once they are due (see
+L<Sentry::Client/send_due>), and closes the connection again. Each worker sends its events on connections of its own, in the background of its event loop, and
 its sessions, logs and spans once they are due also while it waits for
 requests (as does the server of C<daemon>); outside
 of requests, its events get a trace of its own. The manager never sends

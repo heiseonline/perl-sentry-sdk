@@ -34,7 +34,7 @@ slower moment of the machine does not hit one mode only; the median of
 | `rate0` | initialized, `traces_sample_rate` 0: errors only         |
 | `rate1` | initialized, `traces_sample_rate` 1: every request traced |
 | `on`    | initialized, where sampling does not matter              |
-| `logs`  | initialized with `enable_logs`                           |
+| `logs`  | initialized with `enable_logs => ['MojoLog']`             |
 
 `--relative-inc` loads the SDK through `lib` instead of an absolute
 path, as `perl -Ilib`, `plackup -Ilib` or Carton's `-Ilocal/lib/perl5`

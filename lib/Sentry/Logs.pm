@@ -76,8 +76,8 @@ active) they were written in. L<Sentry::SDK/"logger"> returns the logger.
 Every call sends a log: the call is the decision to send it. To filter or
 change logs, use
 L<Sentry::SDK/"before_send_log">. What the application logs with
-L<Mojo::Log> or L<Log::Log4perl> becomes Sentry logs only with
-L<Sentry::SDK/"enable_logs">.
+L<Mojo::Log> or L<Log::Log4perl> becomes Sentry logs only if
+L<Sentry::SDK/"enable_logs"> names the integration.
 
 Logs are sent in batches, see L<Sentry::SDK/LOGS>. Each has the
 L<default attributes|https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes>

@@ -17,7 +17,6 @@ subtest 'hooks see the $@ of the caller, from the first event on' => sub {
   Sentry::SDK->init({
     transport             => Sentry::Transport::Memory->new,
     auto_session_tracking => 0,
-    enable_logs           => 1,
     before_send           => $seeing->('before_send'),
     before_breadcrumb     => $seeing->('before_breadcrumb'),
     before_send_log       => $seeing->('before_send_log'),
