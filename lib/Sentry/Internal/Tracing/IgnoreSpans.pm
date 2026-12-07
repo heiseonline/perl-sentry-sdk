@@ -39,7 +39,10 @@ sub _parsed_attribute ($key, $value) {
   my $what = "the attribute $key of a filter of ignore_spans";
   die "$what is no value, regex or list of values\n"
     if !(ref $value eq 'Regexp' || ref $value eq 'ARRAY' || _is_value($value));
-  die "$what would match every string\n" if !ref $value && !length $value;
+  # Of a copy: on Perl before 5.36, length would make a number a string,
+  # which then matches only strings
+  die "$what would match every string\n"
+    if !ref $value && !length(my $copy = $value);
 
   # The spec compares lists strictly: a regex in one would never match
   die "lists in a filter of ignore_spans match equal lists, without regexes\n"
