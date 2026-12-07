@@ -1258,11 +1258,19 @@ Scripts, cron jobs, workers: the run of the program is one session
 C<unhandled> after an error captured as unhandled that the program survived
 (e.g. one of a L<Mojo::IOLoop> callback), or as C<crashed> after an
 uncaught exception, which ends it at once; it counts the errors captured
-meanwhile. It is sent at exit (or by L</close>) as a C<session> item, a
-crashed one with the event of the exception: both arrive, also if sending
-at exit fails. A child forked without C<exec> does not end the session of
-its parent. A program that turns out to serve web requests sends no session
-of its own, only those of the requests: also the parent process of
+meanwhile. Its state is sent as C<session> items: its start a minute
+after it began (by then a program serving requests has told so), and from
+then on with each event that changes it, and at exit (or by L</close>).
+The SDK has no timer: event loops send the start while they wait (see
+L<Sentry::Client/"send_due">), else the next event or L</flush> does. A
+crash goes with the event of the exception at once: both arrive, also if
+sending at exit fails. Sentry takes no update of a session that started
+more than five days before, so the session of a long-running program (a
+daemon, a queue worker) lasts at most a day: with the first event or
+event loop pass after that, it ends as C<exited> and the program goes on
+in a new one. A child forked without C<exec> does not end the session of
+its parent. A program that turns out to serve web requests sends no
+session of its own, only those of the requests: also the parent process of
 preforking servers, which serves none itself. Applications with
 L<Mojolicious::Plugin::SentrySDK> count as web applications from the start:
 their commands (hypnotoad hot deploys and stops, C<routes>, C<eval>, job
@@ -1285,8 +1293,9 @@ purpose: a process that dies of an exception ends its session as
 C<crashed> even if a filter dropped the exception's event. The process is
 gone whatever the filter says; dropping the event must not make the
 release look healthier than it is. A program that is killed
-(C<kill -9>, C<POSIX::_exit>) sends no session, nor does a request the
-integration never sees the end of.
+(C<kill -9>, C<POSIX::_exit>) sends no end of its session (a start sent
+before counts as healthy), nor does a request the integration never sees
+the end of.
 
 A session names its user by the C<id> of L</set_user>, else the
 C<username>, else the C<email> (as C<did>), whatever L</send_default_pii>
@@ -1294,6 +1303,10 @@ says; set an id to send no address there. Sentry hashes it before storing
 it and computes the crash-free rate of users from it, for requests, too
 (see
 L<pre-aggregation|https://develop.sentry.dev/sdk/telemetry/sessions/#pre-aggregation>).
+The attributes of a session must not change once it was sent
+(L<spec|https://develop.sentry.dev/sdk/telemetry/sessions/#attribute-immutability>):
+a user set later ends the session of a program, which goes on in a new
+one with that user from its next event or event loop pass.
 
 Sessions are rate limited and counted in client reports as data category
 C<session>.

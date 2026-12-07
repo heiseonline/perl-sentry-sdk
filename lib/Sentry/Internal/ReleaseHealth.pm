@@ -1,15 +1,27 @@
 package Sentry::Internal::ReleaseHealth;
 use Sentry::Internal::Base -base;
 
-use Sentry::Envelope::Item                   ();
-use Sentry::Internal::AtExit                 ();
-use Sentry::Internal::Logger                 qw(logger);
-use Sentry::Internal::Runtime                ();
-use Sentry::Internal::ReleaseHealth::Session qw(APPLICATION CRASHED);
+use Sentry::Envelope::Item                      ();
+use Sentry::Internal::AtExit                    ();
+use Sentry::Internal::Logger                    qw(logger);
+use Sentry::Internal::ReleaseHealth::Aggregates ();
+use Sentry::Internal::ReleaseHealth::Session    qw(APPLICATION CRASHED);
 
 # The release health sessions of a client, see
 # https://develop.sentry.dev/sdk/telemetry/sessions/. Ended sessions wait
-# in the client's sessions buffer.
+# in the client's sessions buffer, as does the start of a program.
+#
+# Sentry takes no update of a session that started more than five days
+# before, so long-running programs (daemons, workers) get their session's
+# state out while it changes: with each event that changes it, and their
+# session lasts at most a day, see renew_application_session.
+
+# Seconds a program's session lasts at most
+use constant MAX_APPLICATION_SESSION_AGE => 24 * 60 * 60;
+
+# Seconds the start of a program's session waits, as the sessions buffer
+use constant _START_DELAY =>
+  Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL;
 
 # The client's options (read-only) and Sentry::Internal::Client::Buffers
 has options => sub { die 'options is required' };
@@ -41,9 +53,24 @@ sub start_session ($self, $scope, $mode = APPLICATION) {
   if ($mode eq APPLICATION) {
     $self->end_application_session;
     $self->_application_session($session);
+    $self->_send_later($session);
   }
   $scope->session($session);
   return $session;
+}
+
+# A program's session older than MAX_APPLICATION_SESSION_AGE ends as
+# exited, and the program goes on in a new session; called before an event
+# is counted and while event loops wait (see Sentry::Client->send_due)
+sub renew_application_session ($self) {
+  my $session = $self->_application_session // return;
+  return
+    if !$session->belongs_to_this_process
+    || !$session->wants_renewal(MAX_APPLICATION_SESSION_AGE);
+
+  $self->capture_session($session->renew);
+  $self->_send_later($session);
+  return;
 }
 
 # Initializing again with the same release and environment (e.g. by a
@@ -59,14 +86,23 @@ sub continue_application_session ($self, $scope, $previous) {
     && defined $options->{release}
     && $session->release eq $options->{release}
     && $session->environment eq $options->{environment}) {
-    $previous->_application_session(undef);
+    $previous->_hand_over_application_session;
     $self->_application_session($session);
+    $self->_send_later($session);
     $scope->session($session);
     return $session;
   }
 
   $scope->session(undef);
   return $self->start_session($scope);
+}
+
+# The client of a new init goes on with it, and sends it
+sub _hand_over_application_session ($self) {
+  my $session = $self->_application_session // return;
+  $self->_application_session(undef);
+  $self->buffers->get('sessions')->drop($session) if $self->buffers;
+  return;
 }
 
 # A session is sent once: a crashed one was sent when it crashed
@@ -85,24 +121,40 @@ sub end_application_session ($self, $status = undef) {
 }
 
 # The event as the session on $scope counts it, see Sentry::Internal::ReleaseHealth::Session's
-# record_event. A crash ends the session. Returns the session item to send
-# in the envelope of the event (none for requests, which are counted): the
-# crash must arrive with it, also if the process ending loses what follows.
+# record_event. A crash ends the session. Returns the item of the
+# program's session if the event changed it, to send in the envelope of the
+# event (none for requests, which are counted): the crash must arrive with
+# it, also if the process ending loses what follows, and the errors of a
+# long-running program in time.
+# Spec: telemetry/sessions/#session-updates-and-sending
 sub record_event ($self, $scope, $event, %how) {
   my $session = $scope && $scope->session;
-  return if !$session || $session->is_ended;
-  return if $session->record_event($event, %how)->status ne CRASHED;
+  return                           if !$session || $session->is_ended;
+  $self->renew_application_session if $session->mode eq APPLICATION;
+  my $crashed = $session->record_event($event, %how)->status eq CRASHED;
+  $session->end if $crashed;
 
-  $session->end;
   if ($session->mode ne APPLICATION) {
-    $self->capture_session($session);
+    $self->capture_session($session) if $crashed;
     return;
   }
   return if !$self->_may_send($session);
-  return Sentry::Envelope::Item->new(
-    type    => 'session',
-    payload => $session->to_payload
-  );
+
+  # Its start waits a minute unless it crashed: by then a program serving
+  # requests has told so, and sends no session of its own
+  if (!$crashed && !$session->is_sent && $session->age < _START_DELAY) {
+    $self->_send_later($session);
+    return;
+  }
+  my $update = $session->take_update // return;
+  return Sentry::Envelope::Item->new(type => 'session', payload => $update);
+}
+
+# The start of a program waits to be sent with others, at most a minute
+sub _send_later ($self, $session) {
+  $self->buffers->add(sessions => $session)
+    if $self->buffers && $self->_may_send($session);
+  return;
 }
 
 # Ended sessions wait to be sent with others, at most a minute
@@ -120,16 +172,11 @@ sub capture_session ($self, $session) {
 }
 
 sub _may_send ($self, $session) {
-  return !!0 if $self->_closed || !$session->belongs_to_this_process;
-
-  # A program serving requests has no session of its own, see
-  # https://develop.sentry.dev/sdk/telemetry/sessions/#server-model
-  if ($session->mode eq APPLICATION
-    && Sentry::Internal::Runtime->is_web_application) {
-    logger->log('Not sending the session of a web application');
-    return !!0;
-  }
-  return !!1;
+  return !!0 if $self->_closed;
+  return !!1 if $session->may_be_sent;
+  logger->log('Not sending the session of a web application')
+    if $session->belongs_to_this_process;
+  return !!0;
 }
 
 1;
@@ -145,8 +192,10 @@ Sentry::Internal::ReleaseHealth - Internal: the sessions of a client
 Internal; not part of the public API, may change without notice. Backs the
 session methods of L<Sentry::Client> (C<start_session>,
 C<continue_application_session>, C<end_session>,
-C<end_application_session>, C<capture_session>) and the session update of
-its event pipeline (C<record_event>): the session of the
+C<end_application_session>, C<capture_session>), the session update of
+its event pipeline (C<record_event>) and C<renew_application_session>,
+which ends the session of a program that ran for a day and starts the
+next: the session of the
 program, one per client, and those of requests, sent through the client's
 C<sessions> buffer (see L<Sentry::Internal::Client::Buffers>). C<close> stops it
 from starting or sending sessions once the client is closed.

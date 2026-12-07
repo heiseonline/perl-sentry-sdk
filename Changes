@@ -382,6 +382,19 @@ Revision history for Sentry-SDK
       logging integrations capture) count as errors of the session, as
       the sessions spec demands for every captured event but those of
       capture_message, which no longer count even with an exception.
+    - The session of a program sends its state while it runs, not only
+      at exit: Sentry takes no update of a session that started more than
+      five days before, so a daemon or worker running longer lost its
+      session, errors and crash included. Its start goes out a minute
+      after it began (when an event loop waits or something is captured
+      or flushed then), from then on its state with each event that
+      changes it, and its end at exit; later updates carry seq, so
+      retries arriving late do not undo newer ones
+      (https://develop.sentry.dev/sdk/telemetry/sessions/#session-lifecycle).
+      It lasts at most a day: then it ends as exited, and the program goes
+      on in a new session. As the attributes of a session must not change
+      once sent, a user set later starts a new session as well.
+      Sentry::Test's sessions are the latest state of each.
 
     Logs, metrics and feedback
 

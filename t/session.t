@@ -9,6 +9,7 @@ use Sentry::Internal::Event;
 use Sentry::Internal::ReleaseHealth::Session qw(APPLICATION REQUEST);
 use Sentry::Internal::Client::Buffer::Sessions;
 use Sentry::Internal::Process;
+use Sentry::Internal::Runtime;
 use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 
@@ -336,6 +337,107 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
       };
   };
 
+  # Spec: telemetry/sessions/#session-lifecycle
+  it 'gives each changed state once, only the first as init' => sub {
+    my $clock     = Sentry::Test::Clock->freeze(STARTED);
+    my $session   = session(did => '7');
+    my $first     = $session->take_update;
+    my $unchanged = $session->take_update;
+    record($session, exception(handled => true));
+    $session->set_user({ id => '42' });    # sent with did 7 already
+    $clock->advance(1.5);
+
+    is_deeply [json($first), $unchanged, json($session->take_update)],
+      [
+        {
+          sid       => '11111111-2222-4333-8444-555555555555',
+          init      => true,
+          started   => '2026-12-03T10:15:30.000Z',
+          timestamp => '2026-12-03T10:15:30.000Z',
+          status    => 'ok',
+          did       => '7',
+          attrs     => { release => 'app@1.0', environment => 'production' },
+        },
+        undef,
+        {
+          sid       => '11111111-2222-4333-8444-555555555555',
+          seq       => (STARTED + 1.5) * 1000,
+          started   => '2026-12-03T10:15:30.000Z',
+          timestamp => '2026-12-03T10:15:31.500Z',
+          status    => 'ok',
+          errors    => 1,
+          did       => '7',
+          attrs     => { release => 'app@1.0', environment => 'production' },
+        },
+      ];
+  };
+
+  it 'is renewed as a new session of the same user' => sub {
+    my $clock   = Sentry::Test::Clock->freeze(STARTED);
+    my $ids     = Sentry::Test::Ids->sequential;
+    my $session = Sentry::Internal::ReleaseHealth::Session->start(
+      release => 'app@1.0',
+      user    => { id => '7' }
+    );
+    record($session, exception(handled => true));
+    $session->take_update;
+    $clock->advance(86_400);
+    my $ended   = $session->renew;
+    my @updates = (json($ended->take_update), json($session->take_update));
+    $ids->restore;
+
+    is_deeply \@updates,
+      [
+        {
+          sid       => Sentry::Test::Ids->session_id(1),
+          seq       => (STARTED + 86_400) * 1000,
+          started   => '2026-12-03T10:15:30.000Z',
+          timestamp => '2026-12-04T10:15:30.000Z',
+          status    => 'exited',
+          errors    => 1,
+          did       => '7',
+          duration  => 86_400,
+          attrs     => { release => 'app@1.0' },
+        },
+        {
+          sid       => Sentry::Test::Ids->session_id(2),
+          init      => true,
+          started   => '2026-12-04T10:15:30.000Z',
+          timestamp => '2026-12-04T10:15:30.000Z',
+          status    => 'ok',
+          did       => '7',
+          attrs     => { release => 'app@1.0' },
+        },
+      ];
+  };
+
+  it 'wants to start anew with a user known after its first update' => sub {
+    my $clock   = Sentry::Test::Clock->freeze(STARTED);
+    my $session = session();
+    my $before  = $session->wants_renewal(86_400);
+    $session->take_update;
+    $session->set_user({ id => '42' });
+    my $after = $session->wants_renewal(86_400);
+    $session->renew;
+
+    is_deeply [$before, $after, $session->did,
+      $session->wants_renewal(86_400)],
+      [!!0, !!1, '42', !!0];
+  };
+
+  it 'orders its updates within a millisecond and against the clock' => sub {
+    my $clock   = Sentry::Test::Clock->freeze(STARTED);
+    my $session = session();
+    my @seq;
+    for my $set_back (0, 0, 10) {
+      $clock->set_wall_clock(STARTED - $set_back);
+      $session->_changed(!!1);
+      push @seq, $session->take_update->{seq};
+    }
+
+    is_deeply \@seq, [undef, STARTED * 1000, STARTED * 1000 + 1];
+  };
+
   # Setting the system's time back must not end a session before it began
   it 'lasts as long as the monotonic clock says' => sub {
     my $clock   = Sentry::Test::Clock->freeze(STARTED);
@@ -427,11 +529,23 @@ describe 'Sentry::Internal::Client::Buffer::Sessions' => sub {
       ]];
   };
 
-  it 'keeps application sessions as they are' => sub {
+  it 'keeps application sessions, sending their state once' => sub {
     my $session = session(mode => APPLICATION)->end;
+    my $state   = json($session->to_payload);
+    $buffer->add($session);
     $buffer->add($session);
 
-    is_deeply $payloads->(), [[session => json($session->to_payload)]];
+    is_deeply [$payloads->(), $payloads->()], [[[session => $state]], []];
+  };
+
+  it 'holds the start of a program back while it serves requests' => sub {
+    Sentry::Internal::Runtime->reset;
+    $buffer->add(session(mode => APPLICATION));
+    Sentry::Internal::Runtime->runs_web_application;
+    my $payloads = $payloads->();
+    Sentry::Internal::Runtime->reset;
+
+    is_deeply $payloads, [];
   };
 
   it 'is due a minute after the first session' => sub {
