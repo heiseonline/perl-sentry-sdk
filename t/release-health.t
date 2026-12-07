@@ -2,12 +2,14 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture         qw(capture);
+use Local::Capture qw(capture);
+use Local::HttpServer;
 use Local::Mock            qw(stub);
 use Local::Scopes          qw(fresh_scopes);
 use Sentry::Internal::JSON qw(decode_json encode_json false true);
 use Sentry::Internal::Runtime;
 use Sentry::SDK;
+use Time::HiRes qw(time);
 use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Test::Ids;
@@ -589,6 +591,28 @@ describe 'Release health' => sub {
       };
 
       is $stdout, "1\n";
+    };
+
+    # client.mdx, client lifecycle: shutdown_timeout bounds the exit, also
+    # for the session of the program, which the flush at exit sends
+    it 'sends the session of the program within shutdown_timeout' => sub {
+      my $sentry  = Local::HttpServer->start(undef);
+      my $program = <<~'PERL';
+        use Sentry::SDK;
+        Sentry::SDK->init({
+          dsn => $ENV{TEST_DSN}, release => 'app@1.0',
+          http_timeout => 5, shutdown_timeout => 0.3,
+        });
+        PERL
+      local $ENV{TEST_DSN} = 'http://key@127.0.0.1:' . $sentry->port . '/1';
+      my $started = time;
+      capture {
+        system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;
+      };
+      my $exiting = time - $started;
+      $sentry->stop;
+
+      ok $exiting < 3, "exited after $exiting seconds";
     };
 
     it 'leaves the session to the process that started it' => sub {

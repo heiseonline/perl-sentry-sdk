@@ -18,6 +18,7 @@ use Sentry::Internal::Transport::ClientReports::NoOp ();
 use Sentry::Internal::Transport::Request             ();
 use Sentry::Internal::Transport::Retry               ();
 use Sentry::Internal::Transport::State               ();
+use Sentry::Internal::Try                            qw(try_catch);
 
 # Sentry's envelope protocol, the same whichever way a request takes: what
 # may be sent of an envelope (rate limits, backoff), the request for it
@@ -142,7 +143,7 @@ sub logs_in ($class, $envelope) {
 # Sends what may be sent of the envelope with the first usable delivery,
 # the request ending by $deadline (a Sentry::Internal::Deadline) if given
 sub send ($self, $envelope, $deadline = undef) {
-  my $request = $self->_request_for($envelope, $deadline) or return;
+  my $request = $self->_try_request_for($envelope, $deadline) or return;
   my $state   = $self->state;
   for my $delivery ($self->deliveries->@*) {
     next if !$delivery->is_usable;
@@ -191,10 +192,13 @@ sub send_client_report ($self, $deadline = undef) {
 sub add_client_report ($self, $envelope, $now_or_never = !!0) {
   return if !$self->send_client_reports;
 
-  my $state = $self->state;
-  my $now   = Sentry::Internal::Clock::monotonic();
+  my $state       = $self->state;
+  my $now         = Sentry::Internal::Clock::monotonic();
+  my $reported_at = $state->reported_at;
   return
-    if !$now_or_never && $state->reported_at > $now - _CLIENT_REPORT_INTERVAL;
+       if !$now_or_never
+    && defined $reported_at
+    && $reported_at > $now - _CLIENT_REPORT_INTERVAL;
 
   my $item = $self->client_reports->take_item or return;
   $state->reported_at($now);
@@ -205,11 +209,38 @@ sub add_client_report ($self, $envelope, $now_or_never = !!0) {
 # Records the envelope as lost. The discards a lost client report reported
 # are reported with the next one.
 sub record_lost ($self, $reason, $envelope) {
+  $self->client_reports->record_envelope($reason, $envelope);
+  $self->_restore_reports($envelope);
+  return;
+}
+
+sub _restore_reports ($self, $envelope) {
   my $reports = $self->client_reports;
-  $reports->record_envelope($reason, $envelope);
   $reports->restore_item($_)
     for grep { $_->type eq 'client_report' } $envelope->items->@*;
   return;
+}
+
+# The deliveries never die. Making the request may, e.g. serializing: the
+# envelope is lost then, by a failure of the SDK
+# Spec: telemetry/client-reports/#processing-failures
+sub _try_request_for ($self, $envelope, $deadline) {
+  my $request;
+  try_catch(
+    sub { $request = $self->_request_for($envelope, $deadline) },
+    sub ($error) {
+      logger->error(
+        sprintf(
+          'Sending %s failed in the SDK: %s',
+          __PACKAGE__->describe($envelope),
+          $error =~ s/\s+\z//r
+        ),
+        __PACKAGE__
+      );
+      $self->record_lost(INTERNAL_SDK_ERROR, $envelope);
+    }
+  );
+  return $request;
 }
 
 # The request for what may be sent of the envelope, if anything
@@ -360,9 +391,13 @@ sub _handle_response ($self, $state, $response, $request) {
   $state->rate_limits->update($response);
   $state->backoff->success;
 
-  # Sentry counts what it rate limits itself
+  # Sentry counts what it rate limits itself, but not the discards a
+  # report in the rejected envelope carried: they go with the next one.
+  # Relay never rate limits reports, so it accepts an envelope with one;
+  # a 429 for it comes from before Relay, which processed nothing.
   if ($response->is_rate_limited) {
     logger->warn("Rate limited ($description)", __PACKAGE__);
+    $self->_restore_reports($envelope);
     return;
   }
 

@@ -12,7 +12,9 @@ use Sentry::Internal::Client::Sender                 ();
 use Sentry::Internal::Client::Spans                  ();
 use Sentry::Internal::Telemetry                      ();
 use Sentry::Internal::Client::Monitor                ();
+use List::Util                                       qw(max);
 use Scalar::Util                                     qw(blessed);
+use Sentry::Internal::Deadline                       ();
 use Sentry::DSN                                      ();
 use Sentry::Internal::Exception                      ();
 use Sentry::Internal::Tracing::PropagationTargets    ();
@@ -417,10 +419,17 @@ sub record_lost_event ($self, $reason, $category, $quantity = 1) {
 # Sends what is pending within $timeout seconds (default: the option
 # shutdown_timeout). Returns whether all was sent. See Sentry::SDK->flush.
 # Spec: foundations/client/#shutdown
+# Spec: foundations/client/#client-lifecycle, at most $timeout seconds in
+# all, also for the buffered logs, metrics and spans
 sub flush ($self, $timeout = undef) {
-  $self->buffers->send_all;
-  return $self->transport->flush($timeout
-      // $self->_options->{shutdown_timeout});
+  my $deadline = Sentry::Internal::Deadline->after(max 0,
+    $timeout // $self->_options->{shutdown_timeout});
+  my $transport = $self->transport;
+  my $send_all  = sub { $self->buffers->send_all };
+  $transport->can('sending_by')
+    ? $transport->sending_by($deadline, $send_all)
+    : $send_all->();
+  return $transport->flush($deadline->remaining);
 }
 
 # Like flush, but the client captures nothing afterwards: the session of

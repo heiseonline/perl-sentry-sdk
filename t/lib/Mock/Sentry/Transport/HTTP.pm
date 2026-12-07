@@ -1,9 +1,12 @@
 package Mock::Sentry::Transport::HTTP;
 use Sentry::Internal::Base 'Sentry::Transport::Memory';
 
+use POSIX ();
 use Test::More;
 
-has flushes => sub { [] };    # timeouts
+# The timeouts, up to a tenth of a second: Sentry::Client passes what is
+# left of its own
+has flushes => sub { [] };
 
 # Called with the events sent so far on each flush
 has on_flush => undef;
@@ -19,7 +22,8 @@ sub trace_headers ($self) {
 }
 
 sub flush ($self, $timeout = undef) {
-  push $self->flushes->@*, $timeout;
+  push $self->flushes->@*,
+    defined $timeout ? POSIX::ceil($timeout * 10) / 10 : undef;
   $self->on_flush->($self->events_sent) if $self->on_flush;
   return 1;
 }

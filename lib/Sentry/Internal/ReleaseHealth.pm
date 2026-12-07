@@ -2,6 +2,7 @@ package Sentry::Internal::ReleaseHealth;
 use Sentry::Internal::Base -base;
 
 use Sentry::Envelope::Item                   ();
+use Sentry::Internal::AtExit                 ();
 use Sentry::Internal::Logger                 qw(logger);
 use Sentry::Internal::Runtime                ();
 use Sentry::Internal::ReleaseHealth::Session qw(APPLICATION CRASHED);
@@ -108,9 +109,13 @@ sub record_event ($self, $scope, $event, %how) {
 sub capture_session ($self, $session) {
   return if !$self->_may_send($session);
 
-  # At exit, e.g. a request a FastCGI loop left unfinished, which an END
-  # block running after the flush of Sentry::SDK ends
-  $self->buffers->add(sessions => $session, ${^GLOBAL_PHASE} eq 'END');
+  # After the flush at exit, e.g. a request a FastCGI loop left unfinished,
+  # which an END block running after the one of Sentry::SDK ends. During
+  # the exit steps, the flush follows within shutdown_timeout.
+  $self->buffers->add(
+    sessions => $session,
+    ${^GLOBAL_PHASE} eq 'END' && !Sentry::Internal::AtExit::is_exiting()
+  );
   return;
 }
 
