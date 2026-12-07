@@ -64,6 +64,9 @@ has background_sender => undef;
 # What the sender process may take to send what it got when it ends
 has shutdown_timeout => 2;
 
+# While sending_by runs: the Sentry::Internal::Deadline sending ends by
+has _send_by => undef;
+
 has _connection => sub ($self) {
   return Sentry::Internal::Transport::Connection->new(
     url => $self->_sentry_url,
@@ -171,7 +174,7 @@ sub _sender_process ($self, $start = 0) {
 # Records what the sender process lost. What no sender got is sent here: by
 # $deadline (a Sentry::Internal::Deadline) if given, else as without sender (held
 # back during a request).
-sub _settle ($self, $process, $deadline = undef) {
+sub _settle ($self, $process) {
   my $protocol = $self->_protocol;
   for my $lost ($process->take_lost) {
     my ($reason, $envelope) = $lost->@*;
@@ -183,19 +186,14 @@ sub _settle ($self, $process, $deadline = undef) {
     );
     $protocol->record_lost($reason, $envelope);
   }
-  my @unsent = $process->take_unsent;
-  if (defined $deadline) {
-    $self->send_now($_, $deadline) for @unsent;
-  } else {
-    $self->_send_here(@unsent);
-  }
+  $self->_send_here($process->take_unsent);
   return;
 }
 
 # Returns whether the sender process took the envelope or dropped it, i.e.
 # false if it is to be sent here. What the sender did not get goes by
 # $deadline (a Sentry::Internal::Deadline) if given.
-sub _hand_over ($self, $process, $envelope, $deadline = undef) {
+sub _hand_over ($self, $process, $envelope) {
   my $protocol = $self->_protocol;
   if ($process->is_usable && $self->_too_many_logs($envelope)) {
     $self->_drop_logs($envelope, 'Too many logs handed over');
@@ -211,7 +209,7 @@ sub _hand_over ($self, $process, $envelope, $deadline = undef) {
     );
     $protocol->record_lost(QUEUE_OVERFLOW, $envelope);
   }
-  $self->_settle($process, $deadline);
+  $self->_settle($process);
   return $taken || $process->is_usable;
 }
 
@@ -282,14 +280,19 @@ sub _queue () {
 
 # Without sender process
 sub _send_here ($self, @envelopes) {
-  my $holds = _queue()->is_held && !$self->_loop_delivery->is_usable;
   for my $envelope (@envelopes) {
+    my $holds = $self->_holds_back;
     if ($self->_too_many_logs($envelope)) {
       $self->_drop_logs($envelope,
         $holds ? 'Too many logs held back' : 'Too many logs pending');
       next;
     }
     if (!$holds) {
+
+      # What a flush left for lack of time goes first, as long as the
+      # request of the envelope may take
+      _queue()->drain(Sentry::Internal::Deadline->after($self->http_timeout))
+        if _queue()->size;
       $self->send_now($envelope);
       next;
     }
@@ -302,6 +305,28 @@ sub _send_here ($self, @envelopes) {
     $self->_protocol->record_lost(QUEUE_OVERFLOW, $envelope);
   }
   return;
+}
+
+# Held back while a request runs, or once the time sending_by gave is up:
+# they wait for the next flush (see Sentry::Internal::Transport::Queue).
+# Mojo::IOLoop sends in the background, it does not hold back.
+sub _holds_back ($self) {
+  return !!0 if $self->_loop_delivery->is_usable;
+  my $send_by = $self->_send_by;
+  return _queue()->is_held || !!($send_by && $send_by->has_passed);
+}
+
+# For Sentry::Client's flush: what is sent while $code runs ends by
+# $deadline, a Sentry::Internal::Deadline. What it leaves no time for is
+# held back like during a request.
+sub sending_by ($self, $deadline, $code) {
+
+  # Restored also if $code dies
+  ## no critic (Variables::ProhibitLocalVars)
+  local $self->{_send_by}
+    = Sentry::Internal::Deadline->earliest($self->_send_by, $deadline);
+  ## use critic
+  return $code->();
 }
 
 # Whether the logs in the envelope would make too many wait in this
@@ -331,7 +356,11 @@ sub _drop_logs ($self, $envelope, $why) {
 # Sends without holding back, the request ending by $deadline (a
 # Sentry::Internal::Deadline) at the latest. Also called by Sentry::Internal::Transport::Queue.
 sub send_now ($self, $envelope, $deadline = undef) {
-  $self->_protocol->send($envelope, $deadline);
+
+  # In the background, no flush waits for the request
+  my $send_by = $self->_loop_delivery->is_usable ? undef : $self->_send_by;
+  $self->_protocol->send($envelope,
+    Sentry::Internal::Deadline->earliest($deadline, $send_by));
   return;
 }
 
@@ -353,6 +382,10 @@ sub flush ($self, $timeout = undef) {
   # A timeout computed by the application may come out below 0: no waiting
   my $deadline = Sentry::Internal::Deadline->after(max 0,
     $timeout // _DEFAULT_FLUSH_TIMEOUT);
+  return $self->sending_by($deadline, sub { $self->_flush($deadline) });
+}
+
+sub _flush ($self, $deadline) {
   my $drained = _queue()->drain($deadline);
   return $drained if !$self->dsn;
 
@@ -361,15 +394,15 @@ sub flush ($self, $timeout = undef) {
   my $protocol    = $self->_protocol;
   my $process     = $self->_sender_process;
   my $running     = $process && $process->is_running;
-  $self->_settle($process, $deadline) if $process;
+  $self->_settle($process) if $process;
   if ($running) {
     my $report = Sentry::Envelope->new;
     $protocol->add_client_report($report, 1);
-    $self->_hand_over($process, $report, $deadline)
-      or $self->send_now($report, $deadline)
+    $self->_hand_over($process, $report)
+      or $self->send_now($report)
       if $report->items->@*;
     $handed_over = $process->flush($deadline);
-    $self->_settle($process, $deadline);
+    $self->_settle($process);
   } elsif (!$deadline->has_passed) {
     $protocol->send_client_report($deadline);
   }
@@ -430,6 +463,14 @@ Sends envelopes, see L<Sentry::Transport>. While a framework plugin holds
 sending for a request (C<Sentry::Internal::Transport::Queue>), envelopes that would
 be sent with L<HTTP::Tiny> are queued until the request has ended, at most
 C<transport_queue_size> of them.
+
+=head2 sending_by
+
+  $transport->sending_by($deadline, sub { ... });
+
+Internal, for L<Sentry::Client/"flush">: what the code sends ends by
+C<$deadline>, a C<Sentry::Internal::Deadline>; what it leaves no time for
+waits for the next flush. Returns what the code returns.
 
 =head2 send_now
 

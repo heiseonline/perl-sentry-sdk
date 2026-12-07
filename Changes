@@ -421,6 +421,12 @@ Revision history for Sentry-SDK
 
     Sending
 
+    - Client reports travel with the first envelope a process sends, later
+      ones at most every 30 seconds, so that a short-lived process such as
+      a CGI script sends no envelope of its own for them
+      (https://develop.sentry.dev/sdk/telemetry/client-reports/#sdk-recommendations).
+      A report in an envelope Sentry answers with 429 goes with the next
+      one: Sentry counts what it rate limited, not the report.
     - Client reports and rate limits are kept per DSN instead of per
       Sentry project URL, so two DSNs of one project no longer share
       them. With send_client_reports off, discards are no longer counted
@@ -794,6 +800,16 @@ Revision history for Sentry-SDK
 
     Sending
 
+    - flush and close take no longer than their timeout also for the
+      logs, metrics and spans the client buffered: each request ends by
+      it, and what it leaves no time for waits for the next flush or the
+      exit. A flush(0.2) with Sentry not answering took 2.2 seconds
+      (https://develop.sentry.dev/sdk/foundations/client/#client-lifecycle).
+    - An envelope whose sending dies in the SDK, e.g. while it is
+      serialized, also when a request held it back or in the sender
+      process, is counted as internal_sdk_error instead of being only
+      logged
+      (https://develop.sentry.dev/sdk/telemetry/client-reports/#processing-failures).
     - A request that failed in the SDK or its HTTP client rather than on
       the way to Sentry (HTTP::Tiny without IO::Socket::SSL, an unusable
       URL, proxy or CA bundle, a response body beyond what the SDK keeps,

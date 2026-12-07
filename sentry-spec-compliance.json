@@ -6,6 +6,7 @@
     "sdk/foundations/client": {
       "version": "0.0.0",
       "sections": {
+        "client-lifecycle": "3.0.0",
         "event-pipeline": "3.0.0"
       }
     },
@@ -172,6 +173,7 @@
       "version": "0.0.0",
       "sections": {
         "configuration": "1.26.0",
+        "core-operation": "1.26.0",
         "discard-reasons": "1.26.0",
         "log-byte-outcomes": "1.26.0",
         "metric-byte-outcomes": "1.26.0",
@@ -179,10 +181,12 @@
         "network-429": "1.26.0",
         "network-discarded-quantity": "1.26.0",
         "network-error-responses": "1.26.0",
+        "network-processing-failures": "1.26.0",
         "network-success": "1.26.0",
         "network-transport-errors": "1.26.0",
         "payload-structure": "1.26.0",
-        "relay-outcome-types": "1.26.0"
+        "relay-outcome-types": "1.26.0",
+        "sdk-recommendations": "1.26.0"
       },
       "non_applicable": {
         "custom-transports": "Makes client reports optional for custom transports and requires no behavior.",

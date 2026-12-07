@@ -19,6 +19,7 @@ use Sentry::SDK;
 use Sentry::Test::Clock;
 use Sentry::Transport::Http;
 use Sentry::Internal::Transport::Response;
+use Sentry::Internal::Transport::ClientReports;
 use Sentry::Internal::Transport::Queue;
 use Sentry::Internal::Transport::State;
 use Sentry::Internal::JSON  qw(encode_json);
@@ -50,6 +51,19 @@ sub transport_with ($http, %options) {
 sub send_event ($transport, $event) {
   return $transport->send_envelope(
     Sentry::Internal::Event->from_hash($event)->to_envelope($transport->dsn));
+}
+
+# The discards recorded, whether still pending or reported already in what
+# $http sent
+sub discarded ($transport, $http) {
+  my $reports = Sentry::Internal::Transport::ClientReports->new;
+  $reports->record($_->@{qw(reason category quantity)})
+    for map { $_->{payload}{discarded_events}->@* }
+    grep    { $_->{header}{type} eq 'client_report' }
+    map     { $_->{envelope}{items}->@* } $http->requests->@*;
+  $reports->record($_->@{qw(reason category quantity)})
+    for $transport->client_reports->discarded_events->@*;
+  return $reports->discarded_events;
 }
 
 sub response (%attributes) {
@@ -458,8 +472,7 @@ describe 'Sentry::Transport::Http' => sub {
       ));
       send_event($transport, {});
 
-      is_deeply [sent_types($http),
-        $transport->client_reports->discarded_events],
+      is_deeply [sent_types($http), discarded($transport, $http)],
         [
           ['event', 'event'],
           [
@@ -489,8 +502,7 @@ describe 'Sentry::Transport::Http' => sub {
           ->to_envelope($transport->dsn, undef, $attachment));
       $transport->send_envelope(Sentry::Envelope->new->add_item($attachment));
 
-      is_deeply [sent_types($http),
-        $transport->client_reports->discarded_events],
+      is_deeply [sent_types($http), discarded($transport, $http)],
         [
           ['event', 'attachment'],
           [
@@ -694,8 +706,6 @@ describe 'Sentry::Transport::Http' => sub {
     };
     my $clock;
 
-    # Before the state of the transport is made, which counts the 30
-    # seconds from then
     before each => sub {
       $clock = Sentry::Test::Clock->freeze(EPOCH);
       $transport->record_lost_event(sample_rate => 'error', 2);
@@ -703,33 +713,59 @@ describe 'Sentry::Transport::Http' => sub {
 
     after each => sub { $clock->unfreeze };
 
-    it 'travel with the next envelope at most every 30 seconds' => sub {
+    # client-reports.mdx, SDK recommendations: attached to envelopes sent
+    # anyway, so that a short-lived process (CGI) sends no envelope of
+    # its own for them
+    it 'travel with the next envelope, then at most every 30 seconds' => sub {
+      send_event($transport, {});
+      $transport->record_lost_event(before_send => 'error');
       send_event($transport, {});
       $clock->advance(30);
       send_event($transport, {});
-      send_event($transport, {});
 
-      is_deeply [$items->(), $report->(1),
-        $transport->client_reports->is_empty],
+      is_deeply [
+        $items->(),   $report->(0),
+        $report->(2), $transport->client_reports->is_empty
+        ],
         [
-          [['event'], ['event', 'client_report'], ['event']],
+          [['event', 'client_report'], ['event'], ['event', 'client_report']],
+          {
+            timestamp        => EPOCH,
+            discarded_events =>
+            [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
+          },
           {
             timestamp        => EPOCH + 30,
             discarded_events =>
-            [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
+            [{ reason => 'before_send', category => 'error', quantity => 1 }]
           },
           !!1
         ];
     };
 
+    # A 429 rejects the envelope: Sentry counts the items it limited, not
+    # the discards the report in it carried
+    it 'are kept if Sentry rate limits the envelope they travel in' => sub {
+      $http->next_response(response(status => 429, retry_after => 60));
+      stderr_of { send_event($transport, {}) };
+
+      is_deeply [$items->(), $transport->client_reports->discarded_events],
+        [
+          [['event', 'client_report']],
+          [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
+        ];
+    };
+
     # Setting the system's time back must not hold them back for that long
     it 'go by the monotonic clock, with timestamps of the wall clock' => sub {
+      send_event($transport, {});
+      $transport->record_lost_event(sample_rate => 'error', 2);
       $clock->set_wall_clock(EPOCH - 3600)->advance(30);
       send_event($transport, {});
 
-      is_deeply [$items->(), $report->(0)],
+      is_deeply [$items->(), $report->(1)],
         [
-          [['event', 'client_report']],
+          [['event', 'client_report'], ['event', 'client_report']],
           {
             timestamp        => EPOCH - 3600 + 30,
             discarded_events =>
@@ -741,13 +777,14 @@ describe 'Sentry::Transport::Http' => sub {
     it 'are sent on their own by flush, also while rate limited' => sub {
       $http->next_response(response(rate_limits => '60::organization'));
       send_event($transport, {});
+      $transport->record_lost_event(before_send => 'error');
       $transport->flush;
       $transport->flush;
 
       is_deeply [$items->(), $report->(1)->{discarded_events}],
         [
-          [['event'], ['client_report']],
-          [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
+          [['event', 'client_report'], ['client_report']],
+          [{ reason => 'before_send', category => 'error', quantity => 1 }]
         ];
     };
 
@@ -790,6 +827,51 @@ describe 'Sentry::Transport::Http' => sub {
       $transport->flush;
 
       is_deeply $items->(), [['event']];
+    };
+  };
+
+  # client-reports.mdx, processing failures: the envelope is
+  # discarded as internal_sdk_error
+  describe 'when sending dies in the SDK' => sub {
+    before each => sub {
+      stub('Sentry::Internal::Transport::Protocol',
+        '_encode', sub (@) { die "broken\n" });
+    };
+
+    it 'counts the envelope lost' => sub {
+      my $stderr = stderr_of { send_event($transport, {}) };
+
+      is_deeply [
+        !!($stderr =~ /ERROR: Sending envelope failed in the SDK: broken/),
+        $transport->client_reports->discarded_events
+        ],
+        [
+          !!1,
+          [{
+            reason   => 'internal_sdk_error',
+            category => 'error',
+            quantity => 1
+          }]
+        ];
+    };
+
+    it 'counts the envelope lost that a request held back' => sub {
+      my $hold = Sentry::Internal::Transport::Queue->hold;
+      send_event($transport, {});
+      stderr_of { $hold->release };
+
+      is_deeply [
+        Sentry::Internal::Transport::Queue->size,
+        $transport->client_reports->discarded_events
+        ],
+        [
+          0,
+          [{
+            reason   => 'internal_sdk_error',
+            category => 'error',
+            quantity => 1
+          }]
+        ];
     };
   };
 
@@ -845,7 +927,7 @@ describe 'Sentry::Transport::Http' => sub {
       is_deeply [
         $sent->(),
         [$stderr =~ /(Too many logs held back, dropping envelope)/g],
-        $transport->client_reports->discarded_events
+        discarded($transport, $http)
         ],
         [
           2,
@@ -879,7 +961,7 @@ describe 'Sentry::Transport::Http' => sub {
       is_deeply [
         $before, $sent->(),
         [$stderr =~ /(Too many logs pending, dropping envelope)/g],
-        $transport->client_reports->discarded_events
+        discarded($transport, $http)
         ],
         [
           2, 3,
@@ -909,7 +991,7 @@ describe 'Sentry::Transport::Http' => sub {
       is_deeply [
         $sent->(),
         !!($stderr =~ /Too many envelopes held back, dropping envelope/),
-        $transport->client_reports->discarded_events
+        discarded($transport, $http)
         ],
         [
           2,
@@ -1154,7 +1236,7 @@ describe 'Sentry::Transport::Http' => sub {
       is_deeply [
         scalar $http->requests->@*,
         [$stderr =~ /(dropping events)/g],
-        $transport->client_reports->discarded_events
+        discarded($transport, $http)
         ],
         [
           4, [],
@@ -1198,6 +1280,61 @@ describe 'Sentry::Transport::Http' => sub {
         $transport->client_reports->discarded_events
         ],
         [[!!0, !!0], []];
+    };
+  };
+
+  # client.mdx, client lifecycle: flush blocks at most its timeout, also
+  # for what the client buffered (logs, metrics, spans)
+  describe 'Sentry::Client->flush' => sub {
+    my ($now, $root);
+
+    before each => sub {
+      $now = 0;
+      $http->clock(\$now);
+      $http->delay(0.15);
+      Sentry::SDK->init({
+        dsn                => 'https://key@sentry.example.com/1',
+        transport          => $transport,
+        enable_logs        => 1,
+        traces_sample_rate => 1,
+        http_timeout       => 2,
+      });
+      Sentry::SDK->logger->info('buffered');
+      Sentry::SDK->metrics->count('buffered', 1);
+
+      # Waits for the rest of its trace
+      $root = Sentry::SDK->start_span({ name => 'root' });
+      Sentry::SDK->start_span({ name => 'buffered' })->end;
+    };
+
+    after each => sub { Sentry::SDK->init({}) };
+
+    it 'sends buffered telemetry by its deadline, the rest waits' => sub {
+      my $flushed = with_system_clock(\$now, sub { Sentry::SDK->flush(0.2) });
+
+      is_deeply [
+        $flushed,
+        [map { $_->{seconds_left} } $http->requests->@*],
+        Sentry::Internal::Transport::Queue->size
+        ],
+        [!!0, [0.2, 0.2 - 0.15], 1];
+    };
+
+    # A daemon without requests holding sending may flush rarely
+    it 'sends what waited before the next envelope' => sub {
+      with_system_clock(\$now, sub { Sentry::SDK->flush(0.2) });
+      with_system_clock(\$now, sub { send_event($transport, {}) });
+
+      is_deeply [sent_types($http), Sentry::Internal::Transport::Queue->size],
+        [[qw(log trace_metric span event)], 0];
+    };
+
+    it 'sends what waited with the next flush' => sub {
+      with_system_clock(\$now, sub { Sentry::SDK->flush(0.2) });
+      my $flushed = with_system_clock(\$now, sub { Sentry::SDK->flush(1) });
+
+      is_deeply [$flushed, sent_types($http)],
+        [!!1, [qw(log trace_metric span)]];
     };
   };
 };

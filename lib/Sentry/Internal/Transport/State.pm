@@ -22,8 +22,9 @@ has rate_limits    => sub { Sentry::Internal::Transport::RateLimits->new };
 # in the background of Mojo::IOLoop
 has pending_logs => 0;
 
-# When client reports were sent last, by the monotonic clock
-has reported_at => sub { Sentry::Internal::Clock::monotonic() };
+# When client reports were sent last, by the monotonic clock; undef until
+# then, so that the first envelope takes them along
+has reported_at => undef;
 
 # Set on creation: read lazily, a child would take the state for its own
 has owner => sub { Sentry::Internal::Process->id };
@@ -33,7 +34,7 @@ has _warned => sub { {} };
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
-  $self->$_ for qw(owner reported_at);
+  $self->owner;
   return $self;
 }
 

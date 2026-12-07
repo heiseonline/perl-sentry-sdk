@@ -13,6 +13,7 @@ use Sentry::Envelope::Item     ();
 use Sentry::Test::Clock        ();
 use Sentry::Internal::Transport::SenderProcess::Frame
   qw(DONE ENVELOPE FLUSH FLUSHED SESSIONS frame take_frames);
+use Sentry::Internal::Transport::Protocol;
 use Sentry::Internal::Transport::SenderProcess::Main;
 use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
 use Test::More;
@@ -410,5 +411,37 @@ subtest 'gives up at once on a retry shutdown_timeout leaves no time for' =>
   sub {
     is_deeply paused(2, 0.5, 0, 0.2), [!!1, !!1, !!1, [1]];
   };
+
+# client-reports.mdx, processing failures
+subtest 'counts an envelope lost whose sending dies in the SDK' => sub {
+  socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
+    or die "socketpair: $!";
+  my $protocol = Sentry::Internal::Transport::Protocol->from_config(
+    { dsn => 'http://key@127.0.0.1:9/1' });
+  my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
+    _socket   => $sender,
+    _protocol => $protocol
+  );
+  my $envelope = Sentry::Envelope->new->add_item(
+    Sentry::Envelope::Item->new(type => 'event', payload => {}));
+  no warnings 'redefine';
+  local *Sentry::Internal::Transport::Protocol::_encode
+    = sub (@) { die "broken\n" };
+  use warnings;
+
+  my $stderr = stderr_of {
+    $main->_handle({
+      type => ENVELOPE, payload => $envelope->serialize, number => 1 });
+  };
+
+  is_deeply [
+    !!($stderr =~ /failed in the SDK: broken/),
+    $protocol->client_reports->discarded_events
+    ],
+    [
+      !!1,
+      [{ reason => 'internal_sdk_error', category => 'error', quantity => 1 }]
+    ];
+};
 
 done_testing;

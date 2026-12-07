@@ -1902,7 +1902,8 @@ resolver timeout or an IP address in the DSN keep a failing DNS from
 holding the application. Where the application waits for a request, its
 retries (see L</SENDING>) stay within this time as well, but for name
 resolution; in a sender process, each attempt gets this time, within the
-30 seconds all its retries take. A request taking longer counts as failed, and after repeated failures the SDK drops events for a
+30 seconds all its retries take. A request taking longer counts as
+failed, and after repeated failures the SDK drops events for a
 while (see L</SENDING>) instead of letting an unreachable Sentry slow down
 every request. A slow but successful response is no failure. Requests in
 the background of L<Mojo::IOLoop> get generous timeouts instead (10 seconds
@@ -1929,11 +1930,16 @@ why (sampling, L</before_send>, rate limits, network errors, full queues
 and others; see
 L<client reports|https://develop.sentry.dev/sdk/telemetry/client-reports/>),
 so that Sentry's statistics show them. The counts travel with the next
-envelope at most every 30 seconds, and on their own on L</flush> and
-L</close>, at most 4 KiB per report as the spec of their envelope item
-says; what does not fit follows with the next one. They are counted per
-DSN, shared by the clients of a process that use the same DSN. Enabled by default; set to 0 to send none, which
-also stops counting.
+envelope, later ones at most every 30 seconds, and on their own on
+L</flush> and L</close> if no envelope took them along: as the
+L<spec recommends|https://develop.sentry.dev/sdk/telemetry/client-reports/#sdk-recommendations>,
+a short-lived process such as a CGI script sends no envelope of its own
+for them. A report in an envelope Sentry rejected (also with C<429>) or
+that failed on the way is sent again with the next one. At most 4 KiB go
+in a report, as the spec of their envelope item says; what does not fit
+follows with the next one. They are counted per DSN, shared by the
+clients of a process that use the same DSN. Enabled by default; set to 0
+to send none, which also stops counting.
 
 =head3 shutdown_timeout
 
@@ -3012,11 +3018,15 @@ C<< <meta name="baggage"> >>). C<undef> without client.
   my $all_sent = Sentry::SDK->flush($timeout);
 
 Sends what is pending within C<$timeout> seconds (default:
-L</shutdown_timeout>): the events held back during a request, the client
-reports, and the events sent in the background, by the sender process or
-by L<Mojo::IOLoop>. Returns whether all of them were sent (or dropped, e.g.
-by rate limits, which client reports count). This happens automatically
-when the process exits normally.
+L</shutdown_timeout>): the logs, metrics and spans the client buffers, the
+events held back during a request, the client reports, and the events sent
+in the background, by the sender process or by L<Mojo::IOLoop>. It takes
+no longer than C<$timeout>, as the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/#client-lifecycle>
+demands: what it leaves no time for waits for the next flush, or the exit.
+Returns whether all of them were sent (or dropped, e.g. by rate limits,
+which client reports count). This happens automatically when the process
+exits normally.
 
 C<flush> runs the event loop to wait for background requests, i.e. other
 events of the loop are processed meanwhile; at exit, callbacks of timers
