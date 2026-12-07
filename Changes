@@ -430,6 +430,15 @@ Revision history for Sentry-SDK
       which may name a person or customer
       (https://develop.sentry.dev/sdk/foundations/client/data-collection/#file-path-collection).
       New: Sentry::DataScrubber->file_name.
+    - ImageMagick spans name the files read and written the same way
+      ("Write [Filtered].png"; the base name with send_default_pii);
+      they masked only ids and tokens in them before. Format prefixes and
+      frame suffixes stay ("png:[Filtered]", "[Filtered].gif[0]"), as do
+      built-in images, colors and patterns ("rose:", "xc:red"); the text
+      of label:, caption: and pango: only with send_default_pii. URLs
+      keep scheme and host and name the file the same way. File
+      names keep the extensions avif, eps, heic, heif, ico and psd as
+      well.
 
     Sending
 
