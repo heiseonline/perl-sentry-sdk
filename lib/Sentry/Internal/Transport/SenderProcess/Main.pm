@@ -293,9 +293,9 @@ sub _handle ($self, $message) {
 }
 
 # Only the worker samples traces: it sends fewer while this process
-# drops envelopes (see Sentry::Internal::Client::Monitor). Told on change only, not
-# with every envelope, as the seconds left: the worker's monotonic clock
-# need not be this one's.
+# drops envelopes (see Sentry::Internal::Client::Backpressure). Told on
+# change only, not with every envelope, as the seconds left: the worker's
+# monotonic clock need not be this one's.
 sub _tell_throttling ($self) {
   my $until = 0+ sprintf '%.3f', $self->_protocol->throttled_until;
   return if $until == $self->_throttled;
