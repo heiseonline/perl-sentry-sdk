@@ -59,6 +59,43 @@ describe 'Sentry::Internal::Scope::Attributes' => sub {
       ];
   };
 
+  # As the normalizer of logs and metrics spends its budget of nodes: what
+  # is left over becomes its marker
+  it 'copies at most as many values as an event may have' => sub {
+    my @values = ((1) x 99_999, [1], { a => 1 });
+
+    is_deeply(
+      Sentry::Internal::Scope::Attributes->new->set(big => \@values)->to_hash,
+      { big => [(1) x 99_999, '[Array]', '[Object]'] }
+    );
+  };
+
+  # Shared references would expand exponentially: 2**22 lists. The copy
+  # ends at the budget, the rest left out.
+  it 'copies values sharing references within the budget' => sub {
+    my $shared = 1;
+    $shared = [$shared, $shared] for 1 .. 22;
+    local $SIG{ALRM} = sub { die "too slow\n" };
+    alarm 5;
+    my %count = eval {
+      my $copy
+        = Sentry::Internal::Scope::Attributes->new->set(tree => $shared)
+        ->to_hash->{tree};
+      my %seen;
+      my @todo = ($copy);
+      while (@todo) {
+        my $value = shift @todo;
+        if (ref $value) { $seen{list}++; push @todo, $value->@* }
+        else            { $seen{$value}++ }
+      }
+      %seen;
+    };
+    alarm 0;
+
+    is_deeply [$@, \%count],
+      ['', { list => 50_008, 1 => 49_994, '[Array]' => 15 }];
+  };
+
   it 'clones independently' => sub {
     my $original = Sentry::Internal::Scope::Attributes->new->set(a => 1);
     my $clone    = $original->clone->set(b => 2);

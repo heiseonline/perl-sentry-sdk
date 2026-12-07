@@ -25,6 +25,10 @@ Revision history for Sentry-SDK
     requests, url.full, breadcrumbs and failed-request events of outgoing
     ones, and URLs in other text. Sentry::DataScrubber has query_params
     for this.
+  - set_attributes copies at most 100,000 values per attribute, as many
+    as an event may have; lists and hashes beyond become "[Array]" and
+    "[Object]". Values sharing references (a list holding the same list
+    twice, many levels deep) no longer take seconds to copy.
 
 2.1.0 2026-12-07T07:55:17Z
 

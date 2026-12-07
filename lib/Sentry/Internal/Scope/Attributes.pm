@@ -30,18 +30,32 @@ sub remove ($self, $key) {
   return $self;
 }
 
-# Cycles broken as the normalizer breaks them when the attributes are sent:
-# a copy of one would never end
-sub _copied ($value, $ancestors = {}) {
-  my $type = ref $value;
+# Cycles broken and values limited as the normalizer does when the
+# attributes are sent: a copy of a cycle would never end, one of shared
+# references (a list holding the same list twice, each holding...) would
+# grow exponentially
+sub _copied ($value) {
+  my $left = Sentry::Internal::Normalizer::MAX_EVENT_NODES;
+  return _copy($value, {}, \$left);
+}
+
+sub _copy ($value, $ancestors, $left) {
+  my $type          = ref $value;
+  my $within_budget = $$left-- > 0;
   return $value if $type ne 'ARRAY' && $type ne 'HASH';
   my $address = refaddr $value;
   return Sentry::Internal::Normalizer::CIRCULAR if $ancestors->{$address};
+  if (!$within_budget) {
+    return $type eq 'ARRAY'
+      ? Sentry::Internal::Normalizer::LEFT_OUT_ARRAY
+      : Sentry::Internal::Normalizer::LEFT_OUT_HASH;
+  }
 
   # Only ancestors make a cycle: siblings may share a reference
   local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
-  return [map { _copied($_, $ancestors) } $value->@*] if $type eq 'ARRAY';
-  return { map { ($_ => _copied($value->{$_}, $ancestors)) } keys $value->%* };
+  return [map { _copy($_, $ancestors, $left) } $value->@*] if $type eq 'ARRAY';
+  return { map { ($_ => _copy($value->{$_}, $ancestors, $left)) }
+      keys $value->%* };
 }
 
 # A copy of the attributes, as set
@@ -115,8 +129,10 @@ and applies them to logs, metrics and spans.
 
 =head2 set, set_all, remove
 
-Set (copying lists and hashes, cycles broken as C<[Circular ~]>; C<undef>
-removes) and remove attributes; return the object.
+Set (copying lists and hashes, cycles broken as C<[Circular ~]>, at most
+as many values per attribute as an event may have, see
+L<Sentry::Internal::Normalizer>; C<undef> removes) and remove attributes;
+return the object.
 
 =head2 to_hash
 
