@@ -1279,9 +1279,11 @@ Revision history for Sentry-SDK
       code reference, called only for a recorded span, and DBI parses the
       DSN and the SQL operation only then. What stays observable stays:
       the breadcrumb, the trace headers, one discarded span per call in
-      the client reports. A DBI query at rate 0 costs 38 instead of
-      51 us, an HTTP::Tiny request 74 instead of 78 us (its trace headers
-      and breadcrumb are most of it).
+      the client reports. HTTP client integrations take the frames for
+      enable_http_request_source only while the active span records. A
+      DBI query at rate 0 costs 38 instead of 51 us, an HTTP::Tiny request
+      94 instead of 115 us (its trace headers and breadcrumb are most of
+      it).
     - Sentry::Client, with the event pipeline, the transport, HTTP::Tiny
       and PadWalker, is loaded by init when it creates a client, not with
       Sentry::SDK: a process without DSN (tests, commands, development)
