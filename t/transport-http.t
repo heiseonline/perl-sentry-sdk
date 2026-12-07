@@ -547,24 +547,30 @@ describe 'Sentry::Transport::Http' => sub {
 
   describe 'retrying' => sub {
 
-    # The deadline of each request's retries, by the system's clock at $now
-    my $retry_deadlines = sub ($now) {
+    # Per request, the seconds its attempts may take where the application
+    # waits, where it does not, and its own deadline
+    my $retry_deadlines = sub () {
       my @left;
       wrap(
         'Mock::Sentry::Delivery',
         'send',
         sub ($send, $delivery, $request) {
-          push @left, $request->retry->deadline->remaining;
+          my $deadline = $request->deadline;
+          push @left,
+            [
+              (map { $request->retry->deadline($_)->remaining } !!1, !!0),
+              $deadline && $deadline->remaining
+            ];
           return $send->($delivery, $request);
         }
       );
       return \@left;
     };
 
-    it 'gives each request retries within http_timeout and the deadline' =>
-      sub {
+    it 'gives each request retries within http_timeout or 30 seconds, and '
+      . 'its deadline' => sub {
         my $now       = 0;
-        my $left      = $retry_deadlines->(\$now);
+        my $left      = $retry_deadlines->();
         my $transport = transport_with($http, http_timeout => 0.5);
         with_system_clock(
           \$now,
@@ -578,7 +584,7 @@ describe 'Sentry::Transport::Http' => sub {
           }
         );
 
-        is_deeply $left, [0.5, 0.2];
+        is_deeply $left, [[0.5, 30, undef], [0.5, 30, 0.2]];
       };
 
     describe 'with HTTP::Tiny' => sub {
@@ -638,15 +644,37 @@ describe 'Sentry::Transport::Http' => sub {
           ];
         };
 
-      it 'retries twice where the application does not wait' => sub {
-        my $server    = Local::HttpServer->start('', '', '');
-        my $transport = $transport_for->($server);
-        $transport->_delivery->waited(!!0);
+      # In the sender process: an envelope outlives an outage of half a
+      # minute. Only its loss counts.
+      it 'backs off for 30 seconds where the application does not wait' =>
+        sub {
+          my $server    = Local::HttpServer->start(('') x 10);
+          my $transport = $transport_for->($server);
+          $transport->_delivery->waited(!!0);
+          my $now = 0;
+          $pauses = stub('Sentry::Internal::Transport::Delivery::HttpTiny',
+            '_pause', sub ($delivery, $seconds) { $now += $seconds; undef });
 
-        stderr_of { send_event($transport, {}) };
+          with_system_clock(
+            \$now,
+            sub {
+              stderr_of { send_event($transport, {}) }
+            }
+          );
 
-        is_deeply [map { $_->[1] } $pauses->calls->@*], [0.2, 1];
-      };
+          is_deeply [
+            [map { $_->[1] } $pauses->calls->@*],
+            scalar $server->requests->@*,
+            $transport->client_reports->discarded_events,
+            $transport->_protocol->state->backoff->_failures
+          ],
+          [
+            [0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 12.8],
+            8,
+            [{ reason => 'network_error', category => 'error', quantity => 1 }],
+            1
+          ];
+        };
     };
   };
 

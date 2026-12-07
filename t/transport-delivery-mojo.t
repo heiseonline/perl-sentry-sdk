@@ -223,19 +223,26 @@ describe 'Sentry::Internal::Transport::Delivery::Mojo' => sub {
   };
 
   describe 'retrying' => sub {
-    my ($later, @due);
+    my ($later, @due, $now);
 
-    # The retries wait for the example instead of their pause
+    # The retries wait for the example instead of their pause, which the
+    # system's clock (of deadlines) then skips
     before each => sub {
       @due = ();
-      stub('Sentry::Internal::Random', 'random', sub () {0.5});
+      $now = Sentry::Internal::Clock::system_monotonic();
+      stub('Sentry::Internal::Clock',  'system_monotonic', sub () {$now});
+      stub('Sentry::Internal::Random', 'random',           sub () {0.5});
       $later = stub('Sentry::Internal::Transport::Delivery::Mojo',
-        '_later', sub ($sender, $seconds, $cb) { push @due, $cb });
+        '_later',
+        sub ($sender, $seconds, $cb) { push @due, [$seconds, $cb] });
       $http->defer(0);
     };
 
     my $run_due = sub () {
-      (shift @due)->() while @due;
+      while (my $due = shift @due) {
+        $now += $due->[0];
+        $due->[1]->();
+      }
     };
     my $refused = sub () {
       return response(code => undef,
@@ -274,7 +281,8 @@ describe 'Sentry::Internal::Transport::Delivery::Mojo' => sub {
         [[1, 0], 1, [2, 0], [0.2], 0, []];
     };
 
-    it 'counts the envelope lost once two retries failed' => sub {
+    # An envelope outlives an outage of half a minute
+    it 'backs off for 30 seconds, then counts the envelope lost' => sub {
       $http->next_response($refused->());
       my $stderr = stderr_of {
         in_loop(sub { send_event($transport) });
@@ -288,11 +296,33 @@ describe 'Sentry::Internal::Transport::Delivery::Mojo' => sub {
         $transport->client_reports->discarded_events
         ],
         [
-          [3, 0], [0.2, 1],
+          [8,   0],
+          [0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 12.8],
           ['WARNING: Sending envelope failed'],
           [{ reason => 'network_error', category => 'error', quantity => 1 }]
         ];
     };
+
+    # Spec: foundations/transport/rate-limiting/#rate-limit-enforcement
+    it 'gives up a retry once another request learned of a rate limit' =>
+      sub {
+        my $limited = response(code => 429);
+        $limited->headers->header('X-Sentry-Rate-Limits' => '60:error:key');
+        $http->responses([$refused->(), $limited]);
+        stderr_of {
+          in_loop(sub { send_event($transport) for 1 .. 2 });
+          $run_due->();
+        };
+
+        is_deeply [
+          $sent->(), $paused->(),
+          $transport->client_reports->discarded_events
+        ],
+        [
+          [2, 0], [0.2],
+          [{ reason => 'network_error', category => 'error', quantity => 1 }]
+        ];
+      };
 
     it 'does not retry what Sentry answered' => sub {
       $http->next_response(response(code => 503));
@@ -438,12 +468,66 @@ describe 'Sentry::Internal::Transport::Delivery::Mojo' => sub {
   };
 
   it 'pauses before a retry on a timer of the loop' => sub {
-    my $timers = stub('Mojo::IOLoop', 'timer', sub (@) {'id'});
-    my $cb     = sub { };
+    my $started = Time::HiRes::time;
+    my $paused;
     Sentry::Internal::Transport::Delivery::Mojo->new(
-      connection => connection())->_later(0.2, $cb);
+      connection => connection())
+      ->_later(0.05, sub { $paused = Time::HiRes::time - $started });
+    Mojo::IOLoop->one_tick
+      while !defined $paused && Time::HiRes::time - $started < 5;
 
-    is_deeply $timers->calls, [['Mojo::IOLoop', 0.2, $cb]];
+    is_deeply [defined $paused, $paused >= 0.04], [!!1, !!1];
+  };
+
+  describe 'at exit' => sub {
+    my $refused_then = sub (@responses) {
+      stub('Sentry::Internal::Random', 'random', sub () {0.5});
+      $http->defer(0);
+      $http->responses([
+        response(code => undef, error => { message => 'Connection refused' }),
+        @responses
+      ]);
+      stderr_of {
+        in_loop(sub { send_event($transport) })
+      };
+      stub('Sentry::Internal::Transport::Delivery::Mojo',
+        'is_exiting', sub () { !!1 });
+    };
+    my $flush = sub ($seconds) {
+      my $flushed;
+      stderr_of {
+        $flushed = Sentry::Internal::Transport::Delivery::Mojo->flush(
+          Sentry::Internal::Deadline->after($seconds));
+      };
+      return $flushed;
+    };
+
+    # shutdown_timeout bounds the exit: waiting for a retry it ends before
+    # would only delay it, losing the envelope all the same
+    it
+      'gives up a retry due after the deadline, counting the envelope lost' =>
+      sub {
+        $refused_then->();
+        my $flushed = $flush->(0.1);
+
+        is_deeply [
+          $flushed,  Sentry::Internal::Transport::Delivery::Mojo::_pending(),
+          $sent->(), $transport->client_reports->discarded_events
+        ],
+        [
+          !!1, 0, [1, 0],
+          [{ reason => 'network_error', category => 'error', quantity => 1 }]
+        ];
+      };
+
+    it 'waits for a retry due before the deadline' => sub {
+      $refused_then->(response());
+      my $flushed = $flush->(5);
+
+      is_deeply [$flushed, $sent->(),
+        $transport->client_reports->discarded_events],
+        [!!1, [2, 0], []];
+    };
   };
 
   it 'retries a connection closed without response, losing nothing' => sub {

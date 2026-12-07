@@ -37,8 +37,9 @@ use constant _IDLE_TIMEOUT     => _REQUEST_TIMEOUT;
 use constant _GIVE_UP_AFTER => _CONNECT_TIMEOUT + 2 * _REQUEST_TIMEOUT + 5;
 
 use constant _LOOP_API => (
-  ['Mojo::IOLoop', qw(singleton is_running next_tick reactor timer remove)],
-  ['Mojo::IOLoop', qw(on has_subscribers subscribers)],
+  ['Mojo::IOLoop',  qw(singleton is_running next_tick reactor timer remove)],
+  ['Mojo::IOLoop',  qw(on has_subscribers subscribers)],
+  ['Mojo::Reactor', qw(timer)],
 );
 use constant _CLIENT_API => (
   ['Mojo::IOLoop::TLS', qw(can_tls)],
@@ -104,8 +105,10 @@ sub _drop_body ($tx, @) {
   return;
 }
 
-# The requests sent in the background (id => [Sentry::Internal::Deadline by which
-# they have called back, the request]), of all Mojo deliveries of the
+# The requests sent in the background (id => { request, called_back_by: the
+# Sentry::Internal::Deadline by which the loop has called back, and while a
+# retry waits: retry_at, the Sentry::Internal::Deadline it is due by, and
+# failed, the response that made it retry }), of all Mojo deliveries of the
 # process. A callback whose requests are no longer these is one of a parent
 # process or of a loop since reset: a forked child starts afresh, leaving
 # the parent's requests to the parent.
@@ -128,7 +131,7 @@ my $Unusable;    # why the blocking delivery sends everything
 sub _pending () {
   my $requests = $Requests->get;
   _give_up($requests,
-    grep { $requests->{$_}[0]->has_passed } keys $requests->%*);
+    grep { $requests->{$_}{called_back_by}->has_passed } keys $requests->%*);
   return scalar keys $requests->%*;
 }
 
@@ -137,11 +140,11 @@ sub _pending () {
 # them says nothing about Sentry.
 sub _give_up ($requests, @ids) {
   for my $id (@ids) {
-    my (undef, $request) = (delete $requests->{$id})->@*;
-    $request->respond(Sentry::Internal::Transport::Response->new(
-      error        => 'dropped by Mojo::IOLoop',
-      inconclusive => !!1
-    ));
+    (delete $requests->{$id})->{request}
+      ->respond(Sentry::Internal::Transport::Response->new(
+        error        => 'dropped by Mojo::IOLoop',
+        inconclusive => !!1
+      ));
   }
   return;
 }
@@ -294,8 +297,10 @@ sub send ($self, $request) {
     die "Mojo::IOLoop::TLS cannot do TLS: IO::Socket::SSL 2.009+ required\n"
       if $self->connection->is_https && !Mojo::IOLoop::TLS->can_tls;
     _watch_reset();
-    $pending->{$id}
-      = [Sentry::Internal::Deadline->after(_GIVE_UP_AFTER), $request];
+    $pending->{$id} = {
+      request        => $request,
+      called_back_by => Sentry::Internal::Deadline->after(_GIVE_UP_AFTER),
+    };
     $self->_post($request, _headers($request), $pending, $id);
     1;
   };
@@ -351,8 +356,13 @@ sub _retry_later ($self, $request, $headers, $pending, $id, $response) {
       ),
       __PACKAGE__
     );
-    $pending->{$id}[0]
-      = Sentry::Internal::Deadline->after($pause + _GIVE_UP_AFTER);
+    $pending->{$id} = {
+      request        => $request,
+      called_back_by =>
+        Sentry::Internal::Deadline->after($pause + _GIVE_UP_AFTER),
+      retry_at => Sentry::Internal::Deadline->after($pause),
+      failed   => $response,
+    };
     $self->_later($pause,
       sub { $self->_retry($request, $headers, $pending, $id, $response) });
     $pause;
@@ -366,6 +376,12 @@ sub _retry_later ($self, $request, $headers, $pending, $id, $response) {
 # with the response that made it retry
 sub _retry ($self, $request, $headers, $pending, $id, $failed) {
   return unless _is_pending($pending, $id);
+  delete $pending->{$id}->@{qw(retry_at failed)};
+  if (!eval { $request->may_retry }) {
+    delete $pending->{$id};
+    $request->respond($failed);
+    return;
+  }
   return if eval { $self->_post($request, $headers, $pending, $id); 1 };
 
   __PACKAGE__->disable("Sending again failed: $@");
@@ -378,8 +394,11 @@ sub _is_pending ($pending, $id) {
   return $pending == $Requests->get && exists $pending->{$id};
 }
 
+# On the reactor: Sentry::Integration::MojoIOLoop holds back the timers of
+# Mojo::IOLoop at exit, when the SDK runs the loop to finish sending, and
+# would bind them to the application's scopes
 sub _later ($self, $seconds, $cb) {
-  Mojo::IOLoop->timer($seconds => $cb);
+  Mojo::IOLoop->singleton->reactor->timer($seconds => $cb);
   return;
 }
 
@@ -420,6 +439,29 @@ sub _is_transient ($error) {
     || !!($error =~ _TRANSIENT_ERROR);
 }
 
+# At exit: the requests end by $deadline (shutdown_timeout). One whose retry
+# leaves no time for the attempt is lost now, so the exit need not wait for
+# it.
+sub _end_by ($deadline) {
+  my $requests = $Requests->get;
+  for my $id (keys $requests->%*) {
+    next if !exists $requests->{$id};    # ended by another's response
+    my ($request, $retry_at, $failed)
+      = $requests->{$id}->@{qw(request retry_at failed)};
+    $request->shorten_to($deadline);
+    next
+      if !$retry_at
+      || $retry_at->remaining + Sentry::Internal::Transport::Retry::MIN_ATTEMPT
+      <= $deadline->remaining;
+    delete $requests->{$id};
+
+    # Cut short: the deadline ended it, which says nothing about Sentry
+    $request->shorten_to(Sentry::Internal::Deadline->after(0));
+    $request->respond($failed);
+  }
+  return;
+}
+
 sub _read_response ($tx) {
   my $res   = $tx->res;
   my $error = ($res->error // {})->{message};
@@ -434,7 +476,8 @@ sub _read_response ($tx) {
 }
 
 sub flush ($self, $deadline) {
-  return 1 if _pending() == 0;
+  _end_by($deadline) if is_exiting();
+  return 1           if _pending() == 0;
 
   while (_pending() > 0 && !_loop_runs()) {
     last if $deadline->has_passed;

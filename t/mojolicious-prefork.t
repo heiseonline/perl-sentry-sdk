@@ -655,6 +655,34 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
       { logs => ['unwinding'], exited => !!1, stderr => '' };
     };
 
+  # The worker's event is retried in the background for up to 30 seconds,
+  # also after the worker left its loop, but its exit waits no longer than
+  # shutdown_timeout (5 seconds, see the application): then it is lost
+  for my $server (
+    ['Mojo::Server::Prefork', sub ($sentry) { start_server($sentry, 1) }],
+    ['hypnotoad',             \&start_hypnotoad]) {
+    my ($name, $start) = @$server;
+    it "stops within shutdown_timeout while Sentry is down ($name)" => sub {
+      my $sentry = Sentry::Test::Server->start;
+      my ($pid, $url) = $start->($sentry);
+      $sentry->stop;
+      my $status  = get("$url/die");
+      my $started = Time::HiRes::time;
+      my $stderr  = stop_server($pid, 'QUIT');
+
+      is_deeply [
+        $status,
+        Time::HiRes::time - $started < 12,
+        [
+          $stderr
+            =~ /^.*WARNING: Sending event \w+ failed: (Connection refused)/mg
+        ],
+        !!($stderr =~ /Not all events were sent/)
+        ],
+        [500, !!1, ['Connection refused'], !!0];
+    };
+  }
+
   it 'sends the events of a worker stopped for missing heartbeats' => sub {
     my $sentry = Sentry::Test::Server->start;
     my ($pid, $url) = start_server($sentry, 1, '-H', 2);

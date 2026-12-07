@@ -77,7 +77,7 @@ its parent, and never gets the responses of the parent's requests.
 =head2 waited
 
 Whether the application waits for the requests posted: the retries of
-those it does not wait for pause longer (see L<Sentry::Internal::Transport::Retry>).
+those it does not wait for go on longer (see L<Sentry::Internal::Transport::Retry>).
 
 =head1 METHODS
 

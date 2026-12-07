@@ -26,7 +26,7 @@ delete @ENV{
 sub delivery ($url, %connection) {
   my %options
     = map { exists $connection{$_} ? ($_ => delete $connection{$_}) : () }
-    qw(timeout waited);
+    qw(timeout waited on_pause);
   return Sentry::Internal::Transport::Delivery::HttpTiny->new(
     connection =>
       Sentry::Internal::Transport::Connection->new(url => $url, %connection),
@@ -392,12 +392,10 @@ describe 'retrying' => sub {
       '_pause', sub (@) { });
   };
 
-  sub retry ($seconds = 10) {
+  # $timeout: of the attempts where the application waits
+  sub retry ($timeout = 10) {
     return (
-      retry => Sentry::Internal::Transport::Retry->new(
-        deadline => Sentry::Internal::Deadline->after($seconds)
-      )
-    );
+      retry => Sentry::Internal::Transport::Retry->new(timeout => $timeout));
   }
 
   sub paused () {
@@ -429,7 +427,7 @@ describe 'retrying' => sub {
   };
 
   # In the sender process
-  it 'retries twice where the application does not wait' => sub {
+  it 'backs off where the application does not wait' => sub {
     my $server = Local::HttpServer->start('', '', '', Local::HttpServer->ok);
     my $url    = $server->url;
 
@@ -437,7 +435,7 @@ describe 'retrying' => sub {
       = post_with(delivery($url, waited => !!0), $url, 'envelope', retry());
     $server->stop;
 
-    is_deeply [statuses(@responses), paused()], [[!!1], [0.2, 1]];
+    is_deeply [statuses(@responses), paused()], [[200], [0.2, 0.4, 0.8]];
   };
 
   it 'does not retry what Sentry answered' => sub {
@@ -495,6 +493,29 @@ it 'pauses for real' => sub {
   $delivery->_pause(0.05);
 
   ok Time::HiRes::time - $started >= 0.05;
+};
+
+# The sender process reads from its worker meanwhile, and learns when it
+# has to be done: shutdown_timeout after the worker ended
+it 'pauses with on_pause, ending by the deadline it returns' => sub {
+  my $server = Local::HttpServer->start('', Local::HttpServer->ok);
+  my $url    = $server->url;
+  stub('Sentry::Internal::Random', 'random', sub () {0.5});
+  my @paused;
+  my $delivery = delivery(
+    $url,
+    waited   => !!0,
+    on_pause => sub ($seconds) {
+      push @paused, $seconds;
+      return Sentry::Internal::Deadline->after(0);
+    }
+  );
+
+  my @responses = post_with($delivery, $url, 'envelope', retry());
+  my $requests  = scalar $server->requests->@*;
+  $server->stop;
+
+  is_deeply [statuses(@responses), \@paused, $requests], [[!!1], [0.2], 1];
 };
 
 it 'uses a client of its own in a forked child' => sub {

@@ -3,6 +3,8 @@ use Sentry::Internal::Base -base;
 
 use IO::Select                                        ();
 use List::Util                                        qw(max min);
+use Scalar::Util                                      qw(weaken);
+use Time::HiRes                                       ();
 use Sentry::Internal::Clock                           ();
 use Sentry::Internal::Deadline                        ();
 use Sentry::DSN                                       ();
@@ -14,6 +16,7 @@ use Sentry::Internal::ReleaseHealth::Aggregates       ();
 use Sentry::Internal::Transport::Connection           ();
 use Sentry::Internal::Transport::Delivery::HttpTiny   ();
 use Sentry::Internal::Transport::Protocol             ();
+use Sentry::Internal::Transport::Retry                ();
 use Sentry::Internal::Transport::SenderProcess::Frame qw(
   CONFIG
   DONE
@@ -306,9 +309,11 @@ sub _tell_throttling ($self) {
 # and the certificates were resolved by the worker, whose environment may
 # be a request's.
 sub _configure ($self, $config) {
+  weaken(my $weak = $self);
   my $delivery = Sentry::Internal::Transport::Delivery::HttpTiny->new(
     waited     => !!0,
     timeout    => $config->{http_timeout},
+    on_pause   => sub ($seconds) { $weak->_pause($seconds) },
     connection => Sentry::Internal::Transport::Connection->new(
       url => Sentry::Internal::Transport::Protocol->url_for(
         Sentry::DSN->parse($config->{dsn})
@@ -321,6 +326,23 @@ sub _configure ($self, $config) {
       Sentry::Internal::Transport::Protocol->from_config($config, $delivery));
   $self->_shutdown($config->{shutdown_timeout});
   return;
+}
+
+# Between the attempts of a request: reads what the worker sends
+# meanwhile, so that its end is noticed. Returns the
+# Sentry::Internal::Deadline the request is to be done by then:
+# shutdown_timeout after it, or now if that leaves no time for the next
+# attempt; sleeping until then would leave none for the sessions and the
+# client report either.
+sub _pause ($self, $seconds) {
+  my $end = Sentry::Internal::Deadline->after($seconds);
+  $self->_read($end->remaining) while !$self->_until && !$end->has_passed;
+  my $until = $self->_until // return undef;
+  return Sentry::Internal::Deadline->after(0)
+    if $end->remaining + Sentry::Internal::Transport::Retry::MIN_ATTEMPT
+    > $until->remaining;
+  Time::HiRes::sleep($end->remaining);
+  return $until;
 }
 
 # The Sentry::Internal::Deadline to be done by once the socket ended. The
