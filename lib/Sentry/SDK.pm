@@ -1641,7 +1641,8 @@ C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; the ids and tokens in the keys
 of cache and Redis spans and breadcrumbs (e.g. session ids) and the
 tokens in the paths of outgoing requests (e.g. of a password reset link)
 and mail addresses in the paths of incoming and outgoing requests,
-which are C<*> without (in span and transaction names always); and the queries of database spans and breadcrumbs as they are, in
+which are C<*> without (in span and transaction names always); query
+values that are mail addresses, C<[Filtered]> without; and the queries of database spans and breadcrumbs as they are, in
 C<db.query.text> (SQL with its literals, MongoDB commands and LDAP filters
 with their values), parameterized without. Span names never hold them,
 as server-side scrubbing does not read names. Disabled by default. Credentials (authorization headers, and

@@ -727,6 +727,48 @@ describe 'Sentry::DataScrubber' => sub {
       ];
     };
 
+  # Personal data whatever the parameter is called; handles, file names
+  # and versions are no addresses, nor is a doubly escaped "@" (%2540)
+  it
+    'filters query values that are mail addresses without send_default_pii' =>
+    sub {
+      my $url
+      = 'https://example.com/p?to=jane@example.com&cc=jane%40example.org'
+      . '&img=logo@2x.png&v=pkg@1.2.3&h=@jane&d=jane%2540example.com&page=2'
+      . '#x=jane@example.com';
+      my $filtered = 'https://example.com/p?to=[Filtered]&cc=[Filtered]'
+      . '&img=logo@2x.png&v=pkg@1.2.3&h=@jane&d=jane%2540example.com&page=2';
+      my $params = {
+        to   => 'jane@example.com',
+        cc   => ['a@b.org', 'x'],
+        user => { email => 'jane@example.com' },
+        d    => 'jane%40example.com',
+        n    => 2,
+      };
+      my $pii = Sentry::DataScrubber->new(send_default_pii => 1);
+
+      is_deeply [
+        $scrubber->url($url),
+        $scrubber->outgoing_url($url)->to_string,
+        $scrubber->query_params($params),
+        $pii->url($url),
+        $pii->query_params($params),
+      ],
+      [
+        $filtered,
+        "$filtered#x=[Filtered]",
+        {
+          to   => '[Filtered]',
+          cc   => ['[Filtered]', 'x'],
+          user => { email => '[Filtered]' },
+          d    => 'jane%40example.com',
+          n    => 2,
+        },
+        $url =~ s/#.*//r,
+        $params,
+      ];
+    };
+
   describe 'url()' => sub {
     it 'removes credentials and filters sensitive query parameters' => sub {
       is $scrubber->url('https://user:pass@example.com/p?token=abc&page=2'),

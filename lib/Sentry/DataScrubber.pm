@@ -14,7 +14,7 @@ use Sentry::Internal::DataScrubber::Text ();
 use Sentry::Internal::DataScrubber::Url  qw(FILTERED);
 use Sentry::Internal::JSON               qw(decode_json encode_json);
 use Sentry::Internal::Normalizer         ();
-use Sentry::Internal::Parameterize       qw(parameterize_key);
+use Sentry::Internal::Parameterize       qw(is_mail_address parameterize_key);
 use Sentry::Internal::Text               qw(base_name);
 use Sentry::Internal::Try                qw(try_catch);
 use Sentry::Scope                        ();
@@ -182,6 +182,29 @@ sub params ($self, $params) {
         : $self->_event_value($name, $value);
     }
   );
+}
+
+# Query parameters (values, lists or, by some parsers, hashes of them)
+# like params; without send_default_pii, values that are mail addresses are
+# filtered whatever their name, as in URLs. They arrive unescaped: only a
+# real "@" counts.
+sub query_params ($self, $params) {
+  return $self->params($params)
+    if $self->send_default_pii || ref $params ne 'HASH';
+  return $self->params(_without_mail_addresses($params));
+}
+
+sub _without_mail_addresses ($value) {
+  my $type = ref $value;
+  return [map { _without_mail_addresses($_) } $value->@*] if $type eq 'ARRAY';
+  return { map { ($_ => _without_mail_addresses($value->{$_})) }
+      keys $value->%* }
+    if $type eq 'HASH';
+  return
+       !$type
+    && defined $value
+    && index($value, '@') >= 0
+    && is_mail_address($value) ? FILTERED : $value;
 }
 
 # Returns undef if the body is empty or too big to be sent. A body too big
@@ -421,7 +444,7 @@ Sentry::DataScrubber - Removes credentials and personal data from request data
 
   my $request = {
     url          => $scrubber->url($url),
-    query_string => $scrubber->params(\%query),
+    query_string => $scrubber->query_params(\%query),
     data         => $scrubber->body(\%form),
     headers      => $scrubber->headers(\%headers),
     cookies      => $scrubber->cookies(\%cookies),
@@ -674,6 +697,12 @@ L</"is_sensitive_http">) are for HTTP data only.
 Filters query or form parameters, recursively for nested structures, like
 L</"event_data"> with the names of HTTP data (see L</"is_sensitive_http">).
 
+=head2 query_params
+
+Like L</"params">, for the parameters of a query, unescaped (values,
+lists or hashes of them). Without L</send_default_pii>, values that are
+mail addresses become C<[Filtered]>, whatever the parameter is called.
+
 =head2 body
 
   my $data = $scrubber->body(\%form_params);
@@ -771,7 +800,8 @@ Takes time linear in the length of the code.
 Removes user info and the fragment and replaces the values of sensitive
 query parameters by C<[Filtered]>, unescaped. Without
 L</send_default_pii>, mail addresses in the path (also escaped,
-C<jane%40example.com>) become C<*>.
+C<jane%40example.com>) become C<*>, query values that are mail addresses
+C<[Filtered]>.
 
 =head2 outgoing_url
 
@@ -783,7 +813,8 @@ without user info, the values of sensitive parameters of its query and
 fragment replaced by C<[Filtered]> (see L</fragment>). Without
 L</send_default_pii>, path segments that look like tokens (UUIDs, hex ids,
 long random strings, see L</key>) or mail addresses become C<*>; numbers
-stay.
+stay. Query and fragment values that are mail addresses become
+C<[Filtered]>.
 
 =head2 event_query
 

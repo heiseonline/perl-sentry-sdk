@@ -19,6 +19,16 @@ Revision history for Sentry-SDK
   - set_attributes with a cyclic structure no longer recurses until perl
     runs out of memory: cycles become "[Circular ~]" wherever scope
     attributes go (logs, metrics, spans); nested lists are copied too.
+  - Query values that are mail addresses (to=jane@example.com, also
+    escaped as %40) become [Filtered] without send_default_pii, whatever
+    the parameter is called: in request data and url.query of incoming
+    requests, url.full, breadcrumbs and failed-request events of outgoing
+    ones, and URLs in other text. Sentry::DataScrubber has query_params
+    for this.
+  - set_attributes copies at most 100,000 values per attribute, as many
+    as an event may have; lists and hashes beyond become "[Array]" and
+    "[Object]". Values sharing references (a list holding the same list
+    twice, many levels deep) no longer take seconds to copy.
 
 2.1.0 2026-12-07T07:55:17Z
 

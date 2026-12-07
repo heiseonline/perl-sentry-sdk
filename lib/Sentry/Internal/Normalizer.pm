@@ -30,10 +30,14 @@ has _budget_left => sub ($self) { \(my $left = $self->node_budget) };
 # Values of the data of an event: even a value per few bytes is beyond the
 # 1 MB of an event that Relay accepts
 # Spec: foundations/envelopes/#size-limits
-use constant _MAX_EVENT_NODES => 100_000;
+use constant MAX_EVENT_NODES => 100_000;
 
-# What replaces a reference to an ancestor
-use constant CIRCULAR => '[Circular ~]';
+# What replaces a reference to an ancestor, and lists and hashes left out
+use constant {
+  CIRCULAR       => '[Circular ~]',
+  LEFT_OUT_ARRAY => '[Array]',
+  LEFT_OUT_HASH  => '[Object]',
+};
 
 # For the parts of one event, or the attributes of a log or metric
 sub for_event ($class, $options) {
@@ -41,7 +45,7 @@ sub for_event ($class, $options) {
     depth            => $options->{normalize_depth},
     max_breadth      => $options->{normalize_max_breadth},
     max_value_length => $options->{max_value_length},
-    node_budget      => _MAX_EVENT_NODES,
+    node_budget      => MAX_EVENT_NODES,
   );
 }
 
@@ -106,7 +110,7 @@ sub _object ($context, $object, $depth, $is_bounded) {
 }
 
 sub _hash ($context, $hash, $depth, $is_bounded) {
-  return '[Object]'
+  return LEFT_OUT_HASH
     if $depth <= 0 || is_iterated($hash) || ($is_bounded && tied $hash->%*);
 
   my ($keys, $more) = first_keys($hash, $context->{max_breadth}, $is_bounded);
@@ -117,7 +121,7 @@ sub _hash ($context, $hash, $depth, $is_bounded) {
 }
 
 sub _array ($context, $array, $depth, $is_bounded) {
-  return '[Array]' if $depth <= 0 || ($is_bounded && tied $array->@*);
+  return LEFT_OUT_ARRAY if $depth <= 0 || ($is_bounded && tied $array->@*);
 
   my $last = min($#$array, $context->{max_breadth} - 1);
   my @normalized
