@@ -158,6 +158,37 @@ describe 'Sentry::Integration::DBIxClass' => sub {
     ];
   };
 
+  # Where SQLite may read a double-quoted word as string, it is hidden: the
+  # unqualified column of the condition
+  it 'keeps the names DBIx::Class quotes with quote_names' => sub {
+    my $quoted = Local::Schema->connect('dbi:SQLite::memory:', '', '',
+      { quote_names => 1 });
+    $quoted->storage->dbh_do(
+      sub ($storage, $dbh) {
+        $dbh->do('CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)');
+      }
+    );
+    $quoted->resultset('User')->search({ name => 'jane' })->all;
+
+    my ($select)
+      = grep { $_->{name} =~ /\ASELECT/ } children_of($span->span_id)->@*;
+    my $sql
+      = 'SELECT "me"."id", "me"."name" FROM "users" "me"' . ' WHERE ( ? = ? )';
+    is_deeply [$select->{name}, attributes_of($select)],
+      [
+        $sql,
+        {
+          'db.system.name'     => 'sqlite',
+          'db.driver.name'     => 'DBD::SQLite',
+          'db.namespace'       => ':memory:',
+          'db.operation.name'  => 'SELECT',
+          'db.query.text'      => $sql,
+          'db.collection.name' => 'users',
+          'sentry.domain'      => ',users,',
+        }
+      ];
+  };
+
   it 'names the table of bulk inserts' => sub {
     $schema->resultset('User')->populate([['name'], ['jane'], ['john']]);
 

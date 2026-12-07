@@ -2,11 +2,13 @@ package Sentry::Instrumentation;
 use Sentry::Base -base;
 
 use Exporter                         qw(import);
+use List::Util                       qw(first);
 use Sentry::DataScrubber             ();
 use Sentry::Guard                    ();
 use Sentry::Logger                   qw(logger);
 use Sentry::Normalizer               ();
 use Sentry::Scope                    ();
+use Sentry::Stacktrace               ();
 use Sentry::Transport::ClientReports qw(NO_PARENT_SPAN);
 use Sentry::Try                      qw(try_catch);
 
@@ -19,7 +21,7 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 # (see DBIx::Class::Carp)
 sub _skip_namespace_frames ($class) {'^Sentry::'}    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
 
-our @EXPORT_OK = qw(guarded);
+our @EXPORT_OK = qw(guarded run_in_span);
 
 # Of the integration recording with it (see Sentry::Integration::Base)
 has origin      => 'auto';
@@ -88,6 +90,12 @@ sub _in_span ($self, $parent, $span_context, $active, $code, $on_finish) {
     = $parent
     && $self->tracing
     && guarded(sub { $self->_start_span($parent, $span_context, $active) });
+  return run_in_span($span, $code, $on_finish);
+}
+
+# Calls $code->($span) in the caller's context and finishes $span (if any)
+# as in_span does, also for a span the application started
+sub run_in_span ($span, $code, $on_finish = undef) {
 
   # Finishes the span while perl unwinds, without catching the exception:
   # a rethrow would call the application's die handler once more
@@ -205,6 +213,33 @@ sub scrubber ($self, @sensitive_names) {
     @sensitive_names);
 }
 
+# https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource and
+# #enablehttprequestsource: the same attributes, the function's name fully
+# qualified, so that it holds the package
+sub add_code_source ($self, $span, $caller_frames) {
+  my $client     = Sentry::Scope->get_client;
+  my $stacktrace = Sentry::Stacktrace->new(
+    caller_frames => $caller_frames,
+    $client->stacktrace_options, include_source_context => 0
+  );
+  # Code of string evals counts as the application's (see
+  # Sentry::Stacktrace::Origin), also that of libraries such as HTTP::Tiny,
+  # whose get and friends are made with one: it names no file to go to
+  my $frame
+    = first { $_->in_app && $_->filename !~ /\A\(eval [0-9]+\)\z/ }
+    reverse $stacktrace->frames->@*
+    or return;
+
+  my %source = (
+    'code.file.path'     => $frame->filename,
+    'code.line.number'   => $frame->line,
+    'code.function.name' => $frame->function,
+  );
+  $span->set_attribute($_ => $source{$_})
+    for grep { defined $source{$_} } sort keys %source;
+  return;
+}
+
 1;
 
 =encoding utf8
@@ -312,6 +347,15 @@ C<$error> is the exception C<$code> died with, if perl tells (it does not
 for one ending the program while the die handler is disabled). C<$!> and
 C<$?> are left as C<$code> left them.
 
+=head2 run_in_span
+
+  use Sentry::Instrumentation qw(run_in_span);
+  my @result = run_in_span($span, $code, $on_finish);
+
+A function: calls C<< $code->($span) >> and ends C<$span> as L</"in_span">
+does, for a span already started (e.g. by L<Sentry::SDK/"start_span">).
+C<$span> and C<$on_finish> may be undef.
+
 =head2 in_active_span
 
 Like L</"in_span">, but the span is the active one while C<$code> runs:
@@ -375,5 +419,22 @@ by the options L<Sentry::SDK/"denylist">, L<Sentry::SDK/"pii_denylist">,
 L<Sentry::SDK/"send_default_pii"> and
 L<Sentry::SDK/"max_request_body_size"> of the current client, with the
 session cookie of the request served and C<@sensitive_names>.
+
+=head2 add_code_source
+
+  $instrumentation->add_code_source($span,
+    Sentry::Stacktrace->frames_from_caller);
+
+Adds the innermost frame of the application's code (see
+L<Sentry::SDK/"in_app_include, in_app_exclude">) among C<$caller_frames>
+(frames in the layout of C<caller>, as
+C<< Sentry::Stacktrace->frames_from_caller >> returns them) to the span, as
+C<code.file.path>, C<code.line.number> and C<code.function.name> (fully
+qualified, e.g. C<My::Repository::find>), the attributes
+L<enableDbQuerySource|https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource>
+and
+L<enableHttpRequestSource|https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource>
+name. Frames are cheap to take where the code runs; resolving them costs
+more, so that it is done only for spans that need it.
 
 =cut

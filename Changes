@@ -207,6 +207,13 @@ Revision history for Sentry-SDK
 
     Tracing
 
+    - Outgoing HTTP requests are recorded as the HTTP client and data
+      collection specs show them: url.full is the whole URL (query and
+      fragment, sensitive values filtered), http.query has its "?", spans
+      get server.address and server.port, breadcrumbs a level by status
+      (info, warning for 4xx, error for 5xx) and http.response.body.size.
+      The span name and the breadcrumb's url stay without query. SOAP::Lite
+      and Net::Amazon::S3 spans record their URLs alike.
     - Requests of method OPTIONS (CORS preflights) are no longer traced:
       nothing in them is recorded or counted as discarded, unless
       trace_options_requests is set. Errors in them are reported as
@@ -230,6 +237,12 @@ Revision history for Sentry-SDK
       process.exit.code; the breadcrumb keeps it). Without a key of the
       conventions, db.dbix_class.source and file.zip.member_count are
       gone; DBIx::Class still names the table as db.collection.name.
+    - The query source of slow database spans (enable_db_query_source)
+      names the function as code.function.name, fully qualified (e.g.
+      My::Repository::find), the attribute
+      https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource
+      names; code.function (the same value) and code.namespace (its
+      package) are gone.
     - Net::Amazon::S3 operations have the ops of object storage
       (object.get, object.put, ...; object for operations on buckets) and
       the origin auto.object.net_amazon_s3, Net::FTP the op file.ftp and
@@ -260,9 +273,44 @@ Revision history for Sentry-SDK
       MongoDB, Net::LDAP and Redis keep e.g. a MongoDB filter on
       password_hash as "?", no longer [Filtered]. The text as it is, with
       send_default_pii, is scrubbed as before.
+    - Spans also carry two attributes Sentry derives itself during
+      ingestion, as its Insights pages miss them for spans otherwise:
+      sentry.status_code, the http.response.status_code as string (Relay
+      copies the integer, Sentry reads a string, so the response codes of
+      Outbound API Requests stayed 0), and sentry.domain of database
+      spans, the tables of their SQL query between commas (e.g.
+      ",customers,orders,"), else their db.collection.name (Relay takes
+      server.address for it, so the Queries insight showed the host as
+      table). Both are derived from the span as before_send_span leaves
+      it, and go once Sentry derives them as it reads them.
 
     Errors and messages
 
+    - Failed outgoing HTTP requests are errors: responses of HTTP::Tiny,
+      LWP::UserAgent, Mojo::UserAgent, AnyEvent::HTTP and
+      Net::APNS::Simple with a status of failed_request_status_codes
+      (500 to 599) to a URL of failed_request_targets (all) become an
+      HTTPClientError event with the request and the response context;
+      before_send gets the client's request and response in the hint. On
+      by default (capture_failed_requests), unlike the HTTP client spec,
+      which keeps it off for privacy until a major version: without
+      send_default_pii the event has no headers and no values of the
+      query. Requests to relative URLs (the application's own) are left
+      out. A GraphQL::Client request whose
+      response has errors becomes a GraphQLClientError event, fingerprinted
+      by operation and status, as the GraphQL spec asks; the HTTP client
+      captures no second event for it.
+    - Requests to Sentry, to the endpoints of the DSN below
+      /api/<project id>/, whichever code sends them, get no span,
+      breadcrumb, trace headers or error event, as the HTTP client spec
+      demands: a failed one would otherwise be reported to the Sentry that
+      just failed.
+    - GraphQL::Client requests get one breadcrumb of type graphql, category
+      the operation type, with operation_name and operation_type and the
+      data of the HTTP request, in place of the HTTP client's breadcrumb
+      and of the error breadcrumb of failed requests; the response context
+      added to the events of the unit of work holds the whole GraphQL
+      response (with send_default_pii).
     - attach_stacktrace adds the stack of a message's capture as synthetic
       exception (mechanism synthetic), no longer as current thread, as the
       spec asks (https://develop.sentry.dev/sdk/telemetry/errors/#capturemessage):
@@ -328,6 +376,10 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - Without send_default_pii, path segments of outgoing requests that
+      look like tokens (UUIDs, hex ids, long random strings) become "*" in
+      span names, url.full and breadcrumbs, e.g. the token of a password
+      reset link; numbers stay.
     - Header, cookie and parameter names containing a term of the spec's
       sensitive denylist (auth, token, secret, password, passwd, pwd,
       key, jwt, bearer, sso, saml, csrf, xsrf, credentials, session, sid,
@@ -349,6 +401,26 @@ Revision history for Sentry-SDK
 
     Tracing
 
+    - The options enable_http_request_source (enabled by default) and
+      http_request_source_threshold_ms (default 100):
+      https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource.
+      Spans of outgoing HTTP requests whose response took longer name the
+      code of the application that sent them (code.file.path,
+      code.line.number, code.function.name), like the query source of
+      database spans, also for Mojo::UserAgent and AnyEvent::HTTP, whose
+      responses arrive in the event loop: the frames are taken when the
+      request starts, cheaply, and resolved only for slow requests.
+    - Sentry::SDK->start_span takes a block: start_span(\%options,
+      sub ($span) { ... }) runs it with the new span (active, unless
+      active => 0) and ends the span when the block is left, also if it
+      dies or loop control leaves it. A block that dies gives the span
+      status error; its exception passes unchanged, without being caught
+      and rethrown. Returns what the block returns, in the caller's
+      context. The block runs also while the span is not recorded or the
+      SDK is not initialized.
+    - propagate_traceparent (off by default) adds the W3C traceparent
+      header to outgoing requests where sentry-trace goes, for services
+      traced with OpenTelemetry, as the trace propagation spec offers.
     - The root span of a request starts with what describes the request,
       scrubbed: http.request.method, url.full, url.path, url.scheme,
       url.query, user_agent.original and the headers root spans carry,
@@ -645,6 +717,11 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Mojolicious: a request of the idle flusher that Sentry did not
+      answer the first time was sent again with keep-alive, so the
+      worker kept that connection open for half a minute instead of
+      closing it once answered.
+
     Events that were lost
 
     - Mojolicious prefork and hypnotoad: a worker that is sending what is
@@ -653,10 +730,25 @@ Revision history for Sentry-SDK
       local before END blocks run, so QUIT killed the worker then; it got
       QUIT e.g. from systemd (KillSignal=SIGQUIT signals every process) or from
       the manager, when it stopped while the worker was exiting at its
-      accepts limit. That held only once the SDK's END block ran; a QUIT
-      right after the worker left its loop, or while END blocks of the
-      application ran, still killed it. QUIT is now ignored from the first
-      END block on, before those of the application.
+      accepts limit. A worker now ignores QUIT from the moment it stops
+      gracefully (on QUIT or at its accepts limit) until it exits. Every
+      process of prefork and hypnotoad, also the manager and workers that
+      exit without a graceful stop (their manager gone), ignores the
+      signals the server handled (QUIT, TTIN, TTOU, with hypnotoad USR2)
+      once it left the server's code, instead of being killed or, by TTIN
+      and TTOU, suspended. Programs started from then on inherit the
+      ignored signals.
+    - A Mojo::IOLoop process that exits from inside its loop (a prefork
+      worker whose manager is gone, an application calling exit in a
+      request or timer) no longer loses what it sends at exit: with some
+      reactors the loop still said it ran, so the SDK queued envelopes on
+      it and did not wait for them.
+    - A prefork or hypnotoad worker stopping gracefully sends what its
+      last requests capture in the background and waits for it at exit,
+      within shutdown_timeout, also when a request ends only as the loop
+      stops (its client or proxy closed the connection first). Before, it
+      sent that with HTTP::Tiny inside the loop, waiting up to
+      http_timeout per envelope.
     - Envelopes that a sender process did not get before it ended are sent
       when the request ends also after the transport that started it is
       gone (e.g. after init was called again with the same options);
@@ -894,6 +986,22 @@ Revision history for Sentry-SDK
 
     Event data
 
+    - Frames of code compiled by a string eval (perl names their file
+      "(eval N)") were all application code (in_app), also those of
+      subroutines a library makes with one, e.g. HTTP::Tiny's get and
+      friends: Sentry showed them among the application's frames and
+      grouped by them. They are application code now if the code that
+      compiled them is: the file in their name ("(eval N)[FILE:LINE]"), else
+      the file of their package if loaded, else the code running the eval on
+      the stack. Templates Template Toolkit compiles without FILE_INFO stay
+      application code (new Sentry::Stacktrace->register_template_package
+      for integrations of template engines). Such frames no longer get
+      source lines, which a file named like the eval in the working
+      directory supplied. Issues whose frames include library evals may
+      regroup once.
+    - A frame at a line past the end of its file (or of a file that does
+      not exist) made later frames of the same file get empty lines as
+      post-context.
     - Perl's native booleans (!!1, builtin::true) are boolean attributes
       of spans and logs on Perl 5.36 as well, e.g. Debian 12's: they were
       sent as the string "1", as only Perl 5.38 on tells them apart
@@ -927,6 +1035,20 @@ Revision history for Sentry-SDK
 
     Integrations
 
+    - DBI: names in double quotes of SQLite statements became "?" in span
+      names and db.query.text, e.g. those DBIx::Class writes with
+      quote_names: SELECT ?.? FROM ? ?. SQLite takes a double-quoted word
+      for a name, as the SQL standard, but for a string where an
+      expression may stand and no name matches
+      (https://www.sqlite.org/quirks.html#dblquote). It stays where only a
+      name may stand (qualified, after FROM, JOIN, INTO, UPDATE and AS, as
+      alias, as the columns of INSERT and SET), and is hidden where SQLite
+      could read it either way (e.g. WHERE "name" = ?). Brackets quote
+      names in SQL Server, Sybase and SQLite. The tables of the Queries
+      insight (sentry.domain) read the quotes of each database the same
+      way.
+    - An HTTP::Tiny request whose response the application did not use
+      (called in void context) was recorded as failed, without status.
     - GraphQL::Client: whether an event gets the GraphQL request that
       failed is decided by the client capturing it, not by the client in
       effect: a client without the GraphQLClient integration (e.g. one

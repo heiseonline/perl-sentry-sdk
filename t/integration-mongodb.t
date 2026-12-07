@@ -105,6 +105,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
           'db.namespace'       => 'app',
           'db.operation.name'  => 'find',
           'db.collection.name' => 'users',
+          'sentry.domain'      => ',users,',
           'server.address'     => 'db.example.com',
           'server.port'        => 27017,
         },
@@ -218,18 +219,21 @@ describe 'Sentry::Integration::MongoDB' => sub {
           %data,
           'db.operation.name'  => 'getMore',
           'db.collection.name' => 'users',
+          'sentry.domain'      => ',users,',
           'db.query.text'      => '{"getMore":"?","collection":"?"}'
         },
         {
           %data,
           'db.operation.name'  => 'killCursors',
           'db.collection.name' => 'users',
+          'sentry.domain'      => ',users,',
           'db.query.text'      => '{"killCursors":"?","cursors":"?"}'
         },
         {
           %data,
           'db.operation.name'  => 'find',
           'db.collection.name' => '2024',
+          'sentry.domain'      => ',2024,',
           'db.query.text'      => '{"find":"2024"}'
         },
       ];
@@ -276,9 +280,9 @@ describe 'Sentry::Integration::MongoDB' => sub {
     my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
     is_deeply \%code,
       {
-        'code.file.path'   => 't/integration-mongodb.t',
-        'code.line.number' => $outcome_line,
-        'code.function'    => 'main::__ANON__',
+        'code.file.path'     => 't/integration-mongodb.t',
+        'code.line.number'   => $outcome_line,
+        'code.function.name' => 'main::__ANON__',
       };
   };
 

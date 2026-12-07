@@ -29,13 +29,14 @@ my %VALIDATORS = (
   (map { ($_ => \&_code) } _CALLBACKS),
   (
     map { ($_ => \&_flag) }
-      qw(attach_stacktrace auto_session_tracking background_sender debug
-      default_integrations enable_backpressure_handling
-      enable_db_query_source enable_logs group_by_context_line
+      qw(attach_stacktrace auto_session_tracking background_sender
+      capture_failed_requests debug default_integrations enable_backpressure_handling
+      enable_db_query_source enable_http_request_source enable_logs
+      group_by_context_line
       include_local_variables
-      include_source_context record_sql_params send_client_reports
-      send_default_pii strict_trace_continuation trace_options_requests
-      trust_incoming_sampling)
+      include_source_context propagate_traceparent record_sql_params
+      send_client_reports send_default_pii strict_trace_continuation
+      trace_options_requests trust_incoming_sampling)
   ),
   (
     map { ($_ => \&_string) }
@@ -51,6 +52,8 @@ my %VALIDATORS = (
   dsn                         => \&_dsn,
   functions_to_trace          => \&_functions,
   event_scrubber              => \&_event_scrubber,
+  failed_request_status_codes => \&_status_codes,
+  failed_request_targets      => \&_patterns,
   ignore_errors               => \&_patterns,
   ignore_spans                => \&_span_patterns,
   integrations                => \&_integrations,
@@ -75,35 +78,45 @@ my %VALIDATORS = (
 
   # Like sentry-python's
   db_query_source_threshold_ms => \&_non_negative_number,
+
+ # https://develop.sentry.dev/sdk/telemetry/traces/#httprequestsourcethresholdms
+  http_request_source_threshold_ms => \&_non_negative_number,
 );
 
 use constant _BODY_SIZES => qw(none small medium always);
 
-use constant _DEFAULT_BATCH_FLUSH_INTERVAL  => 5;
-use constant _DEFAULT_COMPRESSION_LEVEL     => 6;
-use constant _DEFAULT_DB_QUERY_SOURCE_MS    => 100;
-use constant _DEFAULT_MAX_ATTACHMENT_SIZE   => 20 * 1024 * 1024;
-use constant _DEFAULT_HTTP_TIMEOUT          => 2;
-use constant _DEFAULT_MAX_BREADCRUMBS       => 100;
-use constant _DEFAULT_MAX_VALUE_LENGTH      => 8192;
-use constant _DEFAULT_NORMALIZE_DEPTH       => 10;
-use constant _DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
-use constant _DEFAULT_SHUTDOWN_TIMEOUT      => 2;
-use constant _DEFAULT_TRANSPORT_QUEUE_SIZE  => 100;
+use constant _DEFAULT_BATCH_FLUSH_INTERVAL   => 5;
+use constant _DEFAULT_COMPRESSION_LEVEL      => 6;
+use constant _DEFAULT_DB_QUERY_SOURCE_MS     => 100;
+use constant _DEFAULT_HTTP_REQUEST_SOURCE_MS => 100;
+use constant _DEFAULT_MAX_ATTACHMENT_SIZE    => 20 * 1024 * 1024;
+use constant _DEFAULT_HTTP_TIMEOUT           => 2;
+use constant _DEFAULT_MAX_BREADCRUMBS        => 100;
+use constant _DEFAULT_MAX_VALUE_LENGTH       => 8192;
+use constant _DEFAULT_NORMALIZE_DEPTH        => 10;
+use constant _DEFAULT_NORMALIZE_MAX_BREADTH  => 1000;
+use constant _DEFAULT_SHUTDOWN_TIMEOUT       => 2;
+use constant _DEFAULT_TRANSPORT_QUEUE_SIZE   => 100;
+
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors
+use constant _DEFAULT_FAILED_REQUEST_STATUS_CODES => [[500, 599]];
 
 my %DEFAULTS = (
   attach_stacktrace           => sub {0},
   auto_session_tracking       => sub {1},
+  capture_failed_requests     => sub {1},
   batch_flush_interval        => \&_DEFAULT_BATCH_FLUSH_INTERVAL,
   context_tags                => sub { [] },
   default_integrations        => sub {1},
   enable_db_query_source      => sub {1},
+  enable_http_request_source  => sub {1},
   environment                 => sub {'production'},
   group_by_context_line       => sub {1},
   http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
   include_local_variables     => sub {1},
   include_source_context      => sub {1},
   enable_logs                 => sub {0},
+  failed_request_status_codes => \&_DEFAULT_FAILED_REQUEST_STATUS_CODES,
   max_attachment_size         => \&_DEFAULT_MAX_ATTACHMENT_SIZE,
   ignore_errors               => sub { [] },
   ignore_spans                => sub { [] },
@@ -112,6 +125,7 @@ my %DEFAULTS = (
   normalize_depth             => \&_DEFAULT_NORMALIZE_DEPTH,
   normalize_max_breadth       => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
   project_root                => sub { Cwd::getcwd() },
+  propagate_traceparent       => sub {0},
   sample_rate                 => sub {1},
   send_client_reports         => sub {1},
   shutdown_timeout            => \&_DEFAULT_SHUTDOWN_TIMEOUT,
@@ -125,6 +139,10 @@ my %DEFAULTS = (
   # Like sentry-python's
   db_query_source_threshold_ms => \&_DEFAULT_DB_QUERY_SOURCE_MS,
   enable_backpressure_handling => sub {1},
+
+  # https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource:
+  # the same threshold as for database queries
+  http_request_source_threshold_ms => \&_DEFAULT_HTTP_REQUEST_SOURCE_MS,
 );
 
 # The validated options with defaults, every known option present (undef

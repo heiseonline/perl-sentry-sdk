@@ -13,6 +13,8 @@ sub unset_options () {
   return
     map { ($_ => undef) }
     qw(_metadata attach_stacktrace background_sender before_breadcrumb before_send
+    capture_failed_requests failed_request_status_codes failed_request_targets
+    propagate_traceparent
     before_send_feedback before_send_log before_send_metric before_send_span ca_certs debug default_integrations denylist disabled_integrations dist
     dsn enable_logs environment event_scrubber functions_to_trace http_proxy http_timeout https_proxy ignore_errors
     ignore_spans in_app_exclude in_app_include include_source_context

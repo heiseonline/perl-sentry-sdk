@@ -31,8 +31,8 @@ changes in [Changes](Changes). Coming from 2.0.0, read
 11. `init` dies on invalid option values, also of `SENTRY_*` variables;
     `DEBUG` is no longer read, use `SENTRY_DEBUG`
     ([more](#options-and-debugging)).
-12. Sessions, local variables and more spans are sent by default
-    ([more](#new-data-by-default)).
+12. Sessions, local variables, more spans and failed HTTP requests (5xx)
+    are sent by default ([more](#new-data-by-default)).
 13. `Sentry::Severity->Warning` is `Sentry::Severity::WARNING`; feature
     flags take booleans only ([more](#hooks-and-capturing)).
 
@@ -263,6 +263,7 @@ Form and JSON bodies are sent up to `max_request_body_size`: `medium`
 | [`CGI::Application`](https://metacpan.org/pod/CGI::Application) request | `GET show` | `GET My::App#show` |
 | SQL span | op `sql.query`, named after the statement, data `args` | op `db`, named after the statement with its literals as `?`, `db.query.text`; bind values only with `record_sql_params` |
 | [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent) span | op `http` | op `http.client` |
+| [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent) breadcrumb | category `LWP::UserAgent`, data `url`, `method`, `status_code` | category `http`, data `url` (without query), `http.query`, `http.request.method`, `http.response.status_code`; level `warning` for 4xx, `error` for 5xx |
 | Mojo template span | op `mojo.template` | op `template.render`, named `x.html.ep` |
 | CGI::Application request header | `HTTP_USER_AGENT` | `User-Agent` |
 | CGI::Application tags | `runtime`, `server_name` | gone: runtime context, `server_name` attribute |
@@ -394,6 +395,16 @@ POSIX::_exit(0);
   and spans once the SDK is initialized.
 - **Spans of incoming sampled traces,** also with
   `traces_sample_rate => 0`: a service follows its caller's decision.
+- **Failed outgoing HTTP requests:** a 5xx response of
+  [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent),
+  [`HTTP::Tiny`](https://metacpan.org/pod/HTTP::Tiny),
+  [`Mojo::UserAgent`](https://metacpan.org/pod/Mojo::UserAgent) or
+  [`AnyEvent::HTTP`](https://metacpan.org/pod/AnyEvent::HTTP), and a
+  [`GraphQL::Client`](https://metacpan.org/pod/GraphQL::Client) response
+  with errors, is an error event of its own. Code that already reports
+  such failures itself now reports them twice: drop one, or narrow
+  `failed_request_targets` and `failed_request_status_codes`. Headers and
+  query values only with `send_default_pii`.
 - **The modules loaded** and their versions, with every error
   ([`Sentry::Integration::Modules`](https://metacpan.org/pod/Sentry::Integration::Modules)).
 
@@ -401,6 +412,7 @@ POSIX::_exit(0);
 Sentry::SDK->init({
   auto_session_tracking   => 0,
   include_local_variables => 0,
+  capture_failed_requests => 0,
   disabled_integrations   => ['Sentry::Integration::HttpTiny', 'Sentry::Integration::Modules'],
 });
 ```
@@ -512,7 +524,9 @@ Sentry::Test->stop;
   object.
 - What Sentry shows changes: database span names hold the parameterized
   query (literals as `?`), span attributes use Sentry's keys (e.g.
-  `code.file.path`, `url.full`, `db.query.parameter.<position>`),
+  `code.file.path`, `url.full`, `db.query.parameter.<position>`; the query
+  source of slow database spans is `code.function.name`, fully qualified,
+  instead of `code.function` and `code.namespace`),
   `OPTIONS` requests are not traced, errors carry the loaded modules,
   `capture_message` with `attach_stacktrace` sends a synthetic exception,
   CGI::Application requests are named after method, class and run mode
@@ -526,3 +540,9 @@ Sentry::Test->stop;
   as the
   [spec](https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing)
   demands: filter it in `before_send` and its kin.
+- Outgoing HTTP requests answered with a 5xx status now also become an
+  `HTTPClientError` event (`capture_failed_requests`, on by default; without
+  `send_default_pii` without headers and query values). If your
+  application reports such failures itself, it reports them twice: narrow
+  `failed_request_targets` or `failed_request_status_codes`, or set
+  `capture_failed_requests => 0` ([more](#new-data-by-default)).

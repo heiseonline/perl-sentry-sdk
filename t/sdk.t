@@ -32,8 +32,10 @@ sub default_options () {
     attach_stacktrace           => 0,
     auto_session_tracking       => 1,
     batch_flush_interval        => 5,
+    capture_failed_requests     => 1,
     context_tags                => [],
     enable_logs                 => 0,
+    failed_request_status_codes => [[500, 599]],
     environment                 => 'production',
     http_timeout                => 2,
     ignore_errors               => [],
@@ -44,6 +46,7 @@ sub default_options () {
     max_attachment_size         => 20 * 1024 * 1024,
     max_breadcrumbs             => 100,
     max_value_length            => 8192,
+    propagate_traceparent       => 0,
     normalize_depth             => 10,
     normalize_max_breadth       => 1000,
     project_root                => Cwd::getcwd(),
@@ -57,9 +60,11 @@ sub default_options () {
     transport_queue_size        => 100,
     trust_incoming_sampling     => 1,
 
-    db_query_source_threshold_ms => 100,
-    enable_backpressure_handling => 1,
-    enable_db_query_source       => 1,
+    db_query_source_threshold_ms     => 100,
+    enable_backpressure_handling     => 1,
+    enable_db_query_source           => 1,
+    enable_http_request_source       => 1,
+    http_request_source_threshold_ms => 100,
   );
 }
 

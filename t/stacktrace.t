@@ -9,7 +9,7 @@ use File::Spec ();
 use File::Temp qw(tempdir);
 use Sentry::AtExit;
 use Sentry::Guard;
-use Sentry::JSON qw(decode_json encode_json true);
+use Sentry::JSON qw(decode_json encode_json false true);
 use Sentry::Scope;
 use Sentry::Stacktrace;
 use Sentry::Stacktrace::TemplateFile;
@@ -715,6 +715,152 @@ describe 'Sentry::Stacktrace' => sub {
         in_app_exclude => ['shop/index.tt']
         ),
         [!!0, !!1, !!1, !!1];
+    };
+  };
+
+  # Code of a string eval has no file: its frames are as much the
+  # application's as the code that compiled it, and have no source lines
+  describe 'frames of eval strings' => sub {
+    my $payloads = sub (@caller_frames) {
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin => Sentry::Stacktrace::Origin->new(
+          project_root => '/app',
+          library_dirs => ['/perl/lib']
+        ),
+        caller_frames => \@caller_frames,
+      );
+      return [map { $_->to_payload } $stacktrace->frames->@*];
+    };
+    # A file that does not exist has empty source lines
+    my $no_source
+      = { pre_context => [], context_line => undef, post_context => [] };
+    my $script
+      = { filename => 'script', abs_path => '/app/script', %$no_source };
+
+    # HTTP::Tiny makes get and friends with one when it is loaded: the eval
+    # is no longer on the stack, the file of the package compiled it
+    it 'are library code where a library made a subroutine with one' => sub {
+      local $INC{'Lib/Http.pm'} = '/perl/lib/Lib/Http.pm';
+
+      is_deeply $payloads->(
+        ['Lib::Http', '(eval 7)',    2, 'Lib::Http::request'],
+        ['main',      '/app/script', 9, 'Lib::Http::get'],
+        ),
+        [
+          { %$script, lineno => 9, in_app => true },
+          {
+            filename => '(eval 7)',
+            abs_path => '(eval 7)',
+            lineno   => 2,
+            module   => 'Lib::Http',
+            function => 'Lib::Http::get',
+            in_app   => false,
+          },
+        ];
+    };
+
+    it 'belong to the code running the eval, if it is on the stack' => sub {
+      is_deeply $payloads->(
+        ['Lib::Tpl', '(eval 6)',             1,  'Lib::Tpl::helper'],
+        ['Lib::Tpl', '/perl/lib/Lib/Tpl.pm', 30, '(eval)', 0, undef, 'x()'],
+        ['main',     '/app/script',          9,  'Lib::Tpl::render'],
+        ['main',     '(eval 5)',             1,  'main::render_page'],
+        ['main',     '/app/script', 4, '(eval)', 0, undef, 'render_page()'],
+        ),
+        [
+          { %$script, lineno => 4, in_app => true },
+          {
+            filename => '(eval 5)',
+            abs_path => '(eval 5)',
+            lineno   => 1,
+            in_app   => true,
+          },
+          {
+            %$script,
+            lineno   => 9,
+            function => 'main::render_page',
+            in_app   => true
+          },
+          {
+            filename => 'Lib/Tpl.pm',
+            abs_path => '/perl/lib/Lib/Tpl.pm',
+            %$no_source,
+            lineno   => 30,
+            module   => 'Lib::Tpl',
+            function => 'Lib::Tpl::render',
+            in_app   => false,
+          },
+          {
+            filename => '(eval 6)',
+            abs_path => '(eval 6)',
+            lineno   => 1,
+            module   => 'Lib::Tpl',
+            function => 'Lib::Tpl::render',
+            in_app   => false,
+          },
+        ];
+    };
+
+    # As perl names them with the debugger's flags ($^P & 0x100)
+    it 'belong to the file in their name' => sub {
+      is_deeply $payloads->(
+        ['Lib::Gen', '(eval 8)[/perl/lib/Lib/Gen.pm:12]', 1, 'Lib::Gen::x'],
+        ['main',     '/app/script',                       9, 'Lib::Gen::run'],
+        ),
+        [
+          { %$script, lineno => 9, in_app => true },
+          {
+            filename => '(eval 8)[/perl/lib/Lib/Gen.pm:12]',
+            abs_path => '(eval 8)[/perl/lib/Lib/Gen.pm:12]',
+            lineno   => 1,
+            module   => 'Lib::Gen',
+            function => 'Lib::Gen::run',
+            in_app   => false,
+          },
+        ];
+    };
+
+    it 'are application code in packages of templates' => sub {
+      local $INC{'Lib/Template/Doc.pm'} = '/perl/lib/Lib/Template/Doc.pm';
+      Sentry::Stacktrace->register_template_package('Lib::Template::Doc');
+
+      is_deeply $payloads->(
+        ['Lib::Template::Doc', '(eval 3)',    7, 'Lib::Template::Doc::render'],
+        ['main',               '/app/script', 9, 'Lib::Template::Doc::process'],
+        )->[1],
+        {
+          filename => '(eval 3)',
+          abs_path => '(eval 3)',
+          lineno   => 7,
+          module   => 'Lib::Template::Doc',
+          function => 'Lib::Template::Doc::process',
+          in_app   => true,
+        };
+    };
+
+    # A file named like the eval in the working directory is not its source
+    it 'have no source lines' => sub {
+      my $cwd = getcwd();
+      my $dir = tempdir(CLEANUP => 1);
+      open my $handle, '>', "$dir/(eval 9)" or die $!;
+      print {$handle} "line 1\nline 2\n";
+      close $handle or die $!;
+      chdir $dir    or die $!;
+      my $payloads_in_dir = eval {
+        $payloads->(
+          ['main', '(eval 9)',    1, 'main::x'],
+          ['main', '/app/script', 4, '(eval)', 0, undef, 'x()'],
+        );
+      };
+      chdir $cwd or die $!;
+
+      is_deeply $payloads_in_dir->[1],
+        {
+          filename => '(eval 9)',
+          abs_path => '(eval 9)',
+          lineno   => 1,
+          in_app   => true,
+        };
     };
   };
 

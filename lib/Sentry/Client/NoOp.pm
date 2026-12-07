@@ -27,6 +27,8 @@ sub setup_integrations ($self) {return}
 
 sub should_propagate_trace ($self, $url) {0}
 
+sub is_sentry_url ($self, $url) { !!0 }
+
 sub org_id ($self) {undef}
 
 sub is_tracing_enabled ($self) {0}

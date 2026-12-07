@@ -24,6 +24,7 @@ use Sentry::Scope                         ();
 use Sentry::Tracing::Baggage              qw(with_sentry_entries);
 use Sentry::Try                           qw(try_catch);
 use Sentry::Uwe                           ();
+use Sentry::Instrumentation               ();
 use Sentry::Instrumentation::Web::Request ();
 
 our $VERSION = version->declare('2.0.0');
@@ -294,9 +295,13 @@ sub ignore_current_request ($package) {
 }
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans: name,
-# attributes, parent_span (undef for a root span), active, links
-sub start_span ($package, $options) {
-  return Sentry::Scope->get_current_scope->start_span($options);
+# attributes, parent_span (undef for a root span), active, links. With
+# $code, the span ends when it returns, with status error if it dies.
+sub start_span ($package, $options, $code = undef) {
+  Carp::croak('start_span takes a code reference as block')
+    if defined $code && ref $code ne 'CODE';
+  my $span = Sentry::Scope->get_current_scope->start_span($options);
+  return $code ? Sentry::Instrumentation::run_in_span($span, $code) : $span;
 }
 
 sub continue_trace ($package, $headers, $cb) {
@@ -697,7 +702,8 @@ L<trace propagation|https://develop.sentry.dev/sdk/foundations/trace-propagation
 
 L<HTTP::Tiny>, L<LWP::UserAgent>, L<Mojo::UserAgent> and L<AnyEvent::HTTP>
 requests carry the C<sentry-trace> and C<baggage> headers (see
-L</trace_propagation_targets>). Entries of other vendors in a C<baggage>
+L</trace_propagation_targets>), and the W3C C<traceparent> header with
+L</propagate_traceparent>. Entries of other vendors in a C<baggage>
 header the application sets are kept.
 
 =item incoming requests
@@ -1117,6 +1123,53 @@ L<IPC::Cmd> (not C<system> and C<exec>).
 
 =back
 
+=head2 Outgoing HTTP requests
+
+The integrations of HTTP clients (L<Sentry::Integration::HttpTiny>,
+L<Sentry::Integration::LwpUserAgent>, L<Sentry::Integration::MojoUserAgent>,
+L<Sentry::Integration::AnyEventHTTP>, L<Sentry::Integration::NetApnsSimple>)
+record a request as the
+L<HTTP client spec|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/>
+says:
+
+=over
+
+=item *
+
+a span (op C<http.client>, while a span is active), named
+C<METHOD scheme://host/path>, with the attributes C<url.full> (the whole
+URL), C<http.query> (with its C<?>), C<http.request.method>,
+C<server.address>, C<server.port>, C<http.response.status_code> and
+C<http.response.body.size>; its status is C<error> from 400 on and for a
+request that failed without response. A request outside of any span gets
+none; the client report counts it as C<no_parent_span>
+(L<spans|https://develop.sentry.dev/sdk/telemetry/spans/#client-reports>).
+
+=item *
+
+a breadcrumb (type and category C<http>) with C<url> (without query),
+C<http.query>, C<http.request.method>, C<http.response.status_code> and
+C<http.response.body.size>, at level C<info> for 2xx and 3xx,
+C<warning> for 4xx and C<error> for 5xx.
+
+=item *
+
+an error for a failed request (5xx), see L</capture_failed_requests>.
+
+=back
+
+Requests to the endpoints of the L</dsn> (below C</api/E<lt>project idE<gt>/>
+on its host and port) are left alone, whoever sends them: no span,
+breadcrumb, trace headers or error event, as the spec asks.
+
+URLs are recorded without credentials, with the values of sensitive
+parameters of query and fragment filtered
+(L<URLs|https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls>),
+and without L</send_default_pii> with the path segments that look like
+tokens (UUIDs, hex ids, long random strings) replaced by C<*>, e.g.
+C<https://example.com/reset/*>. Requests carry the trace headers, see
+L</"DISTRIBUTED TRACING">.
+
 Own integrations are written with L<Sentry::Integration::Base>.
 
 =head1 RELEASE HEALTH
@@ -1334,7 +1387,8 @@ L</sample_rate>, L</before_send>, L</ignore_errors>, L</attach_stacktrace>,
 L</include_source_context>, L</source_context_exclude>,
 L</group_by_context_line>, L</include_local_variables>, L</project_root>,
 L</"in_app_include, in_app_exclude">, L</before_breadcrumb>,
-L</max_breadcrumbs>, L</max_attachment_size>
+L</max_breadcrumbs>, L</max_attachment_size>, L</capture_failed_requests>,
+L</failed_request_status_codes>, L</failed_request_targets>
 
 =item Tracing
 
@@ -1342,7 +1396,9 @@ L</traces_sample_rate>, L</traces_sampler>, L</before_send_span>,
 L</ignore_spans>, L</trace_ignore_status_codes>,
 L</trace_options_requests>, L</functions_to_trace>,
 L</"enable_db_query_source, db_query_source_threshold_ms">,
-L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>,
+L</"enable_http_request_source, http_request_source_threshold_ms">,
+L</trace_propagation_targets>, L</propagate_traceparent>, L</org_id>,
+L</strict_trace_continuation>,
 L</trust_incoming_sampling>, L</enable_backpressure_handling>
 
 =item Logs and metrics
@@ -1535,8 +1591,9 @@ headers, which hold them all, are always filtered),
 forwarding headers with client IPs, the headers with
 which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
 C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; the ids and tokens in the keys
-of cache and Redis spans and breadcrumbs (e.g. session ids), which are C<*>
-without; and the queries of database spans and breadcrumbs as they are, in
+of cache and Redis spans and breadcrumbs (e.g. session ids) and the
+tokens in the paths of outgoing requests (e.g. of a password reset link),
+which are C<*> without; and the queries of database spans and breadcrumbs as they are, in
 C<db.query.text> (SQL with its literals, MongoDB commands and LDAP filters
 with their values), parameterized without. Span names never hold them,
 as server-side scrubbing does not read names. Disabled by default. Credentials (authorization headers, and
@@ -1648,9 +1705,25 @@ of these names describe: spans of database queries taking longer than
 C<db_query_source_threshold_ms> (default 100) name the code of the
 application that ran them, the innermost frame of application code (see
 L</"in_app_include, in_app_exclude">), as C<code.file.path>,
-C<code.line.number>, C<code.function> and C<code.namespace>. Sentry's
+C<code.line.number> and C<code.function.name> (fully qualified). Sentry's
 Queries insight shows it with the query. Enabled by default; set
 C<enable_db_query_source> to 0 to disable it.
+
+=head3 enable_http_request_source, http_request_source_threshold_ms
+
+  Sentry::SDK->init({ http_request_source_threshold_ms => 500 });
+
+As the L<tracing
+options|https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource>
+of these names describe: spans of outgoing HTTP requests whose response
+took longer than C<http_request_source_threshold_ms> (default 100) name the
+code of the application that sent them, like
+L</"enable_db_query_source, db_query_source_threshold_ms">: the innermost
+frame of application code where the request started, also for clients
+whose response arrives in an event loop (L<Mojo::UserAgent>,
+L<AnyEvent::HTTP>), as C<code.file.path>, C<code.line.number> and
+C<code.function.name> (fully qualified). Enabled by default; set
+C<enable_http_request_source> to 0 to disable it.
 
 =head3 trace_propagation_targets
 
@@ -1667,7 +1740,7 @@ says: a string matches URLs containing it (case-sensitive), a regex
 matches URLs it matches. An empty list (C<< [] >>) sends the headers
 nowhere.
 
-By default the headers are added to all requests, as in sentry-python:
+By default the headers are added to all requests:
 third-party services the application calls (payment providers, public
 APIs) get them, too. They hold the trace id, the span id and the sampling
 decision, and in C<baggage> the release, environment, organization id,
@@ -1690,6 +1763,17 @@ This matches C<https://example.com/> and C<https://api.example.com:8443/x>,
 not C<https://example.com.elsewhere.example/>,
 C<https://example.com@elsewhere.example/> or
 C<https://elsewhere.example/?example.com>.
+
+=head3 propagate_traceparent
+
+  Sentry::SDK->init({ propagate_traceparent => 1 });
+
+Also add the W3C Trace Context header C<traceparent> to outgoing requests,
+where the C<sentry-trace> header goes (see L</trace_propagation_targets>),
+so that services traced with OpenTelemetry continue the trace (see
+L<propagateTraceparent|https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagate-traceparent>).
+Its flags are C<01> for a sampled trace, C<00> otherwise. Disabled by
+default, as the spec says.
 
 =head3 org_id
 
@@ -2152,6 +2236,57 @@ script that idles sends it at exit.
 
 Attachments (L<Sentry::Attachment>) larger than this many bytes are not
 sent, default 20 MiB.
+
+=head3 capture_failed_requests
+
+  Sentry::SDK->init({ capture_failed_requests => 0 });
+
+Capture responses of outgoing HTTP requests with a status of
+L</failed_request_status_codes> to a URL of L</failed_request_targets> as
+errors, as
+L<HTTP client errors|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors>:
+with the exception C<HTTPClientError> (C<HTTP Client Error with status
+code: 503>, with the stack of the call), the request (method, URL as
+spans record it, query) and the C<response> context (status code, body
+size).
+
+Enabled by default, unlike the spec, which keeps it off for privacy
+reasons until a major version: without L</send_default_pii>, the event
+carries no headers of request and response (so no cookies) and no values
+of the query, only its names (C<token=[Filtered]&page=[Filtered]>); tokens
+in the path are C<*>, as in spans. With L</send_default_pii>, it has the
+headers (without the trace headers; C<Authorization>, cookies and other
+sensitive ones filtered) and the query (sensitive parameters filtered).
+Bodies are never sent. Requests to relative URLs, the application's own
+(e.g. those of L<Test::Mojo>), are not captured: their errors are the
+application's own events.
+
+L</before_send> gets the client's request and response in the hint, as
+C<request> and C<response>: L<HTTP::Request> and L<HTTP::Response> of
+L<LWP::UserAgent>, L<Mojo::Message::Request> and
+L<Mojo::Message::Response> of L<Mojo::UserAgent>; for L<HTTP::Tiny> and
+L<AnyEvent::HTTP>, which have no request objects, a hash of C<method>,
+C<url> and C<headers>, and their response (HTTP::Tiny's hash, AnyEvent's
+C<[$body, \%headers]>). A GraphQL request whose response has errors is
+captured whatever its status (see L<Sentry::Integration::GraphQLClient>).
+
+=head3 failed_request_status_codes
+
+  Sentry::SDK->init({ failed_request_status_codes => [[500, 599], 429] });
+
+The statuses of responses L</capture_failed_requests> captures: codes and
+C<[min, max]> ranges of them. Default: C<[[500, 599]]>.
+
+=head3 failed_request_targets
+
+  Sentry::SDK->init({
+    failed_request_targets => ['api.example.com', qr{^https://internal\.}],
+  });
+
+The URLs whose failed requests L</capture_failed_requests> captures,
+matched like L</trace_propagation_targets>: a string matches URLs
+containing it, a regex those it matches. The URL is matched as the
+application requested it, before scrubbing. Default: all.
 
 =head3 include_source_context
 
@@ -2707,9 +2842,13 @@ See also L<Sentry::Tracing::Span/"ignore">.
   ...;
   $span->end;
 
+  my $pdf = Sentry::SDK->start_span({ name => 'render invoice PDF' },
+    sub ($span) { render_pdf($invoice) });
+
 Starts a span, see
 L<starting spans|https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans>.
-Takes a hash reference:
+Takes a hash reference of options and, optionally, a block (see
+L</"With a block">):
 
 =over
 
@@ -2759,17 +2898,32 @@ C<< $span->end >>; it is sent then (see L</TRACING>). A span that is never
 ended is not sent.
 
 Always end a root span you start, also when the code dies (e.g. in a
-guard or C<finally>): an active root span and the scopes it started in
-hold each other, so one never ended stays in memory with its scopes. Child
-spans hold their scope weakly; the root spans of requests are ended by the
-framework integrations.
+guard or C<finally>, or with a block): an active root span and the scopes
+it started in hold each other, so one never ended stays in memory with its
+scopes. Child spans hold their scope weakly; the root spans of requests are
+ended by the framework integrations.
+
+=head3 With a block
+
+Given a block, C<start_span> calls C<< $code->($span) >> with the new span,
+the active span while it runs (unless C<< active => 0 >>), and ends the span
+when the block is left: when it returns, dies, or loop control or C<exit>
+leaves it. It returns what the block returns, in the context
+C<start_span> is called in. If the block dies, the span gets status
+C<error> unless the block set one, and the exception passes unchanged: it is
+not caught and rethrown, so C<$SIG{__DIE__}> runs once per C<die>, and C<$@>
+is what it would be without the span. C<$!> and C<$?> are what the block
+left. Afterwards the span active before is active again (see
+L<setting spans on scope|https://develop.sentry.dev/sdk/telemetry/spans/#span-on-scope>).
+The block runs also if the span is not recorded (it gets a
+L<Sentry::Tracing::NoopSpan>), and while the SDK is not initialized.
 
 =head2 new_trace
 
   Sentry::SDK->new_trace(sub ($scope) {
-    my $span = Sentry::SDK->start_span({ name => 'nightly cleanup' });
-    ...;
-    $span->end;
+    Sentry::SDK->start_span({ name => 'nightly cleanup' }, sub ($span) {
+      ...;
+    });
   });
 
 Runs the callback in a new isolation scope (see L</with_isolation_scope>)
@@ -2782,12 +2936,12 @@ callback's result and rethrows its exceptions.
   my $result = Sentry::SDK->continue_trace(
     { 'sentry-trace' => $message->{sentry_trace}, baggage => $message->{baggage} },
     sub ($scope) {
-      my $span = Sentry::SDK->start_span({
+      Sentry::SDK->start_span({
         name       => 'process message',
         attributes => { 'sentry.op' => 'queue.process' },
+      }, sub ($span) {
+        ...;
       });
-      ...;
-      $span->end;
     }
   );
 

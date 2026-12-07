@@ -2,6 +2,7 @@ package Sentry::Runtime;
 use Sentry::Base;
 
 use Carp            qw(croak);
+use Config          qw(%Config);
 use Exporter        qw(import);
 use POSIX           ();
 use Sentry::Process ();
@@ -21,7 +22,7 @@ use constant {
 
 my %Servers = map { ($_ => 1) } FASTCGI, MOD_PERL, MOJO, PSGI;
 my ($Server, $Web);
-my %Graceful_stop;
+my %Ignored_after_server;
 
 # What relative entries of @INC meant when the SDK was loaded, after which
 # the application may change its directory. POSIX, not Cwd: the sender
@@ -68,37 +69,54 @@ sub server ($class) {
 Sentry::Process->register_reset(Sentry::Process::RESET_RUNTIME,
   __PACKAGE__, sub { undef $Server });
 
-# Called by the integrations of servers that a signal stops gracefully,
-# e.g. QUIT for Mojo::Server::Prefork, once the server starts. Forked
-# children inherit it: the workers of such a server are stopped alike.
-sub stops_gracefully_on ($class, $signal) {
-  croak "Unknown signal $signal" if !exists $SIG{$signal};
-  $Graceful_stop{$signal} = 1;
-  _ignore_graceful_stops_at_end();
+# The values of %SIG when the SDK was loaded, before any server ran: a
+# server that sets its handlers with local (Mojo::Server::Prefork,
+# Mojo::Server::Hypnotoad) saves these, and perl puts them back as the
+# process leaves the server's code, before any END block.
+my %Outside_server = map { ($_ => \$SIG{$_}) } grep { !/\A__/ } keys %SIG;
+my %Signal_number;
+@Signal_number{ split ' ', $Config{sig_name} } = split ' ', $Config{sig_num};
+
+# Called by the integrations of servers while the server runs, with the
+# signals it handles that must not end the process while it exits: those
+# asking for a graceful stop or for more or fewer workers, not INT or TERM.
+# Of these, the ones the server set with local by now are ignored from when
+# the process leaves the server's code: there perl puts back the handler
+# from before the server, by default one that kills or suspends the
+# process before it sent what is pending. Once per signal: forked children
+# (the workers) inherit the value perl puts back, as do programs the
+# process starts once it left the server.
+sub ignores_after_server ($class, @signals) {
+  for my $signal (@signals) {
+    croak "Unknown signal $signal" if !exists $SIG{$signal};
+    next                           if $Ignored_after_server{$signal};
+    my $outside = $Outside_server{$signal};
+    next if !$outside || $outside == \$SIG{$signal};
+    _ignore_outside_server($signal, $outside) or next;
+    $Ignored_after_server{$signal} = 1;
+  }
   return;
 }
 
-# Perl undoes a handler the server set with local (Mojo::Server::Prefork)
-# as soon as the process leaves the server's code: from then on, until the
-# SDK's END block, such a signal would kill the process before it sent what
-# is pending. END blocks run in the reverse order of their compilation, so
-# one compiled now, after the application, runs before the application's.
-my $Ignores_at_end;
-
-sub _ignore_graceful_stops_at_end () {
-  return if $Ignores_at_end++;
-  eval <<~'PERL' or die $@;    ## no critic (BuiltinFunctions::ProhibitStringyEval)
-    END {
-      my @signals = Sentry::Runtime->graceful_stop_signals;
-      @SIG{@signals} = ('IGNORE') x @signals;
-    }
-    1;
-    PERL
-  return;
+# The value perl puts back becomes IGNORE; the server's handler, set again,
+# stays in effect until then. Not a handler that does nothing: perl's main
+# resets those to the default before END blocks run. A signal arriving in
+# between is lost: setting IGNORE discards it, also while it is blocked;
+# blocked, it cannot arrive before. False if the signal cannot be blocked.
+sub _ignore_outside_server ($signal, $outside) {
+  my $before  = POSIX::SigSet->new;
+  my $blocked = POSIX::sigprocmask(POSIX::SIG_BLOCK(),
+    POSIX::SigSet->new($Signal_number{$signal}), $before);
+  return !!0 if !$blocked;
+  my $handler = $SIG{$signal};
+  $$outside = 'IGNORE';
+  $SIG{$signal} = $handler;    ## no critic (Variables::RequireLocalizedPunctuationVars)
+  POSIX::sigprocmask(POSIX::SIG_SETMASK(), $before);
+  return !!1;
 }
 
-sub graceful_stop_signals ($class) {
-  my @signals = sort keys %Graceful_stop;
+sub signals_ignored_after_server ($class) {
+  my @signals = sort keys %Ignored_after_server;
   return @signals;
 }
 
@@ -126,7 +144,7 @@ sub load_directory ($class) {
 # For tests
 sub reset ($class) {
   ($Server, $Web) = (undef, undef);
-  %Graceful_stop = ();
+  %Ignored_after_server = ();
   return;
 }
 
@@ -163,17 +181,21 @@ and whether one did in this process or the parent it was forked from: its
 release health is that of its requests then (see
 L<Sentry::SDK/"RELEASE HEALTH">).
 
-=head2 stops_gracefully_on, graceful_stop_signals
+=head2 ignores_after_server, signals_ignored_after_server
 
-  Sentry::Runtime->stops_gracefully_on('QUIT');
+  Sentry::Runtime->ignores_after_server(qw(QUIT TTIN TTOU USR2));
 
-Called by the integrations of servers that the signal stops gracefully,
-once the server starts, and the signals they named, in this process or the
-parent it was forked from. The SDK ignores them once the process exits:
-from the first END block on (one compiled by the first call, so that it
-runs before those of the application loaded until then), and while it
-sends what is pending (see L<Sentry::SDK/"SENDING">). Programs that END
-blocks start inherit the ignored signals.
+Called by the integrations of servers while the server runs, with the
+signals the server handles that must not end the process while it exits.
+Of those, the ones the server has set with C<local> by then, as
+L<Mojo::Server::Prefork> does, are ignored from when the process leaves the
+server's code: perl puts back the handler from before the server there,
+before any C<END> block, and the SDK made that one C<IGNORE>, which
+programs the process starts from then on inherit. A handler the
+application had set before the server is replaced as well. The server's
+own handler stays in effect until then. Each signal is taken over once per
+process and the children forked after; C<signals_ignored_after_server>
+returns these signals.
 
 =head2 has_cgi_environment, started_as_cgi
 

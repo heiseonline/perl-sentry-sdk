@@ -28,7 +28,9 @@ use Search::Elasticsearch;
 use Sentry::SDK;
 
 # Mojo::Log goes to Sentry Logs as well, the prefork manager's too
-plugin SentrySDK => { traces_sample_rate => 1, enable_logs => 1 };
+# Every outgoing request names the code that sent it, however fast
+plugin SentrySDK =>
+  { traces_sample_rate => 1, enable_logs => 1, http_request_source_threshold_ms => 0 };
 plugin 'TtRenderer';
 app->renderer->paths(['/app/templates']);
 
@@ -74,7 +76,7 @@ get '/orders/:id' => sub ($c) {
     { Slice => {} }, $id);
   $c->dbh->do('UPDATE orders SET total = total WHERE id = ?', undef, $id);
   my $views   = $c->redis->incr("order:views:$id");
-  my $receipt = $c->cache->get_or_create("receipt:$id", 60, sub {
+  my $receipt = $c->cache->get_or_create("receipt:$id", 600, sub {
     $c->render_to_string(template => 'receipt', handler => 'tt', order => $order, lines => $lines) . '';
   });
 
@@ -102,7 +104,7 @@ get '/loyalty/:id' => sub ($c) {
 get '/recommendations/:id' => sub ($c) {
   my $id = $c->param('id');
   $c->redis->incr("recommendations:requests:$id");
-  my $skus = $c->cache->get_or_create("recommendations:$id", 60, sub {
+  my $skus = $c->cache->get_or_create("recommendations:$id", 600, sub {
     $c->dbh->selectcol_arrayref(
       'SELECT DISTINCT l.sku FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.customer_id <> ? ORDER BY l.sku',
       undef, $id);

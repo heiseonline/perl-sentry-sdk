@@ -117,6 +117,7 @@ describe 'Sentry::Integration::DBI' => sub {
             'db.namespace'      => ':memory:',
             'db.operation.name' => 'INSERT',
             'db.query.text'     => $INSERT,
+            'sentry.domain'     => ',users,',
           }
         ]]
       ];
@@ -147,7 +148,8 @@ describe 'Sentry::Integration::DBI' => sub {
           'db.operation.name'    => 'INSERT',
           'db.query.text'        => $INSERT,
           'db.query.parameter.0' => 'jane',
-          'db.query.parameter.1' => 'secret'
+          'db.query.parameter.1' => 'secret',
+          'sentry.domain'        => ',users,',
         },
       ];
   };
@@ -169,6 +171,7 @@ describe 'Sentry::Integration::DBI' => sub {
           'db.operation.name'         => 'SELECT',
           'db.query.text'             => $text,
           'db.response.returned_rows' => 0,
+          'sentry.domain'             => ',users,',
         }
       ];
     };
@@ -310,7 +313,8 @@ describe 'Sentry::Integration::DBI' => sub {
       {
         %sqlite,
         'db.query.text'     => $INSERT,
-        'db.operation.name' => 'INSERT'
+        'db.operation.name' => 'INSERT',
+        'sentry.domain'     => ',users,',
       }
     ];
 
@@ -519,9 +523,30 @@ describe 'Sentry::Integration::DBI' => sub {
 
       is_deeply $data,
         {
-          'code.file.path'   => 't/integration-dbi.t',
-          'code.line.number' => $line,
-          'code.function'    => 'main::__ANON__',
+          'code.file.path'     => 't/integration-dbi.t',
+          'code.line.number'   => $line,
+          'code.function.name' => 'main::__ANON__',
+        };
+    };
+
+    # https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource
+    # names code.function.name, the fully qualified name, which holds what
+    # code.namespace held
+    it 'names the function with its package, without code.namespace' => sub {
+      init_client(
+        enable_db_query_source       => 1,
+        db_query_source_threshold_ms => 0
+      );
+      Local::Repository::user_names($dbh);
+      my %data = children()->[0]{attributes}->%*;
+
+      is_deeply {
+        map { ($_ => $data{$_}) } grep {/^code\./} keys %data
+      },
+        {
+          'code.file.path'     => 't/integration-dbi.t',
+          'code.line.number'   => Local::Repository->LINE,
+          'code.function.name' => 'Local::Repository::user_names',
         };
     };
 
@@ -989,3 +1014,11 @@ describe 'Sentry::Integration::DBI' => sub {
 };
 
 runtests;
+
+package Local::Repository;
+
+use constant LINE => __LINE__ + 3;
+
+sub user_names ($dbh) {
+  return $dbh->selectall_arrayref('SELECT name FROM users');
+}

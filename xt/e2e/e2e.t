@@ -112,6 +112,12 @@ system(@compose, qw(up -d --build --wait --force-recreate)) == 0
   or BAIL_OUT('docker compose up failed');
 END {
   my $status = $?;    # the test's exit status, which system() would replace
+
+  # What the SDK warned about in the services, e.g. why it could not send
+  if (@compose && !Test::More->builder->is_passing) {
+    my @warnings = grep { /\[Sentry[^\]]*\] (?:WARNING|ERROR)/ } qx{@compose logs --no-color 2>&1};
+    diag "SDK warnings of the services:\n", @warnings ? @warnings : "none\n";
+  }
   if (@compose && !$ENV{E2E_KEEP}) {
     system(@compose, qw(down -v)) == 0 or diag 'docker compose down failed';
   }
@@ -301,8 +307,7 @@ my $price_export = do {
 };
 sleep $idle_since + IDLE_CONNECTION + 5 - time if $idle_since + IDLE_CONNECTION + 5 > time;
 my %connections_idle = sentry_connections();
-system(@compose, qw(exec -T), hypnotoad_control(), qw(hypnotoad hypnotoad -s frontend.pl)) == 0
-  or diag 'hypnotoad did not stop';
+stop_hypnotoad();
 is system(@compose, qw(stop -t 30), SENDERS), 0,
   'services stopped';
 
@@ -315,6 +320,7 @@ my @expected = (
   [frontend => 'transaction', '/recommendations/'],
   [account  => 'transaction', '#redeem'],
   [account  => 'error',       '#redeem'],
+  [account  => 'client_error', '#redeem'],
   [frontend => 'transaction', '/vouchers/'],
   [frontend => 'error',       '/vouchers/'],
   [account  => 'transaction', '#recycle'],
@@ -333,6 +339,7 @@ my @expected = (
   [hypnotoad => 'transaction', '/slow'],
   [hypnotoad => 'transaction', '/loyalty/'],
   [frontend => 'transaction', '/checkout'],
+  [frontend => 'client_error', '/checkout'],
   [backend  => 'transaction', '/prices/1'],
   [backend  => 'transaction', '/stock/'],
   [backend  => 'transaction', '/pay'],
@@ -341,6 +348,7 @@ my @expected = (
   [backend  => 'error',       '/refunds'],
   [frontend => 'transaction', '/reports/'],
   [frontend => 'transaction', '/report-crash'],
+  [frontend => 'client_error', '/report-crash'],
   [modperl  => 'transaction', '#report'],
   [modperl  => 'transaction', '#crash http://modperl:8080/'],
   [modperl  => 'error',       '#crash http://modperl:8080/'],
@@ -359,6 +367,7 @@ my @expected = (
   [frontend => 'transaction', '/parcels/'],
   [account  => 'transaction', '#export'],
   [frontend => 'error',       '/parcels/'],
+  [frontend => 'client_error', '/parcels/'],
   [backend  => 'transaction', '/graphql'],
   (map { [backend => 'transaction', $_] }
     qw(/transfers/1 /transfers/2 /deliveries/3 /stocktakes/4 /recounts/3/hold /recounts/3/wait)),
@@ -401,12 +410,13 @@ my @expected_extended = (
 );
 push @expected, @expected_extended if EXTENDED;
 my %count;    # events per "service type path" and per "service type"
-my %session_errors;    # ids of the events that count as errors of their session
+my %session_errors;    # the sessions with errors (see session_of)
 my %event = wait_for_events();
 for my $expected (@expected) {
   my ($service, $type, $path) = $expected->@*;
   ok $event{"$service $type $path"}, "$service sent the $type of $path";
 }
+diag_discards() if grep { !$event{"$_->[0] $_->[1] $_->[2]"} } @expected;
 
 subtest 'Sentry processed every event without errors' => sub {
   is_deeply $event{$_}{errors} // [], [], $_ for sort keys %event;
@@ -481,7 +491,7 @@ subtest 'release health' => sub {
   is sum0(@status{qw(healthy errored crashed abnormal)}), $expected{total}, 'one session per root span of a request or job'
     or diag explain \%status;
   is $status{errored} + $status{crashed}, $expected{unhealthy},
-    'errored or crashed: one per error event' or diag explain \%status;
+    'errored or crashed: one per session with an error event' or diag explain \%status;
   # Requests that died while their process went on: the events of
   # unhandled errors but those of a process dying of one, whose session
   # crashed (one event each; every error event has its session, see above)
@@ -855,11 +865,29 @@ subtest 'locks, fetches and the source of slow statements' => sub {
   my ($stock) = grep { $_->{description} =~ /\ASELECT sku, quantity\s+FROM stock/ } spans($report, op => 'db');
   ok $stock, 'fetched: the span of the statement';
   my ($slow) = grep { $_->{description} =~ /SLEEP/ } spans($report, op => 'db');
-  # The function qualified with its package; a script has no module, so no code.namespace
-  is_deeply $slow && { map { ($_ => $slow->{data}{$_}) } qw(code.function code.namespace) },
-    { 'code.function' => 'main::valued_skus', 'code.namespace' => undef }, 'slow: its function';
+  # The function qualified with its package, as code.function.name
+  is_deeply $slow && { map { ($_ => $slow->{data}{$_}) } qw(code.function.name code.function code.namespace) },
+    { 'code.function.name' => 'main::valued_skus', 'code.function' => undef, 'code.namespace' => undef }, 'slow: its function';
   like $slow && $slow->{data}{'code.file.path'}, qr{frontend\.pl\z}, 'slow: its file';
   like $slow && $slow->{data}{'code.line.number'}, qr/\A[1-9][0-9]*\z/, 'slow: its line';
+};
+
+# The code that sent an outgoing request (threshold 0 in frontend.pl): of a
+# blocking request, and of one whose response came in the event loop
+subtest 'source of outgoing requests' => sub {
+  # The plugin names route actions after their route (Sub::Util); the
+  # Mojo::UserAgent call sits in a callback inside the action
+  for my $call (
+    ['LWP::UserAgent',  $lwp,  'main::GET /orders/:id'],
+    ['Mojo::UserAgent', $mojo, 'main::__ANON__'],
+    )
+  {
+    my ($client, $span, $function) = $call->@*;
+    my $data = $span ? $span->{data} : {};
+    is $data->{'code.function.name'}, $function, "$client: the function that sent it";
+    like $data->{'code.file.path'}, qr{frontend\.pl\z}, "$client: its file";
+    like $data->{'code.line.number'}, qr/\A[1-9][0-9]*\z/, "$client: its line";
+  }
 };
 
 # A span per BEGIN, COMMIT and ROLLBACK, and one over each txn_do with the
@@ -923,8 +951,8 @@ subtest 'database transactions' => sub {
     'lock: over once the holder commits';
 };
 
-# GraphQL errors are no event of their own: the application's error after
-# them is, with the GraphQL request
+# GraphQL errors are an event of their own (capture_failed_requests), and
+# the application's error after them has the GraphQL request
 subtest 'GraphQL client' => sub {
   my $parcel = $event{'frontend transaction /parcels/'} or return fail 'no transaction of the parcel';
   my ($call) = spans($parcel, op => 'http.client');
@@ -943,10 +971,18 @@ subtest 'GraphQL client' => sub {
     'error: the GraphQL request';
   ok !exists $stored->{request}{data}, 'error: without its document and variables (no PII)';
   like $stored->{exception}{values}[-1]{value}, qr/"message":"no shipment 7"/, 'error: the application\'s, with the errors';
-  my ($crumb) = grep { ($_->{category} // '') eq 'graphql' } ($stored->{breadcrumbs}{values} // [])->@*;
-  is_deeply $crumb && { $crumb->%{qw(type)}, map { ($_ => $crumb->{data}{$_}) } qw(graphql.operation.type graphql.operation.name) },
-    { type => 'error', 'graphql.operation.type' => 'query', 'graphql.operation.name' => 'ShipmentStatus' },
+  my ($crumb) = grep { ($_->{type} // '') eq 'graphql' } ($stored->{breadcrumbs}{values} // [])->@*;
+  is_deeply $crumb && { $crumb->%{qw(category level)}, map { ($_ => $crumb->{data}{$_}) } qw(operation_type operation_name) },
+    { category => 'query', level => 'error', operation_type => 'query', operation_name => 'ShipmentStatus' },
     'error: breadcrumb of the failed request';
+
+  is $count{'frontend client_error /parcels/'}, 1, 'client error: one event';
+  my $client_error = $event{'frontend client_error /parcels/'} or return fail 'no client error of the parcel';
+  my $client = api("projects/$org/$project/events/$client_error->{id}/json/");
+  is_deeply [ $client->{exception}{values}[-1]->@{qw(type value)}, $client->{fingerprint} ],
+    [ 'GraphQLClientError', 'GraphQL request failed: query ShipmentStatus', ['ShipmentStatus', 'query', '200'] ],
+    'client error: the operation, fingerprinted by operation and status';
+  is $client->{contexts}{trace}{trace_id}, $error->{contexts}{trace}{trace_id}, 'client error: in the trace of the request';
   is_deeply [$json->encode($stored) =~ /(e2e-secret-\w+)/g], [], 'error: without the credentials';
 };
 
@@ -1084,8 +1120,8 @@ subtest 'frontend request' => sub {
 
   for my $client (grep {defined} $lwp, $mojo) {
     is $client->{status}, 'ok', "$client->{description}: status";
-    # Encoded, because is() would take the string "200" for 200. Stored
-    # under another name than the attribute sent (http.response.status_code)
+    # Encoded, because is() would take the string "200" for 200. The API
+    # names http.response.status_code by its search alias
     is $json->encode([$client->{data}{'http.response_status_code'}]), '[200]',
       "$client->{description}: status code as number";
   }
@@ -1280,6 +1316,7 @@ subtest 'hypnotoad hot deployment' => sub {
 subtest 'error across Mojolicious and FastCGI' => sub {
   my $redeem   = $event{'account transaction #redeem'};
   my $error    = $event{'account error #redeem'};
+  my $failed   = $event{'account client_error #redeem'};
   my $voucher  = $event{'frontend error /vouchers/'};
   my $vouchers = $event{'frontend transaction /vouchers/'};
   plan skip_all => 'not in Sentry' if !$redeem || !$error || !$voucher || !$vouchers;
@@ -1296,6 +1333,16 @@ subtest 'error across Mojolicious and FastCGI' => sub {
     'Mojolicious: in the root span of its request';
   is $voucher->{contexts}{trace}{trace_id}, $error->{contexts}{trace}{trace_id},
     'both in one trace';
+
+  # The failed call of the FastCGI application, without personal data
+  my $stored = $failed && api("projects/$org/$project/events/$failed->{id}/json/");
+  is_deeply $stored && [
+    $stored->{exception}{values}[-1]->@{qw(type value)},
+    exists $stored->{request}{headers}, $stored->{contexts}{response}{status_code},
+    $stored->{contexts}{trace}{trace_id},
+  ],
+  [ 'HTTPClientError', 'HTTP Client Error with status code: 500', !!0, 500, $error->{contexts}{trace}{trace_id} ],
+    'FastCGI: the failed call as client error, without headers';
 };
 
 subtest 'backend requests continue the trace of the calls' => sub {
@@ -1390,18 +1437,30 @@ subtest 'error in mod_perl' => sub {
 subtest 'streamed spans of the order page' => sub {
   my ($root) = grep { ($_->{transaction} // '') eq 'GET /orders/:id' }
     explore(spans => "e2e_run:$run is_transaction:true server.address:frontend", 1,
-    qw(id trace transaction span.op span.status));
+    qw(id trace transaction span.op span.status span.status_code));
   return fail 'no root span of the order page' if !$root;
-  is_deeply [$root->@{qw(span.op span.status)}], ['http.server', 'ok'], 'root span of the request';
+  is_deeply [$root->@{qw(span.op span.status span.status_code)}], ['http.server', 'ok', '200'],
+    'root span of the request, with the status code Insights reads';
 
   my @spans = explore(spans => "trace:$root->{trace}", 5,
-    qw(id parent_span span.op span.description transaction transaction.span_id is_transaction));
+    qw(id parent_span span.op span.description transaction transaction.span_id is_transaction
+      span.status_code span.domain));
   my @children = grep { ($_->{'transaction.span_id'} // '') eq $root->{id} && !$_->{is_transaction} } @spans;
   ok((grep { ($_->{'span.op'} // '') eq 'db' } @children), 'spans of the queries, in the segment of the request');
   ok !grep({ ($_->{transaction} // '') ne $root->{transaction} } @children),
     'the children carry the name of their segment';
 
   my ($call) = grep { ($_->{'span.description'} // '') eq 'GET http://backend:5000/prices/1' } @children;
+  is $call && $call->{'span.status_code'}, '200',
+    'status code of the call, as the Outbound API Requests insight reads it';
+
+  # The Table column of the Queries insight, not the host
+  my %domain = map { ($_->{'span.description'} =~ /\A(\w+)/ => $_->{'span.domain'}) }
+    grep { ($_->{'span.op'} // '') eq 'db' && ($_->{'span.description'} // '') =~ /\A(?:SELECT o\.|UPDATE)/ }
+    @children;
+  is_deeply \%domain, { SELECT => ',customers,orders,', UPDATE => ',orders,' },
+    'tables of the queries as domain';
+
   my ($prices) = grep { $_->{is_transaction} && ($_->{transaction} // '') =~ m{/prices/} } @spans;
   is $prices && $prices->{parent_span}, $call && $call->{id},
     'the root span of the backend continues the call';
@@ -1413,9 +1472,28 @@ done_testing;
 # Messages never count (https://develop.sentry.dev/sdk/telemetry/sessions/,
 # since 1.7.0), but one with attach_stacktrace is of type error by its
 # synthetic exception, e.g. the warning of the stock alert. Its level tells
-# it apart; Sentry's search has no field for synthetic exceptions.
+# it apart; Sentry's search has no field for synthetic exceptions. Client
+# errors (see is_client_error) count, too: the checkout and the report
+# whose call failed have no other.
 sub is_session_error ($row) {
-  return $row->{'event.type'} eq 'error' && any { ($row->{level} // '') eq $_ } qw(error fatal);
+  return (any { $row->{'event.type'} eq $_ } qw(error client_error))
+    && any { ($row->{level} // '') eq $_ } qw(error fatal);
+}
+
+# The session of an event: its request or run, by service, trace and root
+# span. A session with several errors (the application's and that of a
+# failed call) errs once.
+sub session_of ($row) {
+  return join ' ', map { $_ // '' } $row->@{qw(server_name trace transaction)};
+}
+
+# The error the SDK captures for a failed outgoing request, as type
+# "client_error": apart from the application's own error of the request
+sub is_client_error ($row) {
+  my $types = $row->{'error.type'} // [];
+  return $row->{'event.type'} eq 'error'
+    && any { $_ eq 'HTTPClientError' || $_ eq 'GraphQLClientError' }
+    ref $types ? $types->@* : $types;
 }
 
 # The events (errors, messages, feedback) and root spans of @expected found
@@ -1424,7 +1502,9 @@ sub wait_for_events () {
   my $deadline = time + WAIT_SENTRY;
   my $events   = join '&', "project=$project_id", 'statsPeriod=1h',
     'per_page=100', "query=e2e_run:$run",
-    map {"field=$_"} qw(id event.type transaction url server_name product_kind level);
+    map {"field=$_"}
+    qw(id event.type error.type trace transaction url server_name product_kind
+    level);
   my $roots = $http->www_form_urlencode({
     project => $project_id, statsPeriod => '1h', per_page => 100, dataset => 'spans',
     query   => "e2e_run:$run is_transaction:true",
@@ -1443,8 +1523,9 @@ sub wait_for_events () {
       } } api_rows("organizations/$org/events/?$roots"),
     );
     for my $row (@rows) {
+      $row->{'event.type'} = 'client_error' if is_client_error($row);
       $ids{"$row->{server_name} $row->{'event.type'}"}{ $row->{id} } = 1;
-      $session_errors{ $row->{id} } = 1 if is_session_error($row);
+      $session_errors{ session_of($row) } = 1 if is_session_error($row);
       for my $expected (@expected) {
         my ($service, $type, $path) = $expected->@*;
         next if $row->{'event.type'} ne $type
@@ -1646,7 +1727,41 @@ sub tag ($event, $key) {
 
 # hypnotoad run to deploy again or to stop the server: under a release of
 # its own, so that what it sends stays apart from the requests' sessions
+# What the SDKs reported as dropped since the run started, for a missing
+# event: a network error to Sentry is no loss of the SDK's making. Of the
+# project, so runs at the same time count as well.
+sub diag_discards () {
+  my $query = $http->www_form_urlencode({
+    project => $project_id, field => 'sum(quantity)', interval => '1m',
+    groupBy => [qw(outcome reason category)], start => utc_time($run_started - 60), end => utc_time(time + 60),
+  });
+  my @discards = map { "$_->{by}{category} $_->{by}{reason}: $_->{totals}{'sum(quantity)'}" }
+    grep { $_->{by}{outcome} eq 'client_discard' } api("organizations/$org/stats_v2/?$query")->{groups}->@*;
+  diag 'dropped by the SDKs meanwhile: ' . (@discards ? join(', ', sort @discards) : 'nothing');
+  return;
+}
+
+sub utc_time ($epoch) { POSIX::strftime('%Y-%m-%dT%H:%M:%SZ', gmtime $epoch) }
+
 sub hypnotoad_control () { (-e => "SENTRY_RELEASE=$ENV{SENTRY_RELEASE}-control") }
+
+# hypnotoad -s only signals the manager. Stopping the container right after
+# would kill its processes while they send at exit: tini ends with the
+# command it runs, not with hypnotoad, which daemonized. The manager exits
+# after its workers; its pid file goes before it sends, so it is read first.
+sub stop_hypnotoad () {
+  my @in_container = (@compose, qw(exec -T hypnotoad));
+  open my $pid_file, '-|', @in_container, qw(cat /tmp/hypnotoad.pid) or die "hypnotoad pid: $!\n";
+  chomp(my $pid = <$pid_file> // '');
+  close $pid_file;
+  system(@compose, qw(exec -T), hypnotoad_control(), qw(hypnotoad hypnotoad -s frontend.pl)) == 0
+    or diag 'hypnotoad did not stop';
+  return diag 'no pid of hypnotoad' if $pid !~ /\A[0-9]+\z/;
+  system(@in_container, qw(perl -e), 'for (1 .. 300) { kill(0, $ARGV[0]) or exit 0; select undef, undef, undef, 0.1 } exit 1',
+    $pid) == 0
+    or diag "hypnotoad $pid did not exit";
+  return;
+}
 
 # Deploys hypnotoad again while a request is in flight: the old workers
 # finish it, new ones take over

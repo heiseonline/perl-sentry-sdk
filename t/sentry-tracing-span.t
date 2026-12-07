@@ -919,8 +919,11 @@ describe 'Spans' => sub {
             name           => 'step'
           ),
           root(
-            attributes =>
-            { shop => 'books', 'http.response.status_code' => 201 }
+            attributes => {
+              shop                        => 'books',
+              'http.response.status_code' => 201,
+              'sentry.status_code'        => '201',
+            }
           ),
         ];
     };
@@ -1034,6 +1037,69 @@ describe 'Spans' => sub {
         $clock->advance(1);
         stderr_of { $root->end };
         is_deeply sent(), [root()];
+      };
+    };
+
+    # See Sentry::Tracing::LegacyInsightsAttributes
+    describe 'the attributes Insights reads' => sub {
+      it 'are those of the span as sent, after before_send_span' => sub {
+        $sentry = Sentry::Test->start({
+          traces_sample_rate   => 1,
+          default_integrations => 0,
+          before_send_span     => sub ($span, $hint) {
+            my %attributes = $span->{attributes}->%*;
+            delete $attributes{'db.query.text'};
+            return { attributes =>
+                { %attributes, 'http.response.status_code' => 503 } };
+          },
+        })->reset;
+        my $root = Sentry::SDK->start_span({
+          name       => 'job',
+          attributes => {
+            'db.system.name'            => 'mysql',
+            'db.query.text'             => 'SELECT * FROM secrets',
+            'http.response.status_code' => 200,
+          },
+        });
+        $clock->advance(1);
+        $root->end;
+        is_deeply sent(),
+          [
+            root(
+              attributes => {
+                'db.system.name'            => 'mysql',
+                'http.response.status_code' => 503,
+                'sentry.status_code'        => '503',
+              }
+            )
+          ];
+      };
+
+      it 'leave those the application set' => sub {
+        my $root = Sentry::SDK->start_span({
+          name       => 'job',
+          attributes => {
+            'db.system.name'            => 'mysql',
+            'db.query.text'             => 'SELECT * FROM orders',
+            'sentry.domain'             => ',archive,',
+            'http.response.status_code' => 200,
+            'sentry.status_code'        => '204',
+          },
+        });
+        $clock->advance(1);
+        $root->end;
+        is_deeply sent(),
+          [
+            root(
+              attributes => {
+                'db.system.name'            => 'mysql',
+                'db.query.text'             => 'SELECT * FROM orders',
+                'sentry.domain'             => ',archive,',
+                'http.response.status_code' => 200,
+                'sentry.status_code'        => '204',
+              }
+            )
+          ];
       };
     };
 

@@ -54,11 +54,18 @@ sub register ($self, $app, $conf) {
   $app->hook(
     before_server_start => sub ($server, @) {
       return if !$server->isa('Mojo::Server::Prefork');
-      # At exit perl has undone Prefork's QUIT handler
-      Sentry::Runtime->stops_gracefully_on('QUIT');
       guarded(sub { Sentry::SDK->get_client->disconnect });
-      $server->on(wait => \&_send_due)
-        if !any { $_ == \&_send_due } $server->subscribers('wait')->@*;
+      for my $subscriber (\&_send_due, \&_ignore_signals_after_server) {
+        $server->on(wait => $subscriber)
+          if !any { $_ == $subscriber } $server->subscribers('wait')->@*;
+      }
+
+      # Run in each worker: the manager runs no loop
+      Mojo::IOLoop->next_tick(\&_ignore_signals_after_server);
+      _ignore_signals_after_server();
+      my $loop = $server->ioloop;
+      $loop->on(finish => \&_on_graceful_stop)
+        if !any { $_ == \&_on_graceful_stop } $loop->subscribers('finish')->@*;
     }
   );
 
@@ -173,6 +180,25 @@ sub _send_due_when_idle () {
   guarded(sub {
     $delivery->without_keep_alive(sub { Sentry::SDK->get_client->send_due });
   });
+  return;
+}
+
+# Prefork sets its handlers with local as it runs: in place now for the
+# prefork command, only once the manager waits and in the workers for
+# hypnotoad, which starts the server before (and handles USR2 itself)
+sub _ignore_signals_after_server (@) {
+  Sentry::Runtime->ignores_after_server(qw(QUIT TTIN TTOU USR2));
+  return;
+}
+
+# A worker stopping gracefully (on QUIT, at its accepts limit) has no use
+# for Prefork's handler anymore, which only stops the loop again: run by a
+# QUIT while the worker leaves the server, it fails, its server being gone.
+# What its last requests send goes out in the background as well, to be
+# waited for at exit.
+sub _on_graceful_stop ($loop, @) {
+  $SIG{QUIT} = 'IGNORE';    ## no critic (Variables::RequireLocalizedPunctuationVars)
+  guarded(sub { Sentry::Transport::Delivery::Mojo->loop_stops_gracefully });
   return;
 }
 
@@ -428,7 +454,8 @@ misses its heartbeats or has accepted its maximum of connections
 application no longer run then. Another C<QUIT> while it exits (from
 systemd, which signals every process of the service, or from the manager,
 which sends it to a worker already exiting at its C<accepts>) does not cut
-that short. On C<INT> and C<TERM> the manager kills its workers right
+that short: from the start of its graceful stop, the worker ignores
+C<QUIT>, as do programs it starts from then on. On C<INT> and C<TERM> the manager kills its workers right
 away: what they had not sent yet is lost.
 
 systemd stops a service with C<TERM> (to all of its processes, or with
