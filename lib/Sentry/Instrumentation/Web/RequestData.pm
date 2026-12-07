@@ -63,7 +63,7 @@ sub _basic ($self, $scrubber) {
   return $self->{_basic} //= {
     url          => $scrubber->url($self->url),
     method       => $self->method,
-    query_string => $scrubber->params($self->query_params),
+    query_string => $scrubber->query_params($self->query_params),
     headers      => $scrubber->headers($self->normalized_headers),
   };
 }

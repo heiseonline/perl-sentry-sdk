@@ -49,10 +49,11 @@ use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
   package Local::GivenData;
   use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
-  has method  => 'GET';
-  has url     => 'https://example.com/';
-  has headers => sub { {} };
-  has env     => sub { {} };
+  has method       => 'GET';
+  has url          => 'https://example.com/';
+  has headers      => sub { {} };
+  has query_params => sub { {} };
+  has env          => sub { {} };
 }
 
 my $transport;
@@ -201,6 +202,26 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
           }
         ],
       ];
+  };
+
+  it 'filters mail addresses in the query without send_default_pii' => sub {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+      begin(
+        data => Local::GivenData->new(
+          query_params => { to => 'jane@example.com', page => 2 }
+        ),
+        name => 'GET /',
+      )->finish(200);
+    });
+
+    is_deeply request_attributes(),
+      {
+        'url.full'            => 'https://example.com/',
+        'url.path'            => '/',
+        'url.scheme'          => 'https',
+        'url.query'           => 'page=2&to=[Filtered]',
+        'http.request.method' => 'GET',
+      };
   };
 
   # Spec: telemetry/spans/#ignorespans, evaluated when the span starts

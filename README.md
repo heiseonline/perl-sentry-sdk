@@ -1070,7 +1070,8 @@ which authenticating proxies pass on the user (e.g. `X-Forwarded-User`,
 of cache and Redis spans and breadcrumbs (e.g. session ids) and the
 tokens in the paths of outgoing requests (e.g. of a password reset link)
 and mail addresses in the paths of incoming and outgoing requests,
-which are `*` without (in span and transaction names always); and the queries of database spans and breadcrumbs as they are, in
+which are `*` without (in span and transaction names always); query
+values that are mail addresses, `[Filtered]` without; and the queries of database spans and breadcrumbs as they are, in
 `db.query.text` (SQL with its literals, MongoDB commands and LDAP filters
 with their values), parameterized without. Span names never hold them,
 as server-side scrubbing does not read names. Disabled by default. Credentials (authorization headers, and

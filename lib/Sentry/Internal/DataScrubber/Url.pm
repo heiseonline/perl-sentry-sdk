@@ -4,7 +4,7 @@ use Sentry::Internal::Base;
 use Exporter                              qw(import);
 use Sentry::Internal::DataScrubber::Names qw(is_oauth_flow);
 use Sentry::Internal::Parameterize
-  qw(parameterize_segment without_mail_addresses);
+  qw(is_mail_address parameterize_segment without_mail_addresses);
 use Sentry::Internal::URL ();
 
 our @EXPORT_OK = qw(FILTERED);
@@ -87,9 +87,15 @@ sub query ($scrubber, $parsed) {
     _query_pair($scrubber, is_oauth_flow(\%names)));
 }
 
+# Without send_default_pii, a value that is a mail address is filtered
+# whatever its name: personal data
 sub _query_pair ($scrubber, $oauth_code) {
+  my $pii = $scrubber->send_default_pii;
   return sub ($pair, $name) {
-    return $pair if !_is_sensitive_param($scrubber, $name, $oauth_code);
+    my ($value) = $pair =~ /=(.*)\z/s;
+    return $pair
+      if !_is_sensitive_param($scrubber, $name, $oauth_code)
+      && ($pii || !defined $value || !is_mail_address($value));
     return ($pair =~ s/=.*//sr) . '=' . FILTERED;
   };
 }

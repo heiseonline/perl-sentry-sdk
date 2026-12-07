@@ -4,8 +4,8 @@ use Sentry::Internal::Base;
 use Exporter   qw(import);
 use List::Util qw(any);
 
-our @EXPORT_OK
-  = qw(parameterize_segment parameterize_key without_mail_addresses);
+our @EXPORT_OK = qw(parameterize_segment parameterize_key without_mail_addresses
+  is_mail_address);
 
 # Path segments or key parts that look like an id or token become "*", as
 # Sentry's clustering of URL names writes them; a file extension stays
@@ -32,13 +32,13 @@ sub parameterize_key ($key) {
 # Mail addresses in a segment become "*", ids and tokens stay: personal
 # data, also in URLs that otherwise keep what they hold
 sub without_mail_addresses ($segment) {
-  return join '', map { _is_mail_address($_) ? '*' : $_ } split _SEPARATOR,
+  return join '', map { is_mail_address($_) ? '*' : $_ } split _SEPARATOR,
     $segment, -1;
 }
 
 # A mail address ends like a file name ("jane@example.org"): no extension
 sub _parameterize_part ($part) {
-  return '*' if _is_mail_address($part);
+  return '*' if is_mail_address($part);
   my ($stem, $extension) = $part =~ /\A(.+?)(\.[a-z][a-z0-9]{0,4})?\z/s
     or return $part;
   return '*' . ($extension // '') if _is_identifier($stem);
@@ -55,7 +55,7 @@ use constant _MAIL_ADDRESS => qr{
   (?:[[:alnum:]][[:alnum:]-]*\.)+[[:alpha:]]{2,}\z
 }xi;
 
-sub _is_mail_address ($part) {
+sub is_mail_address ($part) {
   return $part =~ _MAIL_ADDRESS;
 }
 
@@ -130,6 +130,12 @@ returns true for stay.
 
 A segment of a path with the mail addresses in it (also escaped, C<%40>)
 replaced by C<*>.
+
+=head2 is_mail_address
+
+Whether a value is a mail address, also escaped (C<%40>); handles
+(C<@jane>), local names (C<jane@localhost>) and file names
+(C<logo@2x.png>) are not.
 
 =head2 parameterize_key
 
