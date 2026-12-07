@@ -251,6 +251,36 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         [[undef, 5, undef], ['My::App', 3, 'My::App::go']];
     };
 
+    # Integrations loaded after the first error register theirs then
+    it 'leaves out the files of code of the SDK registered later' => sub {
+      my $trace = sub {
+        Sentry::Internal::Stacktrace->new(
+          origin        => $origin,
+          caller_frames => [
+            ['My::App', '/app/lib/My/App.pm', 3, 'My::Error::throw'],
+            ['My::App', '/sdk/My/Late.pm',    4, 'My::App::go'],
+            ['main',    '/app/script',        5, 'My::App::run'],
+          ],
+        );
+      };
+      my $before = summary($trace->());
+      Sentry::Internal::Stacktrace->register_frame_filter(
+        'My::Late',
+        kind => Sentry::Internal::Stacktrace::SDK_CODE,
+        file => '/sdk/My/Late.pm'
+      );
+
+      is_deeply [$before, summary($trace->())],
+        [
+          [
+            [undef,     5, undef],
+            ['My::App', 4, 'My::App::run'],
+            ['My::App', 3, 'My::App::go']
+          ],
+          [[undef, 5, undef], ['My::App', 3, 'My::App::go']],
+        ];
+    };
+
     # As exception objects with a trace of their own may name them: with
     # the package of the called subroutine instead of the calling code's
     it 'leaves out frames in files of the SDK whatever their package' => sub {

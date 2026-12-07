@@ -90,6 +90,12 @@ sub is_sdk_package ($package, $name) {
   return exists $Frame_filters{$name} || _is_own_package($name);
 }
 
+# A file of %INC (Sentry/Scope.pm) that is a module of the SDK, not one of
+# the application named like it
+sub is_sdk_module ($package, $key) {
+  return $key =~ m{\ASentry/} && _is_sdk_module($key);
+}
+
 sub _is_sdk_module ($key) {
   my $file = $INC{$key};
   return defined $file && !ref $file && $file eq _SDK_LIB . $key;
@@ -230,13 +236,27 @@ has frame_filter => sub ($self) {
   };
 };
 
-sub _sdk_files ($self) {
-  my $origin = $self->origin;
-  my @files  = (
-    keys %Sdk_files,
-    map { $INC{$_} } grep { m{\ASentry/} && _is_sdk_module($_) } keys %INC
-  );
-  return { map { ($origin->abs_path($_) => 1) } @files };
+# The same for every stack trace until modules are loaded or registered:
+# built per error, it took a file test per module of the SDK when it was
+# loaded through a relative @INC (perl -Ilib, Carton's -Ilocal/lib/perl5).
+# Paths are absolute to the working directory Sentry::Internal::Stacktrace::Origin
+# was loaded in, whatever the origin.
+{
+  my ($paths, $built_for) = ({}, q{});
+
+  sub _sdk_files ($self) {
+    my $state = keys(%INC) . q{ } . keys %Sdk_files;
+    return $paths if $state eq $built_for;
+
+    my $origin = $self->origin;
+    my @files  = (
+      keys %Sdk_files,
+      map { $INC{$_} } grep { __PACKAGE__->is_sdk_module($_) } keys %INC
+    );
+    ($paths, $built_for)
+      = ({ map { ($origin->abs_path($_) => 1) } @files }, $state);
+    return $paths;
+  }
 }
 
 # Sentry's order: outermost first
@@ -548,5 +568,12 @@ L<Sentry::Integration::HiddenFrames>.
 
 What is registered of a package; C<is_sdk_package> is true for helpers,
 too.
+
+=head2 is_sdk_module
+
+  Sentry::Internal::Stacktrace->is_sdk_module('Sentry/Scope.pm');
+
+Whether a key of C<%INC> is a module of the SDK, loaded from the SDK's
+directory, and not one of the application under C<Sentry::>.
 
 =cut

@@ -153,6 +153,11 @@ my %MERGE = (
   },
 );
 
+# What cloned copies, and how: name, copy, whether it has a default
+my @CLONED
+  = map { [$_, $CLONE{ $FIELDS{$_}{clone} }, defined $FIELDS{$_}{default}] }
+  grep { $FIELDS{$_}{clone} ne 'none' } sort keys %FIELDS;
+
 # A misspelt kind would leave the attribute out of clones, or fail only at
 # the first event
 for my $name (sort keys %FIELDS) {
@@ -175,11 +180,13 @@ sub merged_names () {
 
 # Copies of the containers, not of their content. A deep copy would also
 # copy the span and the client, with its transport and user agent, on
-# every clone.
+# every clone. Every request clones scopes: containers still unset (their
+# default is a new empty one) stay unset rather than being made and copied.
 sub cloned ($scope) {
   my %values;
-  for my $name (keys %FIELDS) {
-    my $copy = $CLONE{ $FIELDS{$name}{clone} } // next;
+  for my $cloned (@CLONED) {
+    my ($name, $copy, $has_default) = $cloned->@*;
+    next if $has_default && !exists $scope->{$name};
     $values{$name} = $copy->($scope->$name);
   }
   return %values;

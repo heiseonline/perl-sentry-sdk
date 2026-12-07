@@ -1,0 +1,59 @@
+# Benchmarks
+
+What the SDK costs on the paths a production application runs through
+often: a request in each of the supported frameworks, an error, a
+breadcrumb, a database query, an outgoing HTTP request, a log line, and
+loading the SDK at all.
+
+```sh
+perl xt/bench/run.pl                 # everything, about 4 minutes
+perl xt/bench/run.pl --only request  # the cases whose name matches
+perl xt/bench/run.pl --list          # the cases and their modes
+perl xt/bench/run.pl --relative-inc  # the SDK from a relative @INC entry
+perl xt/bench/run.pl --help
+```
+
+Nothing goes over the network: the SDK sends to a transport that
+serializes each envelope, as the HTTP transport does in the worker before
+it hands the bytes to its sender process, and drops it
+(`Bench::NullTransport`). HTTP::Tiny's socket code is stubbed.
+
+## How it measures
+
+Each case runs in a fresh process per mode and sample, since `init`
+installs its integrations for the whole process. A sample first warms up
+(caches, lazily loaded modules, the first request) and then times about
+`--seconds` of operations. The modes of a case alternate, so that a
+slower moment of the machine does not hit one mode only; the median of
+`--runs` samples is reported, the spread as (max - min) / median.
+
+| mode    | what                                                     |
+|---------|----------------------------------------------------------|
+| `bare`  | the application without the SDK                          |
+| `off`   | the SDK loaded (plugin, middleware), but no DSN          |
+| `rate0` | initialized, `traces_sample_rate` 0: errors only         |
+| `rate1` | initialized, `traces_sample_rate` 1: every request traced |
+| `on`    | initialized, where sampling does not matter              |
+| `logs`  | initialized with `enable_logs`                           |
+
+`--relative-inc` loads the SDK through `lib` instead of an absolute
+path, as `perl -Ilib`, `plackup -Ilib` or Carton's `-Ilocal/lib/perl5`
+do: file paths in stack traces then need the working directory.
+
+The overhead is the difference to the first mode of a case, RSS the
+resident set size at the end of the sample. The startup lines time
+whole processes (`perl -e 1` against `perl -MSentry::SDK -e 1`).
+
+Microseconds on one machine say little about another; the differences
+between modes and between revisions of the SDK do. Compare revisions on
+the same machine, with nothing else busy.
+
+## Profiling a case
+
+```sh
+perl -d:NYTProf xt/bench/case.pl request-psgi rate1 2
+nytprofhtml --open
+```
+
+`case.pl CASE MODE [SECONDS]` runs one sample and prints the
+microseconds per operation and the RSS in KiB.
