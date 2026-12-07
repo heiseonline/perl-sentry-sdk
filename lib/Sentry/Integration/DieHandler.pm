@@ -186,7 +186,7 @@ sub _catching_height ($frames) {
     next
       if $frame->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] ne '(eval)'
       || $frame->[Sentry::Internal::Stacktrace::CALLER_IS_REQUIRE];
-    return $frames->@* - $index
+    return Sentry::Internal::Stacktrace->height($frames, $index)
       if defined $frame->[Sentry::Internal::Stacktrace::CALLER_EVALTEXT]
       || !$index
       || $frames->[$index - 1][Sentry::Internal::Stacktrace::CALLER_SUBROUTINE]

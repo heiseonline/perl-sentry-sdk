@@ -49,8 +49,9 @@ describe 'Sentry::Internal::Stacktrace::Origin' => sub {
 
     it 'treats relative paths into a library directory as library code' =>
       sub {
-        my $cwd = getcwd();
-        $origin->library_dirs(["$cwd/local/lib/perl5"]);
+        my $cwd    = getcwd();
+        my $origin = Sentry::Internal::Stacktrace::Origin->new(
+          library_dirs => ["$cwd/local/lib/perl5"]);
 
         is $origin->is_in_app('Mojo::Base', 'local/lib/perl5/Mojo/Base.pm'), 0;
       };
@@ -96,7 +97,8 @@ describe 'Sentry::Internal::Stacktrace::Origin' => sub {
       };
 
     it 'handles the root directory as project root' => sub {
-      $origin->project_root('/');
+      my $origin
+        = Sentry::Internal::Stacktrace::Origin->new(project_root => '/');
       is_deeply [map { $origin->filename($_) } '/srv/app.pl'], ['srv/app.pl'];
     };
   };
@@ -120,23 +122,26 @@ describe 'Sentry::Internal::Stacktrace::Origin' => sub {
 
   # What a file tells is remembered: it must follow the attributes
   describe 'remembered files' => sub {
-    it 'are told anew once an attribute they follow from is set' => sub {
-      my $file   = '/app/lib/My/App.pm';
-      my @before = (
-        $origin->filename($file), !!$origin->is_in_app('My::App', $file),
-        $origin->filename('-e'),  !!$origin->is_in_app('main',    '-e'),
+    # Neither a setter nor a change in place: the answers stay true
+    it 'follow from attributes that cannot change' => sub {
+      my $dirs   = ['/perl/lib/5.40'];
+      my $origin = Sentry::Internal::Stacktrace::Origin->new(
+        project_root => '/app',
+        library_dirs => $dirs,
       );
-      $origin->project_root('/elsewhere');
-      $origin->library_dirs(['/app/lib']);
-      $origin->program('-e');
+      my $file = '/app/lib/My/App.pm';
+      my @before
+        = ($origin->filename($file), !!$origin->is_in_app('My', $file));
+      push $dirs->@*,                 '/app/lib';
+      push $origin->library_dirs->@*, '/app/lib';
+      my $set = eval { $origin->project_root('/elsewhere'); 1 };
 
       is_deeply [
-        @before,
-        $origin->filename($file),
-        !!$origin->is_in_app('My::App', $file),
-        !!$origin->is_in_app('main',    '-e'),
+        @before,                  $set,
+        $origin->filename($file), !!$origin->is_in_app('My', $file),
+        $origin->library_dirs,
         ],
-        ['lib/My/App.pm', !!1, '-e', !!0, 'My/App.pm', !!0, !!1];
+        ['lib/My/App.pm', !!1, undef, 'lib/My/App.pm', !!1, ['/perl/lib/5.40']];
     };
 
     # Each string eval is a file of its own

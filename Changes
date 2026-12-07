@@ -1306,6 +1306,14 @@ Revision history for Sentry-SDK
 
   Performance
 
+    - A die in a deep recursion no longer costs the square of its depth:
+      caller() walks the stack from the top for each frame, so the die
+      handler took 0.28 s for an exception 20,000 frames deep. Of a stack
+      deeper than 2000 frames only the innermost and outermost 1000 are
+      taken (a stack trace keeps 500 of each), and the frames of a stack
+      trace are built from those: 34 ms for the die, 62 instead of 425 ms
+      to capture it. Local variables are not taken beyond the frames left
+      out, where their levels are unknown.
     - capture_exception of an error 30 frames deep takes about a quarter
       less with the same local variables (2.0 instead of 2.6 ms in xt/bench's
       capture-exception-deep; 0.55 instead of 0.74 ms 5 frames deep). The

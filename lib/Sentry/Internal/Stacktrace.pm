@@ -3,6 +3,7 @@ use Sentry::Internal::Base -base;
 
 use Carp                                 qw(croak);
 use List::Util                           qw(any);
+use Hash::Util::FieldHash                qw(fieldhash);
 use Scalar::Util                         qw(blessed);
 use Sub::Util                            qw(set_subname subname);
 use Sentry::Instrumentation::Patcher     ();
@@ -284,12 +285,60 @@ sub frames_from_caller ($package) {
 
 # The frames from caller($level) of this on. Whole, as caller() returns
 # them: copying a slice costs more than calling it.
+#
+# caller() walks the stack from the top for each level, so taking every
+# frame costs the square of the depth: seconds for a recursion tens of
+# thousands deep. Of a stack deeper than 2000 frames, only the 1000 at
+# each end are taken, more than a stack trace keeps (see frames); how many
+# were left out is remembered for heights (see omitted_frames). A rethrow
+# is told from the outer end (see Sentry::Internal::Stacktrace::Registry):
+# one more than 1000 frames deep passes for a new throw.
+use constant _MAX_CALLER_FRAMES_EACH_END => 1000;
+
+fieldhash my %Omitted;
+
 sub _frames ($level) {
   my @frames;
+  while (@frames < 2 * _MAX_CALLER_FRAMES_EACH_END
+    && (my @caller = caller $level++)) {
+    push @frames, \@caller;
+  }
+  return \@frames if !defined caller $level;
+
+  my $end = _end_of_stack($level + 1) - 1;    # a level deeper there
+  splice @frames, _MAX_CALLER_FRAMES_EACH_END;
+  $Omitted{ \@frames } = [_MAX_CALLER_FRAMES_EACH_END, $end - $level];
+  $level = $end - _MAX_CALLER_FRAMES_EACH_END;
   while (my @caller = caller $level++) {
     push @frames, \@caller;
   }
   return \@frames;
+}
+
+# The first level beyond the stack, $level being on it: found by doubling
+# and halving, as each level asked for walks the stack
+sub _end_of_stack ($level) {
+  my ($on, $off) = ($level, $level + 1);
+  ($on, $off) = ($off, 2 * $off) while defined caller $off;
+  while ($off - $on > 1) {
+    my $middle = int(($on + $off) / 2);
+    defined caller $middle ? ($on = $middle) : ($off = $middle);
+  }
+  return $off;
+}
+
+# Frames of a deep stack (see _frames): [index, count] if count frames
+# were left out before the frame at index, else undef. Copies of the list
+# know nothing of it.
+sub omitted_frames ($package, $frames) {
+  return $Omitted{$frames};
+}
+
+# How many frames the stack has from the frame at $index out, those left
+# out included
+sub height ($package, $frames, $index) {
+  my ($at, $count) = ($Omitted{$frames} // [0, 0])->@*;
+  return $frames->@* - $index + ($index < $at ? $count : 0);
 }
 
 # Integrations that know code the frames of perl misname (template code
@@ -328,8 +377,14 @@ sub _build_frames ($self) {
 
   my @rewriters = grep {defined}
     map { $Frame_rewriters{$_}->() } sort keys %Frame_rewriters;
+  # The function of the frame next to frames left out (see _frames) is
+  # named by them: it is left out, too
+  my $index    = $self->caller_frames->@*;
+  my $boundary = ($Omitted{ $self->caller_frames } // [0])->[0] - 1;
+
   my (@frames, $enclosing, $outer, $eval_in_app);
   for my $caller_frame (reverse $self->caller_frames->@*) {
+    $index--;
     my $vars  = pop @variables;
     my $frame = $caller_frame;
     $frame = $_->($frame) for @rewriters;
@@ -367,7 +422,7 @@ sub _build_frames ($self) {
         include_source_context => !defined $eval
         && $self->_includes_source_of($abs_path),
         vars => $vars,
-      ) if !exists $Layer_entries{$subroutine};
+      ) if !exists $Layer_entries{$subroutine} && $index != $boundary;
 
     ($outer, $enclosing) = ($enclosing, $subroutine eq '' ? undef : $subroutine)
       if $subroutine ne '(eval)';
