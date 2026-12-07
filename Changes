@@ -391,9 +391,19 @@ Revision history for Sentry-SDK
       feedback, as do a missing message and an associated_event_id that is
       no event id (the nil UUID, dashes outside the places of a UUID), with
       a warning, counted as invalid in the client reports.
+    - Logs and metrics the client drops as invalid (a log without
+      message or of an unknown level, a metric without name or finite
+      value) are counted in the client reports as invalid, with their
+      bytes, and what a before_send_log or before_send_metric logs or
+      records of its own kind as ignored; before, only a warning told of
+      them
+      (https://develop.sentry.dev/sdk/telemetry/client-reports/#log-byte-outcomes).
 
     Privacy
 
+    - An attachment's filename is sent without directories, as the
+      attachment protocol wants: a filename given with a path sent the
+      path along.
     - Without send_default_pii, path segments of outgoing requests that
       look like tokens (UUIDs, hex ids, long random strings) become "*" in
       span names, url.full and breadcrumbs, e.g. the token of a password
@@ -403,6 +413,11 @@ Revision history for Sentry-SDK
       key, jwt, bearer, sso, saml, csrf, xsrf, credentials, session, sid,
       identity) are filtered, anywhere in the name and in any case, as
       the spec demands: also e.g. "keyword" or "author".
+    - Spans of Archive::Zip are named "[Filtered].zip" (a common
+      extension only) without send_default_pii, instead of the file's base name,
+      which may name a person or customer
+      (https://develop.sentry.dev/sdk/foundations/client/data-collection/#file-path-collection).
+      New: Sentry::DataScrubber->file_name.
 
     Sending
 
@@ -826,6 +841,9 @@ Revision history for Sentry-SDK
 
     Tracing
 
+    - before_send_span gets a deep copy of the span, as the spans spec
+      says: list attributes and the attributes of links it changed before
+      dying were sent changed, although its changes are dropped then.
     - The span of an instrumented call in a span ignored by ignore_spans,
       recorded as a child of the span the ignored one stands in for, has
       its attributes again (e.g. db.system.name, db.query.text); it had

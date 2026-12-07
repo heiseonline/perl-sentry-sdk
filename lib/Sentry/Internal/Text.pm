@@ -4,7 +4,7 @@ use Sentry::Internal::Base;
 use Exporter                qw(import);
 use Sentry::Internal::Value qw(is_number);
 
-our @EXPORT_OK = qw(truncate trim);
+our @EXPORT_OK = qw(base_name truncate trim);
 
 use constant _ELLIPSIS => '...';
 
@@ -26,6 +26,14 @@ sub truncate ($string, $max = 0) {
 
   return substr($string, 0, $max) if $max <= length _ELLIPSIS;
   return substr($string, 0, $max - length _ELLIPSIS) . _ELLIPSIS;
+}
+
+# The last component of a Unix or Windows path, undef if it has none
+# (e.g. "/")
+sub base_name ($path) {
+  return undef if !defined $path;
+  my $name = $path =~ s{[/\\]+\z}{}r =~ s{\A.*[/\\]}{}sr;
+  return length $name ? $name : undef;
 }
 
 # Two anchored substitutions, which take linear time: an alternation like

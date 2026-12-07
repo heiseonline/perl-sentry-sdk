@@ -10,10 +10,11 @@ use Sentry::Env                   ();
 use Sentry::DSN                   ();
 use Sentry::Internal::Logger      qw(logger);
 use Sentry::Internal::StatusCodes ();
-use Sys::Hostname                 ();
-use Sentry::Internal::Try         qw(try_catch);
-use Sentry::Internal::Value       qw(described is_finite_number);
-use Sub::Util                     qw(set_subname);
+use Sentry::Internal::Tracing::IgnoreSpans ();
+use Sys::Hostname                          ();
+use Sentry::Internal::Try                  qw(try_catch);
+use Sentry::Internal::Value                qw(described is_finite_number);
+use Sub::Util                              qw(set_subname);
 
 # Unknown options die (with debug) where init was called
 our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
@@ -501,41 +502,8 @@ sub _patterns ($value) {
   return [$patterns->@*];
 }
 
-# Strings and regexes matching the name, or filters of name and attributes:
-# { name => $pattern, attributes => { key => $value_or_pattern } }. As the
-# spec of spans says, a string matches names containing it.
 sub _span_patterns ($value) {
-  my @patterns;
-  for my $pattern (ref $value eq 'ARRAY' ? $value->@* : $value) {
-    push @patterns,
-      ref $pattern eq 'HASH'
-      ? _span_filter($pattern)
-      : _patterns([$pattern])->@*;
-  }
-  return \@patterns;
-}
-
-sub _has_regex ($value) {
-  return ref $value eq 'ARRAY' && any { ref $_ eq 'Regexp' } $value->@*;
-}
-
-sub _span_filter ($filter) {
-  my %filter = $filter->%*;
-  my ($name, $attributes) = delete @filter{qw(name attributes)};
-  die "unknown keys @{[ sort keys %filter ]} in a filter of ignore_spans\n"
-    if %filter;
-  die "a filter of ignore_spans needs a name or attributes\n"
-    if !defined $name && !defined $attributes;
-  die "the attributes of a filter of ignore_spans are no hash\n"
-    if defined $attributes && ref $attributes ne 'HASH';
-
-  # The spec compares lists strictly: a regex in one would never match
-  die "lists in a filter of ignore_spans match equal lists, without regexes\n"
-    if any { _has_regex($_) } values(($attributes // {})->%*);
-  return {
-    defined $name ? (name => _patterns($name)->[0]) : (),
-    attributes => { ($attributes // {})->%* },
-  };
+  return Sentry::Internal::Tracing::IgnoreSpans->parse($value)->patterns;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

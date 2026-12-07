@@ -2,7 +2,7 @@ package Sentry::Internal::Tracing::SpanStart;
 use Sentry::Internal::Base;
 
 use Sentry::Internal::Logger                      qw(logger);
-use Sentry::Internal::Tracing::IgnoreSpans        qw(is_ignored_span);
+use Sentry::Internal::Tracing::IgnoreSpans        ();
 use Sentry::Internal::Tracing::PropagationContext ();
 use Sentry::Internal::Tracing::Sampling           qw(decide_sampling);
 use Sentry::Internal::Transport::ClientReports    ();
@@ -143,7 +143,8 @@ sub _is_ignored ($client, $name, $attributes) {
   return
        $patterns
     && $patterns->@*
-    && is_ignored_span($patterns, $name, $attributes);
+    && Sentry::Internal::Tracing::IgnoreSpans->of($patterns)
+    ->matches($name, $attributes);
 }
 
 1;

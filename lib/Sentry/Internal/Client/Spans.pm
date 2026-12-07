@@ -59,6 +59,14 @@ sub capture ($self, $span, $scope, $client) {
   }
 
   $payload->{attributes} = _normalized($options, $payload->{attributes});
+  $payload->{links}      = [
+    map {
+      ref $_->{attributes} eq 'HASH'
+        ? { $_->%*, attributes => _normalized($options, $_->{attributes}) }
+        : $_
+    } $payload->{links}->@*
+    ]
+    if $payload->{links};
   $payload = _before_send_span($options, $payload);
   _set_missing($payload->{attributes},
     legacy_insights_attributes($payload->{attributes}));
@@ -200,17 +208,11 @@ sub _normalized ($options, $attributes) {
   return \%normalized;
 }
 
-# The hook gets a copy with plain attributes and may change name and
-# attributes; it cannot drop the span
+# The hook gets a deep copy with plain attributes and may change name and
+# attributes; it cannot drop the span. Spec: telemetry/spans/#data-scrubbing
 sub _before_send_span ($options, $payload) {
   my $hook = $options->{before_send_span} or return $payload;
-  my $copy = {
-    $payload->%*,
-    attributes => { $payload->{attributes}->%* },
-    $payload->{links}
-    ? (links => [map { +{%$_} } $payload->{links}->@*])
-    : (),
-  };
+  my $copy = _deep_copy($payload);
   my ($result, $failed)
     = call_hook(before_send_span => $hook, $copy, {}, 'its changes');
   return $payload if $failed;
@@ -228,6 +230,16 @@ sub _before_send_span ($options, $payload) {
     if defined $result->{status}
     && ($result->{status} eq 'ok' || $result->{status} eq 'error');
   return \%changed;
+}
+
+# Of normalized data (attributes of span and links): hashes, lists and
+# plain values, no cycles
+sub _deep_copy ($data) {
+  return
+    ref $data eq 'HASH'
+    ? { map { ($_ => _deep_copy($data->{$_})) } keys $data->%* }
+    : ref $data eq 'ARRAY' ? [map { _deep_copy($_) } $data->@*]
+    :                        $data;
 }
 
 sub _serialized ($payload) {

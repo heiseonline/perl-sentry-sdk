@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Internal::JSON qw(encode_json);
-use Sentry::Internal::Text qw(truncate trim);
+use Sentry::Internal::Text qw(base_name truncate trim);
 
 it 'truncate()' => sub {
   is_deeply [
@@ -36,6 +36,14 @@ it 'truncate() keeps numbers' => sub {
 it 'trim()' => sub {
   is_deeply [map { trim($_) } " \t a b \n", 'a', " \n ", ''],
     ['a b', 'a', '', ''];
+};
+
+it 'base_name()' => sub {
+  is_deeply [
+    map { base_name($_) } '/srv/a.zip',
+    'C:\\Temp\\b.txt', 'dir/', 'c', '/', '', undef, "x/\nnew line"
+    ],
+    ['a.zip', 'b.txt', 'dir', 'c', undef, undef, undef, "\nnew line"];
 };
 
 runtests;

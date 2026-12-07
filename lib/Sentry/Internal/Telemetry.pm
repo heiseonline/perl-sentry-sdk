@@ -1,17 +1,18 @@
 package Sentry::Internal::Telemetry;
 use Sentry::Internal::Base -base;
 
-use Sentry::Internal::Attributes               qw(typed_attributes);
-use Sentry::Internal::Clock                    ();
-use Sentry::Envelope::Item                     ();
-use Sentry::Internal::Hook                     qw(call_hook);
-use Sentry::Internal::JSON                     qw(false true);
-use Sentry::Internal::Logger                   qw(logger);
-use Sentry::Internal::Normalizer               ();
-use Sentry::Scope                              ();
-use Sentry::Internal::Scope::Attributes        ();
-use Sentry::Internal::Transport::ClientReports qw(BEFORE_SEND CALLBACK_ERROR);
-use Sentry::Internal::Value                    qw(is_finite_number);
+use Sentry::Internal::Attributes        qw(typed_attributes);
+use Sentry::Internal::Clock             ();
+use Sentry::Envelope::Item              ();
+use Sentry::Internal::Hook              qw(call_hook);
+use Sentry::Internal::JSON              qw(false true);
+use Sentry::Internal::Logger            qw(logger);
+use Sentry::Internal::Normalizer        ();
+use Sentry::Scope                       ();
+use Sentry::Internal::Scope::Attributes ();
+use Sentry::Internal::Transport::ClientReports
+  qw(BEFORE_SEND CALLBACK_ERROR IGNORED INVALID);
+use Sentry::Internal::Value qw(is_finite_number);
 
 # Logs and metrics, see https://develop.sentry.dev/sdk/telemetry/logs/ and
 # https://develop.sentry.dev/sdk/telemetry/metrics/: what the client does
@@ -42,8 +43,12 @@ use constant _HOOK =>
 sub capture_log ($self, $log, $scope = undef) {
   my $level  = $log->{level} // '';
   my $number = _SEVERITY_NUMBERS->{$level};
-  return logger->warn("Dropping a log of unknown level '$level'") if !$number;
-  return logger->warn('Dropping a log without body') if !defined $log->{body};
+  my $problem
+    = !$number              ? "of unknown level '$level'"
+    : !defined $log->{body} ? 'without body'
+    :                         undef;
+  return $self->_drop_invalid(log => $log, "Dropping a log $problem")
+    if defined $problem;
 
   my $attributes
     = _normalized($self->options, _with_scope_attributes($scope, $log));
@@ -67,9 +72,10 @@ sub capture_metric ($self, $metric, $scope = undef) {
     : !defined $name || ref $name || !length $name ? 'no name'
     : !is_finite_number($value)                    ? 'no finite number as value'
     :                                                undef;
-  return logger->warn(sprintf q{Dropping the metric '%s': %s}, $name // '',
-    $problem)
-    if defined $problem;
+  return $self->_drop_invalid(
+    trace_metric => $metric,
+    sprintf q{Dropping the metric '%s': %s}, $name // '', $problem
+  ) if defined $problem;
 
   my $attributes
     = _normalized($self->options, _with_scope_attributes($scope, $metric));
@@ -155,8 +161,10 @@ sub _normalized ($options, $attributes) {
 sub _buffer ($self, $type, $telemetry) {
   my $in_hook   = $self->_in_hook;
   my $hook_name = _HOOK->{$type};
-  return logger->log("Dropping a $type captured in $hook_name")
-    if $in_hook->{$type};
+  if ($in_hook->{$type}) {
+    logger->log("Dropping a $type captured in $hook_name");
+    return $self->_record_lost(IGNORED, $type, $telemetry);
+  }
   if (my $hook = $self->options->{$hook_name}) {
     local $in_hook->{$type} = !!1;    ## no critic (Variables::ProhibitLocalVars)
     my ($result, $failed) = call_hook($hook_name, $hook, $telemetry, {}, 'it');
@@ -177,6 +185,27 @@ sub _buffer ($self, $type, $telemetry) {
 
 sub _discard ($self, $reason, $type, $telemetry) {
   logger->log("A $type was discarded by " . _HOOK->{$type});
+  return $self->_record_lost($reason, $type, $telemetry);
+}
+
+# Counted with the bytes of what was given: what it is short of (a valid
+# level, a finite value) does not make it smaller. Infinities become text,
+# as JSON has none.
+# Spec: telemetry/client-reports/#log-byte-outcomes
+sub _drop_invalid ($self, $type, $given, $warning) {
+  logger->warn($warning);
+  my %given = map { ($_ => _json_value($given->{$_})) }
+    grep { defined $given->{$_} } keys $given->%*;
+  $given{attributes} = _normalized($self->options,
+    ref $given{attributes} eq 'HASH' ? $given{attributes} : {});
+  return $self->_record_lost(INVALID, $type, \%given);
+}
+
+sub _json_value ($value) {
+  return ref $value || is_finite_number($value) ? $value : "$value";
+}
+
+sub _record_lost ($self, $reason, $type, $telemetry) {
   $self->sender->record_lost_item($reason,
     Sentry::Envelope::Item->for_batch($type, [_serialized($telemetry)]));
   return;

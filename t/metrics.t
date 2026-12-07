@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(stderr_of);
-use Local::Scopes  qw(fresh_scopes);
+use Local::Capture  qw(stderr_of);
+use Local::Recorded qw(discards);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Envelope::Item;
 use Sentry::Internal::JSON qw(decode_json encode_json false);
 use Sentry::SDK;
@@ -148,6 +149,49 @@ describe 'Sentry::SDK->metrics' => sub {
     ];
   };
 
+  # Spec: telemetry/metrics/#debug-logging
+  it 'prints what it records with debug' => sub {
+    my $stderr = stderr_of {
+      init(debug => 1);
+      Sentry::SDK->metrics->count('orders', 2);
+      Sentry::SDK->metrics->gauge('queue.length', 3.5);
+      Sentry::Internal::Logger::logger()->set_debug(0);
+    };
+
+    is_deeply [grep {/Sentry::Metrics/} split /\n/, $stderr],
+      [
+        '[Sentry::Metrics] [counter] orders: 2',
+        '[Sentry::Metrics] [gauge] queue.length: 3.5'
+      ];
+  };
+
+  # Spec: telemetry/metrics/#tracing-association
+  it 'is linked to the trace and the active span' => sub {
+    init(traces_sample_rate => 1);
+    my $span = Sentry::SDK->start_span({ name => 'job' });
+    Sentry::SDK->metrics->count('in.span');
+    $span->end;
+    Sentry::SDK->metrics->count('after');
+
+    is_deeply [map { [$_->@{qw(name trace_id span_id)}] } sent_metrics->@*],
+      [
+        ['in.span', "@{[ $span->trace_id ]}", "@{[ $span->span_id ]}"],
+        ['after',   trace_id(),               undef],
+      ];
+  };
+
+  # Spec: telemetry/metrics/#user-attributes
+  it 'sends the user the application set' => sub {
+    Sentry::SDK->set_user(
+      { id => 7, username => 'jane', email => 'jane@example.com' });
+    Sentry::SDK->metrics->count('logins');
+    my ($metric) = sent_metrics->@*;
+
+    is_deeply [map { $metric->{attributes}{$_} }
+        qw(user.id user.name user.email)],
+      [string('7'), string('jane'), string('jane@example.com')];
+  };
+
   it 'drops values that are no finite number and unknown options' => sub {
     my $stderr = stderr_of {
       Sentry::SDK->metrics->gauge('a', 'many');
@@ -159,7 +203,11 @@ describe 'Sentry::SDK->metrics' => sub {
       Sentry::SDK->metrics->gauge('f', 5, 'ms');
     };
 
-    is_deeply [[map { $_->{name} } sent_metrics->@*], [split /\n/, $stderr]],
+    is_deeply [
+      [map { $_->{name} } sent_metrics->@*],
+      [split /\n/, $stderr],
+      discards(),
+      ],
       [
         ['c', 'e', 'f'],
         [
@@ -170,7 +218,10 @@ describe 'Sentry::SDK->metrics' => sub {
           q{[Sentry] WARNING: Dropping the metric 'd': no finite number as value},
           '[Sentry] WARNING: Sentry::Metrics: ignoring 1 extra arguments',
           q{[Sentry] WARNING: Sentry::Metrics: ignoring options 'ms', no hash},
-        ]
+        ],
+
+        # Spec: telemetry/client-reports/#metric-byte-outcomes
+        [[invalid => 'trace_metric', 4], [invalid => 'trace_metric_byte', !!1]],
       ];
   };
 

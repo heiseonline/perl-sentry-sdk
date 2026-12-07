@@ -1,8 +1,6 @@
 package Sentry::Integration::ArchiveZip;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use File::Basename qw(basename);
-
 sub origin ($self) {'auto.file.archive_zip'}
 
 # Archive::Zip's status codes: methods return them instead of dying
@@ -72,8 +70,9 @@ sub _in_operation ($self, $op, $file, $code) {
 
   # Each returns a single status code, in any context: called in scalar
   # context, also when the application ignores it, the span gets it
+  my $name = $self->instrumentation->scrubber->file_name($file);
   return scalar $self->instrumentation->in_span(
-    { op => $op, defined $file ? (description => basename($file)) : (), },
+    { op => $op, defined $name ? (description => $name) : () },
     $code,
     sub ($span, $error, $status = undef) {
       return                     if !$span;
@@ -162,10 +161,13 @@ Adding single files, directories or strings gets no span: their data is
 read when the archive is written. Operations calling each other (e.g.
 C<writeToFileNamed> calls C<writeToFileHandle>) get one span.
 
-The span is named after the file (its base name; after its op for a file
-handle). Its attributes are C<file.size> (in bytes, of the archive, or of
-the extracted file) and,
-only with L<Sentry::SDK/"send_default_pii">, the path as given in C<file.path>.
+The span is named after the file, after its op for a file handle. File
+names may name people or customers: only with
+L<Sentry::SDK/"send_default_pii"> is it the base name, otherwise
+C<[Filtered]> and the extension, e.g. C<[Filtered].zip> (see
+L<Sentry::DataScrubber/"file_name">). Its attributes are C<file.size> (in
+bytes, of the archive, or of the extracted file) and, only with
+L<Sentry::SDK/"send_default_pii">, the path as given in C<file.path>.
 Archive::Zip returns status codes instead of dying: a code other than
 C<AZ_OK> gives the span the status C<error>. Return values and
 the error handler of Archive::Zip are unchanged; the stack traces in

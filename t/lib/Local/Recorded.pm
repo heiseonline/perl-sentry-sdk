@@ -5,8 +5,8 @@ use Exporter 'import';
 use List::Util qw(first);
 use Sentry::Scope;
 
-our @EXPORT_OK = qw(attributes_of breadcrumbs http_attributes recorded_spans
-  sent_spans spans_of start_root_span);
+our @EXPORT_OK = qw(attributes_of breadcrumbs discards http_attributes
+  recorded_spans sent_spans spans_of start_root_span);
 
 # What the integration tests compare of what the SDK recorded
 
@@ -14,6 +14,18 @@ our @EXPORT_OK = qw(attributes_of breadcrumbs http_attributes recorded_spans
 # freeze the clock (Sentry::Test::Clock) to compare them whole
 sub breadcrumbs () {
   return [map { +{%$_} } Sentry::Scope->get_isolation_scope->breadcrumbs->@*];
+}
+
+# The discards the transport of the client in effect counted, as [reason,
+# category, quantity]; of byte categories only whether there were bytes,
+# their number depends on the serialization
+sub discards () {
+  return [
+    map { [
+      $_->{reason}, $_->{category},
+      $_->{category} =~ /_byte\z/ ? $_->{quantity} > 0 : $_->{quantity}
+    ] } Sentry::Scope->get_client->transport->discarded_events->@*
+  ];
 }
 
 # A root span, active in the current scope, as a request's would be

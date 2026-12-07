@@ -1215,7 +1215,7 @@ not `https://example.com.elsewhere.example/`,
 Also add the W3C Trace Context header `traceparent` to outgoing requests,
 where the `sentry-trace` header goes (see ["trace\_propagation\_targets"](#trace_propagation_targets)),
 so that services traced with OpenTelemetry continue the trace (see
-[propagateTraceparent](https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagate-traceparent)).
+[propagateTraceparent](https://develop.sentry.dev/sdk/foundations/trace-propagation/#spec-propagate-traceparent)).
 Its flags are `01` for a sampled trace, `00` otherwise. Disabled by
 default, as the spec says.
 
@@ -1224,9 +1224,11 @@ default, as the spec says.
     Sentry::SDK->init({ org_id => '1234' });
 
 The id of the Sentry organization. It defaults to the one in the host of
-a DSN of sentry.io (`o1234.ingest.sentry.io`); set it for a self-hosted
-Sentry. Incoming traces of another organization are not continued, as
-their ids and sampling decision mean nothing to this one.
+a DSN of sentry.io (`o1234.ingest.sentry.io`); set it for a
+self-hosted Sentry and when events go through a local Relay, whose DSN
+has no organization in its host. Incoming traces of another organization
+are not continued, as their ids and sampling decision mean nothing to
+this one.
 
 ### strict\_trace\_continuation
 
@@ -1527,8 +1529,9 @@ hash with `name` and/or `attributes` spans matching all of them. In
 other values must be equal with the type they are sent with (`42`
 matches the number 42, not the string `"42"`), lists element by
 element, strings in them exactly (`['GET']` does not match
-`['GET /']`), without regexes (with one, `init` ignores
-the option with a warning). An ignored span is a [Sentry::Tracing::NoopSpan](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ANoopSpan): an ignored
+`['GET /']`), without regexes. `init` dies on patterns that would match no span or
+every one: a regex in a list, `undef`, a hash or an object as value, an
+empty string. An ignored span is a [Sentry::Tracing::NoopSpan](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ANoopSpan): an ignored
 root span drops its whole unit of work and passes on a negative sampling
 decision, so that the services it calls do not record the trace either;
 an ignored child makes its children children of its parent. Each is counted as `ignored` in the
@@ -2343,7 +2346,7 @@ leaves it. It returns what the block returns, in the context
 not caught and rethrown, so `$SIG{__DIE__}` runs once per `die`, and `$@`
 is what it would be without the span. `$!` and `$?` are what the block
 left. Afterwards the span active before is active again (see
-[setting spans on scope](https://develop.sentry.dev/sdk/telemetry/spans/#span-on-scope)).
+[setting spans on scope](https://develop.sentry.dev/sdk/telemetry/spans/#spec-span-on-scope)).
 The block runs also if the span is not recorded (it gets a
 [Sentry::Tracing::NoopSpan](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ANoopSpan)), and while the SDK is not initialized.
 

@@ -104,7 +104,7 @@ sub _request (
     # query string
     sensitive_query_parameters => $pii ? [] : [qw(query variables)],
 
-# https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#graphql-breadcrumbs:
+# https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#spec-graphql-breadcrumbs:
 # one breadcrumb of the operation, with what the HTTP client recorded
     take_breadcrumb => sub ($breadcrumb) { $$http_breadcrumb = $breadcrumb },
 
@@ -179,7 +179,7 @@ sub _is_client_error ($error) {
     && ($error->{type} // '') eq 'graphql';
 }
 
-# https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#graphql-breadcrumbs:
+# https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#spec-graphql-breadcrumbs:
 # type graphql, category the operation type, with the data of the HTTP
 # request (its attributes stay on the span: the document must not make
 # the event too big). Error messages of GraphQL servers may name what the
@@ -231,7 +231,7 @@ sub _failed ($self, $client, $request, $response) {
   return;
 }
 
-# https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#graphql-client-errors:
+# https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#spec-graphql-client-errors:
 # like a failed HTTP request, whatever its status, fingerprinted by
 # operation and status
 sub _capture ($self, $client, $request, $failed, $response) {

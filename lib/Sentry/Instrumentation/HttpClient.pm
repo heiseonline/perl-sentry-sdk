@@ -82,7 +82,7 @@ sub propagate_trace ($self, $span, $url, $header) {
   return;
 }
 
-# https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagate-traceparent:
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/#spec-propagate-traceparent:
 # version 00, flags 01 if sampled, 00 if not or not decided
 sub _w3c_traceparent ($sentry_trace) {
   my ($trace_id, $span_id, $sampled) = split /-/, $sentry_trace;
@@ -90,7 +90,7 @@ sub _w3c_traceparent ($sentry_trace) {
     ($sampled // '') eq '1' ? '01' : '00';
 }
 
-# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-breadcrumbs
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#spec-http-breadcrumbs
 use constant {
   _FIRST_INFO_STATUS    => 200,
   _FIRST_WARNING_STATUS => 400,

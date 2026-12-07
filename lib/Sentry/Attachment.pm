@@ -6,6 +6,7 @@ use File::Basename           qw(basename);
 use Scalar::Util             qw(blessed);
 use Sentry::Envelope::Item   ();
 use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Text   qw(base_name);
 use Sentry::Internal::Try    qw(try_catch);
 
 # https://develop.sentry.dev/sdk/telemetry/attachments/
@@ -72,7 +73,8 @@ sub to_envelope_item ($self, $max_size) {
     type    => 'attachment',
     payload => $bytes,
     headers => {
-      filename => $self->filename,
+      # Spec: telemetry/attachments/#wire-standard-attachment
+      filename => base_name($self->filename) // $self->filename,
       map { defined $self->$_ ? ($_ => $self->$_) : () }
         qw(content_type attachment_type)
     },
@@ -163,7 +165,7 @@ UTF-8 encoded.
 =head2 filename
 
 The name Sentry shows; default the file name of L</path>. Required with
-L</bytes>.
+L</bytes>. Sent without directories, as the protocol wants a file name.
 
 =head2 content_type
 

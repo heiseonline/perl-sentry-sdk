@@ -11,7 +11,7 @@ use Sentry::Internal::Runtime                          ();
 use Sentry::Internal::Attributes                       qw(header_attributes);
 use Sentry::Scope                                      ();
 use Sentry::Internal::ReleaseHealth::Session           qw(REQUEST);
-use Sentry::Internal::Tracing::IgnoreSpans             qw(is_ignored_span);
+use Sentry::Internal::Tracing::IgnoreSpans             ();
 use Sentry::Tracing::NoopSpan                          ();
 use Sentry::Internal::Transport::ClientReports         qw(EVENT_PROCESSOR);
 use Sentry::Internal::Transport::Queue                 ();
@@ -385,7 +385,8 @@ sub _ignore_route ($span) {
   my $patterns = Sentry::Scope->get_client->get_options->{ignore_spans};
   $span->ignore
     if $patterns->@*
-    && is_ignored_span($patterns, $span->get_name, $span->get_attributes);
+    && Sentry::Internal::Tracing::IgnoreSpans->of($patterns)
+    ->matches($span->get_name, $span->get_attributes);
   return;
 }
 
