@@ -22,8 +22,6 @@ sub _log ($level, @args) {
   # Sending a full batch must not change them
   local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
   my $template = shift @args;
-  return logger->warn("Sentry::Logs: $level without message")
-    if !defined $template;
 
   my ($parameters, $given_attributes);
   for my $arg (@args) {
@@ -32,9 +30,10 @@ sub _log ($level, @args) {
     else { logger->warn("Sentry::Logs: ignoring argument '$arg'") }
   }
 
+  # Without a template, the client drops it as invalid
   my %attributes = ($given_attributes // {})->%*;
-  my $body       = $template // '';
-  if ($parameters && $parameters->@*) {
+  my $body       = $template;
+  if (defined $template && $parameters && $parameters->@*) {
     $attributes{"sentry.message.parameter.$_"} = $parameters->[$_]
       for 0 .. $parameters->$#*;
     $attributes{'sentry.message.template'} = $template;
@@ -43,7 +42,7 @@ sub _log ($level, @args) {
       ->formatted;
   }
 
-  logger->log("[$level] $body", __PACKAGE__);
+  logger->log("[$level] $body", __PACKAGE__) if defined $body;
   Sentry::Scope->get_current_scope->capture_log(
     { level => $level, body => $body, attributes => \%attributes });
   return;

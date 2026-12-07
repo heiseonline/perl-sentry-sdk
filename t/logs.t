@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(stderr_of);
-use Local::Scopes  qw(fresh_scopes);
+use Local::Capture  qw(stderr_of);
+use Local::Recorded qw(discards);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::Internal::JSON qw(decode_json encode_json false true);
@@ -455,7 +456,8 @@ describe 'Sentry::SDK->logger' => sub {
     );
     Sentry::SDK->logger->info('outer');
 
-    is_deeply [map { $_->{body} } sent_logs->@*], ['outer'];
+    is_deeply [[map { $_->{body} } sent_logs->@*], discards(),],
+      [['outer'], [[ignored => 'log_byte', !!1], [ignored => 'log_item', 1]]];
   };
 
   it 'sends metrics a before_send_log records' => sub {
@@ -490,10 +492,22 @@ describe 'Sentry::SDK->logger' => sub {
       [
         ['took 0 ms', 'took %99999999999999999999d ms'],
         [
-          '[Sentry] WARNING: Sentry::Logs: info without message',
+          '[Sentry] WARNING: Dropping a log without body',
           q{[Sentry] WARNING: Sentry::Logs: ignoring argument 'extra'},
         ]
       ];
+  };
+
+  # Spec: telemetry/client-reports/#log-byte-outcomes
+  it 'counts logs it drops as invalid, with their bytes' => sub {
+    stderr_of {
+      Sentry::SDK->logger->info;
+      Sentry::Scope->get_current_scope->capture_log(
+        { level => 'loud', body => 'hello' });
+    };
+
+    is_deeply [sent_logs(), discards(),],
+      [[], [[invalid => 'log_byte', !!1], [invalid => 'log_item', 2]]];
   };
 };
 

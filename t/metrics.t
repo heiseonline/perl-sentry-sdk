@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(stderr_of);
-use Local::Scopes  qw(fresh_scopes);
+use Local::Capture  qw(stderr_of);
+use Local::Recorded qw(discards);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Envelope::Item;
 use Sentry::Internal::JSON qw(decode_json encode_json false);
 use Sentry::SDK;
@@ -159,7 +160,11 @@ describe 'Sentry::SDK->metrics' => sub {
       Sentry::SDK->metrics->gauge('f', 5, 'ms');
     };
 
-    is_deeply [[map { $_->{name} } sent_metrics->@*], [split /\n/, $stderr]],
+    is_deeply [
+      [map { $_->{name} } sent_metrics->@*],
+      [split /\n/, $stderr],
+      discards(),
+      ],
       [
         ['c', 'e', 'f'],
         [
@@ -170,7 +175,10 @@ describe 'Sentry::SDK->metrics' => sub {
           q{[Sentry] WARNING: Dropping the metric 'd': no finite number as value},
           '[Sentry] WARNING: Sentry::Metrics: ignoring 1 extra arguments',
           q{[Sentry] WARNING: Sentry::Metrics: ignoring options 'ms', no hash},
-        ]
+        ],
+
+        # Spec: telemetry/client-reports/#metric-byte-outcomes
+        [[invalid => 'trace_metric', 4], [invalid => 'trace_metric_byte', !!1]],
       ];
   };
 
