@@ -228,6 +228,25 @@ An error in Sentry is not a span with an error status and a stack trace as text.
   <sub>The error at the top of this page in its trace: the backend request continues the frontend's trace.</sub>
 </p>
 
+The same spans fill Sentry's Insights pages for backends, without further setup:
+
+<p align="center">
+  <img src="images/insights-queries.png" alt="Sentry's Queries page: queries per minute and average duration over time, and the parameterized queries ranked by the time spent in them">
+  <br>
+  <sub>Queries: every statement parameterized, so the same query from different requests adds up.</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="images/insights-caches.png" alt="Sentry's Caches page: miss rate and throughput over time, and per transaction the average size of cached values, requests per minute and miss rate"></td>
+    <td width="50%"><img src="images/insights-requests.png" alt="Sentry's Outbound API Requests page: requests per minute, average duration and the rate of 3xx, 4xx and 5xx responses per called service"></td>
+  </tr>
+  <tr>
+    <td><sub>Caches: hits, misses and value sizes of Memcached and Redis per transaction.</sub></td>
+    <td><sub>Outbound API Requests: every service the application calls, with its error rates.</sub></td>
+  </tr>
+</table>
+
 ### Releases, crons and logs
 
 <table>
