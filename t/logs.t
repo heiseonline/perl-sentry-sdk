@@ -481,6 +481,18 @@ describe 'Sentry::SDK->logger' => sub {
       [['outer'], ['logs.seen']];
   };
 
+  # Spec: telemetry/logs/#debug-mode
+  it 'prints what it sends with debug' => sub {
+    my $stderr = stderr_of {
+      init(debug => 1);
+      Sentry::SDK->logger->warn('disk %s full', ['/var']);
+      Sentry::Internal::Logger::logger()->set_debug(0);
+    };
+
+    is_deeply [grep {/Sentry::Logs/} split /\n/, $stderr],
+      ['[Sentry::Logs] [warn] disk /var full'];
+  };
+
   it 'reports wrong arguments instead of dying' => sub {
     my $stderr = stderr_of {
       Sentry::SDK->logger->info;
