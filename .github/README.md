@@ -791,25 +791,6 @@ CPAN installs the newest release of everything by default. To deploy exactly wha
 | mod_perl | 2.0, prefork MPM |
 | Sentry | sentry.io and self-hosted 26.8 or newer; older versions drop the spans |
 
-## Overhead
-
-What the SDK adds, measured with [`xt/bench`](../xt/bench) on an Apple M5 Pro with perl 5.40.1 on macOS 26: median of 7 runs, nothing sent over the network (envelopes are serialized as for sending, then dropped). Other machines give other numbers; run `perl xt/bench/run.pl` on yours.
-
-| Per request | PSGI | CGI::Application | Mojolicious |
-|---|---|---|---|
-| SDK loaded, no DSN | 0.12 ms | 0.24 ms | 0.15 ms |
-| Errors only (`traces_sample_rate` 0) | 0.19 ms | 0.33 ms | 0.26 ms |
-| Every request traced (`traces_sample_rate` 1) | 0.47 ms | 0.61 ms | 0.54 ms |
-
-| Per call | Errors only | Traced |
-|---|---|---|
-| DBI query | 50 µs | 200 µs |
-| HTTP::Tiny request | 80 µs | 210 µs |
-
-A breadcrumb costs 1.4 µs, a Mojo::Log line 20 µs (it becomes a breadcrumb) or 80 µs with `enable_logs`, `capture_exception` 0.75 ms.
-
-Loading the SDK takes about 60 ms and 26 MB per process. Preforking servers (hypnotoad, Starman, FastCGI process managers) that load it before forking share part of that memory between their workers (copy-on-write; not measured here).
-
 ## Upgrading from 1.x
 
 Coming from 1.x, upgrade straight to 2.1.0. Since 2.0, scopes replace the hub, request data is private by default, and the names of transactions and spans follow Sentry's conventions. The [migration guide](../MIGRATION.md) lists every incompatible change with before/after code.
