@@ -7,9 +7,21 @@ use Cwd            qw(getcwd);
 use JSON::PP       ();
 use Local::Mock    qw(stub);
 use Local::Options qw(unset_options);
+use Sentry::Integration::Base;
+use Sentry::Integration::Logging;
 use Sentry::Options;
 use Sentry::Transport::Memory;
 use Sys::Hostname 'hostname';
+
+package My::App::Logging {
+  use parent -norequire, 'Sentry::Integration::Logging';
+  sub install ($self) { }
+}
+
+package My::App::Other {
+  use parent -norequire, 'Sentry::Integration::Base';
+  sub install ($self) { }
+}
 
 sub normalized_with_warnings ($options) {
   my $normalized;
@@ -381,6 +393,33 @@ describe 'Sentry::Options' => sub {
         . qq{$valid; unknown: 'Sentry::Integration::Log4perl'},
         qq{Invalid option enable_logs, an ARRAY reference: $valid; unknown: undef, ''},
       ];
+  };
+
+  # An application's own logging integration, configured in integrations
+  describe 'with own logging integrations' => sub {
+    my %integrations
+      = (integrations => [My::App::Logging->new, My::App::Other->new]);
+
+    it 'takes their class names' => sub {
+      is_deeply normalized_with_warnings({
+        %integrations, enable_logs => ['My::App::Logging', 'Log4perl'] })
+        ->[0]{enable_logs}, ['Log4perl', 'My::App::Logging'];
+    };
+
+    it 'refuses classes that are no configured logging integration' => sub {
+      my $valid = 'a list of logging integrations (Log4perl, MojoLog)';
+      is_deeply [
+        error_of({ %integrations, enable_logs => ['My::App::Other'] }),
+        error_of({ enable_logs                => ['My::App::Logging'] }),
+        ],
+        [
+            'Invalid option enable_logs, an ARRAY reference: a list of logging '
+          . q{integrations (Log4perl, MojoLog, My::App::Logging); }
+          . q{unknown: 'My::App::Other'},
+          'Invalid option enable_logs, an ARRAY reference: '
+          . qq{$valid; unknown: 'My::App::Logging'},
+        ];
+    };
   };
 
   it 'refuses SENTRY_ENABLE_LOGS that turns on what it does not name' => sub {

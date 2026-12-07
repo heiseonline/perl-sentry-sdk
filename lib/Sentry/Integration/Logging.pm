@@ -73,9 +73,10 @@ sub new ($class, @args) {
 }
 
 # Spec: telemetry/logs/#auto-emitted-logs (an opt-in per integration). A
-# subclass is named like the integration it is based on.
+# subclass is named like the integration it is based on, an application's
+# own integration by its class.
 sub setup ($self, $client) {
-  $self->_logs_enabled(any { $self->isa("Sentry::Integration::$_") }
+  $self->_logs_enabled(any { $self->isa(/::/ ? $_ : "Sentry::Integration::$_") }
       $client->get_options->{enable_logs}->@*);
   return;
 }
@@ -364,7 +365,9 @@ Undoes L</"ignore_logger"> of the same pattern.
 Takes from L<Sentry::SDK/"enable_logs"> of the client whether it names
 the integration, see L<Sentry::Integration::Base/"setup">. A subclass of
 L<Sentry::Integration::Log4perl> or L<Sentry::Integration::MojoLog> is
-named like the integration it is based on.
+named like the integration it is based on; an own integration built on
+this class by its class name (C<< enable_logs => ['My::App::Logging'] >>),
+which must then be configured in L<Sentry::SDK/"integrations">.
 
 =head2 wants
 

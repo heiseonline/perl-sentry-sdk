@@ -1647,8 +1647,11 @@ against a quota of their own, and an application may log a lot. As the
 [spec](https://develop.sentry.dev/sdk/telemetry/logs/#spec-auto-emitted-logs)
 asks, each integration is turned on by name, so that a logging
 integration added in a later version sends nothing until it is named.
-`init` dies on a true value instead of a list, and on unknown names; a
-false value is the same as `[]`. Logs sent with ["logger"](#logger) do not need
+An application's own logging integration, built on
+[Sentry::Integration::Logging](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ALogging) and configured in ["integrations"](#integrations), is
+named by its class (`enable_logs => ['My::App::Logging']`). `init`
+dies on a true value instead of a list, and on names of no such
+integration, naming the valid ones; a false value is the same as `[]`. Logs sent with ["logger"](#logger) do not need
 it.
 
 Defaults to the `SENTRY_ENABLE_LOGS` environment variable, the names

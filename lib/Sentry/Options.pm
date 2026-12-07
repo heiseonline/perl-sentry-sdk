@@ -23,6 +23,9 @@ our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
 # misconfigured SDK must not run on as if configured, and the code reading
 # options runs inside instrumented calls of the application, where it must
 # not die. A validator returns the normalized value or dies with the reason.
+# The validators that get all options given as well
+use constant _WITH_OPTIONS => { enable_logs => 1 };
+
 use constant _CALLBACKS => qw(before_breadcrumb before_send
   before_send_feedback before_send_log before_send_metric before_send_span
   traces_sampler);
@@ -156,7 +159,7 @@ my %DEFAULTS = (
 sub new ($class, $given = {}) {
   my (%options, @invalid);
   for my $name (sort keys %VALIDATORS) {
-    my ($value, $error) = _validated($name, $given->{$name});
+    my ($value, $error) = _validated($name, $given->{$name}, $given);
     push @invalid, join '', "Invalid option $name, ",
       described($given->{$name}), ": $error"
       if defined $error;
@@ -224,10 +227,15 @@ sub callback_names ($package) {
 }
 
 # The normalized value (undef if unset), and the reason if it is invalid
-sub _validated ($name, $value) {
+# $given: all options given, for validators that check a value against
+# others (_WITH_OPTIONS)
+sub _validated ($name, $value, $given = {}) {
   return undef if !defined $value;
   return try_catch(
-    sub { scalar $VALIDATORS{$name}->($value) },
+    sub {
+      scalar $VALIDATORS{$name}
+        ->($value, _WITH_OPTIONS->{$name} ? $given : ());
+    },
     sub ($error) { (undef, $error =~ s/\n\z//r) }
   );
 }
@@ -255,7 +263,9 @@ sub with_env ($package, $options) {
     my $value = Sentry::Env::get('SENTRY_' . uc $name) // next;
     my $parse = $ENV_PARSERS{$name};
     $options{$name}
-      = $parse ? try_catch(sub { $parse->($value) }, sub ($) {undef}) : $value;
+      = $parse
+      ? try_catch(sub { $parse->($value, $options) }, sub ($) {undef})
+      : $value;
   }
   return \%options;
 }
@@ -270,11 +280,10 @@ sub for_init ($package, $given) {
     next if defined $given->{$name};
     my $variable = 'SENTRY_' . uc $name;
     my $value    = Sentry::Env::get($variable) // next;
-    my $parse    = $ENV_PARSERS{$name}         // sub ($value) {$value};
-    my (undef, $error) = try_catch(
-      sub { _validated($name, $parse->($value)) },
-      sub ($error) { (undef, $error =~ s/\n\z//r) }
-    );
+    my $parse    = $ENV_PARSERS{$name}         // sub ($value, $) {$value};
+    my (undef, $error)
+      = try_catch(sub { _validated($name, $parse->($value, $given), $given) },
+        sub ($error) { (undef, $error =~ s/\n\z//r) });
     push @invalid, "Invalid $variable '$value': $error" if defined $error;
   }
   Carp::croak(join "\n", @invalid) if @invalid;
@@ -283,15 +292,15 @@ sub for_init ($package, $given) {
 
 # Words other than the flag words are no flag: whether personal data or
 # logs are sent must not hinge on a typo
-sub _env_flag ($value) {
+sub _env_flag ($value, $) {
   return Sentry::Env::flag($value)
     // die "not a flag (${\ Sentry::Env::FLAG_WORDS })\n";
 }
 
 # Names separated by commas or spaces, or a flag word to turn logs off
-sub _env_logging_integrations ($value) {
+sub _env_logging_integrations ($value, $given) {
   return _logging_integrations(Sentry::Env::flag($value)
-      // [grep {length} split /[\s,]+/, $value]);
+      // [grep {length} split /[\s,]+/, $value], $given);
 }
 
 # Spec: telemetry/traces/#sdk-configuration
@@ -336,10 +345,12 @@ sub _flag ($value) {
 # Spec: telemetry/logs/#auto-emitted-logs
 use constant LOGGING_INTEGRATIONS => qw(Log4perl MojoLog);
 
-sub _logging_integrations ($value) {
-  my $valid = 'a list of logging integrations ('
-    . join(', ', LOGGING_INTEGRATIONS) . ')';
-  my %known = map { ($_ => 1) } LOGGING_INTEGRATIONS;
+# An application's own logging integrations are named by their class, and
+# must be in the option integrations
+sub _logging_integrations ($value, $given = {}) {
+  my @names = (LOGGING_INTEGRATIONS, _own_logging_integrations($given));
+  my $valid = "a list of logging integrations (@{[ join ', ', @names ]})";
+  my %known = map { ($_ => 1) } @names;
   if (ref $value ne 'ARRAY') {
     my $flag = Sentry::Env::flag($value);
     return []                  if defined $flag && !$flag;
@@ -354,6 +365,15 @@ sub _logging_integrations ($value) {
     . "\n"
     if @unknown;
   return [uniq sort $value->@*];
+}
+
+sub _own_logging_integrations ($given) {
+  my $integrations = $given->{integrations};
+  return if ref $integrations ne 'ARRAY';
+  return uniq sort grep { !/\ASentry::Integration::\w+\z/ }
+    map  { ref $_ }
+    grep { blessed $_ && $_->isa('Sentry::Integration::Logging') }
+    $integrations->@*;
 }
 
 sub _rate ($value) {
