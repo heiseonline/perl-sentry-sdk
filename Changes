@@ -6,8 +6,7 @@ Revision history for Sentry-SDK
   Upgrading from 1.x: read the migration guide first, MIGRATION.md in the
   distribution or
   https://github.com/heiseonline/perl-sentry-sdk/blob/master/MIGRATION.md
-  Upgrading from 2.0.0: the incompatible changes below say what to change;
-  MIGRATION.md sums them up in "From 2.0.0".
+  Upgrading from 2.0.0: the incompatible changes below say what to change.
 
   2.1.0 sends spans instead of transactions and follows Sentry's SDK
   specification (https://develop.sentry.dev/sdk/) more closely; a change

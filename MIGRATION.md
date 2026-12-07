@@ -5,8 +5,7 @@ changes in behavior that otherwise make data go missing or look different
 in Sentry. New features are described in
 [`Sentry::SDK`](https://metacpan.org/pod/Sentry::SDK) and
 [`Sentry::SDK::Manual`](https://metacpan.org/pod/Sentry::SDK::Manual), all
-changes in [Changes](Changes). Coming from 2.0.0, read
-[From 2.0.0](#from-200) as well.
+changes in [Changes](Changes).
 
 ## Checklist
 
@@ -107,6 +106,9 @@ span of each request themselves.
 - `description` becomes `name`, `op` the attribute `sentry.op`, `data` and
   `$span->set_tag` become attributes (`set_attribute`).
 - `Sentry::Tracing::Transaction` and `Sentry::Tracing::Status` are gone.
+- The options `before_send_transaction`, `ignore_transactions` and
+  `max_spans` are gone: use `before_send_span` and `ignore_spans`.
+- Events no longer carry `contexts.trace.dynamic_sampling_context`.
 - `start_span` never returns `undef`; unsampled, it returns a span that
   records nothing.
 - The status of a span is `ok` or `error`; the HTTP status is in the
@@ -219,6 +221,13 @@ Sentry::SDK->init({
   `use Sentry::Severity qw(WARNING)`. The old class methods die when the
   line runs, so search the code for `Sentry::Severity->`; a misspelt
   constant stops compilation.
+- `before_send` and event processors get stack traces as hashes, not
+  `Sentry::Stacktrace` objects.
+- Processors run in the order of the spec's event pipeline: those of the
+  scopes before the integrations and global ones, `ignore_errors` after
+  them. A processor that dies drops the event.
+  `Sentry::Scope->apply_to_event` applies only the data of the scope;
+  `Sentry::Client->apply_integrations` is gone.
 - `add_feature_flag` takes booleans only (a comparison, a JSON boolean,
   `1` or `0`). Others, e.g. `'off'` or `undef`, are ignored with a
   warning instead of counting by Perl's truth.
@@ -433,6 +442,9 @@ so is `Sentry::Integration::CaptureWarn`. Spans and breadcrumbs go
 through `$integration->instrumentation`, which scrubs what it records. See
 [`Sentry::Integration::Base`](https://metacpan.org/pod/Sentry::Integration::Base)
 and [`Sentry::Instrumentation`](https://metacpan.org/pod/Sentry::Instrumentation).
+`Sentry::Integration::Patcher` moved to
+[`Sentry::Instrumentation::Patcher`](https://metacpan.org/pod/Sentry::Instrumentation::Patcher);
+`Sentry::Client->update_callbacks` is gone.
 
 ```perl
 use parent 'Sentry::Integration::Base';
@@ -466,94 +478,3 @@ is $sentry->root_spans->[0]{name}, 'GET /users/:id';
 Sentry::Test->stop;
 ```
 
-## From 2.0.0
-
-2.1.0 changes some of what 2.0.0 introduced. The details are in
-[Changes](Changes).
-
-- Tracing sends spans instead of transactions: Sentry 26.8 or newer, also
-  self-hosted. `start_transaction`, `Sentry::Tracing::Transaction`,
-  `start_child` and `finish` are gone; use `start_span` and `end`
-  ([more](#tracing)). The options `before_send_transaction`,
-  `ignore_transactions` and `max_spans` are gone: use `before_send_span`
-  and `ignore_spans`. Event processors no longer get transactions.
-- `before_send` no longer drops traces: see
-  [Dropping requests from tracing](#dropping-requests-from-tracing).
-- [`Sentry::Test`](https://metacpan.org/pod/Sentry::Test) has `spans`,
-  `root_spans` and `last_root_span` instead of `transactions` and
-  `last_transaction`.
-- `traces_sampler` returns a number; booleans sample nothing. A string in
-  `trace_propagation_targets` matches URLs containing it, no longer a host
-  or URL prefix.
-- `capture_feedback` takes `contact_email` instead of `email`;
-  `max_request_body_size` takes `none` instead of `never`.
-- `Sentry::Severity` has constants instead of class methods
-  ([more](#hooks-and-capturing)); `add_feature_flag` takes booleans only.
-- `init` dies on invalid option values, also of `SENTRY_*` variables,
-  instead of falling back to the default; `CGI::Application::Plugin::Sentry`
-  then serves requests without Sentry ([more](#options-and-debugging)).
-  `init` also reads `SENTRY_DIST`, `SENTRY_SERVER_NAME`,
-  `SENTRY_SAMPLE_RATE` and `SENTRY_ENABLE_LOGS`. Constructors of SDK
-  classes die on unknown arguments. An integration passed as instance
-  needs its class loaded first.
-- `enable_logs` takes the logging integrations to send logs of instead of
-  a flag, as the logs spec wants an opt-in per integration:
-  `enable_logs => 1` becomes `enable_logs => ['Log4perl', 'MojoLog']` (or
-  the one the application uses), `SENTRY_ENABLE_LOGS=1` becomes
-  `SENTRY_ENABLE_LOGS=Log4perl,MojoLog`. `init` dies on a true value or an
-  unknown name. `Sentry::SDK->logger` never needed the option.
-- Hooks and processors: `before_send` and event processors get stack
-  traces as hashes, not objects, and no
-  `contexts.trace.dynamic_sampling_context`; events carry breadcrumbs as
-  `{ values => [...] }` (also in `Sentry::Test`). Processors run in the
-  order of the spec's event pipeline (those of the scopes before the
-  integrations and global ones, `ignore_errors` after them); one that dies
-  drops the event. `Sentry::Scope->apply_to_event` applies only the data of
-  the scope, `Sentry::Client->apply_integrations` is gone. An active span
-  forks the current scope. Without an active client, `configure_scope`
-  does not call its callback.
-- Mojolicious string exceptions have the type `Error`, no longer
-  `Mojo::Exception`: adapt `ignore_errors` and hooks testing that type.
-- `Sentry::Scope->set_scopes` is gone: use
-  [`Sentry::Scope::Context`](https://metacpan.org/pod/Sentry::Scope::Context)
-  (`enter` and `restore`) or `use_scopes`.
-- Own integrations override `process_event` instead of adding a global
-  event processor in `setup_once`, which gets no arguments. Their
-  building blocks moved: `Sentry::Integration::Patcher` to
-  [`Sentry::Instrumentation::Patcher`](https://metacpan.org/pod/Sentry::Instrumentation::Patcher),
-  `Sentry::Web::*` to `Sentry::Instrumentation::Web::*`,
-  `Sentry::Integration::CacheSpan` to
-  [`Sentry::Instrumentation::Cache`](https://metacpan.org/pod/Sentry::Instrumentation::Cache);
-  the span and breadcrumb helpers of `Sentry::Integration::Base` are
-  methods of `$integration->instrumentation`. `record` of
-  [`Sentry::Integration::Logging`](https://metacpan.org/pod/Sentry::Integration::Logging)
-  takes key-value pairs.
-- `Sentry::Client->update_callbacks`, `Sentry::Options->with`, `force`,
-  `with_forced` and `last_given` are gone; `Client->integrations` is an
-  internal object (`Sentry::Internal::Client::Integrations`).
-- What Sentry shows changes: database span names hold the parameterized
-  query (literals as `?`), span attributes use Sentry's keys (e.g.
-  `code.file.path`, `url.full`, `db.query.parameter.<position>`; the query
-  source of slow database spans is `code.function.name`, fully qualified,
-  instead of `code.function` and `code.namespace`),
-  `OPTIONS` requests are not traced, errors carry the loaded modules,
-  `capture_message` with `attach_stacktrace` sends a synthetic exception,
-  Archive::Zip spans are named `[Filtered].zip` without
-  `send_default_pii`, instead of the file's name,
-  CGI::Application requests are named after method, class and run mode
-  (`GET My::App#show`), and exceptions of the logging integrations have
-  the mechanism of their origin (e.g. `auto.log.log4perl`). Adapt searches
-  and alerts on the old names. Issues of DBI errors, template errors,
-  Mojolicious string exceptions and frames grouped by source line regroup
-  once.
-- What the application sets itself (`set_user`, `set_extra`, contexts,
-  `add_breadcrumb`, span attributes, logs, metrics) is no longer scrubbed,
-  as the
-  [spec](https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing)
-  demands: filter it in `before_send` and its kin.
-- Outgoing HTTP requests answered with a 5xx status now also become an
-  `HTTPClientError` event (`capture_failed_requests`, on by default; without
-  `send_default_pii` without headers and query values). If your
-  application reports such failures itself, it reports them twice: narrow
-  `failed_request_targets` or `failed_request_status_codes`, or set
-  `capture_failed_requests => 0` ([more](#new-data-by-default)).
