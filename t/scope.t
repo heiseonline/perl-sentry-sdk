@@ -981,6 +981,25 @@ describe 'Sentry::Scope' => sub {
         ['Sentry::Client::NoOp', undef];
     };
 
+    # Its NoOp client only stands in for the one init puts there
+    it 'add breadcrumbs to the global scope with the client in effect' =>
+      sub {
+        fresh_scopes();
+        Sentry::Scope->get_isolation_scope->set_client(Sentry::Client->new);
+        my $global = Sentry::Scope->get_global_scope;
+        $global->add_breadcrumb({ message => 'before init' });
+
+        is_deeply [map { $_->{message} } $global->breadcrumbs->@*],
+        ['before init'];
+      };
+
+    it 'never leave the global scope without client' => sub {
+      fresh_scopes();
+      my $global = Sentry::Scope->get_global_scope->set_client(undef);
+
+      is ref $global->client, 'Sentry::Client::NoOp';
+    };
+
     it 'resolve the client from the current scope downwards' => sub {
       my $global         = Sentry::Scope->get_client;
       my $own            = Sentry::Client->new;

@@ -11,7 +11,7 @@ sub integrations ($self) {
   return Sentry::Internal::Client::Integrations->new;
 }
 
-sub is_active ($self) {0}
+sub is_active ($self) { !!0 }
 
 # The defaults: a disabled SDK records nothing the options would limit
 sub get_options ($self) {
@@ -31,7 +31,7 @@ sub is_sentry_url ($self, $url) { !!0 }
 
 sub org_id ($self) {undef}
 
-sub is_tracing_enabled ($self) {0}
+sub is_tracing_enabled ($self) { !!0 }
 
 sub downsample_factor ($self) {0}
 

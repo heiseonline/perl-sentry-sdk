@@ -79,10 +79,8 @@ sub init ($package, $given_options = {}) {
   if ( $client
     && $options->{auto_session_tracking}
     && !Sentry::Internal::Runtime->is_web_application) {
-    my $isolation = Sentry::Scope->get_isolation_scope;
-    $previous
-      ? $client->continue_application_session($isolation, $previous)
-      : $client->start_session($isolation);
+    $client->continue_application_session(Sentry::Scope->get_isolation_scope,
+      $previous);
   }
 
   # An empty DSN turns the SDK off on purpose
@@ -90,7 +88,7 @@ sub init ($package, $given_options = {}) {
     if !$client && !defined $given{dsn} && !$options->{transport};
 
   # Events still queued in the previous client would be lost otherwise
-  $previous->close if $previous;
+  $previous->close;
   return;
 }
 
@@ -480,15 +478,14 @@ Sentry::Internal::AtExit->register(
   Sentry::Internal::AtExit::END_SESSIONS,
   'Sentry::SDK session',
   sub {
-    my $client = Sentry::Scope->get_global_scope->client or return;
-    $client->end_application_session;
+    Sentry::Scope->get_global_scope->client->end_application_session;
   }
 );
 Sentry::Internal::AtExit->register(
   Sentry::Internal::AtExit::FLUSH,
   'Sentry::SDK flush',
   sub {
-    my $client = Sentry::Scope->get_global_scope->client or return;
+    my $client = Sentry::Scope->get_global_scope->client;
     Sentry::Internal::Logger::logger()
       ->warn('Not all events were sent before exit')
       if !$client->flush;
@@ -2863,6 +2860,12 @@ global scope, where L</init> puts it. Never C<undef>: before L</init> and
 without DSN it is a L<Sentry::Client::NoOp>, which sends nothing. Its
 options are readable with C<< Sentry::SDK->get_client->get_options >> (see
 L<Sentry::Options>).
+
+  return if !Sentry::SDK->get_client->is_active;
+
+Whether the SDK is initialized and sends: the client is
+L<active|https://develop.sentry.dev/sdk/foundations/client/#active-state>
+from L</init> with a DSN or transport until it is closed.
 
 =head2 get_current_span
 

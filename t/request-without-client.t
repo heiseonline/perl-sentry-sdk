@@ -109,7 +109,7 @@ describe 'A request without client' => sub {
         ref $span, $span->is_recording, Sentry::SDK->get_traceparent);
     });
 
-    is_deeply \@during, [0, 'Sentry::Tracing::NoopSpan', !!0, undef];
+    is_deeply \@during, [!!0, 'Sentry::Tracing::NoopSpan', !!0, undef];
   };
 
   describe 'whose client is initialized during it' => sub {

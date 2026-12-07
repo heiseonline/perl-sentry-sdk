@@ -267,10 +267,12 @@ describe 'Sentry::SDK' => sub {
           ''];
     };
 
+    # https://develop.sentry.dev/sdk/foundations/client/#spec-client-resolution
     it 'disables SDK if DSN is empty' => sub {
       Sentry::SDK->init({ dsn => '' });
 
-      isa_ok client, 'Sentry::Client::NoOp';
+      is_deeply [ref client, ref Sentry::SDK->get_global_scope->client],
+        [('Sentry::Client::NoOp') x 2];
 
       ok eval { Sentry::SDK->capture_message('foo'); 1 };
     };
@@ -550,6 +552,14 @@ describe 'Sentry::SDK' => sub {
   };
 
   describe 'get_client()' => sub {
+    # Spec: foundations/state-management/scopes/#spec-global-scope
+    it 'is the NoOp client of the global scope before init' => sub {
+      my $global = Sentry::SDK->get_global_scope->client;
+
+      is_deeply [ref $global, Sentry::SDK->get_client == $global],
+        ['Sentry::Client::NoOp', !!1];
+    };
+
     it 'is a client that captures nothing before init' => sub {
       my $client = Sentry::SDK->get_client;
 
@@ -558,7 +568,7 @@ describe 'Sentry::SDK' => sub {
         Sentry::SDK->capture_message('lost'), Sentry::SDK->last_event_id,
         Sentry::SDK->flush
         ],
-        ['Sentry::Client::NoOp', 0, undef, undef, 1];
+        ['Sentry::Client::NoOp', !!0, undef, undef, 1];
     };
   };
 
