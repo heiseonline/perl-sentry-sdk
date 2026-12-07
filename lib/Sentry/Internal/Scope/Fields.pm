@@ -21,7 +21,6 @@ use Sentry::Internal::Scope::Breadcrumbs ();
 #   the scopes (global, isolation, current; each once), the client and its
 #   options, and the isolation scope.
 # clear: whether clear removes it, or the name of a method doing it
-# accessor: cloned as its accessor returns it, not as stored
 my %FIELDS = (
   attachments =>
     { default => sub { [] }, clone => 'list', merge => 'concat', clear => 1, },
@@ -83,12 +82,11 @@ my %FIELDS = (
   last_event_id => { clone => 'share', merge => 'none', clear => 0 },
   level         => { clone => 'share', merge => 'last', clear => 1 },
 
-  # The trace of the unit of work: the isolation scope's, made by its
-  # accessor (see Sentry::Internal::Scope::Trace), which clones read
+  # The trace of the unit of work: the isolation scope's, see
+  # Sentry::Internal::Scope::Trace
   propagation_context => {
-    clone    => 'share',
-    accessor => 1,
-    merge    => sub ($, $context) {
+    clone => 'share',
+    merge => sub ($, $context) {
       $context->{isolation_scope}->propagation_context;
     },
     clear => 1,
@@ -155,6 +153,11 @@ my %MERGE = (
   },
 );
 
+# What cloned copies, and how: name, copy, whether it has a default
+my @CLONED
+  = map { [$_, $CLONE{ $FIELDS{$_}{clone} }, defined $FIELDS{$_}{default}] }
+  grep { $FIELDS{$_}{clone} ne 'none' } sort keys %FIELDS;
+
 # A misspelt kind would leave the attribute out of clones, or fail only at
 # the first event
 for my $name (sort keys %FIELDS) {
@@ -175,23 +178,16 @@ sub merged_names () {
   return grep { $FIELDS{$_}{merge} ne 'none' } sort keys %FIELDS;
 }
 
-my @CLONED = map { [$_, $CLONE{ $FIELDS{$_}{clone} }, $FIELDS{$_}{accessor}] }
-  grep { $FIELDS{$_}{clone} ne 'none' } sort keys %FIELDS;
-
 # Copies of the containers, not of their content. A deep copy would also
 # copy the span and the client, with its transport and user agent, on
-# every clone. What the scope never had stays out: the clone makes the
-# default when asked, as the scope would. Scopes are cloned several times
-# per request.
+# every clone. Every request clones scopes: containers still unset (their
+# default is a new empty one) stay unset rather than being made and copied.
 sub cloned ($scope) {
   my %values;
-  for my $field (@CLONED) {
-    my ($name, $copy, $accessor) = $field->@*;
-    if ($accessor) {
-      $values{$name} = $copy->($scope->$name);
-    } elsif (exists $scope->{$name}) {
-      $values{$name} = $copy->($scope->{$name});
-    }
+  for my $cloned (@CLONED) {
+    my ($name, $copy, $has_default) = $cloned->@*;
+    next if $has_default && !exists $scope->{$name};
+    $values{$name} = $copy->($scope->$name);
   }
   return %values;
 }

@@ -36,14 +36,25 @@ sub encode_json ($data) {
   return $Codec->encode(_jsonable($data, _MAX_DEPTH, {}));
 }
 
+# Text that needs no look at its characters
+use constant _NON_ASCII => qr/[^\x00-\x7f]/;
+
 # What the codecs would die on, encode as null or, JSON::PP, as invalid JSON
 # becomes what Mojo::JSON made of it: data that cannot be encoded must
 # never cost the whole event. Cycles and what is too deep become null.
 sub _jsonable ($value, $depth, $ancestors) {
   no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   my $type = ref $value;
-  return _unicode(_finite($value)) if !$type;
-  return undef                     if $depth <= 0;
+  if (!$type) {
+
+    # Every value of every payload passes here: numbers and ASCII text, the
+    # most, without a call
+    return $value          if !defined $value;
+    return _finite($value) if looks_like_number($value);
+    return $value          if $value !~ _NON_ASCII;
+    return _unicode($value);
+  }
+  return undef if $depth <= 0;
 
   my $address = refaddr $value;
   return undef if $ancestors->{$address};
@@ -59,8 +70,9 @@ sub _jsonable ($value, $depth, $ancestors) {
   }
 
   return {
-    map { (_unicode($_) => _jsonable($value->{$_}, $depth - 1, $ancestors)) }
-      keys $value->%* }
+    map { (($_ =~ _NON_ASCII ? _unicode($_) : $_) =>
+        _jsonable($value->{$_}, $depth - 1, $ancestors)) } keys $value->%*
+    }
     if $type eq 'HASH';
   return [map { _jsonable($_, $depth - 1, $ancestors) } $value->@*]
     if $type eq 'ARRAY';
@@ -98,9 +110,8 @@ sub _unicode ($string) {
   return $string =~ s/$invalid/\x{FFFD}/gr;
 }
 
-# JSON knows no infinity or NaN
+# JSON knows no infinity or NaN. For what looks like a number.
 sub _finite ($value) {
-  return $value if !looks_like_number($value);
 
   # Numeric use of a string would make the codecs write it as number
   my $number = $value;

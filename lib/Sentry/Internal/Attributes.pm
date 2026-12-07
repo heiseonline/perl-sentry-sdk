@@ -135,13 +135,41 @@ sub typed_attribute ($value) {
   return { value => _string($value), type => 'string' };
 }
 
-# The type of a plain value or boolean, undef for others. Integers beyond
-# the signed 64 bits of the protocol and infinity or NaN are text.
-sub _type ($value) {
-  return 'boolean' if _is_boolean($value);
-  return undef     if ref $value || !defined $value;
+# Native booleans (Perl 5.36 on): B tells from Perl 5.38 on; Perl 5.36
+# (e.g. of Debian 12) has only the experimental builtin::is_bool.
+# "experimental" holds its warnings category and is known to older Perls,
+# which never call it.
+use constant {
+  _B_KNOWS_BOOLEANS => !!B::SV->can('IsBOOL'),
+  _HAS_BUILTIN_BOOL => defined &builtin::is_bool,
+};
 
-  my $flags = B::svref_2object(\$value)->FLAGS;
+sub _is_builtin_bool ($value) {
+  no warnings 'experimental';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  return builtin::is_bool($value);
+}
+
+# The type of a plain value or boolean, undef for others. Booleans are
+# those of the JSON of events (JSON booleans, references to scalars) and
+# Perl's own. Integers beyond the signed 64 bits of the protocol and
+# infinity or NaN are text. Every attribute of every span and log is typed:
+# one look at the scalar.
+sub _type ($value) {
+  if (ref $value) {
+    return ref $value eq 'SCALAR'
+      || (blessed $value && $value->isa('JSON::PP::Boolean'))
+      ? 'boolean'
+      : undef;
+  }
+  return undef if !defined $value;
+
+  my $sv = B::svref_2object(\$value);
+  my $native
+    = _B_KNOWS_BOOLEANS
+    ? $sv->IsBOOL
+    : (_HAS_BUILTIN_BOOL && _is_builtin_bool($value));
+  return 'boolean' if $native;
+  my $flags = $sv->FLAGS;
   return 'string'  if $flags & (B::SVf_POK | B::SVf_IVisUV);
   return 'double'  if $flags & B::SVf_NOK && $value - $value == 0;
   return 'integer' if $flags & B::SVf_IOK && !($flags & B::SVf_NOK);
@@ -154,31 +182,6 @@ sub _value ($value, $type) {
     if $type eq 'boolean';
   return 0+ $value if $type eq 'integer' || $type eq 'double';
   return "$value";
-}
-
-# As in the JSON of events: JSON booleans and references to scalars, and
-# the native booleans of Perl 5.36 on
-sub _is_boolean ($value) {
-  return !!(ref $value eq 'SCALAR'
-    || (blessed $value && $value->isa('JSON::PP::Boolean'))
-    || _is_native_boolean($value));
-}
-
-# B tells from Perl 5.38 on; Perl 5.36 (e.g. of Debian 12) has only the
-# experimental builtin::is_bool. "experimental" holds its warnings category
-# and is known to older Perls, which never call it.
-my $Is_bool
-  = B::SV->can('IsBOOL')
-  ? sub ($value) { B::svref_2object(\$value)->IsBOOL }
-  : defined &builtin::is_bool ? sub ($value) {
-    no warnings 'experimental';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
-    builtin::is_bool($value);
-  }
-  : undef;
-
-sub _is_native_boolean ($value) {
-  return !!0 if ref $value || !defined $value || !$Is_bool;
-  return !!$Is_bool->($value);
 }
 
 # An overloaded stringification may die
