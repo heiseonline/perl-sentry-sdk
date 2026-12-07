@@ -114,6 +114,12 @@ Revision history for Sentry-SDK
     - Without active client (before init, without DSN, after close)
       breadcrumbs are not recorded and the callback of configure_scope is
       not called, as the spec says for a disabled SDK.
+    - The global scope has a Sentry::Client::NoOp before init and without
+      DSN, as the scopes spec demands
+      (https://develop.sentry.dev/sdk/foundations/state-management/scopes/#spec-global-scope),
+      instead of no client: Sentry::SDK->get_global_scope->client is never
+      undef. Code telling from it whether the SDK is initialized asks
+      Sentry::SDK->get_client->is_active instead.
     - Sentry::Scope->set_scopes, which put a pair of scopes in effect and
       returned the previous pair, is gone: tokens replace it
       (Sentry::Scope::Context->enter and restore, see New features), or

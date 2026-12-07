@@ -4,9 +4,10 @@
   "last_updated": "2026-12-07",
   "specs": {
     "sdk/foundations/client": {
-      "version": "0.0.0",
+      "version": "3.0.0",
       "sections": {
         "client-lifecycle": "3.0.0",
+        "client-resolution": "3.0.0",
         "event-pipeline": "3.0.0"
       }
     },
@@ -71,8 +72,10 @@
     "sdk/foundations/state-management/scopes": {
       "version": "0.0.0",
       "sections": {
+        "client-resolution": "1.15.0",
         "copy-on-write": "1.15.0",
         "current-scope": "1.15.0",
+        "global-scope": "1.15.0",
         "isolation-scope": "1.15.0",
         "propagation-context": "1.15.0",
         "scope-attributes": "1.15.0",

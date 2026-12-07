@@ -95,7 +95,7 @@ sub reset ($self) {
 sub _fresh_scopes () {
   my $client = Sentry::Scope->get_global_scope->client;
   Sentry::Scope->_reset;    ## no critic (Subroutines::ProtectPrivateSubs)
-  Sentry::Scope->get_global_scope->set_client($client) if $client;
+  Sentry::Scope->get_global_scope->set_client($client);
   return;
 }
 

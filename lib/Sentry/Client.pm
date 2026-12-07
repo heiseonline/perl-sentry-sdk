@@ -533,6 +533,8 @@ objects are opaque to applications and may change in any release.
 =head2 is_active
 
 False once the client is closed (see L</close>): it captures nothing then.
+L<Sentry::Client::NoOp>, the client before L<Sentry::SDK/"init"> and
+without DSN, is never active.
 
 =head2 get_options
 

@@ -78,7 +78,8 @@ Sentry::Integration::CGIApplication->instrument_for_plugin(
 # replaced the previous one before it died, without closing it.
 sub _turn_off ($previous) {
   my $global = Sentry::Scope->get_global_scope;
-  my %open   = map { (refaddr $_ => $_) } grep {defined} $global->client,
+  my %open
+    = map { (refaddr $_ => $_) } grep { $_ && $_->is_active } $global->client,
     $previous;
   $global->set_client(undef);
   $_->close for values %open;

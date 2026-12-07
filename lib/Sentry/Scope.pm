@@ -44,7 +44,8 @@ sub get_current_scope ($class) {
 }
 
 # Never undef: callers need no check, and capturing without client costs
-# nothing
+# nothing. The global scope has a client from the start; the fallback is
+# for an application setting none on it.
 sub get_client ($class) {
   state $no_op = Sentry::Client::NoOp->new;
   my $context = Sentry::Scope::Context->active;
@@ -89,7 +90,8 @@ sub bind_scopes ($class, $cb) {
 
 # Fresh scopes in place of those in effect, see Sentry::Test
 sub _reset ($class = __PACKAGE__) {
-  $Global_scope = Sentry::Scope->new;
+  # Spec: foundations/state-management/scopes/#global-scope
+  $Global_scope = Sentry::Scope->new(client => Sentry::Client::NoOp->new);
   Sentry::Scope::Context->replace(Sentry::Scope::Context->new(
     isolation =>
       Sentry::Scope->new(_trace_owner => Sentry::Internal::Process->id),
@@ -106,8 +108,11 @@ sub _set_global_scope ($class, $scope) {    ## no critic (Subroutines::ProhibitU
   return $previous;
 }
 
+# The global scope always has one
+# Spec: foundations/state-management/scopes/#spec-global-scope
 sub set_client ($self, $client) {
-  $self->client($client);
+  $self->client($client
+      // ($self == $Global_scope ? Sentry::Client::NoOp->new : undef));
   return $self;
 }
 
@@ -236,7 +241,7 @@ sub clear ($self) {
 # Sentry::Internal::Scope::Breadcrumbs
 sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   Sentry::Internal::Scope::Breadcrumbs::add($self, $breadcrumb, $hint,
-    $self->client // Sentry::Scope->get_client);
+    $self->_client);
   return $self;
 }
 
@@ -312,9 +317,12 @@ sub _active_trace ($class, $span = undef) {
   );
 }
 
-# The client of this scope, or the one in effect
+# The client of this scope, or the one in effect: also in place of the
+# NoOp client the global scope has until init
 sub _client ($self) {
-  return $self->client // Sentry::Scope->get_client;
+  my $client = $self->client;
+  return $client if $client && ($self != $Global_scope || $client->is_active);
+  return Sentry::Scope->get_client;
 }
 
 sub capture_message ($self, $message, $level = undef, $hint = undef) {
@@ -513,8 +521,9 @@ The scopes in effect.
 
 =head2 get_client
 
-The client of the current, else the isolation, else the global scope;
-L<Sentry::Client::NoOp> if none has one.
+The client of the current, else the isolation, else the global scope,
+which has a L<Sentry::Client::NoOp> until L<Sentry::SDK/"init"> replaces
+it; a L<Sentry::Client::NoOp> as well if none has one.
 
 =head2 get_active_span
 

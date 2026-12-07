@@ -539,7 +539,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       is_deeply [
         \@run,
         [map { refaddr $_->[0] } $closes->calls->@*],
-        !!Sentry::SDK->get_client->is_active
+        !!Sentry::SDK->get_client->is_active,
+        ref Sentry::SDK->get_global_scope->client
         ],
         [
           [
@@ -551,6 +552,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
           ],
           [refaddr $previous],
           !!0,
+          'Sentry::Client::NoOp',
         ];
     };
 
