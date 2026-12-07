@@ -4,7 +4,8 @@ use Sentry::Internal::Base;
 use Exporter   qw(import);
 use List::Util qw(any);
 
-our @EXPORT_OK = qw(parameterize_segment parameterize_key);
+our @EXPORT_OK
+  = qw(parameterize_segment parameterize_key without_mail_addresses);
 
 # Path segments or key parts that look like an id or token become "*", as
 # Sentry's clustering of URL names writes them; a file extension stays
@@ -28,11 +29,34 @@ sub parameterize_key ($key) {
   return join '/', map { parameterize_segment($_) } split m{/}, $key, -1;
 }
 
+# Mail addresses in a segment become "*", ids and tokens stay: personal
+# data, also in URLs that otherwise keep what they hold
+sub without_mail_addresses ($segment) {
+  return join '', map { _is_mail_address($_) ? '*' : $_ } split _SEPARATOR,
+    $segment, -1;
+}
+
+# A mail address ends like a file name ("jane@example.org"): no extension
 sub _parameterize_part ($part) {
+  return '*' if _is_mail_address($part);
   my ($stem, $extension) = $part =~ /\A(.+?)(\.[a-z][a-z0-9]{0,4})?\z/s
     or return $part;
   return '*' . ($extension // '') if _is_identifier($stem);
   return _is_identifier($part) ? '*' : $part;
+}
+
+# Escaped or not; a domain with a top-level domain, as handles of social
+# networks ("@jane") and local names ("jane@localhost") are no addresses,
+# nor are file names of resolutions and versions ("logo@2x.png",
+# "app@v2.js")
+use constant _MAIL_ADDRESS => qr{
+  \A[^\s/@]+?(?:@|%40)
+  (?![\d.]+x\.|v\d+\.)
+  (?:[[:alnum:]][[:alnum:]-]*\.)+[[:alpha:]]{2,}\z
+}xi;
+
+sub _is_mail_address ($part) {
+  return $part =~ _MAIL_ADDRESS;
 }
 
 use constant _UUID =>
@@ -90,8 +114,8 @@ Sentry::Internal::Parameterize - Internal: ids in names become "*"
 Internal; not part of the public API, may change without notice. Names of
 spans and transactions must not hold ids: each would be a group of its
 own. Parts that look like an id or token (numbers, UUIDs, hex strings of
-8 digits or more, long random tokens; not words joined by C<->) become
-C<*>, as Sentry's clustering writes them.
+8 digits or more, long random tokens; not words joined by C<->) or a mail
+address become C<*>, as Sentry's clustering writes them.
 
 =head1 FUNCTIONS
 
@@ -101,6 +125,11 @@ A segment of a path, C<*> if it looks like an id; a file extension stays.
 Parts joined by C<:>, C<;>, C<,>, C<=> or C<|> are judged one by one,
 unless they make up a token together. The parts an optional code ref
 returns true for stay.
+
+=head2 without_mail_addresses
+
+A segment of a path with the mail addresses in it (also escaped, C<%40>)
+replaced by C<*>.
 
 =head2 parameterize_key
 

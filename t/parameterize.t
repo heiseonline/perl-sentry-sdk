@@ -51,6 +51,23 @@ it 'parameterize_segment() keeps the parts $keeps returns true for' => sub {
   is parameterize_segment('7,3f9a1c2b', sub ($part) { $part eq '7' }), '7,*';
 };
 
+# Personal data, also escaped; handles of social networks are no addresses
+it 'parameterize_segment() replaces mail addresses' => sub {
+  my @segments = (
+    'jane@example.com',        'jane.doe+news%40mail.example.org',
+    'to:Jane.Doe@Example.COM', 'jane@example.com.json',
+    '@jane',                   'jane@localhost',
+    'logo@2x.png',             'icon@1.5x.webp',
+    'app.min@v2.js',           'pkg@1.2.3',
+  );
+  is_deeply [map { parameterize_segment($_) } @segments],
+    [
+      '*',             '*',              'to:*',        '*',
+      '@jane',         'jane@localhost', 'logo@2x.png', 'icon@1.5x.webp',
+      'app.min@v2.js', 'pkg@1.2.3',
+    ];
+};
+
 it 'parameterize_key() keeps the separators' => sub {
   is_deeply [
     map { parameterize_key($_) } 'session:12345:cart',

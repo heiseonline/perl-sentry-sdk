@@ -11,6 +11,11 @@ Revision history for Sentry-SDK
     (e.g. /api/<id>:<token>/, ;jsessionid=<token>) are masked like other
     tokens, part by part; this also applies to cache and Redis keys and
     URL transaction names.
+  - Mail addresses in URL paths (/users/jane@example.com, also escaped
+    as %40) become "*" without send_default_pii: in request data, span
+    names and attributes, breadcrumbs and failed-request events of
+    incoming and outgoing requests; in span and transaction names (URLs,
+    cache and Redis keys) always.
 
 2.1.0 2026-12-07T07:55:17Z
 
