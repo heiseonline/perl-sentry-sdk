@@ -16,6 +16,14 @@ use Sentry::SDK;
 use Sentry::Internal::Transport::SenderProcess;
 use Sentry::Instrumentation::Web::Request;
 
+# The sender is no child of the test: in a container without init, nobody
+# may reap it
+sub is_gone ($pid) {
+  return !!1 if !kill 0, $pid;
+  open my $fh, '<', "/proc/$pid/stat" or return !!0;
+  return (split ' ', scalar <$fh>)[2] eq 'Z';
+}
+
 # Where a sender is used, and how envelopes get to it and are sent
 describe_sender_process sub {
   describe 'in a process serving requests' => sub {
@@ -135,16 +143,20 @@ describe_sender_process sub {
           send_client_reports => 0,
           shutdown_timeout    => 0.5
         });
-        Sentry::SDK->capture_message('retried');
-        my $pid = started(sender());
-        $sentry->wait_for_request or die "Sentry got no request\n";
+        my ($pid, $ending);
 
-        my ($ending) = timed(sub {
-          Sentry::Internal::Transport::SenderProcess->reset_all;
-          wait_until(sub { !kill 0, $pid }, 20);
-        });
+        # The sender's warning about the envelope it lost
+        stderr_of {
+          Sentry::SDK->capture_message('retried');
+          $pid = started(sender());
+          $sentry->wait_for_request or die "Sentry got no request\n";
+          ($ending) = timed(sub {
+            Sentry::Internal::Transport::SenderProcess->reset_all;
+            wait_until(sub { is_gone($pid) }, 20);
+          });
+        };
 
-        is_deeply [$ending < 3, !kill(0, $pid)], [!!1, !!1];
+        is_deeply [$ending < 3, is_gone($pid)], [!!1, !!1];
       };
 
     it 'tells when flush runs out of time' => sub {
