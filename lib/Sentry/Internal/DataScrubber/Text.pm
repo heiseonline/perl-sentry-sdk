@@ -42,7 +42,7 @@ sub scrubbed ($scrubber, $text) {
   # Cheap tests first: most values hold none of these
   my $has_url  = index($text, '://') >= 0 && $text =~ /[@?#]/;
   my $has_key  = index($text, '-----BEGIN') >= 0;
-  my $has_word = $text =~ /b(?:earer|asic)/i || $text =~ /dbi:/i;
+  my $has_word = $text =~ /b(?:earer|asic)|dbi:/i;
   return $text if !$has_url && !$has_key && !$has_word;
 
   $text =~ s{${\_PRIVATE_KEY}}{_with_filtered_lines($1, $2, $3)}ge if $has_key;

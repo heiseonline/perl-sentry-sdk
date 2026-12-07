@@ -84,6 +84,22 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         ];
     };
 
+    # https://develop.sentry.dev/sdk/data-model/event-payloads/stacktrace/:
+    # a deep recursion would make the event too big to be accepted
+    it 'keeps the outermost and innermost 500 frames of a deeper stack' =>
+      sub {
+        my $stacktrace = Sentry::Internal::Stacktrace->new(
+          origin        => $origin,
+          caller_frames => [
+            map { ['My::App', '/app/lib/My/App.pm', $_, 'My::App::recurses'] }
+            reverse 1 .. 1200
+          ],
+        );
+
+        is_deeply [map { $_->line } $stacktrace->frames->@*],
+        [1 .. 500, 701 .. 1200];
+      };
+
     # The frame of an eval block repeats the place of the eval
     it 'attributes code in eval blocks to the enclosing subroutine' => sub {
       my $stacktrace = Sentry::Internal::Stacktrace->new(

@@ -43,9 +43,21 @@ my @Cases = (
   },
   {
     name  => 'capture-exception',
-    title => 'die + capture_exception (5 frames deep)',
+    title => 'die + capture_exception (5 frames deep, rate-limited locals)',
     modes => [qw(off on)],
     setup => \&_capture_exception,
+  },
+  {
+    name  => q{capture-exception-deep},
+    title => q{die + capture_exception (30 frames, 15 of the application)},
+    modes => [qw(off on)],
+    setup => \&_capture_exception_deep,
+  },
+  {
+    name  => q{die-deep},
+    title => q{die caught by the application (30 frames, 15 of it)},
+    modes => [qw(off on)],
+    setup => \&_die_deep,
   },
   {
     name  => 'breadcrumb',
@@ -220,6 +232,37 @@ sub _capture_exception ($mode) {
   return sub {
     eval { $deep->(5); 1 } or Sentry::SDK->capture_exception($@);
   };
+}
+
+# A web application's error: see Bench::DeepStack
+sub _capture_exception_deep ($mode) {
+  my $throw = _deep_stack($mode);
+  return sub {
+    eval { $throw->(); 1 } or Sentry::SDK->capture_exception($@);
+  };
+}
+
+# An exception the application catches: the die handler takes its stack and
+# variables all the same, as it cannot know
+sub _die_deep ($mode) {
+  my $throw = _deep_stack($mode);
+  return sub {
+    eval { $throw->(); 1 }
+  };
+}
+
+sub _deep_stack ($mode) {
+  require Bench::DeepStack;
+  require Sentry::SDK;
+  _init($mode, in_app_exclude => [Bench::DeepStack->LIBRARY_PACKAGE]);
+
+  # Beyond 200 throws and 50 events a second the SDK takes no variables:
+  # a loop of thousands a second would time that instead of their cost
+  if ($mode ne 'off') {
+    no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+    *Sentry::Internal::Stacktrace::LocalVariables::_counts_over = sub { !!0 };
+  }
+  return sub { Bench::DeepStack::deep_die(15) };
 }
 
 sub _breadcrumb ($mode) {

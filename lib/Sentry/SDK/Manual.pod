@@ -389,9 +389,10 @@ where the exception was thrown:
     die "charge failed\n" if $amount <= 0;    # frame vars: $order, $amount, $provider
   }
 
-Sentry shows them under each frame of the stack trace. Up to 5 frames per
-exception carry them, application code first, with small, cut values
-(see L<Sentry::SDK/"include_local_variables">). Variables named like
+Sentry shows them under each frame of the stack trace. The frames of
+application code carry them (the innermost 50 of a deep recursion), those
+of libraries don't, with small, cut values (see
+L<Sentry::SDK/"include_local_variables">). Variables named like
 credentials (C<$password>, C<$api_token>, keys like C<Authorization>) are
 sent as C<[Filtered]>, and further names can be added with
 L<Sentry::SDK/"denylist">; other values, e.g. of C<$email>, are sent as

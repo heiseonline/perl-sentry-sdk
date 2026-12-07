@@ -118,6 +118,34 @@ describe 'Sentry::Internal::Stacktrace::Origin' => sub {
     };
   };
 
+  # What a file tells is remembered: it must follow the attributes
+  describe 'remembered files' => sub {
+    it 'are told anew once an attribute they follow from is set' => sub {
+      my $file   = '/app/lib/My/App.pm';
+      my @before = (
+        $origin->filename($file), !!$origin->is_in_app('My::App', $file),
+        $origin->filename('-e'),  !!$origin->is_in_app('main',    '-e'),
+      );
+      $origin->project_root('/elsewhere');
+      $origin->library_dirs(['/app/lib']);
+      $origin->program('-e');
+
+      is_deeply [
+        @before,
+        $origin->filename($file),
+        !!$origin->is_in_app('My::App', $file),
+        !!$origin->is_in_app('main',    '-e'),
+        ],
+        ['lib/My/App.pm', !!1, '-e', !!0, 'My/App.pm', !!0, !!1];
+    };
+
+    # Each string eval is a file of its own
+    it 'are at most 1000' => sub {
+      $origin->filename("(eval $_)") for 1 .. 2500;
+      cmp_ok scalar keys $origin->{_files}->%*, '<=', 1000;
+    };
+  };
+
   describe 'detected library directories' => sub {
     my $library_dirs;
 

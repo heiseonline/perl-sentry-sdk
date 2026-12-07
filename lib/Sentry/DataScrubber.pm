@@ -100,7 +100,7 @@ use constant {
 # In the application's event data, keys named like headers are scrubbed
 # like them, e.g. the Cookie header in a copy of the environment
 sub _event_value ($self, $name, $value) {
-  my $kind = $self->_key_kind($name);
+  my $kind = $self->{_key_kinds}{$name} // $self->_key_kind($name);
   return ()       if $kind == _PLAIN_KEY;
   return FILTERED if $kind == _SENSITIVE_KEY;
 
@@ -281,11 +281,6 @@ sub _value_of_names ($scrubbed_value, $names) {
 # and the instrumentation), so what the application sets is sent as set:
 # https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing
 sub event ($self, $event) {
-
-  # The answers of is_sensitive of one event: a scrubber given as option
-  # lives as long as the process, and keys may be ids
-  $self->{_sensitive} = {};
-  $self->{_key_kinds} = {};
   my %scrubbed = $event->%*;
   for my $key (qw(exception threads)) {
     my $values = ref $event->{$key} eq 'HASH' && $event->{$key}{values};
@@ -345,13 +340,8 @@ sub _scrub ($self, $data,
 
 sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
   my $type = ref $data;
-  if (!$type) {
-    return
-      defined $data && !looks_like_number $data
-      ? Sentry::Internal::DataScrubber::Text::scrubbed($self, $data)
-      : $data;
-  }
-  return $data if $type ne 'HASH' && $type ne 'ARRAY';
+  return _scrubbed_text($self, $data) if !$type;
+  return $data                        if $type ne 'HASH' && $type ne 'ARRAY';
 
   my $address = refaddr $data;
   return '[Circular ~]' if $ancestors->{$address};
@@ -363,13 +353,24 @@ sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
   my $value_of = _value_of_names($scrubbed_value, $data);
   my %scrubbed;
   for my $name (keys $data->%*) {
-    my @value = $value_of->($name, $data->{$name});
+    my $value = $data->{$name};
+    my @value = $value_of->($name, $value);
     $scrubbed{$name}
-      = @value
-      ? $value[0]
-      : $self->_scrubbed($data->{$name}, $scrubbed_value, $ancestors);
+      = @value     ? $value[0]
+      : ref $value ? $self->_scrubbed($value, $scrubbed_value, $ancestors)
+      : !defined $value || looks_like_number $value ? $value
+      :   Sentry::Internal::DataScrubber::Text::scrubbed($self, $value);
   }
   return \%scrubbed;
+}
+
+# A plain value. The loops over hashes and arrays do the same inline: an
+# event has many values, most of them plain.
+sub _scrubbed_text ($self, $value) {
+  return
+    defined $value && !looks_like_number $value
+    ? Sentry::Internal::DataScrubber::Text::scrubbed($self, $value)
+    : $value;
 }
 
 # Named arguments are lists of names and values: (user => 'jane',
@@ -395,9 +396,10 @@ sub _scrubbed_list ($self, $list, $scrubbed_value, $ancestors) {
     my @value
       = exists $name_at{$index} ? $value_of->($name_at{$index}, $value) : ();
     push @scrubbed,
-      @value
-      ? $value[0]
-      : $self->_scrubbed($value, $scrubbed_value, $ancestors);
+        @value     ? $value[0]
+      : ref $value ? $self->_scrubbed($value, $scrubbed_value, $ancestors)
+      : !defined $value || looks_like_number $value ? $value
+      :   Sentry::Internal::DataScrubber::Text::scrubbed($self, $value);
   }
   return \@scrubbed;
 }
