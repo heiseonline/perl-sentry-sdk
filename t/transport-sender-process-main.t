@@ -375,4 +375,39 @@ subtest 'drops the counts past shutdown_timeout, with a warning' => sub {
     [[], ['Dropping session counts']];
 };
 
+# Between the attempts of a request (see Sentry::Internal::Transport::Delivery::HttpTiny's
+# on_pause): [seconds it paused, the deadline it returned, and whether it
+# has passed, the envelopes queued meanwhile] after the worker sent an
+# envelope and ended
+sub paused ($seconds, $shutdown_timeout) {
+  socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
+    or die "socketpair: $!";
+  my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
+    _socket   => $sender,
+    _shutdown => $shutdown_timeout
+  );
+  syswrite $worker, frame(ENVELOPE, '{}');
+  close $worker;
+  my $started = Time::HiRes::time;
+  my $until   = $main->_pause($seconds);
+  return [
+    0+ sprintf('%.1f', Time::HiRes::time - $started),
+    defined $until,
+    $until && $until->has_passed,
+    [map { $_->{number} } $main->_queue->@*]
+  ];
+}
+
+subtest 'reads from its worker while it pauses, ending by shutdown_timeout '
+  . 'once the worker is gone' => sub {
+    is_deeply paused(0.2, 5), [0.2, !!1, !!0, [1]];
+  };
+
+# Sleeping until shutdown_timeout would leave no time for the sessions and
+# the client report
+subtest 'gives up at once on a retry shutdown_timeout leaves no time for' =>
+  sub {
+    is_deeply paused(2, 0.5), [0, !!1, !!1, [1]];
+  };
+
 done_testing;

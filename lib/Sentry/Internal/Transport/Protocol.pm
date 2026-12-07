@@ -3,7 +3,6 @@ use Sentry::Internal::Base -base;
 
 use List::Util                                 qw(any sum0);
 use Sentry::Internal::Clock                    ();
-use Sentry::Internal::Deadline                 ();
 use Sentry::DSN                                ();
 use Sentry::Envelope                           ();
 use Sentry::Envelope::Item                     ();
@@ -259,11 +258,15 @@ sub _request_for ($self, $envelope, $deadline) {
     envelope    => $envelope,
     deadline    => $deadline,
 
-    # All attempts within http_timeout and the request's deadline
+    # Where the application waits, all attempts within http_timeout. In
+    # the background, others may learn meanwhile that Sentry is unreachable
+    # or limits what the envelope holds: then it is lost as well.
     retry => Sentry::Internal::Transport::Retry->new(
-      deadline => Sentry::Internal::Deadline->earliest(
-        Sentry::Internal::Deadline->after($self->http_timeout), $deadline
-      )
+      timeout => $self->http_timeout,
+      allows  => sub () {
+        !$state->backoff->is_suspended && !any { $limited->($_) }
+          $envelope->items->@*;
+      },
     ),
     on_response => sub ($response, $request) {
       _count_pending_logs($state, $request, -1);
@@ -302,11 +305,6 @@ sub _gzip ($body, $level) {
     : (undef, "$status");
 }
 
-sub _cut_short ($request) {
-  my $deadline = $request->deadline;
-  return $deadline && $deadline->has_passed;
-}
-
 sub _handle_response ($self, $state, $response, $request) {
 
   # A request of the parent process, whose state the child must not change
@@ -342,7 +340,7 @@ sub _handle_response ($self, $state, $response, $request) {
     # Neither does a failure the delivery knows to say nothing about Sentry,
     # nor a request cut short by its deadline (e.g. of flush)
     my $delay
-      = ($response->inconclusive || _cut_short($request))
+      = ($response->inconclusive || $request->is_cut_short)
       ? undef
       : $state->backoff->failure;
     logger->warn(

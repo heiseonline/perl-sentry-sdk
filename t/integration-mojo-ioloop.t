@@ -22,6 +22,7 @@ use Sentry::DSN;
 use Sentry::Integration::MojoIOLoop;
 use Sentry::Scope;
 use Sentry::Transport::Http;
+use Sentry::Internal::Transport::Delivery::Mojo;
 use Sentry::Internal::Transport::Queue;
 
 my $integration = Sentry::Integration::MojoIOLoop->new;
@@ -136,6 +137,19 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       Mojo::IOLoop->one_tick for 1 .. 3;
 
       is_deeply \@ran, [];
+    };
+
+    # Sentry::Internal::Transport::Delivery::Mojo pauses on them before a
+    # retry, also while the SDK sends at exit
+    it 'but the timers of the SDK, before retrying a request' => sub {
+      my @ran;
+      Sentry::Internal::Transport::Delivery::Mojo->new->_later(
+        0 => sub { push @ran, 'retry' });
+
+      stub('Sentry::Internal::AtExit', 'is_exiting', sub {1});
+      Mojo::IOLoop->one_tick for 1 .. 3;
+
+      is_deeply \@ran, ['retry'];
     };
 
     it 'timers, recurring timers and next ticks of the loop' => sub {

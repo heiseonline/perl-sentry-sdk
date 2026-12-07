@@ -851,30 +851,43 @@ A forked child never sends events of its parent.
 A request that fails without response for a reason that may be gone a
 moment later (a refused, reset or unreachable connection, one closed
 without response, e.g. a kept connection Sentry closed meanwhile) is sent
-again: in the background (by a sender process, or in a L<Mojo::IOLoop> on
-a timer of the loop) after about 0.2 and once more after about 1 second,
-where the application waits for it only once, after about 0.2 seconds,
-so that an outage costs a CGI script, which no suspension outlives, little
-with every event. The pauses vary by up to a quarter, so that the workers
-of a server do not come back at once. All attempts together stay within
-L</http_timeout> from the first one, or less where L</flush> or
-L</shutdown_timeout> leave less, and a retry starts only with a quarter of
-a second left. So waiting for a request takes no longer than without
-retries, at most L</http_timeout>, though a refused connection now costs
-about 0.2 seconds instead of none; a timeout uses up that time and is not
-retried where the application waits. Only when the last attempt failed is
-the envelope lost (C<network_error>), and only then does it count for the
-suspension below. Not retried are failed name resolution, which no
-timeout bounds, TLS failures (e.g. an untrusted certificate), and
-whatever Sentry answered: a rejected envelope (C<send_error>) or a rate
-limited one is never sent again. Neither are failures of the SDK or its
-HTTP client (an unusable URL or proxy, missing TLS modules or
-certificates, a response too large to read): the envelope is lost as
-C<internal_sdk_error> and sending is not suspended, as such a failure says
-nothing about Sentry. A broken configuration, which fails every envelope
-alike (an unusable URL or proxy, missing TLS modules or certificates), is
-warned about once per process; other such failures are logged with debug
-only. The protocol allows retrying network errors. A retried
+again, as the
+L<spec|https://develop.sentry.dev/sdk/foundations/client-reports/#how-to-handle-failed-requests>
+allows for network errors. In the background, where no application waits
+(a sender process, or a L<Mojo::IOLoop> on a timer of the loop), the
+pauses double from about 0.2 seconds (0.2, 0.4, 0.8, ...) as long as the
+attempts end within 30 seconds of the first one, so that an envelope
+outlives a restart of Sentry or its proxy. Meanwhile the envelope still
+counts as pending: the sender process sends the envelopes behind it
+afterwards, in a L<Mojo::IOLoop> it is one of the 30 requests at most.
+Where the application waits for the request, it is sent again once only,
+after about 0.2 seconds, and all attempts together stay within
+L</http_timeout> from the first one, so that an outage costs a CGI script,
+which no suspension outlives, little with every event: waiting for a
+request takes no longer than without retries, though a refused connection
+now costs about 0.2 seconds instead of none, and a timeout uses up that
+time. The pauses vary by up to a quarter, so that the workers of a server
+do not come back at once. L</flush> waits for them at most its timeout,
+while they go on; at exit L</shutdown_timeout> ends them, also those of a
+sender process whose worker ended, and of a Mojolicious worker leaving its
+loop. A retry starts only with a quarter of a second left, and not once
+other requests found Sentry unreachable (see the suspension below) or
+rate limiting what the envelope holds. During a longer outage, envelopes
+pile up behind the ones retried: they wait in the queue of the sender
+process or are dropped once 30 are pending in a L<Mojo::IOLoop>
+(C<queue_overflow>), until the retries give up and sending is suspended. Only when the
+last attempt failed is the envelope lost (C<network_error>), and only then
+does it count for the suspension below. Not retried are failed name
+resolution, which no timeout bounds, TLS failures (e.g. an untrusted
+certificate), and whatever Sentry answered, as the spec has it: a rejected
+envelope (C<send_error>, also for a 5xx response) or a rate limited one is
+never sent again. Neither are failures of the SDK or its HTTP client (an
+unusable URL or proxy, missing TLS modules or certificates, a response too
+large to read): the envelope is lost as C<internal_sdk_error> and sending
+is not suspended, as such a failure says nothing about Sentry. A broken
+configuration, which fails every envelope alike (an unusable URL or
+proxy, missing TLS modules or certificates), is warned about once per
+process; other such failures are logged with debug only. A retried
 envelope may arrive twice if Sentry took it but the connection broke
 before its response: Sentry discards an event whose id it already has,
 logs, metrics and spans would arrive twice.
@@ -1874,9 +1887,10 @@ without timeout, and a timeout of its own would take a signal or a process
 per request. Workers with a sender process (see L</SENDING>) wait for it at
 most L</shutdown_timeout> at exit; elsewhere a reliable resolver, a short
 resolver timeout or an IP address in the DSN keep a failing DNS from
-holding the application. All retries of a request (see L</SENDING>) stay
-within this time as well, but for name resolution. A request taking longer
-counts as failed, and after repeated failures the SDK drops events for a
+holding the application. Where the application waits for a request, its
+retries (see L</SENDING>) stay within this time as well, but for name
+resolution; in a sender process, each attempt gets this time, within the
+30 seconds all its retries take. A request taking longer counts as failed, and after repeated failures the SDK drops events for a
 while (see L</SENDING>) instead of letting an unreachable Sentry slow down
 every request. A slow but successful response is no failure. Requests in
 the background of L<Mojo::IOLoop> get generous timeouts instead (10 seconds

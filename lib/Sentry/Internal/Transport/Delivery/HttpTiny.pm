@@ -23,6 +23,11 @@ has connection => undef;    # Sentry::Internal::Transport::Connection
 # Seconds a request may take as a whole (option http_timeout)
 has timeout => 2;
 
+# Called with the seconds to pause between attempts instead of sleeping,
+# e.g. by the sender process to read from its worker meanwhile. Returns a
+# Sentry::Internal::Deadline the request is to be done by, or undef.
+has on_pause => undef;
+
 # Per process: closing the connection a forked child inherited would shut
 # down the TLS session of the parent. Dropping the client leaves that to
 # IO::Socket::SSL's destructor, which does not.
@@ -87,8 +92,8 @@ sub close_idle ($self) {
 }
 
 # Takes every request. One failing without response may be sent again
-# (Sentry::Internal::Transport::Retry), all attempts within the time the first one
-# alone may take.
+# (Sentry::Internal::Transport::Retry): where the application waits, all
+# attempts within the time the first one alone may take.
 sub send ($self, $request) {
   my $response = $self->_post($request);
   while (defined(my $pause = $request->retry_pause($response, $self->waited))) {
@@ -99,7 +104,13 @@ sub send ($self, $request) {
       ),
       __PACKAGE__
     );
-    $self->_pause($pause);
+    my $until = eval { $self->_pause($pause) };
+    if ($@) {
+      logger->error("Pausing before a retry failed: $@", __PACKAGE__);
+      last;
+    }
+    $request->shorten_to($until);
+    last if $request->is_cut_short || !$request->may_retry;
     $response = $self->_post($request);
   }
   $request->respond($response);
@@ -110,7 +121,7 @@ sub _post ($self, $request) {
   $self->close_idle;
   my $client = $self->_client;
   $client->timeout(Sentry::Internal::Transport::Timeout->new(
-    deadline => $request->attempt_deadline($self->timeout)
+    deadline => $request->attempt_deadline($self->timeout, $self->waited)
   ));
   my $response = as_sdk_io(sub {
     $client->post(
@@ -129,9 +140,13 @@ sub _post ($self, $request) {
   return _response($response);
 }
 
+# Returns a Sentry::Internal::Deadline the request is to be done by, if
+# on_pause learned one
 sub _pause ($self, $seconds) {
+  my $on_pause = $self->on_pause;
+  return $on_pause->($seconds) if $on_pause;
   Time::HiRes::sleep($seconds);
-  return;
+  return undef;
 }
 
 # HTTP::Tiny reports failures without response (connection, TLS, timeout)
@@ -234,8 +249,9 @@ of the sender process (L<Sentry::Internal::Transport::SenderProcess>). Sends eac
 away and waits for the response, at most C<timeout> seconds for the request
 as a whole (connect, TLS handshake, sending, response), through the proxy
 and with the certificates of its L<Sentry::Internal::Transport::Connection>. A
-request failing without response for a transient reason is sent again,
-waiting for its L<Sentry::Internal::Transport::Retry> to pause, all attempts within
-the time the first one alone may take. Certificates are always verified; redirects are not followed.
+request failing without response for a transient reason is sent again
+once its L<Sentry::Internal::Transport::Retry> paused: by sleeping, or by
+C<on_pause>, which the sender process reads its worker with meanwhile.
+Certificates are always verified; redirects are not followed.
 
 =cut

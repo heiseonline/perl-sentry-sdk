@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::HttpServer;
+use Local::Wait          qw(wait_until);
 use Local::Mock          qw(stub);
 use Local::SenderProcess qw(:all);
 use POSIX                ();
@@ -111,6 +112,40 @@ describe_sender_process sub {
 
       is_deeply [$flushed, sent($sentry)], [1, [qw(retried retried)]];
     };
+
+    # No application waits for it: it backs off past http_timeout, with
+    # real pauses of 0.2, 0.4 and 0.8 seconds
+    it 'retries in the background longer than http_timeout' => sub {
+      my $sentry = Local::HttpServer->start(('') x 3, Local::HttpServer->ok);
+      Sentry::SDK->init({
+        dsn => dsn($sentry), send_client_reports => 0, http_timeout => 0.5 });
+      Sentry::SDK->capture_message('retried');
+      my $flushed = Sentry::SDK->flush(10);
+
+      is_deeply [$flushed, sent($sentry)], [1, [('retried') x 4]];
+    };
+
+    # A prefork server's worker exiting while Sentry is down: the sender's
+    # retries end within shutdown_timeout of it, not 30 seconds later
+    it 'ends retrying within shutdown_timeout once its worker is gone' =>
+      sub {
+        my $sentry = Local::HttpServer->start(('') x 50);
+        Sentry::SDK->init({
+          dsn                 => dsn($sentry),
+          send_client_reports => 0,
+          shutdown_timeout    => 0.5
+        });
+        Sentry::SDK->capture_message('retried');
+        my $pid = started(sender());
+        $sentry->wait_for_request or die "Sentry got no request\n";
+
+        my ($ending) = timed(sub {
+          Sentry::Internal::Transport::SenderProcess->reset_all;
+          wait_until(sub { !kill 0, $pid }, 20);
+        });
+
+        is_deeply [$ending < 3, !kill(0, $pid)], [!!1, !!1];
+      };
 
     it 'tells when flush runs out of time' => sub {
       my $sentry = Local::HttpServer->start(Local::HttpServer->deferred);
