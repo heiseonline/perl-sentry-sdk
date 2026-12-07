@@ -833,6 +833,9 @@ Revision history for Sentry-SDK
 
     Tracing
 
+    - before_send_span gets a deep copy of the span, as the spans spec
+      says: list attributes and the attributes of links it changed before
+      dying were sent changed, although its changes are dropped then.
     - The span of an instrumented call in a span ignored by ignore_spans,
       recorded as a child of the span the ignored one stands in for, has
       its attributes again (e.g. db.system.name, db.query.text); it had

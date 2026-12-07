@@ -1075,6 +1075,66 @@ describe 'Spans' => sub {
         stderr_of { $root->end };
         is_deeply sent(), [root()];
       };
+
+      it 'gets links with cyclic attributes' => sub {
+        $sentry = Sentry::Test->start({
+          traces_sample_rate   => 1,
+          default_integrations => 0,
+          before_send_span     => sub ($span, $) {$span},
+        })->reset;
+        my %cyclic = (name => 'a');
+        $cyclic{self} = \%cyclic;
+        my $root = Sentry::SDK->start_span({
+          name  => 'job',
+          links => [{
+            trace_id   => 'a' x 32,
+            span_id    => 'b' x 16,
+            attributes => { cyclic => \%cyclic }
+          }],
+        });
+        local $SIG{ALRM} = sub { die "endless recursion\n" };
+        alarm 5;
+        my $ended = eval { $root->end; 1 };
+        alarm 0;
+
+        is_deeply [$ended, $sentry->spans->[0]{links}[0]{attributes}],
+          [
+            1,
+            {
+              cyclic => {
+                type  => 'string',
+                value => '{"name":"a","self":"[Circular ~]"}'
+              }
+            }
+          ];
+      };
+
+      # Spec: telemetry/spans/#data-scrubbing ("a deep copy")
+      it 'gets a deep copy: what it changes before dying stays out' => sub {
+        $sentry = Sentry::Test->start({
+          traces_sample_rate   => 1,
+          default_integrations => 0,
+          before_send_span     => sub ($span, $) {
+            push $span->{attributes}{tags}->@*, 'leaked';
+            $_->{attributes}{leaked} = 1 for $span->{links}->@*;
+            die "broken\n";
+          },
+        })->reset;
+        my $linked = { trace_id => 'a' x 32, span_id => 'b' x 16 };
+        my $root   = Sentry::SDK->start_span({
+          name       => 'job',
+          attributes => { tags => ['a'] },
+          links      => [{ %$linked, attributes => { kind => 'x' } }],
+        });
+        stderr_of { $root->end };
+
+        my ($sent) = $sentry->spans->@*;
+        is_deeply [$sent->{attributes}{tags}, $sent->{links}[0]{attributes}],
+          [
+            { type => 'array', value => ['a'] },
+            { kind => { type => 'string', value => 'x' } }
+          ];
+      };
     };
 
     # See Sentry::Internal::Tracing::LegacyInsightsAttributes
