@@ -69,8 +69,8 @@ sub _start ($self, $tx) {
   my $req     = $tx->req;
   my $request = $http->request($req->method, $req->url->to_string);
   my $parent  = $http->parent_span;
-  my $span
-    = $parent && $http->start_child_span($parent, $request->span_context);
+  my $span    = $parent
+    && $http->start_child_span($parent, sub { $request->span_context });
 
   $http->propagate_trace(
     $span,

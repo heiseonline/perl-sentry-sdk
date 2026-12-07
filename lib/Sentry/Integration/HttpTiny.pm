@@ -51,7 +51,7 @@ sub install ($self) {
       # request() returns one response in any context: called for it in
       # void context, too, the SDK gets it
       return scalar $http_client->in_span(
-        $request->span_context,
+        sub { $request->span_context },
         sub ($span) {
           local $Request = { span => $span, headers => $copy->{headers} };    ## no critic (Variables::ProhibitLocalVars)
           return $orig->($http, $method, $url, $copy);

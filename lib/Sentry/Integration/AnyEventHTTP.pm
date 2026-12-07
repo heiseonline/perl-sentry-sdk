@@ -98,8 +98,8 @@ sub _start ($self, $method, $url, $headers) {
   my $http     = $self->instrumentation;
   my $recorded = $http->request(uc $method, $url);
   my $parent   = $http->parent_span;
-  my $span
-    = $parent && $http->start_child_span($parent, $recorded->span_context);
+  my $span     = $parent
+    && $http->start_child_span($parent, sub { $recorded->span_context });
 
   # Whatever the application changes in its hash later, the requests of the
   # chain start from the headers it passed
