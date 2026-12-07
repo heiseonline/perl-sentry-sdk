@@ -60,6 +60,10 @@ Revision history for Sentry-SDK
       init dies on a true value or an unknown name, naming the valid ones;
       a false value is no integration. Sentry::SDK->logger never needed
       the option.
+    - enable_logs also takes the class of an application's own logging
+      integration (built on Sentry::Integration::Logging and configured
+      in integrations), e.g. ['My::App::Logging']: before, such an
+      integration could never send Sentry logs.
     - CGI::Application::Plugin::Sentry, which initializes the SDK at the
       first request, serves the request without Sentry if init dies on
       its options: it logs the error once per process and error, also

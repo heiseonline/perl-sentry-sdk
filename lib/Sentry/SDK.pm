@@ -2238,8 +2238,11 @@ against a quota of their own, and an application may log a lot. As the
 L<spec|https://develop.sentry.dev/sdk/telemetry/logs/#spec-auto-emitted-logs>
 asks, each integration is turned on by name, so that a logging
 integration added in a later version sends nothing until it is named.
-C<init> dies on a true value instead of a list, and on unknown names; a
-false value is the same as C<[]>. Logs sent with L</logger> do not need
+An application's own logging integration, built on
+L<Sentry::Integration::Logging> and configured in L</integrations>, is
+named by its class (C<< enable_logs => ['My::App::Logging'] >>). C<init>
+dies on a true value instead of a list, and on names of no such
+integration, naming the valid ones; a false value is the same as C<[]>. Logs sent with L</logger> do not need
 it.
 
 Defaults to the C<SENTRY_ENABLE_LOGS> environment variable, the names
