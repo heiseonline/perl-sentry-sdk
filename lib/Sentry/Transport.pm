@@ -31,7 +31,7 @@ sub aggregates_sessions ($self) {
   return !!0;
 }
 
-# For backpressure handling (see Sentry::Internal::Client::Monitor)
+# For backpressure handling (see Sentry::Internal::Client::Backpressure)
 sub is_healthy ($self) {
   return !!1;
 }

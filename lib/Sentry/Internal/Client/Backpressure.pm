@@ -1,4 +1,4 @@
-package Sentry::Internal::Client::Monitor;
+package Sentry::Internal::Client::Backpressure;
 use Sentry::Internal::Base -base;
 
 use List::Util                qw(min);
@@ -72,7 +72,7 @@ sub _adjust ($self, $healthy) {
 
 =head1 NAME
 
-Sentry::Internal::Client::Monitor - Internal: samples fewer traces while the transport is unhealthy
+Sentry::Internal::Client::Backpressure - Internal: samples fewer traces while the transport is unhealthy
 
 =head1 DESCRIPTION
 

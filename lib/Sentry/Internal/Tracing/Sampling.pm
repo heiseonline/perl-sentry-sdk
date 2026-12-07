@@ -17,9 +17,10 @@ our @EXPORT_OK = qw(decide_sampling);
 # The sampling decision of a root span, made when it starts. %root: name,
 # attributes, propagation_context (its trace), sampling_context (given by
 # integrations for traces_sampler), downsample_factor (under backpressure
-# the rate is divided by 2 to its power, see Sentry::Internal::Client::Monitor).
-# Returns sampled, sample_rate, sampling_method and the discard reason of
-# the client reports if not sampled (none while tracing is disabled).
+# the rate is divided by 2 to its power, see
+# Sentry::Internal::Client::Backpressure). Returns sampled, sample_rate,
+# sampling_method and the discard reason of the client reports if not
+# sampled (none while tracing is disabled).
 #
 # traces_sampler takes precedence over the decision of an incoming trace,
 # which takes precedence over traces_sample_rate. A sampler returning

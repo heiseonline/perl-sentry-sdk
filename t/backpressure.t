@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::Fork    qw(in_child);
-use Sentry::Internal::Client::Monitor;
+use Sentry::Internal::Client::Backpressure;
 use Sentry::SDK;
 use Sentry::Test::Clock;
 use Sentry::Internal::Tracing::PropagationContext;
@@ -25,14 +25,14 @@ package Local::GaugedTransport {
 
 # The factors asked for at the given seconds after the first, with the
 # transport healthy as given at each
-sub factors ($monitor, @healthy_at) {
+sub factors ($backpressure, @healthy_at) {
   my $clock = Sentry::Test::Clock->freeze(1_000_000);
   return [
     map {
       my ($seconds, $healthy) = $_->@*;
       $clock->advance($seconds - $clock->monotonic);
-      $monitor->transport->healthy($healthy);
-      $monitor->downsample_factor;
+      $backpressure->transport->healthy($healthy);
+      $backpressure->downsample_factor;
     } @healthy_at
   ];
 }
@@ -46,7 +46,7 @@ sub init (%options) {
 
 # Checks the health with every root span
 sub check_always () {
-  Sentry::SDK->get_client->_monitor->interval(0);
+  Sentry::SDK->get_client->_backpressure->interval(0);
   return;
 }
 
@@ -72,35 +72,36 @@ describe 'Backpressure handling' => sub {
     Sentry::SDK->init({});
   };
 
-  describe 'Sentry::Internal::Client::Monitor' => sub {
-    my $monitor;
+  describe 'Sentry::Internal::Client::Backpressure' => sub {
+    my $backpressure;
 
     before each => sub {
-      $monitor = Sentry::Internal::Client::Monitor->new(
+      $backpressure = Sentry::Internal::Client::Backpressure->new(
         transport => Local::GaugedTransport->new);
     };
 
     it 'checks at first, then at most every 10 seconds' => sub {
-      my $factors = factors($monitor, map { [$_, 0] } 0, 5, 10, 15, 19.9, 20);
+      my $factors
+        = factors($backpressure, map { [$_, 0] } 0, 5, 10, 15, 19.9, 20);
 
-      is_deeply [$factors, $monitor->transport->checks],
+      is_deeply [$factors, $backpressure->transport->checks],
         [[1, 1, 2, 2, 2, 3], 3];
     };
 
     it 'raises the factor by one per negative check, up to 10' => sub {
-      is_deeply factors($monitor, map { [10 * $_, 0] } 0 .. 12),
+      is_deeply factors($backpressure, map { [10 * $_, 0] } 0 .. 12),
         [1 .. 10, 10, 10, 10];
     };
 
     it 'resets the factor with the first positive check' => sub {
-      is_deeply factors($monitor, [0, 0], [10, 0], [20, 0], [30, 1], [40, 0]),
-        [1, 2, 3, 0, 1];
+      is_deeply factors($backpressure, [0, 0], [10, 0], [20, 0], [30, 1],
+        [40, 0]), [1, 2, 3, 0, 1];
     };
 
     it 'takes a transport that fails to tell as healthy' => sub {
       my $factors;
       my $stderr = stderr_of {
-        $factors = factors($monitor, [0, 0], [10, 0], [20, 'dies']);
+        $factors = factors($backpressure, [0, 0], [10, 0], [20, 'dies']);
       };
 
       is_deeply [
@@ -112,25 +113,25 @@ describe 'Backpressure handling' => sub {
 
     it 'starts afresh in a forked child' => sub {
       my $clock = Sentry::Test::Clock->freeze(1_000_000);
-      $monitor->transport->healthy(0);
+      $backpressure->transport->healthy(0);
       my @parent
-        = map { $clock->advance(10); $monitor->downsample_factor } 1 .. 2;
+        = map { $clock->advance(10); $backpressure->downsample_factor } 1 .. 2;
       my @child = in_child(sub {
-        map { $clock->advance(10); $monitor->downsample_factor } 1 .. 2;
+        map { $clock->advance(10); $backpressure->downsample_factor } 1 .. 2;
       });
 
-      is_deeply [\@parent, \@child, $monitor->downsample_factor],
+      is_deeply [\@parent, \@child, $backpressure->downsample_factor],
         [[1, 2], [1, 2], 2];
     };
 
     # Setting the system's time back must not stop the checks for that long
     it 'checks by the monotonic clock' => sub {
       my $clock = Sentry::Test::Clock->freeze(1_000_000);
-      $monitor->transport->healthy(0);
-      my @factors = ($monitor->downsample_factor);
+      $backpressure->transport->healthy(0);
+      my @factors = ($backpressure->downsample_factor);
       $clock->set_wall_clock(1_000_000 - 3600)->advance(10);
 
-      is_deeply [@factors, $monitor->downsample_factor], [1, 2];
+      is_deeply [@factors, $backpressure->downsample_factor], [1, 2];
     };
   };
 

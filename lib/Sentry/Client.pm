@@ -11,7 +11,7 @@ use Sentry::Internal::ReleaseHealth                  ();
 use Sentry::Internal::Client::Sender                 ();
 use Sentry::Internal::Client::Spans                  ();
 use Sentry::Internal::Telemetry                      ();
-use Sentry::Internal::Client::Monitor                ();
+use Sentry::Internal::Client::Backpressure           ();
 use List::Util                                       qw(max);
 use Scalar::Util                                     qw(blessed);
 use Sentry::Internal::Deadline                       ();
@@ -159,18 +159,18 @@ sub is_tracing_enabled ($self) {
   return Sentry::Options->is_tracing_enabled($self->_options);
 }
 
-# Backpressure handling, see Sentry::Internal::Client::Monitor
-has _monitor => sub ($self) {
+# Backpressure handling, see Sentry::Internal::Client::Backpressure
+has _backpressure => sub ($self) {
   return undef if !$self->_options->{enable_backpressure_handling};
-  return Sentry::Internal::Client::Monitor->new(
+  return Sentry::Internal::Client::Backpressure->new(
     transport => $self->transport);
 };
 
 # Root spans are sampled with their rate divided by 2 to the power of it
 sub downsample_factor ($self) {
   return 0 if !$self->is_tracing_enabled;
-  my $monitor = $self->_monitor or return 0;
-  return $monitor->downsample_factor;
+  my $backpressure = $self->_backpressure or return 0;
+  return $backpressure->downsample_factor;
 }
 
 # The dynamic sampling context of a trace this SDK is the head of: what
