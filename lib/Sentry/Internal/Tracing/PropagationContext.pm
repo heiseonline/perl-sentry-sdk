@@ -193,10 +193,28 @@ sub get_trace_context ($self) {
   };
 }
 
-# The value of the sentry-trace header: the incoming decision is passed on,
-# none means that the receiver decides
-sub to_trace_parent ($self) {
+# The decision outgoing requests pass on while no span is: the caller's,
+# else none, which leaves it to the receiver. traces_sample_rate 0 decides
+# every trace negatively; with a traces_sampler, only root spans are
+# decided.
+# Spec: foundations/trace-propagation/#spec-default-propagation
+# Asked anew each time: a client initialized later with another rate
+# decides from then on, though a dynamic sampling context frozen before
+# keeps what it said.
+sub outgoing_sampled ($self, $client) {
   my $sampled = $self->parent_sampled;
+  return $sampled if defined $sampled;
+  my $options = $client->get_options;
+  return !!0
+    if defined $options->{traces_sample_rate}
+    && $options->{traces_sample_rate} == 0
+    && !defined $options->{traces_sampler};
+  return undef;
+}
+
+# The value of the sentry-trace header
+sub to_trace_parent ($self, $client) {
+  my $sampled = $self->outgoing_sampled($client);
   return join '-', $self->trace_id, $self->span_id,
     defined $sampled ? ($sampled ? 1 : 0) : ();
 }
@@ -207,11 +225,19 @@ sub to_trace_parent ($self) {
 # (and as it is passed on while tracing is disabled), see
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#incoming-trace-without-dsc
 sub dynamic_sampling_context ($self, $client) {
-  my $sampled = $self->parent_sampled;
+  my $sampled = $self->outgoing_sampled($client);
   return $self->freeze_dynamic_sampling_context($client,
     sample_rate => $client->get_options->{traces_sample_rate})
     if !defined $sampled;
 
+  # Its own decision goes into a context frozen before (e.g. an incoming
+  # one without decision), as a root span's would
+  $self->adopt_sampling_decision({
+    sample_rate     => 0,
+    sampled         => $sampled,
+    sampling_method => Sentry::Internal::Tracing::SamplingMethod->Rate,
+  })
+    if !defined $self->parent_sampled;
   my ($rate, $decision) = $sampled ? (1, 'true') : (0, 'false');
   return $self->freeze_dynamic_sampling_context(
     $client,
@@ -320,9 +346,19 @@ Whether the trace came with incoming headers.
 
 The trace context for events.
 
+=head2 outgoing_sampled
+
+  my $sampled = $propagation->outgoing_sampled($client);
+
+The sampling decision passed on while no span is: the incoming one, a
+negative one with a C<traces_sample_rate> of C<0> (and no
+C<traces_sampler>), else undef, which leaves it to the receiver.
+
 =head2 to_trace_parent
 
-The C<sentry-trace> header value.
+  my $sentry_trace = $propagation->to_trace_parent($client);
+
+The C<sentry-trace> header value, with L</outgoing_sampled>.
 
 =head2 freeze_dynamic_sampling_context
 
@@ -352,8 +388,8 @@ see L<Sentry::SDK/"traces_sampler">.
   my $context = $propagation->dynamic_sampling_context($client);
 
 The same for a trace without recorded span, with the C<traces_sample_rate>
-of the client as sample rate, or the incoming sampling decision as root
-spans inherit it: sample rate C<1> and C<sampled> C<true>, or C<0> and
+of the client as sample rate, or L</outgoing_sampled> as root spans
+inherit a decision: sample rate C<1> and C<sampled> C<true>, or C<0> and
 C<false>.
 
 =cut

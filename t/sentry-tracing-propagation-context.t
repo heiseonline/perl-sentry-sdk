@@ -209,13 +209,41 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
   };
 
   it 'passes on the incoming sampling decision' => sub {
+    my $client = Sentry::Client->new(
+      _options => { dsn => DSN, traces_sample_rate => 0.5 });
     my @contexts
       = map { incoming(sentry_trace => TRACE_ID . '-' . SPAN_ID . $_) } '-1',
       '-0', '';
 
-    is_deeply [map { $_->to_trace_parent } @contexts],
+    is_deeply [map { $_->to_trace_parent($client) } @contexts],
       [map { TRACE_ID . '-' . $contexts[$_]->span_id . ('-1', '-0', '')[$_] }
         0 .. 2];
+  };
+
+  # Spec: foundations/trace-propagation/#spec-default-propagation
+  it 'decides negatively only with traces_sample_rate 0 alone' => sub {
+    my %decided_by = (
+      'no tracing'         => {},
+      'rate 0'             => { traces_sample_rate => 0 },
+      'rate 0.5'           => { traces_sample_rate => 0.5 },
+      'rate 0 and sampler' =>
+        { traces_sample_rate => 0, traces_sampler => sub {0} },
+    );
+    my $context = Sentry::Internal::Tracing::PropagationContext->new;
+
+    is_deeply {
+      map {
+        my $client = Sentry::Client->new(
+          _options => { dsn => DSN, $decided_by{$_}->%* });
+        ($_ => $context->outgoing_sampled($client))
+      } keys %decided_by
+    },
+      {
+        'no tracing'         => undef,
+        'rate 0'             => !!0,
+        'rate 0.5'           => undef,
+        'rate 0 and sampler' => undef,
+      };
   };
 };
 

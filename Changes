@@ -246,6 +246,14 @@ Revision history for Sentry-SDK
       (info, warning for 4xx, error for 5xx) and http.response.body.size.
       The span name and the breadcrumb's url stay without query. SOAP::Lite
       and Net::Amazon::S3 spans record their URLs alike.
+    - With traces_sample_rate 0 (and no traces_sampler), outgoing
+      requests and events outside of spans carry a negative sampling
+      decision (sentry-trace ending in -0, sentry-sampled=false and
+      sentry-sample_rate=0 in baggage and the envelope header), as the
+      spec demands
+      (https://develop.sentry.dev/sdk/foundations/trace-propagation/#spec-default-propagation);
+      they left it to the receiver before. A decision of the caller is
+      still passed on.
     - Requests of method OPTIONS (CORS preflights) are no longer traced:
       nothing in them is recorded or counted as discarded, unless
       trace_options_requests is set. Errors in them are reported as

@@ -511,6 +511,110 @@ describe 'get_traceparent() and get_baggage()' => sub {
     );
   };
 
+  # Spec: foundations/trace-propagation/#spec-default-propagation
+  describe 'without span' => sub {
+    my $own_trace = sub () {
+      my $trace = Sentry::SDK->get_isolation_scope->propagation_context;
+      return (
+        "@{[ $trace->trace_id ]}-@{[ $trace->span_id ]}",
+        {
+          trace_id    => "@{[ $trace->trace_id ]}",
+          public_key  => 'public',
+          org_id      => '42',
+          release     => '2.0',
+          environment => 'staging',
+          sample_rand => sprintf('%.6f', $trace->sample_rand),
+        }
+      );
+    };
+    my $deferred_baggage = join ',', 'sentry-trace_id=' . TRACE_ID,
+      'sentry-public_key=public',  'sentry-org_id=42',
+      'sentry-release=head%401.0', 'sentry-environment=prod',
+      'sentry-sample_rate=0.25',   'sentry-sample_rand=0.654321';
+    my $propagated = sub () {
+      my $baggage = Sentry::SDK->get_baggage;
+      Sentry::SDK->capture_message('error');
+      return [
+        Sentry::SDK->get_traceparent,
+        sentry_entries($baggage),
+        envelopes_of('event')->[0]->headers->{trace}
+      ];
+    };
+
+    it 'leave the decision of a new trace to the receiver without tracing' =>
+      sub {
+        init();
+        my ($trace_parent, $context) = $own_trace->();
+
+        is_deeply $propagated->(), [$trace_parent, $context, $context];
+      };
+
+    it 'decide a new trace negatively with traces_sample_rate 0' => sub {
+      init(traces_sample_rate => 0);
+      my ($trace_parent, $context) = $own_trace->();
+      my %negative = ($context->%*, sample_rate => '0', sampled => 'false');
+
+      is_deeply $propagated->(), ["$trace_parent-0", \%negative, \%negative];
+    };
+
+    it
+      'decide an incoming deferred trace negatively with traces_sample_rate 0'
+      => sub {
+        init(traces_sample_rate => 0);
+        Sentry::SDK->continue_trace(
+          {
+            'sentry-trace' => TRACE_ID . '-' . SPAN_ID,
+            baggage        => $deferred_baggage
+          },
+          sub ($scope) {
+            my %negative = (
+              trace_id    => TRACE_ID,
+              public_key  => 'public',
+              org_id      => '42',
+              release     => 'head@1.0',
+              environment => 'prod',
+              sample_rand => '0.654321',
+              sample_rate => '0',
+              sampled     => 'false',
+            );
+
+            is_deeply $propagated->(),
+            [
+              TRACE_ID . '-' . $scope->propagation_context->span_id . '-0',
+              \%negative, \%negative
+            ];
+          }
+        );
+      };
+
+    it 'pass on the decision of the caller with traces_sample_rate 0' => sub {
+      init(traces_sample_rate => 0);
+      Sentry::SDK->continue_trace(
+        {
+          'sentry-trace' => TRACE_ID . '-' . SPAN_ID . '-1',
+          baggage        => INCOMING_BAGGAGE
+        },
+        sub ($scope) {
+          is_deeply $propagated->(),
+            [
+              TRACE_ID . '-' . $scope->propagation_context->span_id . '-1',
+              INCOMING_CONTEXT, INCOMING_CONTEXT
+            ];
+        }
+      );
+    };
+
+    # A traces_sampler decides root spans by what they are: without one,
+    # nothing is decided
+    it 'leave the decision to the receiver with a traces_sampler' => sub {
+      init(traces_sample_rate => 0, traces_sampler => sub {0});
+      my ($trace_parent, $context) = $own_trace->();
+      my %rated = ($context->%*, sample_rate => '0');
+
+      is_deeply $propagated->(), [$trace_parent, \%rated, \%rated];
+    };
+  };
+
   it 'are undef without client' => sub {
     Sentry::SDK->init({});
 

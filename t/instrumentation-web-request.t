@@ -623,6 +623,33 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       is_deeply $serve->(), [[], []];
     };
 
+    # Spec: foundations/trace-propagation/#spec-default-propagation
+    it 'passes on the negative decision of traces_sample_rate 0' => sub {
+      Sentry::SDK->init({ transport => $transport, traces_sample_rate => 0 });
+      my ($propagated, $trace)
+        = Sentry::Instrumentation::Web::Request->in_scopes(sub ($scope) {
+          my $request = begin(
+            data => Local::GivenData->new(method => 'OPTIONS'),
+            name => 'OPTIONS /',
+          );
+          my @propagated = Sentry::Scope->trace_propagation;
+          $request->finish(204);
+          return ([@propagated], $scope->propagation_context);
+        });
+
+      is_deeply $propagated,
+        [
+          join('-', $trace->trace_id, $trace->span_id, 0),
+          {
+            trace_id    => "@{[ $trace->trace_id ]}",
+            environment => 'production',
+            sample_rand => sprintf('%.6f', $trace->sample_rand),
+            sample_rate => '0',
+            sampled     => 'false',
+          }
+        ];
+    };
+
     it 'is traced with trace_options_requests' => sub {
       Sentry::SDK->init({
         transport              => $transport,

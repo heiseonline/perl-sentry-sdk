@@ -304,9 +304,10 @@ sub trace_ids ($self) {
 # outgoing request: of $span (e.g. the span of the request) or the active
 # span, or of the propagation context of the isolation scope
 sub trace_propagation ($class, $span = undef) {
-  my $trace = $class->_active_trace($span);
-  return ($trace->to_trace_parent,
-    $trace->dynamic_sampling_context($class->get_client));
+  my $trace  = $class->_active_trace($span);
+  my $client = $class->get_client;
+  return ($trace->to_trace_parent($client),
+    $trace->dynamic_sampling_context($client));
 }
 
 sub _active_trace ($class, $span = undef) {
