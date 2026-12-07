@@ -1,6 +1,7 @@
 package Sentry::Internal::Stacktrace::LocalVariables;
 use Sentry::Internal::Base -base;
 
+use B                                    ();
 use List::Util                           qw(min);
 use overload                             ();
 use PadWalker                            ();
@@ -17,12 +18,13 @@ use Sentry::Internal::Text               qw(truncate);
 # frame vars. Perl unwinds the frames of an exception before anything can
 # capture it, so they are taken where it is thrown: by the die handler, at
 # every die, also of exceptions caught right away. That must be cheap: the
-# innermost frames of the application only, values three levels deep
-# within a budget of values per frame, and none at all beyond 200 throws a
-# second (a loop catching its own exceptions). The stacks sent per second
-# are limited too, counted when an event takes
-# them, so that exceptions caught by the application do not use up what
-# reported ones may send. Stacks of the place an event is captured at
+# frames of the application only, values three levels deep within a budget
+# of values per frame, and none at all beyond 200 throws a second (a loop
+# catching its own exceptions). A deep recursion gets them for its
+# innermost frames, within a budget of text per stack, so that the event
+# stays within the size Sentry accepts. The stacks sent per second are
+# limited too, counted when an event takes them, so that exceptions caught
+# by the application do not use up what reported ones may send. Stacks of the place an event is captured at
 # (messages with attach_stacktrace, exceptions thrown nowhere the die
 # handler saw) are taken there.
 #
@@ -31,7 +33,9 @@ use Sentry::Internal::Text               qw(truncate);
 # as long as the exception is remembered. Objects are their string; only
 # their own stringification is called (see Sentry::Internal::Normalizer).
 use constant {
-  _MAX_FRAMES            => 5,
+  _MAX_FRAMES            => 50,
+  _MAX_TEXT              => 100_000,
+  _NUMBER_LENGTH         => 16,
   _MAX_SENT_PER_SECOND   => 50,
   _MAX_THROWS_PER_SECOND => 200,
   _MAX_DEPTH             => 3,
@@ -42,6 +46,17 @@ use constant {
   _MORE                  => '[MaxProperties ~]',
   _MAX_REMEMBERED_CODE   => 1000,
 };
+
+# Text rather than a number, as the JSON encoders tell them: builtin's test
+# is cheap, perls before 5.36 lack it. Its calls are experimental.
+BEGIN {
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  *_is_text
+    = defined &{'builtin::created_as_string'}
+    ? \&{'builtin::created_as_string'}
+    : sub ($value) { !!(B::svref_2object(\$value)->FLAGS & B::SVp_POK) };
+}
+no warnings 'experimental';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
 
 # What a frame's package and file tell
 use constant { _SDK => 0, _HELPER => 1, _LIB => 2, _IN_APP => 3 };
@@ -94,7 +109,7 @@ sub _capture ($self, $frames, $skip_sdk_callers) {
 
   my $level = _pad_level_of($frames->[0]) // return undef;
 
-  my @chosen;
+  my ($text, @chosen) = (_MAX_TEXT);
   for my $index (0 .. $#$frames) {
     my $frame = $frames->[$index];
     my ($package, $file, $line, $subroutine) = $frame->@*;
@@ -109,8 +124,8 @@ sub _capture ($self, $frames, $skip_sdk_callers) {
     # of a string eval are not those of the code around it
     next if $is_eval || $self->_code_of($package, $file) != _IN_APP;
 
-    push @chosen, $self->_frame_variables($frames, $index, $level);
-    last if @chosen >= _MAX_FRAMES;
+    push @chosen, $self->_frame_variables($frames, $index, $level, \$text);
+    last if @chosen >= _MAX_FRAMES || $text <= 0;
   }
   return \@chosen;
 }
@@ -128,11 +143,11 @@ sub _first_frame_to_take ($self, $frames, $skip_sdk_callers) {
   return undef;
 }
 
-sub _frame_variables ($self, $frames, $index, $level) {
+sub _frame_variables ($self, $frames, $index, $level, $text) {
   my ($file, $line) = $frames->[$index]->@[1, 2];
   return [
     $file, $line,
-    _variables($level + 2, _enclosing_subroutine($frames, $index))
+    _variables($level + 2, _enclosing_subroutine($frames, $index), $text)
   ];
 }
 
@@ -190,7 +205,7 @@ sub _code_of ($self, $package, $file) {
 # are also the lexicals of the file, e.g. caches, which would be sent with
 # every frame of it: of a named subroutine, only its own and those it uses
 # are.
-sub _variables ($level, $subroutine) {
+sub _variables ($level, $subroutine, $text) {
   my $variables = PadWalker::peek_my($level);
   my $own       = _own_names($subroutine);
 
@@ -207,15 +222,19 @@ sub _variables ($level, $subroutine) {
   # not leave the others without their nested values
   my ($left, $sharing) = (_MAX_NESTED_VALUES, scalar @names);
   for my $name (@names) {
+    if ($$text <= 0) {
+      $values{'...'} = _MORE;
+      last;
+    }
     my $reference = $variables->{$name};
     my $budget    = my $share = int($left / $sharing--);
 
     # Reading a tied scalar runs its FETCH. PadWalker hands some arrays and
     # hashes (e.g. ours) over as scalar references.
     $values{$name}
-      = substr($name, 0, 1) ne '$' ? _unrolled($reference, \$budget, 1)
+      = substr($name, 0, 1) ne '$' ? _unrolled($reference, \$budget, $text, 1)
       : tied $$reference           ? '[Object]'
-      :                              _unrolled($$reference, \$budget, 1);
+      :                              _unrolled($$reference, \$budget, $text, 1);
     $left -= $share - $budget;
   }
   return \%values;
@@ -249,43 +268,44 @@ sub _own_names ($subroutine) {
 # level, the values copied are taken from $$budget, each container as one
 # more (it costs more than a value): containers are looked into only while
 # it lasts, so that a frame full of big structures costs about as much as
-# one with a few.
-sub _unrolled ($value, $budget, $depth) {
+# one with a few. The characters of the strings and keys copied are taken
+# from $$text, that of the whole stack: once it is used up, further values
+# are left out like those beyond the breadth.
+sub _unrolled ($value, $budget, $text, $depth) {
   my $type = ref $value;
-  return _leaf($value)                   if !$type || blessed $value;
-  return _array($value, $budget, $depth) if $type eq 'ARRAY';
-  return _hash($value, $budget, $depth)  if $type eq 'HASH';
-  return _leaf($value);
+  return _leaf($value, $text)                   if !$type || blessed $value;
+  return _array($value, $budget, $text, $depth) if $type eq 'ARRAY';
+  return _hash($value, $budget, $text, $depth)  if $type eq 'HASH';
+  return _leaf($value, $text);
 }
 
 # The values of containers are mostly plain and short: they are copied
 # without a call per value, see _leaf
-sub _array ($array, $budget, $depth) {
+sub _array ($array, $budget, $text, $depth) {
   return '[Array]' if tied @$array;
   my $last    = min($#$array, _MAX_BREADTH - 1);
   my $descend = $depth < _MAX_DEPTH;
   $$budget -= 1 + ($last + 1) if $depth > 1;
-  return [
-    (
-      map {
-            ref $_
-          ? $descend && $$budget > 0
-            ? _unrolled($_, $budget, $depth + 1)
-            : _leaf($_)
-          : !defined $_
-          || looks_like_number $_ || length $_ <= _MAX_VALUE_LENGTH
-            ? $_
-            : _leaf($_)
-      } @$array[0 .. $last]
-    ),
-    $last < $#$array ? _MORE : ()
-  ];
+  my @values = map {
+    $$text <= 0
+      ? ()
+      : ref $_ ? $descend && $$budget > 0
+        ? _unrolled($_, $budget, $text, $depth + 1)
+        : _leaf($_, $text)
+      : !defined $_ ? $_
+      : looks_like_number $_ && !_is_text($_)
+      ? do                                  { $$text -= _NUMBER_LENGTH; $_ }
+      : length $_ <= _MAX_VALUE_LENGTH ? do { $$text -= length;         $_ }
+      : _leaf($_, $text)
+  } @$array[0 .. $last];
+  push @values, _MORE if @values < @$array;
+  return \@values;
 }
 
 # Neither a hash being iterated (listing its keys would restart the loop),
 # nor a tied one (whose methods may do I/O). The first keys in order, so
 # that the same data shows the same keys; of a huge hash, any.
-sub _hash ($hash, $budget, $depth) {
+sub _hash ($hash, $budget, $text, $depth) {
   return '[Object]'
     if tied %$hash || Sentry::Internal::Normalizer::is_iterated($hash);
 
@@ -303,45 +323,67 @@ sub _hash ($hash, $budget, $depth) {
   }
   my $descend = $depth < _MAX_DEPTH;
   $$budget -= 1 + @keys if $depth > 1;
+
+  # Keys are cut like values: none can be longer than all together
+  my $key_length = length join q{}, @keys;
+  $$text -= $key_length;
+  my $cut = $key_length > _MAX_VALUE_LENGTH;
+
   my %values;
   for my $key (@keys) {
+    if ($$text <= 0) {
+      $more = 1;
+      last;
+    }
     my $value = $hash->{$key};
-    $values{$key}
+    $values{ $cut ? truncate($key, _MAX_VALUE_LENGTH) : $key }
       = ref $value
       ? $descend && $$budget > 0
-        ? _unrolled($value, $budget, $depth + 1)
-        : _leaf($value)
-      : !defined $value
-      || looks_like_number $value || length $value <= _MAX_VALUE_LENGTH
-        ? $value
-        : _leaf($value);
+        ? _unrolled($value, $budget, $text, $depth + 1)
+        : _leaf($value, $text)
+      : !defined $value ? $value
+      : looks_like_number $value && !_is_text($value)
+      ? do { $$text -= _NUMBER_LENGTH; $value }
+      : length $value <= _MAX_VALUE_LENGTH
+      ? do { $$text -= length $value; $value }
+      : _leaf($value, $text);
   }
   $values{'...'} = _MORE if $more;
   return \%values;
 }
 
 # Numbers stay numbers: length would make them strings, also those of the
-# application (see Sentry::Internal::Text::truncate); they are short anyway. Objects
+# application (see Sentry::Internal::Text::truncate), and formatting a
+# float costs. They are counted as about as long as they are, text that
+# looks like a number (e.g. from a database) as text. Objects
 # are their own string; whether a class has one is remembered. Booleans for
 # Sentry::Internal::JSON, as the Normalizer makes them.
 my %Has_own_string;
 
-sub _leaf ($value) {
+sub _leaf ($value, $text) {
   my $type = ref $value;
   if (!$type) {
-    return $value
-      if !defined $value
-      || looks_like_number $value
-      || length $value <= _MAX_VALUE_LENGTH;
-    return truncate($value, _MAX_VALUE_LENGTH);
+    return $value if !defined $value;
+    if (looks_like_number $value && !_is_text($value)) {
+      $$text -= _NUMBER_LENGTH;
+      return $value;
+    }
+    $value = truncate($value, _MAX_VALUE_LENGTH)
+      if length $value > _MAX_VALUE_LENGTH;
+    $$text -= length $value;
+    return $value;
   }
   if (blessed $value) {
     return $value if $value->isa('JSON::PP::Boolean');
     %Has_own_string = () if keys %Has_own_string >= _MAX_REMEMBERED_CODE;
     my $own = $Has_own_string{$type} //= !!overload::Method($value, '""');
-    return overload::StrVal($value) if !$own;
-    return truncate(Sentry::Internal::Normalizer::own_string($value),
-      _MAX_VALUE_LENGTH);
+    my $string
+      = $own
+      ? truncate(Sentry::Internal::Normalizer::own_string($value),
+        _MAX_VALUE_LENGTH)
+      : overload::StrVal($value);
+    $$text -= length $string;
+    return $string;
   }
   return '[Array]'  if $type eq 'ARRAY';
   return '[Object]' if $type eq 'HASH';
@@ -363,10 +405,11 @@ Sentry::Internal::Stacktrace::LocalVariables - Internal: the variables of the fr
 Internal; not part of the public API, may change without notice. Takes the
 values of the lexical variables of the frames of the current stack with
 L<PadWalker>, for the C<vars> of stack trace frames (see
-L<Sentry::SDK/"include_local_variables">): of the innermost 5 frames of the
-application, up to 10 variables each, arrays and hashes with their first
-10 values, 3 levels deep with about 50 values below the first level per
-frame. The values are copied right away, for up to 200 exceptions thrown
-per second. Events take up to 50 stacks with variables per second.
+L<Sentry::SDK/"include_local_variables">): of the frames of the
+application, up to the innermost 50 and about 100,000 characters of
+strings and keys per stack, up to 10 variables each, arrays and hashes with
+their first 10 values, 3 levels deep with about 50 values below the first
+level per frame. The values are copied right away, for up to 200
+exceptions thrown per second. Events take up to 50 stacks with variables per second.
 
 =cut

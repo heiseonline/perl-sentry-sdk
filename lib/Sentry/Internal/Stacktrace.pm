@@ -259,8 +259,17 @@ has frame_filter => sub ($self) {
   }
 }
 
-# Sentry's order: outermost first
-has frames => sub ($self) { [$self->_build_frames] };
+# Sentry's order: outermost first. Of a deeper stack (a recursion), the
+# outermost and innermost frames, as the spec recommends: the event must
+# not get too big to be accepted.
+use constant _MAX_FRAMES_EACH_END => 500;
+
+has frames => sub ($self) {
+  my @frames = $self->_build_frames;
+  splice @frames, _MAX_FRAMES_EACH_END, -_MAX_FRAMES_EACH_END
+    if @frames > 2 * _MAX_FRAMES_EACH_END;
+  return \@frames;
+};
 
 # The current stack as seen by the calling subroutine: the innermost frame is
 # the place where it was called

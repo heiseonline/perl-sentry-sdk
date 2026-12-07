@@ -296,6 +296,38 @@ describe 'Local variables of stack frames' => sub {
       };
     };
 
+  # 10 arrays of 10 strings cut to 1024 characters: the budget runs out in
+  # the 8th string of the last one
+  it 'stop at the budget of text within a frame, too' => sub {
+    eval {
+      my ($a0, $a1, $a2, $a3, $a4, $a5, $a6, $a7, $a8, $a9)
+        = map { [('x' x 2000) x 10] } 0 .. 9;
+      die "failed\n";
+    };
+    my $cut = ('x' x 1021) . '...';
+
+    is_deeply variables_of($@)->[0],
+      {
+        (map { ("\$a$_" => [($cut) x 10]) } 0 .. 8),
+        '$a9' => [($cut) x 8, '[MaxProperties ~]'],
+      };
+  };
+
+  # Text that looks like a number can be as long as any
+  it 'cut keys and digits like other text' => sub {
+    eval {
+      my $digits    = '1' x 2000;
+      my %long_keys = (('k' x 2000) => '7' x 2000);
+      die "failed\n";
+    };
+
+    is_deeply variables_of($@)->[0],
+      {
+        '$digits'    => ('1' x 1021) . '...',
+        '%long_keys' => { ('k' x 1021) . '...' => ('7' x 1021) . '...' },
+      };
+  };
+
   # 50 values below the first level, shared: $lines may take 25 (the third
   # array it looks into takes it past that), $order gets the rest
   it 'are copied up to a budget of nested values per frame' => sub {
@@ -350,16 +382,32 @@ describe 'Local variables of stack frames' => sub {
       undef);
   };
 
-  it 'go to the innermost frames of a recursion' => sub {
+  it 'go to the innermost 50 frames of a recursion' => sub {
     my $recurses;
     $recurses = sub ($depth) {
       return $recurses->($depth - 1) if $depth;
       die "deep\n";
     };
-    eval { $recurses->(7) };
+    eval { $recurses->(59) };
 
     is_deeply [map { $_ && $_->{'$depth'} } variables_of($@)->@*],
-      [0 .. 4, (undef) x 5];
+      [0 .. 49, (undef) x 12];
+  };
+
+  # About 100,000 characters for a stack: a frame is taken whole while some
+  # are left. Each frame here has 10 strings cut to 1024 characters, and
+  # the name of its hash's key.
+  it 'go to the innermost frames up to a budget of text per stack' => sub {
+    my $recurses;
+    $recurses = sub ($depth) {
+      my %texts = (key => [('x' x 2000) x 10]);
+      return $recurses->($depth - 1) if $depth;
+      die "deep\n";
+    };
+    eval { $recurses->(19) };
+
+    is_deeply [map { $_ && $_->{'$depth'} } variables_of($@)->@*],
+      [0 .. 9, (undef) x 12];
   };
 
   it 'are not taken for exceptions the SDK croaks with' => sub {
@@ -431,7 +479,7 @@ describe 'Sentry::Internal::Stacktrace::LocalVariables' => sub {
   my $frames
     = sub { Sentry::Internal::Stacktrace->from_caller->caller_frames };
 
-  it 'takes the innermost 5 frames of the application only' => sub {
+  it 'takes the frames of the application only' => sub {
     my $variables = Sentry::Internal::Stacktrace::LocalVariables->new(
       origin => Sentry::Internal::Stacktrace::Origin->new(
         in_app_exclude => ['My::Lib', 'Local::Spec']
@@ -451,16 +499,19 @@ describe 'Sentry::Internal::Stacktrace::LocalVariables' => sub {
         sub { my $closed_over = $app_depth; $variables->capture($frames->()) }
       );
     };
-    my @captured = map { $app->($_) } 2, 0;
+    my @captured = map { $app->($_) } 6, 0;
 
-    # The callback (closing over $app_depth), $app thrice, this test; with
-    # fewer frames of the application, none of the library
+    # The callback (closing over $app_depth), $app 7 times and this test,
+    # none of the library's frames in between
     is_deeply [
       map {
-        [map { [sort grep {/_depth\z/} keys $_->[2]->%*] } @$_]
-      } @captured
+        my ($captured, $frames) = @$_;
+        [map { [grep {/_depth\z/} keys $_->[2]->%*] }
+            @$captured[0 .. $frames]]
+      } [$captured[0], 8],
+      [$captured[1], 2]
       ],
-      [[(['$app_depth']) x 4, []], [(['$app_depth']) x 2, [], []]];
+      [[(['$app_depth']) x 8, []], [(['$app_depth']) x 2, []]];
   };
 
   it 'takes those of the application calling the SDK' => sub {

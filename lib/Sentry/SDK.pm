@@ -2432,22 +2432,28 @@ exceptions caught right away, which must be cheap:
 
 =item *
 
-The innermost 5 frames of application code (see
-L</"in_app_include, in_app_exclude">); never those of libraries or the
-SDK.
+Every frame of application code (see
+L</"in_app_include, in_app_exclude">), up to the innermost 50 of a deep
+recursion; never those of libraries or the SDK.
 
 =item *
 
 Up to 10 variables per frame. Arrays and hashes are sent with their first
 10 items or keys, and so are the structures in them, up to 3 levels deep,
 while about 50 such nested values per frame last, shared among the
-variables; further ones are sent as C<[Array]> or C<[Object]>. Strings are
-cut after 1024 characters. Objects are sent as their string, without
+variables; further ones are sent as C<[Array]> or C<[Object]>. Strings and
+keys are cut after 1024 characters. Objects are sent as their string, without
 calling C<TO_JSON>: an object overloading C<""> as that string, others as
 C<Class=HASH(0x...)>. No other overload is called (through C<fallback>,
 stringifying a L<DBIx::Class::ResultSet> would count its rows in the
 database). Tied variables and hashes a loop iterates over with C<each> are
 not looked into.
+
+=item *
+
+About 100,000 characters of strings and keys per stack trace, so that
+events stay small: further values are left out like those beyond the
+first 10, and the frames further out carry none.
 
 =item *
 

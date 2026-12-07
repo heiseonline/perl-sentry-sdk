@@ -767,13 +767,15 @@ Sentry::SDK implements the [SDK specification](https://develop.sentry.dev/sdk/) 
 
 For each specification, [`sentry-spec-compliance.json`](../sentry-spec-compliance.json) declares the version and the sections that are fully implemented, following Sentry's [standard for spec compliance](https://develop.sentry.dev/sdk/getting-started/standards/spec-compliance/) (a draft for now). A section it does not list is not claimed, which does not mean it is missing.
 
+Not implemented yet: the [data collection](https://develop.sentry.dev/sdk/foundations/client/data-collection/) specification, a candidate (0.19.0) with its option `dataCollection`, waits until it is stable. Until then `send_default_pii`, `denylist`, `pii_denylist` and `include_local_variables` decide what is collected.
+
 Where Sentry::SDK deliberately deviates:
 
 - **A request dropped late takes its buffered spans along.** In the spec, a span that has ended is never dropped, so a request found unwanted after it started would still send the spans that ended before. `ignore_current_request` drops them, too, so that a health check leaves no spans without their request. Spans sent already cannot be recalled.
 - **Failed HTTP requests are captured by default.** The spec leaves `captureFailedRequests` off for privacy reasons until a major version. Here 5xx responses of outgoing requests become errors from the start; without `send_default_pii` they carry neither headers nor the values of the query, like spans. `capture_failed_requests => 0` turns it off.
 - **Integrations need no opt-in.** The spec asks for opt-in where an integration creates much data. Here an integration switches on only when your application loads the module it instruments; sampling limits the volume, `disabled_integrations` turns an integration off.
 - **A sampler's decision goes into an incoming dynamic sampling context.** The spec passes an incoming context on as it is. When `traces_sampler` overrules the caller's decision, its `sampled` would then contradict `sample_rand` and the rate, which the spec forbids as well; Sentry::SDK puts the sampler's rate and decision into it.
-- **Local variables of the innermost frames only.** The spec asks for local variables of every frame. Sentry::SDK takes those of the five innermost frames of your application's code, and of at most 200 exceptions and 50 stack traces a second: reading every frame of every exception costs a busy server too much, and the frames that threw are where the values matter.
+- **Local variables of your application's frames only.** The spec asks for local variables of every frame. Sentry::SDK takes those of every frame of your application's code, not those of libraries, which are rarely what you debug and would make each exception cost more still. To keep each exception cheap and its event small, it takes them for at most 200 exceptions and 50 stack traces a second, for at most the 50 innermost frames and about 100,000 characters per stack trace.
 - **A process that dies of an exception ends its session as crashed,** even if a filter dropped the exception's event. The spec lets dropped events leave the session alone; but the process is gone whatever the filter says, and dropping the event must not make the release look healthier than it is.
 - **Credentials are scrubbed by content, too.** The spec leaves content rules, and parsing payloads only to scrub them, to Sentry's server-side scrubbing. Sentry::SDK also filters bearer and basic credentials, private keys and the credentials in URLs and DBI data sources (such as DSNs) in the text it collects, masks tokens in the paths of outgoing requests (unless `send_default_pii`), and parses JSON request bodies to filter their keys. Raw text bodies, which the spec would send unchanged for server-side scrubbing, are not sent at all. Credentials then don't leave the host, whatever the scrubbing settings of the Sentry project.
 
@@ -867,7 +869,7 @@ What the SDK adds, measured with [`xt/bench`](../xt/bench) on an Apple M5 Pro wi
 | DBI query | 37 µs | 230 µs |
 | HTTP::Tiny request | 93 µs | 280 µs |
 
-A breadcrumb costs 1.4 µs, a Mojo::Log line 20 µs (it becomes a breadcrumb) or 76 µs with `enable_logs => ['MojoLog']`, `capture_exception` 0.72 ms.
+A breadcrumb costs 1.4 µs, a Mojo::Log line 20 µs (it becomes a breadcrumb) or 76 µs with `enable_logs => ['MojoLog']`, `capture_exception` 0.55 ms, or 3.2 ms for an error 30 frames deep with the local variables of its 15 frames of application code.
 
 Loading the SDK takes about 42 ms and 20 MB per process, `init` with a DSN another 17 ms and 8 MB (it loads the client). Preforking servers (hypnotoad, Starman, FastCGI process managers) that load it before forking share part of that memory between their workers (copy-on-write; not measured here).
 
