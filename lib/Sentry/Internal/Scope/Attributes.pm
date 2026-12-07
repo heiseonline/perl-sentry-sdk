@@ -1,7 +1,9 @@
 package Sentry::Internal::Scope::Attributes;
 use Sentry::Internal::Base -base;
 
+use Scalar::Util                 qw(refaddr);
 use Sentry::Internal::Attributes qw(is_reserved);
+use Sentry::Internal::Normalizer ();
 
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/
 # The attributes of a scope, for its logs, metrics and spans. Kept as given
@@ -28,11 +30,18 @@ sub remove ($self, $key) {
   return $self;
 }
 
-sub _copied ($value) {
-  return [$value->@*] if ref $value eq 'ARRAY';
-  return { map { ($_ => _copied($value->{$_})) } keys $value->%* }
-    if ref $value eq 'HASH';
-  return $value;
+# Cycles broken as the normalizer breaks them when the attributes are sent:
+# a copy of one would never end
+sub _copied ($value, $ancestors = {}) {
+  my $type = ref $value;
+  return $value if $type ne 'ARRAY' && $type ne 'HASH';
+  my $address = refaddr $value;
+  return Sentry::Internal::Normalizer::CIRCULAR if $ancestors->{$address};
+
+  # Only ancestors make a cycle: siblings may share a reference
+  local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
+  return [map { _copied($_, $ancestors) } $value->@*] if $type eq 'ARRAY';
+  return { map { ($_ => _copied($value->{$_}, $ancestors)) } keys $value->%* };
 }
 
 # A copy of the attributes, as set
@@ -106,8 +115,8 @@ and applies them to logs, metrics and spans.
 
 =head2 set, set_all, remove
 
-Set (copying lists and hashes; C<undef> removes) and remove attributes;
-return the object.
+Set (copying lists and hashes, cycles broken as C<[Circular ~]>; C<undef>
+removes) and remove attributes; return the object.
 
 =head2 to_hash
 

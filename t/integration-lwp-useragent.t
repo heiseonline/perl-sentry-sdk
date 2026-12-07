@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::HttpServer;
 use Local::Options    qw(with_options);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
 use Local::Recorded
@@ -254,6 +255,66 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
         },
         $http->requests->[0],
         $response
+      ];
+  };
+
+  it 'masks tokens joined by ":" in the path everywhere it records' => sub {
+    my $client = Sentry::Scope->get_client;
+    start_root_span();
+    push $http->responses->@*, HTTP::Response->new(500, 'Oops');
+
+    $http->get('http://example.com/api/developer/'
+        . '2:a1B2c3D4e5F6g7H8i9J0kL:Zy9Xw8Vu7Ts6Rq5Po4Nm3/user');
+
+    my $data = {
+      url                         => 'http://example.com/api/developer/*/user',
+      'http.request.method'       => 'GET',
+      'http.response.status_code' => 500,
+    };
+    my ($child) = children()->@*;
+    my ($event) = $client->transport->events->@*;
+    is_deeply [
+      $child->{name}, attributes_of($child),
+      breadcrumbs(),  $event->{request}
+      ],
+      [
+        "GET $data->{url}",
+        http_attributes($data),
+        [breadcrumb($data, 'error')],
+        { method => 'GET', url => $data->{url} }
+      ];
+  };
+
+  # Only responses of a server are failed requests (the spec's HTTP client
+  # errors), not the 500 LWP makes up for a connection error
+  it 'records a request that got no response as internal error' => sub {
+    my $client = Sentry::Scope->get_client;
+    start_root_span();
+    my $server = Local::HttpServer->start;
+    my $url    = $server->url('/');
+    $server->stop;
+
+    my $response = LWP::UserAgent->new(timeout => 2)->get($url);
+
+    my $data = { url => $url, 'http.request.method' => 'GET' };
+    my ($child) = children()->@*;
+    is_deeply [
+      $response->code,       scalar $response->header('Client-Warning'),
+      attributes_of($child), $child->{status},
+      breadcrumbs(),         $client->transport->events
+      ],
+      [
+        500,
+        'Internal response',
+        http_attributes($data),
+        'error',
+        [{
+          timestamp => EPOCH,
+          type      => 'http',
+          category  => 'http',
+          data      => $data
+        }],
+        []
       ];
   };
 

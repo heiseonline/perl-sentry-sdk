@@ -158,6 +158,51 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       };
   };
 
+  it 'masks mail addresses in name and URL without send_default_pii' => sub {
+    my $serve = sub () {
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+        begin(
+          data => Local::GivenData->new(
+            url => 'https://example.com/users/jane@example.com/a%40b.org'
+          ),
+          name => 'GET /users/jane@example.com/a%40b.org',
+        )->finish(200);
+      });
+      my $result = [summaries()->[0]{name}, request_attributes()];
+      $transport->clear;
+      return $result;
+    };
+    my $masked = $serve->();
+    Sentry::SDK->init({
+      transport          => $transport,
+      traces_sample_rate => 1,
+      send_default_pii   => 1,
+    });
+
+    is_deeply [$masked, $serve->()],
+      [
+        [
+          'GET /users/*/*',
+          {
+            'url.full'            => 'https://example.com/users/*/*',
+            'url.path'            => '/users/*/*',
+            'url.scheme'          => 'https',
+            'http.request.method' => 'GET',
+          }
+        ],
+        [
+          'GET /users/*/*',
+          {
+            'url.full' =>
+            'https://example.com/users/jane@example.com/a%40b.org',
+            'url.path'            => '/users/jane@example.com/a%40b.org',
+            'url.scheme'          => 'https',
+            'http.request.method' => 'GET',
+          }
+        ],
+      ];
+  };
+
   # Spec: telemetry/spans/#ignorespans, evaluated when the span starts
   it 'is matched by ignore_spans on the request it starts with' => sub {
     Sentry::SDK->init({

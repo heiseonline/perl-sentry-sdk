@@ -31,6 +31,34 @@ describe 'Sentry::Internal::Scope::Attributes' => sub {
       ];
   };
 
+  # As the normalizer breaks them when the attributes are sent; references
+  # that are no cycle stay
+  it 'copies cyclic values with the cycles broken' => sub {
+    my %node   = (name => 'a');
+    my $shared = [1];
+    $node{self}     = \%node;
+    $node{children} = [\%node, { parent => \%node }];
+    $node{shared}   = [$shared, $shared];
+    local $SIG{__WARN__} = sub ($warning) { die $warning };
+
+    my $copy = eval {
+      Sentry::Internal::Scope::Attributes->new->set(tree => \%node)->to_hash;
+    };
+
+    is_deeply [$@, $copy],
+      [
+        '',
+        {
+          tree => {
+            name     => 'a',
+            self     => '[Circular ~]',
+            children => ['[Circular ~]', { parent => '[Circular ~]' }],
+            shared   => [[1],            [1]],
+          }
+        }
+      ];
+  };
+
   it 'clones independently' => sub {
     my $original = Sentry::Internal::Scope::Attributes->new->set(a => 1);
     my $clone    = $original->clone->set(b => 2);

@@ -1639,8 +1639,9 @@ forwarding headers with client IPs, the headers with
 which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
 C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; the ids and tokens in the keys
 of cache and Redis spans and breadcrumbs (e.g. session ids) and the
-tokens in the paths of outgoing requests (e.g. of a password reset link),
-which are C<*> without; and the queries of database spans and breadcrumbs as they are, in
+tokens in the paths of outgoing requests (e.g. of a password reset link)
+and mail addresses in the paths of incoming and outgoing requests,
+which are C<*> without (in span and transaction names always); and the queries of database spans and breadcrumbs as they are, in
 C<db.query.text> (SQL with its literals, MongoDB commands and LDAP filters
 with their values), parameterized without. Span names never hold them,
 as server-side scrubbing does not read names. Disabled by default. Credentials (authorization headers, and
@@ -2318,6 +2319,12 @@ with the exception C<HTTPClientError> (C<HTTP Client Error with status
 code: 503>, with the stack of the call), the request (method, URL as
 spans record it, query) and the C<response> context (status code, body
 size).
+
+Only responses of a server count: a request that got none (connection,
+TLS, timeout) is a span with status C<error>, not an event, even if its
+client makes up a status for it (LWP::UserAgent's 500 with
+C<Client-Warning: Internal response>, HTTP::Tiny's 599, AnyEvent::HTTP's
+59x).
 
 Enabled by default, unlike the spec, which keeps it off for privacy
 reasons until a major version: without L</send_default_pii>, the event

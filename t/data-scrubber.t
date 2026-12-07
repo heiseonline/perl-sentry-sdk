@@ -733,6 +733,20 @@ describe 'Sentry::DataScrubber' => sub {
         'https://example.com/p?token=[Filtered]&page=2';
     };
 
+    it 'masks mail addresses in the path only without send_default_pii' =>
+      sub {
+        my $url = 'https://example.com/users/jane@example.com/a%40b.org/7';
+        is_deeply [
+          $scrubber->url($url),
+          Sentry::DataScrubber->new(send_default_pii => 1)->url($url),
+          $scrubber->outgoing_url($url)->to_string,
+        ],
+        [
+          'https://example.com/users/*/*/7', $url,
+          'https://example.com/users/*/*/7',
+        ];
+      };
+
     it 'removes the fragment' => sub {
       is $scrubber->url('https://example.com/cb#access_token=abc&state=1'),
         'https://example.com/cb';
@@ -748,6 +762,18 @@ describe 'Sentry::DataScrubber' => sub {
       is $scrubber->outgoing_url($url)->to_string,
         'https://example.com/reset/*/42/7.json'
         . '?token=[Filtered]&page=2#access_token=[Filtered]&state=1';
+    };
+
+    it 'masks tokens in the parts of a segment, numbers stay' => sub {
+      is_deeply [
+        map { $scrubber->outgoing_url("https://example.com$_")->to_string }
+          '/api/developer/2:a1B2c3D4e5F6g7H8i9J0kL:Zy9Xw8Vu7Ts6Rq5Po4Nm3/u/42',
+        '/items/1,2,3/files/42:3f9a1c2b7d6e'
+        ],
+        [
+          'https://example.com/api/developer/*/u/42',
+          'https://example.com/items/1,2,3/files/42:*'
+        ];
     };
 
     it 'keeps the path with send_default_pii' => sub {

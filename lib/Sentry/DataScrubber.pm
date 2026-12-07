@@ -13,6 +13,7 @@ use Sentry::Internal::DataScrubber::Names
 use Sentry::Internal::DataScrubber::Text ();
 use Sentry::Internal::DataScrubber::Url  qw(FILTERED);
 use Sentry::Internal::JSON               qw(decode_json encode_json);
+use Sentry::Internal::Normalizer         ();
 use Sentry::Internal::Parameterize       qw(parameterize_key);
 use Sentry::Internal::Text               qw(base_name);
 use Sentry::Internal::Try                qw(try_catch);
@@ -344,7 +345,7 @@ sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
   return $data                        if $type ne 'HASH' && $type ne 'ARRAY';
 
   my $address = refaddr $data;
-  return '[Circular ~]' if $ancestors->{$address};
+  return Sentry::Internal::Normalizer::CIRCULAR if $ancestors->{$address};
   local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   return $self->_scrubbed_list($data, $scrubbed_value, $ancestors)
@@ -768,7 +769,9 @@ Takes time linear in the length of the code.
 =head2 url
 
 Removes user info and the fragment and replaces the values of sensitive
-query parameters by C<[Filtered]>, unescaped.
+query parameters by C<[Filtered]>, unescaped. Without
+L</send_default_pii>, mail addresses in the path (also escaped,
+C<jane%40example.com>) become C<*>.
 
 =head2 outgoing_url
 
@@ -779,7 +782,8 @@ L<URLs|https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls>:
 without user info, the values of sensitive parameters of its query and
 fragment replaced by C<[Filtered]> (see L</fragment>). Without
 L</send_default_pii>, path segments that look like tokens (UUIDs, hex ids,
-long random strings, see L</key>) become C<*>; numbers stay.
+long random strings, see L</key>) or mail addresses become C<*>; numbers
+stay.
 
 =head2 event_query
 

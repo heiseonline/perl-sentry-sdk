@@ -3,8 +3,9 @@ use Sentry::Internal::Base;
 
 use Exporter                              qw(import);
 use Sentry::Internal::DataScrubber::Names qw(is_oauth_flow);
-use Sentry::Internal::Parameterize        qw(parameterize_segment);
-use Sentry::Internal::URL                 ();
+use Sentry::Internal::Parameterize
+  qw(parameterize_segment without_mail_addresses);
+use Sentry::Internal::URL ();
 
 our @EXPORT_OK = qw(FILTERED);
 
@@ -15,11 +16,13 @@ use constant FILTERED => '[Filtered]';
 # query parameters. Servers never receive fragments, but they may hold tokens
 # (OAuth implicit flow). Unchanged pairs keep their escaping; the placeholder
 # stays unescaped, as Sentry's own scrubber replaces a whole value holding
-# an escaped one (e.g. the Referer header).
+# an escaped one (e.g. the Referer header). Without send_default_pii, mail
+# addresses in the path become "*" (e.g. /users/jane@example.com).
 sub url ($scrubber, $url) {
   my $parsed = Sentry::Internal::URL->parse($url);
   return $parsed->clone(
     userinfo => undef,
+    path     => _path($scrubber, $parsed->path, \&without_mail_addresses),
     query    => query($scrubber, $parsed),
     fragment => undef
   )->to_string;
@@ -28,26 +31,29 @@ sub url ($scrubber, $url) {
 # https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls:
 # an outgoing request's URL as recorded (a Sentry::Internal::URL), its query and
 # fragment filtered, without user info. Without send_default_pii, path
-# segments that look like tokens become "*", like the parts of keys: a
-# password reset link carries its token in the path. Numbers stay, they
-# are rather versions of APIs (/v3/, /3/) or ids of records.
+# segments that look like tokens or mail addresses become "*", like the
+# parts of keys: a password reset link carries its token in the path.
+# Numbers stay, they are rather versions of APIs (/v3/, /3/) or ids of
+# records.
 sub outgoing_url ($scrubber, $url) {
   my $parsed = Sentry::Internal::URL->parse($url);
-  my $path   = $parsed->path;
-  $path = join '/', map { _token_masked($_) } split m{/}, $path, -1
-    if defined $path && !$scrubber->send_default_pii;
   return $parsed->clone(
     userinfo => undef,
-    path     => $path,
+    path     => _path($scrubber, $parsed->path, \&_token_masked),
     query    => query($scrubber, $parsed),
     fragment => fragment($scrubber, $parsed->fragment),
   );
 }
 
+# $path with $masked applied to each segment, without send_default_pii
+sub _path ($scrubber, $path, $masked) {
+  return $path if !defined $path || $scrubber->send_default_pii;
+  return join '/', map { $masked->($_) } split m{/}, $path, -1;
+}
+
 sub _token_masked ($segment) {
-  return $segment =~ /\A[0-9]+(?:\.[a-z][a-z0-9]{0,4})?\z/
-    ? $segment
-    : parameterize_segment($segment);
+  return parameterize_segment($segment,
+    sub ($part) { $part =~ /\A[0-9]+(?:\.[a-z][a-z0-9]{0,4})?\z/ });
 }
 
 # The query of a request in an event the SDK captures itself (e.g. of a

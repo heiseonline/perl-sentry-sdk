@@ -32,6 +32,9 @@ has _budget_left => sub ($self) { \(my $left = $self->node_budget) };
 # Spec: foundations/envelopes/#size-limits
 use constant _MAX_EVENT_NODES => 100_000;
 
+# What replaces a reference to an ancestor
+use constant CIRCULAR => '[Circular ~]';
+
 # For the parts of one event, or the attributes of a log or metric
 sub for_event ($class, $options) {
   return $class->new(
@@ -79,7 +82,7 @@ sub _normalize ($context, $value, $depth) {
 
   my $ancestors = $context->{ancestors};
   my $address   = refaddr $value;
-  return '[Circular ~]' if $ancestors->{$address};
+  return CIRCULAR if $ancestors->{$address};
 
   # Only ancestors make a cycle: siblings may share a reference
   local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
