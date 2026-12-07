@@ -79,6 +79,20 @@ describe 'Attachments' => sub {
       ];
   };
 
+  # Spec: telemetry/attachments/#wire-standard-attachment
+  it 'are sent with a file name without path' => sub {
+    Sentry::SDK->with_scope(sub ($scope) {
+      $scope->add_attachment({
+        bytes => 'a', filename => '/tmp/reports/a.csv' });
+      $scope->add_attachment({ bytes => 'b', filename => 'C:\\Temp\\b.txt' });
+      $scope->add_attachment({ bytes => 'c', filename => '/' });
+      Sentry::SDK->capture_message('with attachments');
+    });
+
+    is_deeply [map { $_->[1]{filename} } sent->[0]->@[1 .. 3]],
+      ['a.csv', 'b.txt', '/'];
+  };
+
   it 'are not sent with spans' => sub {
     init(traces_sample_rate => 1);
     Sentry::SDK->configure_scope(sub ($scope) {

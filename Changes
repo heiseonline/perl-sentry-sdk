@@ -401,6 +401,9 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - An attachment's filename is sent without directories, as the
+      attachment protocol wants: a filename given with a path sent the
+      path along.
     - Without send_default_pii, path segments of outgoing requests that
       look like tokens (UUIDs, hex ids, long random strings) become "*" in
       span names, url.full and breadcrumbs, e.g. the token of a password
