@@ -3,6 +3,11 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Tokens joined with ":", ";", ",", "=" or "|" in a URL path segment
+    (e.g. /api/<id>:<token>/, ;jsessionid=<token>) are masked like other
+    tokens, part by part; this also applies to cache and Redis keys and
+    URL transaction names.
+
 2.1.0 2026-12-07T07:55:17Z
 
   2.1.0 streams spans instead of transactions (tracing needs Sentry 26.8

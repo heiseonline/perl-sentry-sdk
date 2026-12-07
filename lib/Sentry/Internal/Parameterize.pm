@@ -8,19 +8,31 @@ our @EXPORT_OK = qw(parameterize_segment parameterize_key);
 
 # Path segments or key parts that look like an id or token become "*", as
 # Sentry's clustering of URL names writes them; a file extension stays
-# (e.g. "*.pdf")
-sub parameterize_segment ($segment) {
-  my ($stem, $extension) = $segment =~ /\A(.+?)(\.[a-z][a-z0-9]{0,4})?\z/s
-    or return $segment;
-  return '*' . ($extension // '') if _is_identifier($stem);
-  return _is_identifier($segment) ? '*' : $segment;
+# (e.g. "*.pdf"). Parts joined by these are judged one by one: credentials
+# ("<id>:<token>"), matrix parameters (";jsessionid=<token>"), custom
+# methods ("<id>:download"), lists of ids. Parts $keeps returns true for
+# stay.
+use constant _SEPARATOR => qr/([:;,=|])/;
+
+sub parameterize_segment ($segment, $keeps = undef) {
+  my @parts = split _SEPARATOR, $segment, -1;
+  return '*' if @parts > 1 && _is_joined_token(@parts);
+  return join '',
+    map { $keeps && $keeps->($_) ? $_ : _parameterize_part($_) } @parts;
 }
 
-# The parts of a key or path (separated by ":" or "/") that look like an id
-# or token become "*"
+# The parts of a key or path (between "/" and the separators of a segment)
+# that look like an id or token become "*"
 sub parameterize_key ($key) {
   return undef if !defined $key;
-  return join '', map { parameterize_segment($_) } split m{([:/])}, $key, -1;
+  return join '/', map { parameterize_segment($_) } split m{/}, $key, -1;
+}
+
+sub _parameterize_part ($part) {
+  my ($stem, $extension) = $part =~ /\A(.+?)(\.[a-z][a-z0-9]{0,4})?\z/s
+    or return $part;
+  return '*' . ($extension // '') if _is_identifier($stem);
+  return _is_identifier($part) ? '*' : $part;
 }
 
 use constant _UUID =>
@@ -46,6 +58,17 @@ sub _is_slug ($segment) {
   return _MIN_SLUG_WORDS <= grep {/\A[a-z]{2,}\z/} @pieces;
 }
 
+# A token split into parts too short to be one each (e.g.
+# "a1B2c3D4e5:F6g7H8i9J0kL"): as long as one, a part mixing cases and
+# digits as random tokens do, and no part a word or slug (index names like
+# "logs-2024.12.07" are lower case)
+sub _is_joined_token (@parts) {
+  my $joined = join '', @parts;
+  return !!0 if length $joined < _MIN_TOKEN || $joined !~ /\A[\w~.%+:;,=|-]+\z/;
+  return !!0 if !any { /[[:upper:]]/ && /[[:lower:]]/ && /\d/ } @parts;
+  return !any { /\A[[:alpha:]]+\z/ || _is_slug($_) } @parts;
+}
+
 1;
 
 =encoding utf8
@@ -59,6 +82,7 @@ Sentry::Internal::Parameterize - Internal: ids in names become "*"
   use Sentry::Internal::Parameterize qw(parameterize_segment parameterize_key);
 
   parameterize_segment('3f9a1c2b.pdf');        # '*.pdf'
+  parameterize_segment('42:3f9a1c2b:edit');    # '*:*:edit'
   parameterize_key('session:12345:cart');      # 'session:*:cart'
 
 =head1 DESCRIPTION
@@ -74,9 +98,13 @@ C<*>, as Sentry's clustering writes them.
 =head2 parameterize_segment
 
 A segment of a path, C<*> if it looks like an id; a file extension stays.
+Parts joined by C<:>, C<;>, C<,>, C<=> or C<|> are judged one by one,
+unless they make up a token together. The parts an optional code ref
+returns true for stay.
 
 =head2 parameterize_key
 
-A key or path with each part between C<:> and C</> parameterized.
+A key or path with each segment between C</> parameterized as by
+L</parameterize_segment>.
 
 =cut

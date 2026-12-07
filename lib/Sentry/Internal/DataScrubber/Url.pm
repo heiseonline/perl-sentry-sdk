@@ -45,9 +45,8 @@ sub outgoing_url ($scrubber, $url) {
 }
 
 sub _token_masked ($segment) {
-  return $segment =~ /\A[0-9]+(?:\.[a-z][a-z0-9]{0,4})?\z/
-    ? $segment
-    : parameterize_segment($segment);
+  return parameterize_segment($segment,
+    sub ($part) { $part =~ /\A[0-9]+(?:\.[a-z][a-z0-9]{0,4})?\z/ });
 }
 
 # The query of a request in an event the SDK captures itself (e.g. of a

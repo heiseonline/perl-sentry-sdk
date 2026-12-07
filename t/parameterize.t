@@ -19,6 +19,38 @@ it 'parameterize_segment() replaces what looks like an id or token' => sub {
     ];
 };
 
+# Credentials of several parts, matrix parameters, Google style custom
+# methods, lists of ids; a token split into short parts is one as a whole
+it 'parameterize_segment() judges the parts of a segment one by one' => sub {
+  my @segments = (
+    '42:k3j4h5g6f7d8s9a0p1o2i3',
+    'a1B2c3D4e5:F6g7H8i9J0kL',
+    'cart;jsessionid=A1B2C3D4E5F6A7B8C9D0E1F2',
+    'users;id=12345',
+    'Qw3rTy7UiOp1AsDf5GhJkL:download',
+    'gemini-1.5-pro:generateContent',
+    'logs-2024.12.07,logs-2024.12.06',
+    '1,2,3',
+    'a1B2c3D4e5|F6g7H8i9J0kL',
+    'de:en',
+    'v1;v2',
+    ':',
+  );
+  is_deeply [map { parameterize_segment($_) } @segments],
+    [
+      '*:*',                             '*',
+      'cart;jsessionid=*',               'users;id=*',
+      '*:download',                      'gemini-1.5-pro:generateContent',
+      'logs-2024.12.07,logs-2024.12.06', '*,*,*',
+      '*',                               'de:en',
+      'v1;v2',                           ':',
+    ];
+};
+
+it 'parameterize_segment() keeps the parts $keeps returns true for' => sub {
+  is parameterize_segment('7,3f9a1c2b', sub ($part) { $part eq '7' }), '7,*';
+};
+
 it 'parameterize_key() keeps the separators' => sub {
   is_deeply [
     map { parameterize_key($_) } 'session:12345:cart',

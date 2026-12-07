@@ -750,6 +750,18 @@ describe 'Sentry::DataScrubber' => sub {
         . '?token=[Filtered]&page=2#access_token=[Filtered]&state=1';
     };
 
+    it 'masks tokens in the parts of a segment, numbers stay' => sub {
+      is_deeply [
+        map { $scrubber->outgoing_url("https://example.com$_")->to_string }
+          '/api/developer/2:a1B2c3D4e5F6g7H8i9J0kL:Zy9Xw8Vu7Ts6Rq5Po4Nm3/u/42',
+        '/items/1,2,3/files/42:3f9a1c2b7d6e'
+        ],
+        [
+          'https://example.com/api/developer/*/u/42',
+          'https://example.com/items/1,2,3/files/42:*'
+        ];
+    };
+
     it 'keeps the path with send_default_pii' => sub {
       is(
         Sentry::DataScrubber->new(send_default_pii => 1)

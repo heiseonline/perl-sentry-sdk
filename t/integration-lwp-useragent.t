@@ -257,6 +257,33 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       ];
   };
 
+  it 'masks tokens joined by ":" in the path everywhere it records' => sub {
+    my $client = Sentry::Scope->get_client;
+    start_root_span();
+    push $http->responses->@*, HTTP::Response->new(500, 'Oops');
+
+    $http->get('http://example.com/api/developer/'
+        . '2:a1B2c3D4e5F6g7H8i9J0kL:Zy9Xw8Vu7Ts6Rq5Po4Nm3/user');
+
+    my $data = {
+      url                         => 'http://example.com/api/developer/*/user',
+      'http.request.method'       => 'GET',
+      'http.response.status_code' => 500,
+    };
+    my ($child) = children()->@*;
+    my ($event) = $client->transport->events->@*;
+    is_deeply [
+      $child->{name}, attributes_of($child),
+      breadcrumbs(),  $event->{request}
+      ],
+      [
+        "GET $data->{url}",
+        http_attributes($data),
+        [breadcrumb($data, 'error')],
+        { method => 'GET', url => $data->{url} }
+      ];
+  };
+
   it 'ends the span and rethrows when the request dies' => sub {
     start_root_span();
     $http->die_with("connection exploded\n");
