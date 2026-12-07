@@ -1529,8 +1529,9 @@ hash with `name` and/or `attributes` spans matching all of them. In
 other values must be equal with the type they are sent with (`42`
 matches the number 42, not the string `"42"`), lists element by
 element, strings in them exactly (`['GET']` does not match
-`['GET /']`), without regexes (with one, `init` ignores
-the option with a warning). An ignored span is a [Sentry::Tracing::NoopSpan](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ANoopSpan): an ignored
+`['GET /']`), without regexes. `init` dies on patterns that would match no span or
+every one: a regex in a list, `undef`, a hash or an object as value, an
+empty string. An ignored span is a [Sentry::Tracing::NoopSpan](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ANoopSpan): an ignored
 root span drops its whole unit of work and passes on a negative sampling
 decision, so that the services it calls do not record the trace either;
 an ignored child makes its children children of its parent. Each is counted as `ignored` in the

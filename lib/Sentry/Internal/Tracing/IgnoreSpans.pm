@@ -3,6 +3,7 @@ use Sentry::Internal::Base -base;
 
 use Hash::Util::FieldHash        qw(fieldhash);
 use List::Util                   qw(all any);
+use Scalar::Util                 qw(blessed);
 use Sentry::Internal::Attributes qw(typed_attribute);
 
 # Spec: telemetry/spans/#filtering
@@ -23,10 +24,37 @@ sub parse ($class, $value) {
   );
 }
 
+# An empty string would match every name
 sub _parsed_name ($pattern) {
   die "not a string or regex\n"
     if !defined $pattern || (ref $pattern && ref $pattern ne 'Regexp');
+  die "an empty string would ignore every span\n" if !length $pattern;
   return $pattern;
+}
+
+# Plain values, booleans, regexes, and lists of plain values and booleans:
+# anything else (undef, a hash, an object) would match no attribute or,
+# like an empty string, every one
+sub _parsed_attribute ($key, $value) {
+  my $what = "the attribute $key of a filter of ignore_spans";
+  die "$what is no value, regex or list of values\n"
+    if !(ref $value eq 'Regexp' || ref $value eq 'ARRAY' || _is_value($value));
+  die "$what would match every string\n" if !ref $value && !length $value;
+
+  # The spec compares lists strictly: a regex in one would never match
+  die "lists in a filter of ignore_spans match equal lists, without regexes\n"
+    if ref $value eq 'ARRAY' && any { ref $_ eq 'Regexp' } $value->@*;
+  die "$what is a list of other than values\n"
+    if ref $value eq 'ARRAY' && !all { _is_value($_) } $value->@*;
+  return $value;
+}
+
+sub _is_value ($value) {
+  return
+    defined $value
+    && (!ref $value
+      || ref $value eq 'SCALAR'
+      || (blessed $value && $value->isa('JSON::PP::Boolean')));
 }
 
 sub _parsed_filter ($filter) {
@@ -39,15 +67,12 @@ sub _parsed_filter ($filter) {
   die "the attributes of a filter of ignore_spans are no hash\n"
     if defined $attributes && ref $attributes ne 'HASH';
 
-  # The spec compares lists strictly: a regex in one would never match
-  die "lists in a filter of ignore_spans match equal lists, without regexes\n"
-    if any {
-      ref $_ eq 'ARRAY' && any { ref $_ eq 'Regexp' }
-      $_->@*
-    } values(($attributes // {})->%*);
   return {
     defined $name ? (name => _parsed_name($name)) : (),
-    attributes => { ($attributes // {})->%* },
+    attributes => {
+      map { ($_ => _parsed_attribute($_, $attributes->{$_})) }
+      sort keys(($attributes // {})->%*)
+    },
   };
 }
 

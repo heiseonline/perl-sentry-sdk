@@ -22,18 +22,27 @@ describe 'Sentry::Internal::Tracing::IgnoreSpans' => sub {
       [['health'], [qr/\AGET/, { name => 'db', attributes => {} }]];
   };
 
-  it 'refuses what it could not match' => sub {
+  it 'refuses what it could not match, or would match always' => sub {
     my sub error_of ($value) {
       eval { Sentry::Internal::Tracing::IgnoreSpans->parse($value); 1 }
         and return undef;
       return $@;
     }
+    my $attribute = 'the attribute x of a filter of ignore_spans';
     is_deeply [
       map { error_of($_) } undef,
-      [[]], { nmae => 'typo' },
+      [[]],
+      { nmae => 'typo' },
       {},
       { attributes => [] },
-      { attributes => { x => [qr/a/] } }, ['ok'],
+      { attributes => { x => [qr/a/] } },
+      { name       => ['a', 'b'] },
+      '',
+      { attributes => { x => undef } },
+      { attributes => { x => { a => 1 } } },
+      { attributes => { x => '' } },
+      { attributes => { x => ['a', undef] } },
+      ['ok', { attributes => { x => true, y => [1, true], z => \1 } }],
       ],
       [
         "not a string or regex\n",
@@ -42,6 +51,12 @@ describe 'Sentry::Internal::Tracing::IgnoreSpans' => sub {
         "a filter of ignore_spans needs a name or attributes\n",
         "the attributes of a filter of ignore_spans are no hash\n",
         "lists in a filter of ignore_spans match equal lists, without regexes\n",
+        "not a string or regex\n",
+        "an empty string would ignore every span\n",
+        "$attribute is no value, regex or list of values\n",
+        "$attribute is no value, regex or list of values\n",
+        "$attribute would match every string\n",
+        "$attribute is a list of other than values\n",
         undef,
       ];
   };
