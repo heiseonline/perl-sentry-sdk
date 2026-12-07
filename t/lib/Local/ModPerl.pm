@@ -1,5 +1,5 @@
 package Local::ModPerl;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter qw(import);
 

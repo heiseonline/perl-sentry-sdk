@@ -1,5 +1,5 @@
 package APR::Table;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 # Pairs in order; names are case-insensitive, repeated names allowed
 has pairs => sub { [] };

@@ -1,6 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Local::PinnedTools qw(require_pinned);
 use Test::More;

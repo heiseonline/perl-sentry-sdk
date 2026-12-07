@@ -7,13 +7,13 @@ use Local::Match   qw(is_matching);
 use Local::Mock    qw(stub);
 use Local::Options qw(with_options);
 use Mock::Sentry::Transport::HTTP;
-use Sentry::JSON qw(decode_json encode_json false true);
-use Sentry::Logger;
+use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::Logger;
 use URI;
 use POSIX ();
 use Scalar::Util 'looks_like_number';
 use Sentry::Client;
-use Sentry::Stacktrace::Registry;
+use Sentry::Internal::Stacktrace::Registry;
 use Sentry::DataScrubber;
 use Sentry::Scope;
 use Sentry::Severity;
@@ -26,26 +26,26 @@ my $ABS_FILE = File::Spec->rel2abs(__FILE__);
 {
 
   package My::Error;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   package My::Error::Sub;
-  use Sentry::Base 'My::Error';
+  use Sentry::Internal::Base 'My::Error';
 
   package My::Chained;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   has [qw(message cause)];
 
   package My::Integration::Active;
-  use Sentry::Base 'Sentry::Integration::Base';
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
   sub install ($self) { $self->activate }
 
   package My::Integration::Idle;
-  use Sentry::Base 'Sentry::Integration::Base';
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
   sub install ($self) { }
 
   # Notes in the event that it processed it, and with which client
   package My::Integration::Processing;
-  use Sentry::Base 'Sentry::Integration::Base';
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
   has mark    => 'processing';
   has clients => sub { [] };
   sub install ($self) { }
@@ -63,7 +63,7 @@ my $ABS_FILE = File::Spec->rel2abs(__FILE__);
   sub setup      ($self, $client) { }
 
   package My::Integration::Dropping;
-  use Sentry::Base 'Sentry::Integration::Base';
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
   has failure => undef;
   sub install ($self) { }
 
@@ -184,14 +184,14 @@ describe 'Sentry::Client' => sub {
         [!!0, !!1];
     };
 
-    # Like sentry-python, which leaves out None
     it 'sends no fields without a value' => sub {
       $client
         = with_options($client, traces_sample_rate => 1);    # trace of the span
       my $scope = Sentry::Scope->new(client => $client);
       my $span  = Sentry::Tracing::Span->new(
         _attributes         => { 'sentry.op' => 'task' },
-        propagation_context => Sentry::Tracing::PropagationContext->new,
+        propagation_context =>
+          Sentry::Internal::Tracing::PropagationContext->new,
       );
       $scope->set_span($span);
       $client->capture_message('hello', undef, undef, $scope);
@@ -746,7 +746,8 @@ describe 'Sentry::Client' => sub {
     it 'tests the string a die handler wrapped, not the wrapper' => sub {
       $client = with_options($client, ignore_errors => ['Error']);
       my $wrapper = My::Error->new;
-      Sentry::Stacktrace::Registry->record_wrapping($wrapper, "boom\n");
+      Sentry::Internal::Stacktrace::Registry->record_wrapping($wrapper,
+        "boom\n");
       is_deeply [$client->capture_exception($wrapper),
         $transport->events_sent],
         [undef, []];
@@ -756,7 +757,7 @@ describe 'Sentry::Client' => sub {
     it 'drops objects by the type an integration found out' => sub {
       $client = with_options($client, ignore_errors => ['My::Error[40001]']);
       my ($deadlock, $other) = (My::Error->new, My::Error->new);
-      Sentry::Stacktrace::Registry->record_type($deadlock,
+      Sentry::Internal::Stacktrace::Registry->record_type($deadlock,
         'My::Error[40001]');
       $client->capture_exception($_) for $deadlock, $other;
 
@@ -1038,7 +1039,7 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'of the SDK are logged and return undef' => sub {
-      stub('Sentry::Client::EventPipeline',
+      stub('Sentry::Internal::Client::EventPipeline',
         '_step_normalize', sub { die "sdk broken\n" });
 
       my $event_id;
@@ -1091,7 +1092,7 @@ describe 'Sentry::Client' => sub {
     it 'count failures of callbacks and of the SDK' => sub {
       $client = with_options($client, before_send => sub { die "broken\n" });
       stderr_of { $client->capture_message('x') };
-      stub('Sentry::Client::EventPipeline',
+      stub('Sentry::Internal::Client::EventPipeline',
         '_step_normalize', sub { die "sdk broken\n" });
       stderr_of { $client->capture_event({ message => 'y' }) };
 
@@ -1312,8 +1313,7 @@ describe 'Sentry::Client' => sub {
       [undef, [$integration], undef];
   };
 
-  # Like the official SDKs: not those whose module the application never
-  # loaded
+  # Not those whose module the application never loaded
   it 'lists the active integrations in a copy of the sdk metadata' => sub {
     my $client = Sentry::Client->new(
       transport => $transport,
@@ -1384,7 +1384,7 @@ describe 'Sentry::Client' => sub {
       http://k@10.1.2.3/1);
       my @warned = map {
         my $dsn = $_;
-        Sentry::Logger::logger()->_last_reported({});
+        Sentry::Internal::Logger::logger()->_last_reported({});
         my $stderr
         = stderr_of { Sentry::Client->new(_options => { dsn => $dsn }) };
         !!($stderr =~ /unencrypted/);

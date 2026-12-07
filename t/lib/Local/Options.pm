@@ -1,5 +1,5 @@
 package Local::Options;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter 'import';
 use Scalar::Util  qw(refaddr);

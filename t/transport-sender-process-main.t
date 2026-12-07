@@ -1,19 +1,19 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Local::Capture qw(stderr_of);
 use IO::Handle;
-use POSIX                  ();
-use Sentry::Clock          ();
-use Sentry::Deadline       ();
-use Sentry::Envelope       ();
-use Sentry::Envelope::Item ();
-use Sentry::Test::Clock    ();
-use Sentry::Transport::SenderProcess::Frame
+use POSIX                      ();
+use Sentry::Internal::Clock    ();
+use Sentry::Internal::Deadline ();
+use Sentry::Envelope           ();
+use Sentry::Envelope::Item     ();
+use Sentry::Test::Clock        ();
+use Sentry::Internal::Transport::SenderProcess::Frame
   qw(DONE ENVELOPE FLUSH FLUSHED SESSIONS frame take_frames);
-use Sentry::Transport::SenderProcess::Main;
+use Sentry::Internal::Transport::SenderProcess::Main;
 use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
 use Test::More;
 use Time::HiRes;
@@ -21,21 +21,21 @@ use Time::HiRes;
 # A delivery whose connection is due to be closed $closes_in seconds after
 # the sender started serving: tells $log of each check, and when one closed
 package Local::KeptConnection {
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   has closes_in => undef;
   has closes_at => undef;
   has log       => undef;
 
   sub start ($self) {
-    $self->closes_at(Sentry::Clock::monotonic() + $self->closes_in)
+    $self->closes_at(Sentry::Internal::Clock::monotonic() + $self->closes_in)
       if defined $self->closes_in;
     print { $self->log } "started\n";
     return;
   }
 
   sub close_idle ($self) {
-    my $now = Sentry::Clock::monotonic();
+    my $now = Sentry::Internal::Clock::monotonic();
     my $due = defined $self->closes_at && $self->closes_at <= $now;
     printf { $self->log } "%s %.3f\n", $due ? 'closed' : 'checked',
       $now - ($self->closes_at // $now);
@@ -59,7 +59,7 @@ sub serve ($delivery, $seconds) {
     close $worker;
     close $reader;
     $delivery->start;
-    Sentry::Transport::SenderProcess::Main->new(
+    Sentry::Internal::Transport::SenderProcess::Main->new(
       _socket   => $sender,
       _delivery => $delivery
     )->_serve;
@@ -93,7 +93,7 @@ subtest 'waits for envelopes for good without a kept connection' => sub {
 # Past shutdown_timeout, after the worker is gone: nothing may be sent,
 # and a client report could not be sent either
 package Local::LateProtocol {
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   has sent => sub { [] };
 
@@ -106,10 +106,10 @@ subtest 'tells how many envelopes it dropped past shutdown_timeout' => sub {
   socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
     or die "socketpair: $!";
   my $protocol = Local::LateProtocol->new;
-  my $main     = Sentry::Transport::SenderProcess::Main->new(
+  my $main     = Sentry::Internal::Transport::SenderProcess::Main->new(
     _socket       => $sender,
     _protocol     => $protocol,
-    _socket_ended => Sentry::Deadline->after(0),
+    _socket_ended => Sentry::Internal::Deadline->after(0),
     _queue        =>
       [map { { type => ENVELOPE, payload => '{}', number => $_ } } 1 .. 2],
   );
@@ -129,8 +129,8 @@ subtest 'tells how many envelopes it dropped past shutdown_timeout' => sub {
 
 # Records the item types and payloads of what it is to send
 package Local::RecordingProtocol {
-  use Sentry::Base -base;
-  use Sentry::JSON qw(decode_json);
+  use Sentry::Internal::Base -base;
+  use Sentry::Internal::JSON qw(decode_json);
 
   has sent => sub { [] };
 
@@ -176,7 +176,7 @@ subtest 'counts the sessions of its worker and sends them every minute' => sub {
   socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
     or die "socketpair: $!";
   my $protocol = Local::RecordingProtocol->new;
-  my $main     = Sentry::Transport::SenderProcess::Main->new(
+  my $main     = Sentry::Internal::Transport::SenderProcess::Main->new(
     _socket   => $sender,
     _protocol => $protocol,
   );
@@ -233,7 +233,7 @@ subtest 'sends the sessions it counts at a flush and when it ends' => sub {
     socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
       or die "socketpair: $!";
     my $protocol = Local::RecordingProtocol->new;
-    my $main     = Sentry::Transport::SenderProcess::Main->new(
+    my $main     = Sentry::Internal::Transport::SenderProcess::Main->new(
       _socket   => $sender,
       _protocol => $protocol,
       _shutdown => 5,
@@ -263,7 +263,7 @@ subtest 'sends the sessions it counts at a flush and when it ends' => sub {
 
 # Records whether the worker was gone by each send, and lets it go
 package Local::ClosingProtocol {
-  use Sentry::Base 'Local::RecordingProtocol';
+  use Sentry::Internal::Base 'Local::RecordingProtocol';
 
   has main   => undef;
   has worker => undef;
@@ -278,7 +278,7 @@ package Local::ClosingProtocol {
 
 # Counts its disconnects; keeps no connection to close when idle
 package Local::DisconnectingDelivery {
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   has disconnects => 0;
 
@@ -292,7 +292,7 @@ subtest 'sends the counts once due while it waits for messages' => sub {
   socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
     or die "socketpair: $!";
   my $protocol = Local::ClosingProtocol->new(worker => $worker);
-  my $main     = Sentry::Transport::SenderProcess::Main->new(
+  my $main     = Sentry::Internal::Transport::SenderProcess::Main->new(
     _socket         => $sender,
     _protocol       => $protocol,
     _shutdown       =>  5,
@@ -333,7 +333,7 @@ subtest 'keeps no connection after sending the counts while idle' => sub {
     or die "socketpair: $!";
   my $protocol = Local::ClosingProtocol->new(worker => $worker);
   my $delivery = Local::DisconnectingDelivery->new;
-  my $main     = Sentry::Transport::SenderProcess::Main->new(
+  my $main     = Sentry::Internal::Transport::SenderProcess::Main->new(
     _socket         => $sender,
     _protocol       => $protocol,
     _delivery       => $delivery,
@@ -358,10 +358,10 @@ subtest 'drops the counts past shutdown_timeout, with a warning' => sub {
   socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
     or die "socketpair: $!";
   my $protocol = Local::RecordingProtocol->new;
-  my $main     = Sentry::Transport::SenderProcess::Main->new(
+  my $main     = Sentry::Internal::Transport::SenderProcess::Main->new(
     _socket       => $sender,
     _protocol     => $protocol,
-    _socket_ended => Sentry::Deadline->after(0),
+    _socket_ended => Sentry::Internal::Deadline->after(0),
     _queue        => [sessions_envelope(1, { exited => 1 })],
   );
   $main->_sessions->add_payload({

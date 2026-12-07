@@ -1,11 +1,12 @@
 package Sentry::Instrumentation::Web::RequestData;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Sentry::Attributes   qw(request_attributes);
-use Sentry::DataScrubber ();
-use Sentry::Logger       qw(logger);
-use Sentry::Try          qw(try_catch);
-use Sentry::Util         qw(trim without_empty);
+use Sentry::Internal::Attributes qw(request_attributes);
+use Sentry::DataScrubber         ();
+use Sentry::Internal::Logger     qw(logger);
+use Sentry::Internal::Try        qw(try_catch);
+use Sentry::Internal::Text       qw(trim);
+use Sentry::Internal::Value      qw(without_empty);
 
 # Headers root spans carry: enough to tell requests apart, nothing about
 # the user
@@ -67,8 +68,8 @@ sub _basic ($self, $scrubber) {
   };
 }
 
-# Header names as sentry-python's WSGI integration writes them
-# (User-Agent), whatever case the client sent (HTTP/2: lowercase only).
+# Header names in their usual case (User-Agent), whatever case the client
+# sent (HTTP/2: lowercase only).
 # Names differing in case only become one list, in the order of the names.
 sub normalized_headers ($self) {
   return $self->{_normalized_headers} //= $self->_normalize_headers;
@@ -115,8 +116,7 @@ use constant _CGI_HEADER =>
   qr/\A(?|HTTP_(?!CONTENT_(?:TYPE|LENGTH)\z)(\w+)|(CONTENT_(?:TYPE|LENGTH)))\z/;
 
 # For subclasses: the headers of a CGI environment, named as in HTTP
-# (HTTP_USER_AGENT becomes User-Agent), as sentry-python's WSGI integration
-# names them
+# (HTTP_USER_AGENT becomes User-Agent)
 sub cgi_headers ($class, $environment) {
   my %headers;
   for my $variable (keys $environment->%*) {
@@ -185,8 +185,8 @@ sub query_params ($self) { return {} }
 sub headers      ($self) { return {} }
 sub cookies      ($self) { return {} }
 
-# Returns the scrubbed body, or undef. Like the official SDKs: form
-# parameters and JSON only, never raw bodies.
+# Returns the scrubbed body, or undef: form parameters and JSON only,
+# never raw bodies.
 sub body ($self, $scrubber) { return undef }
 
 # Only SERVER_NAME, SERVER_PORT and (with send_default_pii) REMOTE_ADDR are
@@ -197,31 +197,35 @@ sub env ($self) { return {} }
 # request does not (see Sentry::Instrumentation::Web::Request/begin)
 sub outlives_frameworks ($self) { return 0 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::RequestData - Internal: the request data of events
+Sentry::Instrumentation::Web::RequestData - The request data of events
 
 =head1 SYNOPSIS
 
-  package Sentry::Instrumentation::Web::RequestData::Foo;
-  use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+  package My::RequestData;
+  use parent 'Sentry::Instrumentation::Web::RequestData';
+  use feature 'signatures';
+  no warnings 'experimental::signatures';
 
-  has 'req';
-
+  sub req ($self)    { $self->{req} }    # from new(req => $req)
   sub method ($self) { $self->req->method }
   sub url ($self)    { $self->req->url_without_query }
 
   # In the request's isolation scope
   Sentry::Scope->get_isolation_scope->request(
-    Sentry::Instrumentation::Web::Request->new(data => Sentry::Instrumentation::Web::RequestData::Foo->new(req => $req)));
+    Sentry::Instrumentation::Web::Request->new(
+      data => My::RequestData->new(req => $req)));
 
 =head1 DESCRIPTION
 
-Internal. Turns a request of a web framework or server into the C<request>
+Turns a request of a web framework or server into the C<request>
 of Sentry events, scrubbed by L<Sentry::DataScrubber>. Subclasses read the
 request (C<method>, C<url>, C<query_params>, C<headers>, C<cookies>, C<body>,
 C<env>); this class scrubs the data and collects it only when an event needs
@@ -230,6 +234,9 @@ it.
 Errors get all of it, root spans only method, URL, query string and a
 few headers (see L</"full, reduced">, L</span_attributes>). C<query_string> is the query string
 as sent, for L<Sentry::SDK/"traces_sampler">.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 METHODS
 

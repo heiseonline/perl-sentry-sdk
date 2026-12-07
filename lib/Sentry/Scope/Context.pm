@@ -1,19 +1,18 @@
 package Sentry::Scope::Context;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Carp           qw(croak);
-use List::Util     qw(any);
-use Scalar::Util   qw(blessed);
-use Sentry::Logger qw(logger);
+use Carp                     qw(croak);
+use List::Util               qw(any);
+use Scalar::Util             qw(blessed);
+use Sentry::Internal::Logger qw(logger);
 
 # The callbacks of run and bind are the application's: croak and carp
 # report its frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-# The isolation and the current scope of a unit of work, like the context
-# of sentry-python's contextvars. The global scope is not part of it: it is
-# the process's, and a callback bound before init must see the client init
-# gave it.
+# The isolation and the current scope of a unit of work. The global scope
+# is not part of it: it is the process's, and a callback bound before init
+# must see the client init gave it.
 
 sub new ($class, %scopes) {
   my @names = sort keys %scopes;
@@ -130,6 +129,8 @@ sub Sentry::Scope::Context::Token::restore ($token) {
 # Puts the first context in effect; loaded here as well for code using
 # this module alone
 require Sentry::Scope;
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

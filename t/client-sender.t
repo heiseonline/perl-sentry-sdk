@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
-use Sentry::Client::Sender;
+use Sentry::Internal::Client::Sender;
 use Sentry::DSN;
 use Sentry::Envelope::Item;
 use Sentry::Transport::Memory;
@@ -21,13 +21,13 @@ sub log_item ($body) {
   return Sentry::Envelope::Item->for_batch(log => [{ body => $body }]);
 }
 
-describe 'Sentry::Client::Sender' => sub {
+describe 'Sentry::Internal::Client::Sender' => sub {
   my $transport;
 
   before each => sub { $transport = Sentry::Transport::Memory->new };
 
   it 'sends items in envelopes of at most 100, with the headers' => sub {
-    Sentry::Client::Sender->new(
+    Sentry::Internal::Client::Sender->new(
       transport => $transport,
       dsn       => Sentry::DSN->parse('https://key@sentry.example/42'),
       sdk       => { name => 'sentry.perl', version => '2.0.0' },
@@ -42,7 +42,8 @@ describe 'Sentry::Client::Sender' => sub {
   };
 
   it 'records what was lost for the client reports' => sub {
-    my $sender = Sentry::Client::Sender->new(transport => $transport);
+    my $sender
+      = Sentry::Internal::Client::Sender->new(transport => $transport);
     $sender->record_lost_item(
       before_send => Sentry::Envelope::Item->new(type => 'event'));
     $sender->record_lost_event(sample_rate => transaction => 2);
@@ -55,8 +56,8 @@ describe 'Sentry::Client::Sender' => sub {
   };
 
   it 'logs instead of dying if recording a loss fails' => sub {
-    my $sender
-      = Sentry::Client::Sender->new(transport => Local::FailingTransport->new);
+    my $sender = Sentry::Internal::Client::Sender->new(
+      transport => Local::FailingTransport->new);
     my $stderr = stderr_of {
       $sender->record_lost_item(before_send => log_item('dropped'));
       $sender->record_lost_event(sample_rate => 'transaction');

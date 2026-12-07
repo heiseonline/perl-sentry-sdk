@@ -1,5 +1,5 @@
 package Mock::Sentry::Cache;
-use Sentry::Base 'Sentry::Cache';
+use Sentry::Internal::Base 'Sentry::Internal::Cache';
 
 has set_calls => sub { [] };
 

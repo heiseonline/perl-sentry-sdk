@@ -1,19 +1,19 @@
 package Sentry::Integration::GraphQLClient;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Hash::Util::FieldHash                               qw(fieldhash);
 use Scalar::Util                                        qw(blessed reftype);
-use Sentry::GraphQL::Document                           ();
+use Sentry::Internal::GraphQL::Document                 ();
 use Sentry::Instrumentation                             qw(guarded);
 use Sentry::Instrumentation::HttpClient                 ();
 use Sentry::Instrumentation::HttpClient::FailedRequests ();
-use Sentry::JSON                                        qw(true);
+use Sentry::Internal::JSON                              qw(true);
 use Sentry::Scope                                       ();
 use Sentry::Scope::Context                              ();
 
 # Its wrapper sits between the application and GraphQL::Client: croak
 # reports the application's line, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.graphql.graphql_client'}
 
@@ -69,9 +69,10 @@ sub _request (
   # GraphQL::Client sends none then
   $operation_name = undef if !$operation_name;
 
-  my $pii       = Sentry::Scope->get_client->get_options->send_default_pii;
-  my $operation = Sentry::GraphQL::Document->operation($query, $operation_name);
-  my $label     = join ' ', grep {defined} $operation->@{qw(type name)};
+  my $pii = Sentry::Scope->get_client->get_options->send_default_pii;
+  my $operation
+    = Sentry::Internal::GraphQL::Document->operation($query, $operation_name);
+  my $label = join ' ', grep {defined} $operation->@{qw(type name)};
 
   # What the HTTP client recorded: a reference of its own, as the request
   # held by the callback would hold the callback, a cycle never freed
@@ -333,6 +334,8 @@ sub process_event ($self, $event, $hint, $client) {
     if $failed->{response}{data};
   return $event;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

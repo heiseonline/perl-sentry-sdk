@@ -1,5 +1,5 @@
 package Apache2::RequestUtil;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 # See README; the methods of requests are in Apache2/RequestRec.pm
 

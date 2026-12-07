@@ -1,5 +1,5 @@
 package Sentry::Integration::LwpUserAgent;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 sub origin ($self) {'auto.http.lwp_useragent'}
 
@@ -64,6 +64,8 @@ sub _headers ($headers) {
 sub _value (@values) {
   return @values > 1 ? \@values : $values[0];
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

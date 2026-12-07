@@ -7,10 +7,10 @@ BEGIN {
     or Test::More::plan(skip_all => 'HTML::Template is not installed');
 }
 
-use Cwd             qw(getcwd);
-use File::Temp      qw(tempdir);
-use Local::Recorded qw(recorded_spans);
-use Sentry::JSON    ();
+use Cwd                    qw(getcwd);
+use File::Temp             qw(tempdir);
+use Local::Recorded        qw(recorded_spans);
+use Sentry::Internal::JSON ();
 use Sentry::Integration::HTMLTemplate;
 use Sentry::SDK;
 use Sentry::Test;
@@ -193,7 +193,7 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
     it 'have the source of the template file around the line' => sub {
       is_deeply template_frame_of_render(filename => 'syntax.tmpl'),
         {
-          in_app       => Sentry::JSON::true,
+          in_app       => Sentry::Internal::JSON::true,
           abs_path     => "$path/syntax.tmpl",
           filename     => 'syntax.tmpl',
           module       => 'syntax.tmpl',
@@ -214,7 +214,7 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
 
       is_deeply $frame,
         {
-          in_app   => Sentry::JSON::true,
+          in_app   => Sentry::Internal::JSON::true,
           filename => 'unclosed.tmpl',
           module   => 'unclosed.tmpl',
         };

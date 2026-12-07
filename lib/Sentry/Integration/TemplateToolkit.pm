@@ -1,5 +1,5 @@
 package Sentry::Integration::TemplateToolkit;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
@@ -7,13 +7,13 @@ use Hash::Util            qw(lock_hashref_recurse);
 use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(blessed);
 use File::Spec            ();
-use Sentry::Integration::TemplateFrames
+use Sentry::Internal::Integration::TemplateFrames
   qw(current_frames name_below restore_throw_in_template template_file);
-use Sentry::Exception            ();
-use Sentry::Stacktrace           ();
-use Sentry::Stacktrace::Registry ();
-use Sentry::Try                  qw(try_catch);
-use Sub::Util                    qw(set_subname subname);
+use Sentry::Internal::Exception            ();
+use Sentry::Internal::Stacktrace           ();
+use Sentry::Internal::Stacktrace::Registry ();
+use Sentry::Internal::Try                  qw(try_catch);
+use Sub::Util                              qw(set_subname subname);
 
 sub origin ($self) {'auto.template.template_toolkit'}
 
@@ -31,7 +31,7 @@ use constant _FLOW_CONTROL => lock_hashref_recurse({ stop => 1, return => 1 });
 # Template Toolkit has one class for all its exceptions; their type (file
 # for templates missing or failing to compile, undef, plugin or one a
 # template throws) tells what failed
-Sentry::Exception->register_adapter(
+Sentry::Internal::Exception->register_adapter(
   'Template::Exception',
   type => sub ($exception) {
     my $object = $exception->reported;
@@ -45,7 +45,7 @@ Sentry::Exception->register_adapter(
 
 # Without FILE_INFO, a compiled template's code is named "(eval N)" in
 # Template::Document: still the application's template
-Sentry::Stacktrace->register_template_package('Template::Document');
+Sentry::Internal::Stacktrace->register_template_package('Template::Document');
 
 # Where Template Toolkit created its exceptions: [frames, variables]
 fieldhash my %Throw_of;
@@ -218,10 +218,11 @@ sub _name_blocks ($document) {
 # Template Toolkit raises itself (THROW, a missing template, a parse error)
 # are created where they are raised.
 sub _remember_throw ($exception, $info) {
-  my $frames = defined $info && Sentry::Stacktrace::Registry->frames_for($info);
+  my $frames = defined $info
+    && Sentry::Internal::Stacktrace::Registry->frames_for($info);
   $Throw_of{$exception}
     = $frames
-    ? [$frames, Sentry::Stacktrace::Registry->variables_for($info)]
+    ? [$frames, Sentry::Internal::Stacktrace::Registry->variables_for($info)]
     : [current_frames()];
   return;
 }
@@ -244,8 +245,8 @@ sub _restore_throw ($context, $exception) {
     defined $name
     ? restore_throw_in_template($exception, $frames, $variables,
       _parsed_file($context, $name), $line)
-    : Sentry::Stacktrace::Registry->restore_throw($exception, $frames,
-      $variables);
+    : Sentry::Internal::Stacktrace::Registry->restore_throw($exception,
+      $frames, $variables);
 }
 
 # A parse error names the template only: its file is the first one of that
@@ -286,7 +287,7 @@ sub _template_frames ($context, $frames) {
     $containing{$outer} = 1 if defined $outer;
   }
   for my $frame (@frames[keys %containing]) {
-    my $subroutine = \$frame->[Sentry::Stacktrace::CALLER_SUBROUTINE];
+    my $subroutine = \$frame->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE];
     $$subroutine
       = ($$subroutine // '') =~ /\A\Q${\_BLOCK_PREFIX}\E(.*)\z/s ? $1 : '';
   }
@@ -329,8 +330,9 @@ sub _template_files ($frames) {
 }
 
 sub _is_eval_block ($frame) {
-  return ($frame->[Sentry::Stacktrace::CALLER_SUBROUTINE] // '') eq '(eval)'
-    && !defined $frame->[Sentry::Stacktrace::CALLER_EVALTEXT];
+  return ($frame->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] // '') eq
+    '(eval)'
+    && !defined $frame->[Sentry::Internal::Stacktrace::CALLER_EVALTEXT];
 }
 
 # Templates compiled from text are named after the kind of text and have no
@@ -372,6 +374,8 @@ sub _description ($templates) {
     defined $name
     && $name !~ /\Ainput (?:text|file handle)\z/ ? $name : _INLINE;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

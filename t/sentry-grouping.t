@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Grouping;
+use Sentry::Internal::Grouping;
 
 sub frame ($line, %fields) {
   return {
@@ -20,10 +20,10 @@ sub exception (@frames) {
 }
 
 sub context_lines ($event) {
-  return [Sentry::Grouping->context_lines($event)];
+  return [Sentry::Internal::Grouping->context_lines($event)];
 }
 
-describe 'Sentry::Grouping' => sub {
+describe 'Sentry::Internal::Grouping' => sub {
   describe 'context_lines' => sub {
     it 'takes the lines of the frames of the application' => sub {
       is_deeply context_lines({

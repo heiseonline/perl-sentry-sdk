@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::SourceFileRegistry::ContextLine;
+use Sentry::Internal::SourceFileRegistry::ContextLine;
 
 my $Source_code = q{line1
 line2
@@ -15,11 +15,11 @@ line8
 line9
 };
 
-describe 'Sentry::SourceFileRegistry::ContextLine' => sub {
+describe 'Sentry::Internal::SourceFileRegistry::ContextLine' => sub {
   my $context;
 
   before each => sub {
-    $context = Sentry::SourceFileRegistry::ContextLine->new(
+    $context = Sentry::Internal::SourceFileRegistry::ContextLine->new(
       content    => $Source_code,
       line_count => 2
     );

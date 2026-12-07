@@ -31,7 +31,7 @@ my $Dir = tempdir(CLEANUP => 1);
 # Records, in the worker, what is still queued once the request has died
 my $PSGI = <<'PSGI';
 use Plack::Builder;
-use Sentry::Transport::Queue;
+use Sentry::Internal::Transport::Queue;
 
 builder {
   enable sub {
@@ -41,8 +41,8 @@ builder {
       my $response = eval { $app->($env) };
       my $error    = $@;
       open my $fh, '>', $ENV{SENTRY_TEST_QUEUED} or die $!;
-      print {$fh} Sentry::Transport::Queue->size, ' ',
-        Sentry::Transport::Queue->is_held ? 'held' : 'free';
+      print {$fh} Sentry::Internal::Transport::Queue->size, ' ',
+        Sentry::Internal::Transport::Queue->is_held ? 'held' : 'free';
       close $fh;
       die $error if !$response;
       return $response;

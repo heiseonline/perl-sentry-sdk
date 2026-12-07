@@ -1,15 +1,15 @@
 package Sentry::Integration::Base;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 use Sentry::Instrumentation          ();
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Logger                   qw(logger);
+use Sentry::Internal::Logger         qw(logger);
 use Sentry::Scope                    ();
-use Sentry::Util                     qw(is_sdk_io);
+use Sentry::Internal::SdkIo          qw(is_sdk_io);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # Likewise for DBIx::Class, which reports its exceptions at the first frame
 # outside of its packages and of those such a frame's package names here
@@ -24,19 +24,19 @@ sub name ($self) { ref $self || $self }
 # A misspelt argument would silently do nothing. Integrations are created
 # by the application's call of init, so this dies there, not in production
 # traffic. Also for those of the application.
-Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
+Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
 
 # Its attributes, not its methods: name or setup are no options
 sub arguments ($class) {
-  return Sentry::Base::attributes($class);
+  return Sentry::Internal::Base::attributes($class);
 }
 
 sub _arguments ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
   return $class->arguments;
 }
 
-# The origin of the integration's spans, auto.<category>.<name> as in the
-# official SDKs (e.g. auto.db.dbi)
+# The origin of the integration's spans, auto.<category>.<name> (e.g.
+# auto.db.dbi). Spec: telemetry/traces/trace-origin/
 sub origin ($self) {
   return 'auto';
 }
@@ -61,8 +61,9 @@ sub setup_once ($self) {
   return;
 }
 
-# Like sentry-javascript's processEvent: called by the client using the
-# integration, unlike a global event processor, which every client runs
+# Called by the client using the integration, unlike a global event
+# processor, which every client runs
+# Spec: foundations/client/integrations/#integration-interface
 sub process_event ($self, $event, $hint, $client) {
   return $event;
 }
@@ -111,7 +112,7 @@ sub patch ($self, $module, $package, $method, $wrapper, %options) {
 
   # The wrapper is code of the integration: carp and croak of the wrapped
   # code (e.g. DBI->connect) name the application, as without the SDK
-  Sentry::Base::hide_from_carp($class);
+  Sentry::Internal::Base::hide_from_carp($class);
 
   Sentry::Instrumentation::Patcher::when_loaded(
     $module => sub {
@@ -205,6 +206,8 @@ sub missing_api (@api) {
   return @missing ? "missing @missing" : undef;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
@@ -264,18 +267,18 @@ registries are internal, for the SDK's own integrations, and may change.
 
 =item *
 
-L<Sentry::Exception/"register_adapter">: type, value, stack frames and
+C<Sentry::Internal::Exception>: type, value, stack frames and
 cause of the exception classes of the instrumented library (e.g. the type
 of a L<Template::Exception>).
 
 =item *
 
-L<Sentry::Stacktrace/"register_frame_filter">: code whose frames are noise
+C<Sentry::Internal::Stacktrace>: code whose frames are noise
 in stack traces, e.g. the SDK's plugins outside the namespace C<Sentry::>.
 
 =item *
 
-L<Sentry::AtExit/"register">: what is left to do when the process exits
+C<Sentry::Internal::AtExit>: what is left to do when the process exits
 (e.g. the request of a CGI script), in a fixed order.
 
 =back
@@ -358,7 +361,7 @@ the global event processors (L<Sentry::Scope/"add_global_event_processor">),
 =back
 
 then L<Sentry::SDK/"ignore_errors">, L<Sentry::SDK/"before_send"> and its
-siblings (see L<Sentry::Client::EventPipeline> for all steps). Events captured without
+siblings (see C<Sentry::Internal::Client::EventPipeline> for all steps). Events captured without
 a scope (calling the client's methods directly) only pass C<process_event>.
 
 Spans are no events: they pass L</process_span> instead.

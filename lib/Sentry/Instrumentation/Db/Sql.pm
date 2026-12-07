@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::Db::Sql;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter qw(import);
 
@@ -322,18 +322,23 @@ sub _unquoted ($name) {
   return $quoted =~ s/$quote$quote/$quote/gr;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::Db::Sql - Internal: parameterized SQL and its operation
+Sentry::Instrumentation::Db::Sql - Parameterized SQL and its operation
 
 =head1 DESCRIPTION
 
-Internal helpers of L<Sentry::Integration::DBI>. Not meant to be used
-directly.
+Helpers of L<Sentry::Integration::DBI>, for
+integrations of other libraries alike.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 FUNCTIONS
 

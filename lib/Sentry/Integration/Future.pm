@@ -1,5 +1,5 @@
 package Sentry::Integration::Future;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use overload               ();
 use Scalar::Util           qw(blessed reftype);
@@ -28,6 +28,8 @@ sub _callable ($value) {
   return (reftype $value // '') eq 'CODE'
     || !!(blessed $value && overload::Method($value, '&{}'));
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

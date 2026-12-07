@@ -1,5 +1,5 @@
 package Sentry::Integration::NetSMTP;
-use Sentry::Base 'Sentry::Integration::NetCmd';
+use Sentry::Internal::Base 'Sentry::Internal::Integration::NetCmd';
 
 use Sentry::Scope ();
 
@@ -48,6 +48,8 @@ sub _with_addresses ($name, @addresses) {
   return join ' ', $name, @shown;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
@@ -90,7 +92,7 @@ See L<Sentry::Integration::Base/"install">.
 
 =head2 protocol
 
-C<smtp>, see L<Sentry::Integration::NetCmd>.
+C<smtp>, see C<Sentry::Internal::Integration::NetCmd>.
 
 =head1 SPAN ORIGIN
 

@@ -6,19 +6,19 @@ use Sentry::Instrumentation::Patcher qw(restore_all when_loaded);
 
 # Local::Spec exports its own around()
 sub patch_around { Sentry::Instrumentation::Patcher::around(@_) }
-use Local::Capture            qw(stderr_of);
-use Local::Scopes             qw(fresh_scopes);
-use List::Util                ();
-use Sentry::Scope             ();
-use Sentry::SDK               ();
-use Sentry::Stacktrace        ();
-use Sub::Util                 ();
-use Sentry::Transport::Memory ();
+use Local::Capture               qw(stderr_of);
+use Local::Scopes                qw(fresh_scopes);
+use List::Util                   ();
+use Sentry::Scope                ();
+use Sentry::SDK                  ();
+use Sentry::Internal::Stacktrace ();
+use Sub::Util                    ();
+use Sentry::Transport::Memory    ();
 
 {
 
   package My::Counter;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   has count => 0;
 
@@ -32,7 +32,7 @@ use Sentry::Transport::Memory ();
 
   # Like Redis: its commands call a dispatcher, which croaks
   package My::Client;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   use Carp qw(croak);
 
   sub command   ($self) { return $self->_dispatch }
@@ -40,18 +40,18 @@ use Sentry::Transport::Memory ();
 
   # Applications subclass it: Carp trusts their calls of its methods
   package My::SubClient;
-  use Sentry::Base 'My::Client';
+  use Sentry::Internal::Base 'My::Client';
   sub serve ($self) { return $self->_dispatch }
 
   # Calls back, like DBI's HandleError
   package My::Caller;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   sub call ($self, $cb) { return $cb->() }
 
   # Wrappers of the SDK live in packages hidden from Carp
   package My::Integration;
-  use Sentry::Base;
-  Sentry::Base::hide_from_carp(__PACKAGE__);
+  use Sentry::Internal::Base;
+  Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
   sub wrapper ($orig, @args) { return $orig->(@args) }
 }
 
@@ -195,7 +195,7 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     it 'keeps wrappers from being named as callbacks' => sub {
       patch_around('My::Caller', 'call', \&My::Integration::wrapper);
       my $wrapper = My::Caller->can('call');
-      Sentry::Stacktrace->name_anonymous_sub($wrapper, 'route');
+      Sentry::Internal::Stacktrace->name_anonymous_sub($wrapper, 'route');
 
       is_deeply [
         Sub::Util::subname($wrapper),

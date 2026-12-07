@@ -15,8 +15,8 @@ use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Integration::GraphQLClient;
 use Sentry::Integration::HttpTiny;
-use Sentry::JSON qw(encode_json true);
-use Scalar::Util qw(weaken);
+use Sentry::Internal::JSON qw(encode_json true);
+use Scalar::Util           qw(weaken);
 use Sentry::Scope;
 use Sentry::Test::Clock;
 

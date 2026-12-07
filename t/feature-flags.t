@@ -4,8 +4,8 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Sentry::FeatureFlags;
-use Sentry::Logger qw(logger);
-use Sentry::JSON   qw(false true);
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::JSON   qw(false true);
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;

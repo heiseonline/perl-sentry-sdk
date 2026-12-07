@@ -2,17 +2,17 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(capture);
-use Local::Mock    qw(stub);
-use Local::Scopes  qw(fresh_scopes);
-use Sentry::JSON   qw(decode_json encode_json false true);
-use Sentry::Runtime;
+use Local::Capture         qw(capture);
+use Local::Mock            qw(stub);
+use Local::Scopes          qw(fresh_scopes);
+use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::Runtime;
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 use Sentry::Transport::Memory;
-use Sentry::Transport::Queue;
+use Sentry::Internal::Transport::Queue;
 use Sentry::Instrumentation::Web::Request;
 
 use constant EPOCH => 1_767_225_630;    # 2026-01-01T00:00:30Z
@@ -39,7 +39,7 @@ sub capture_unhandled ($exception, $level = 'error') {
 
 # An unhandled exception the process dies of, as the die handler sees it
 sub capture_crash ($exception) {
-  stub('Sentry::Process', 'is_dying', sub ($) { !!1 });
+  stub('Sentry::Internal::Process', 'is_dying', sub ($) { !!1 });
   capture_unhandled($exception);
   return;
 }
@@ -92,7 +92,7 @@ sub request ($cb = sub ($request) { }) {
 
 describe 'Release health' => sub {
   before each => sub {
-    Sentry::Runtime->reset;
+    Sentry::Internal::Runtime->reset;
     fresh_scopes();
     $transport = Sentry::Transport::Memory->new;
     $clock     = Sentry::Test::Clock->freeze(EPOCH);
@@ -100,7 +100,7 @@ describe 'Release health' => sub {
   };
 
   after each => sub {
-    Sentry::Transport::Queue->reset_all;
+    Sentry::Internal::Transport::Queue->reset_all;
     $_->restore for grep {defined} $ids;
     $clock->unfreeze if $clock;
     undef $_ for $ids, $clock;
@@ -210,7 +210,7 @@ describe 'Release health' => sub {
 
     it 'leaves the crash of a web application out' => sub {
       init();
-      Sentry::Runtime->runs_web_application;
+      Sentry::Internal::Runtime->runs_web_application;
       capture_crash("crash\n");
       Sentry::SDK->close;
 
@@ -352,7 +352,7 @@ describe 'Release health' => sub {
 
     it 'is not sent for a web application' => sub {
       init();
-      Sentry::Runtime->runs_web_application;
+      Sentry::Internal::Runtime->runs_web_application;
       Sentry::SDK->close;
 
       is_deeply sessions, [];
@@ -488,8 +488,8 @@ describe 'Release health' => sub {
       my $program = <<~"PERL";
         my \$transport;
         END {
-          require Sentry::JSON;
-          print Sentry::JSON::encode_json([\$_->type, \$_->payload->{status}]), "\\n"
+          require Sentry::Internal::JSON;
+          print Sentry::Internal::JSON::encode_json([\$_->type, \$_->payload->{status}]), "\\n"
             for grep { \$_->type =~ /\\Asessions?\\z/ }
             map { \$_->items->\@* } \$transport->envelopes->\@*;
         }
@@ -536,8 +536,8 @@ describe 'Release health' => sub {
     # E.g. CGI::Application under CGI, whose integration captures it
     it 'ends it as crashed with one an integration captures' => sub {
       is_deeply $run->(<<~'PERL'),
-        require Sentry::Guard;
-        Sentry::Guard->capturing(
+        require Sentry::Internal::Guard;
+        Sentry::Internal::Guard->capturing(
           sub { die "uncaught\n" },
           sub ($failed, $error) {
             Sentry::SDK->capture_exception($error,

@@ -1,8 +1,8 @@
 package Sentry::LogEntry;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use List::Util  qw(any);
-use Sentry::Try qw(try_catch);
+use List::Util            qw(any);
+use Sentry::Internal::Try qw(try_catch);
 
 # https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/
 # Sentry groups message events by the template, not the formatted text,
@@ -64,6 +64,8 @@ sub to_payload ($self) {
     formatted => $self->formatted,
   };
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

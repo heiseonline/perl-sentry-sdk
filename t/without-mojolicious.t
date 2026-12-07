@@ -1,7 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Local::HttpServer;
 use Mock::Sentry::Delivery;
@@ -18,7 +18,7 @@ require CGI::Application::Plugin::Sentry;
 require Sentry::Integration::MojoIOLoop;
 require Sentry::Integration::MojoTemplate;
 require Sentry::Integration::MojoUserAgent;
-require Sentry::Transport::Delivery::Mojo;
+require Sentry::Internal::Transport::Delivery::Mojo;
 Sentry::SDK->init({ dsn => $ARGV[0], traces_sample_rate => 1 });
 Sentry::SDK->capture_message('without Mojolicious');
 Sentry::SDK->flush;

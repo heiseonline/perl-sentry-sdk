@@ -1,5 +1,5 @@
 package APR::Pool;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 has cleanups => sub { [] };
 

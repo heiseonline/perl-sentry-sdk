@@ -1,5 +1,5 @@
 package Mock::Sentry::Transport::HTTP;
-use Sentry::Base 'Sentry::Transport::Memory';
+use Sentry::Internal::Base 'Sentry::Transport::Memory';
 
 use Test::More;
 

@@ -3,14 +3,14 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Test::Clock;
-use Sentry::Transport::Backoff;
+use Sentry::Internal::Transport::Backoff;
 
-describe 'Sentry::Transport::Backoff' => sub {
+describe 'Sentry::Internal::Transport::Backoff' => sub {
   my ($backoff, $clock);
 
   before each => sub {
     $clock   = Sentry::Test::Clock->freeze(1_000_000);
-    $backoff = Sentry::Transport::Backoff->new;
+    $backoff = Sentry::Internal::Transport::Backoff->new;
   };
 
   after each => sub { $clock->unfreeze };

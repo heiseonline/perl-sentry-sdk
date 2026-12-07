@@ -2,31 +2,31 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::JSON qw(encode_json true);
-use Sentry::Normalizer;
+use Sentry::Internal::JSON qw(encode_json true);
+use Sentry::Internal::Normalizer;
 use Tie::Array ();
 use Tie::Hash  ();
 
 {
 
   package My::Plain;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   package My::Serializable;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   has 'nested';
   sub TO_JSON { { id => 7, nested => $_[0]{nested} } }
 
   package My::Broken;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   sub TO_JSON { die 'broken' }
 }
 
-describe 'Sentry::Normalizer' => sub {
+describe 'Sentry::Internal::Normalizer' => sub {
   my $normalizer;
 
   before each => sub {
-    $normalizer = Sentry::Normalizer->new;
+    $normalizer = Sentry::Internal::Normalizer->new;
   };
 
   it 'keeps plain data and booleans' => sub {
@@ -120,7 +120,8 @@ describe 'Sentry::Normalizer' => sub {
 
   describe 'with max_nodes' => sub {
     before each => sub {
-      $normalizer = Sentry::Normalizer->new(max_breadth => 3, max_nodes => 6);
+      $normalizer
+        = Sentry::Internal::Normalizer->new(max_breadth => 3, max_nodes => 6);
     };
 
     it 'enters no container beyond that many values' => sub {

@@ -5,7 +5,7 @@ use Local::Spec;
 use Local::Recorded qw(breadcrumbs sent_spans start_root_span);
 use Local::Match    qw(is_matching anything);
 use Sentry::Instrumentation::HttpClient ();
-use Sentry::JSON                        qw(true);
+use Sentry::Internal::JSON              qw(true);
 use Sentry::Options                     ();
 use Sentry::SDK                         ();
 use Sentry::Test                        ();

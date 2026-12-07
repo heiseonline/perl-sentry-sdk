@@ -1,5 +1,5 @@
 package Sentry::SDK::Auto;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Sentry::Integration::DieHandler ();
 use Sentry::SDK                     ();
@@ -16,6 +16,8 @@ Sentry::SDK->init;
   no warnings 'void';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   INIT { Sentry::Integration::DieHandler->to_front }
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

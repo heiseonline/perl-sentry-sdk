@@ -4,14 +4,14 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::Fork    qw(in_child);
-use Sentry::Client::Monitor;
+use Sentry::Internal::Client::Monitor;
 use Sentry::SDK;
 use Sentry::Test::Clock;
-use Sentry::Tracing::PropagationContext;
+use Sentry::Internal::Tracing::PropagationContext;
 
 # A transport whose health the test decides, counting the checks
 package Local::GaugedTransport {
-  use Sentry::Base 'Sentry::Transport::Memory';
+  use Sentry::Internal::Base 'Sentry::Transport::Memory';
 
   has healthy => 1;
   has checks  => 0;
@@ -58,7 +58,7 @@ sub start (%options) {
 # [sampled, sample_rate] of a root span of a trace with this sample_rand
 sub sampling ($sample_rand, %context) {
   my $span = start(
-    propagation_context => Sentry::Tracing::PropagationContext->new(
+    propagation_context => Sentry::Internal::Tracing::PropagationContext->new(
       sample_rand => $sample_rand,
       %context,
     ),
@@ -72,11 +72,11 @@ describe 'Backpressure handling' => sub {
     Sentry::SDK->init({});
   };
 
-  describe 'Sentry::Client::Monitor' => sub {
+  describe 'Sentry::Internal::Client::Monitor' => sub {
     my $monitor;
 
     before each => sub {
-      $monitor = Sentry::Client::Monitor->new(
+      $monitor = Sentry::Internal::Client::Monitor->new(
         transport => Local::GaugedTransport->new);
     };
 
@@ -219,7 +219,7 @@ describe 'Backpressure handling' => sub {
         ) {
           my $span = start(
             propagation_context =>
-            Sentry::Tracing::PropagationContext->from_incoming(
+            Sentry::Internal::Tracing::PropagationContext->from_incoming(
               sentry_trace => $trace,
               baggage      => $baggage,
             ),
@@ -238,8 +238,7 @@ describe 'Backpressure handling' => sub {
         is_deeply \@propagated, [[1, 'true', '0.5'], [1, 'true', '1']];
       };
 
-    # As sentry-python: the incoming rate stays where the incoming decision
-    # was followed
+    # The incoming rate stays where the incoming decision was followed
     it 'puts the lowered rate into an incoming dynamic sampling context' =>
       sub {
         my @rates;
@@ -250,7 +249,7 @@ describe 'Backpressure handling' => sub {
           $transport->healthy(0);
           my $span = start(
             propagation_context =>
-            Sentry::Tracing::PropagationContext->from_incoming(
+            Sentry::Internal::Tracing::PropagationContext->from_incoming(
               sentry_trace => ('a' x 32) . '-' . ('b' x 16) . '-1',
               baggage      => 'sentry-trace_id='
               . ('a' x 32)

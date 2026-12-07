@@ -1,8 +1,8 @@
 package Sentry::Envelope::Item;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Hash::Util   qw(lock_hashref_recurse);
-use Sentry::JSON qw(encode_json);
+use Hash::Util             qw(lock_hashref_recurse);
+use Sentry::Internal::JSON qw(encode_json);
 
 # https://develop.sentry.dev/sdk/foundations/transport/rate-limiting/#definitions
 use constant INTERNAL_CATEGORY => 'internal';
@@ -118,6 +118,8 @@ sub serialize ($self) {
 
   return "$header\n$bytes";
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

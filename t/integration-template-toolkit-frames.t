@@ -9,7 +9,7 @@ BEGIN {
 
 use File::Temp qw(tempdir);
 use Sentry::Integration::TemplateToolkit;
-use Sentry::JSON ();
+use Sentry::Internal::JSON ();
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 
@@ -229,7 +229,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
           filename     => 'account/invoice.tt',
           abs_path     => "$include_path/account/invoice.tt",
           lineno       => 2,
-          in_app       => Sentry::JSON::true,
+          in_app       => Sentry::Internal::JSON::true,
           pre_context  => ['Invoice'],
           context_line => "[% shop.fail('invoice') %]",
           post_context => [],
@@ -243,7 +243,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
           filename     => 'parse-error.tt',
           abs_path     => "$include_path/parse-error.tt",
           lineno       => 3,
-          in_app       => Sentry::JSON::true,
+          in_app       => Sentry::Internal::JSON::true,
           pre_context  => ['a', 'b'],
           context_line => '[% IF %]',
           post_context => [],
@@ -256,7 +256,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
           module   => '<inline>',
           filename => '<inline>',
           lineno   => 2,
-          in_app   => Sentry::JSON::true,
+          in_app   => Sentry::Internal::JSON::true,
         };
     };
 

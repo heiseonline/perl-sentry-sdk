@@ -1,5 +1,5 @@
 package Mock::Sentry::SourceFileRegistry;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 has requests => sub { [] };
 

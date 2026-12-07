@@ -1,9 +1,9 @@
 package Sentry::Integration::NetApnsSimple;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Hash::Util::FieldHash   qw(fieldhash);
 use Sentry::Instrumentation qw(guarded);
-use Sentry::JSON            qw(decode_json);
+use Sentry::Internal::JSON  qw(decode_json);
 
 sub origin ($self) {'auto.http.net_apns_simple'}
 
@@ -119,6 +119,8 @@ sub _request ($self, $apns, $token) {
   return $http->request(POST => "https://$host/3/device/"
       . ($pii && defined $token ? $token : '*'));
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

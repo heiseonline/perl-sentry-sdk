@@ -1,20 +1,20 @@
 package Sentry::Integration::FCGI;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Scalar::Util                                   qw(blessed refaddr weaken);
-use Sentry::AtExit                                 ();
+use Sentry::Internal::AtExit                       ();
 use Sentry::Instrumentation::Patcher               ();
-use Sentry::Process                                ();
-use Sentry::Runtime                                qw(FASTCGI);
+use Sentry::Internal::Process                      ();
+use Sentry::Internal::Runtime                      qw(FASTCGI);
 use Sentry::Scope                                  ();
 use Sentry::Scope::Context                         ();
-use Sentry::Try                                    qw(try_catch);
+use Sentry::Internal::Try                          qw(try_catch);
 use Sentry::Instrumentation::Web::CGIHeader        ();
 use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
 
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # The request being served per FCGI request object: its scopes, and those to
 # restore when it ends
@@ -71,7 +71,7 @@ sub install ($self) {
 
       # Also the manager of a process pool (e.g. FCGI::ProcManager), which
       # serves no request itself
-      Sentry::Runtime->runs_web_application;
+      Sentry::Internal::Runtime->runs_web_application;
       guarded(\&_adopt_accepted);
     }
   );
@@ -108,7 +108,8 @@ sub _destroy ($orig, $fcgi, @args) {
 # forked during a request inherit it, but its end is the parent's.
 sub _serving ($fcgi) {
   my $state = $Serving{ refaddr $fcgi };
-  return $state && Sentry::Process->owns($state->{owner}) ? $state : undef;
+  return $state
+    && Sentry::Internal::Process->owns($state->{owner}) ? $state : undef;
 }
 
 sub _take_serving ($fcgi) {
@@ -171,11 +172,11 @@ sub _read_header ($stream, $output) {
 # its DESTROY ended the response. Before the flush at exit: the
 # root span is sent with the rest. Children forked during a request
 # inherit it, but do not serve it.
-Sentry::AtExit->register(
-  Sentry::AtExit::END_REQUESTS,
+Sentry::Internal::AtExit->register(
+  Sentry::Internal::AtExit::END_REQUESTS,
   __PACKAGE__,
   sub {
-    for my $key (grep { Sentry::Process->owns($Serving{$_}{owner}) }
+    for my $key (grep { Sentry::Internal::Process->owns($Serving{$_}{owner}) }
       keys %Serving) {
       if (my $fcgi = $Serving{$key}{fcgi}) {
         guarded(sub { $fcgi->Finish });
@@ -225,7 +226,7 @@ sub _adopt_accepted () {
   $Adopted
     = exists $ENV{REQUEST_METHOD}
     ? _begin(\%ENV, \*STDOUT)
-    : { token => _enter_own_scopes(), owner => Sentry::Process->id };
+    : { token => _enter_own_scopes(), owner => Sentry::Internal::Process->id };
   return;
 }
 
@@ -238,7 +239,7 @@ sub _remember_scopes () {
   return if Sentry::Instrumentation::Web::Request->current;
   my $context = Sentry::Scope::Context->active;
   $Before_init = {
-    owner     => Sentry::Process->id,
+    owner     => Sentry::Internal::Process->id,
     isolation => refaddr $context->isolation,
     context   => $context->clone,
   };
@@ -249,7 +250,7 @@ sub _undo_unseen_request ($fcgi) {
   my $before = $Before_init;
   undef $Before_init;
   return
-    if !Sentry::Process->owns($before->{owner})
+    if !Sentry::Internal::Process->owns($before->{owner})
     || refaddr(Sentry::Scope->get_isolation_scope) != $before->{isolation};
 
   # Run as CGI, %ENV is the one request's from the start
@@ -263,7 +264,8 @@ sub _undo_unseen_request ($fcgi) {
 
 # That of a parent process is not this one's to serve
 sub _adopted () {
-  undef $Adopted if $Adopted && !Sentry::Process->owns($Adopted->{owner});
+  undef $Adopted
+    if $Adopted && !Sentry::Internal::Process->owns($Adopted->{owner});
   return $Adopted;
 }
 
@@ -283,7 +285,8 @@ sub _enter_own_scopes () {
 # Without a request to end, nothing would restore the scopes before: the
 # request goes on in the process's, as without the integration
 sub _begin ($environment, $stdout) {
-  my $state = { token => _enter_own_scopes(), owner => Sentry::Process->id };
+  my $state
+    = { token => _enter_own_scopes(), owner => Sentry::Internal::Process->id };
   return try_catch(
     sub { _begin_request($state, $environment, $stdout) },
     sub ($error) {
@@ -304,7 +307,7 @@ sub _begin_request ($state, $environment, $stdout) {
     $Reading_header{ $state->{stdout} } = $state;
   }
 
-  Sentry::Runtime->serves_requests(FASTCGI);
+  Sentry::Internal::Runtime->serves_requests(FASTCGI);
   $state->{request} = Sentry::Instrumentation::Web::Request->begin(
     data            => $data,
     name            => http_transaction_name($data->method, $data->path),
@@ -314,6 +317,8 @@ sub _begin_request ($state, $environment, $stdout) {
   );
   return $state;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

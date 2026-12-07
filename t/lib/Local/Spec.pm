@@ -1,5 +1,5 @@
 package Local::Spec;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Carp qw(croak);
 use Local::Hermetic;
@@ -65,7 +65,7 @@ sub import ($class) {
     or die $@;
   no strict 'refs';
   *{"${target}::$_"} = \&{$_} for _EXPORTS;
-  Sentry::Base->import;
+  Sentry::Internal::Base->import;
   $SIG{__WARN__} = \&_unexpected_warning;
   return;
 }

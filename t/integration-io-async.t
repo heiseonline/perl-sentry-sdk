@@ -25,7 +25,7 @@ my $loop   = IO::Async::Loop->new;
 
 # Library code creating a notifier of its own, e.g. on its first use
 package Net::Async::Example {
-  use Sentry::Base;
+  use Sentry::Internal::Base;
 
   sub start_timer ($class, $loop, $seen) {
     my $timer = IO::Async::Timer::Countdown->new(
@@ -39,7 +39,7 @@ package Net::Async::Example {
 
 # A stream implementing its event by a method
 package Local::Stream {
-  use Sentry::Base;
+  use Sentry::Internal::Base;
   use parent -norequire, 'IO::Async::Stream';
 
   sub configure ($self, %params) {
@@ -56,7 +56,7 @@ package Local::Stream {
 
 # A loop class of its own, with a method of its own
 package Local::Loop {
-  use Sentry::Base;
+  use Sentry::Internal::Base;
   use parent -norequire, 'IO::Async::Loop::Poll';
 
   sub later ($self, @args) { return $self->SUPER::later(@args) }

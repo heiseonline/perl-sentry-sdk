@@ -1,5 +1,5 @@
 package Sentry::Integration::DBIxClass;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Scalar::Util                     qw(blessed);
 use Sentry::Instrumentation          qw(guarded);
@@ -139,6 +139,8 @@ sub _source ($ident) {
   my $source = ref $first eq 'HASH' && $first->{-rsrc};
   return blessed $source && $source->can('source_name') ? $source : undef;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

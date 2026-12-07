@@ -22,7 +22,7 @@ use Sentry::DSN;
 use Sentry::Integration::MojoIOLoop;
 use Sentry::Scope;
 use Sentry::Transport::Http;
-use Sentry::Transport::Queue;
+use Sentry::Internal::Transport::Queue;
 
 my $integration = Sentry::Integration::MojoIOLoop->new;
 $integration->setup_once;
@@ -131,7 +131,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       $promise->then(sub (@) { push @ran, 'then' });
       Mojo::IOLoop->timer(0 => sub { push @ran, 'timer' });
 
-      stub('Sentry::Integration::MojoIOLoop', 'is_exiting', sub {1});
+      stub('Sentry::Internal::AtExit', 'is_exiting', sub {1});
       $promise->resolve;
       Mojo::IOLoop->one_tick for 1 .. 3;
 
@@ -582,7 +582,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
         ),
         _options => { integrations => [$integration] }
       ));
-      my $hold = Sentry::Transport::Queue->hold;
+      my $hold = Sentry::Internal::Transport::Queue->hold;
       Sentry::Scope->get_current_scope->capture_message('held by the parent');
 
       my @child;
@@ -590,7 +590,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
         sub ($) { return scalar $sender->requests->@* },
         sub ($subprocess, $error, @results) { @child = ($error, @results) });
       run_loop_until(sub {@child});
-      my $held = Sentry::Transport::Queue->size;
+      my $held = Sentry::Internal::Transport::Queue->size;
       $hold->release;
 
       is_deeply [@child, $held, scalar $sender->requests->@*], ['', 0, 1, 1];

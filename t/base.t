@@ -1,7 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Local::Capture qw(stderr_of);
 use Test::More;
@@ -9,7 +9,7 @@ use Test::More;
 {
 
   package My::Thing;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   has name => 'default';
   has [qw(left right)];
@@ -20,7 +20,7 @@ use Test::More;
 {
 
   package My::Child;
-  use Sentry::Base 'My::Thing';
+  use Sentry::Internal::Base 'My::Thing';
 
   has extra => 1;
 }
@@ -28,7 +28,7 @@ use Test::More;
 {
 
   package My::Counter;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   has count => undef;
 
@@ -42,27 +42,27 @@ use Test::More;
 {
 
   package My::Lenient;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   has 'name';
-  Sentry::Base::unknown_arguments(__PACKAGE__, 'warn');
+  Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'warn');
 
   package My::LenientChild;
-  use Sentry::Base 'My::Lenient';
+  use Sentry::Internal::Base 'My::Lenient';
 
   package My::Wider;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   has 'name';
   sub _arguments ($class) { ($class->SUPER::_arguments, 'alias') }
 
   package My::Strict;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   has 'name';
-  Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
+  Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
 
-  # Subclasses of the application, without Sentry::Base
+  # Subclasses of the application, without Sentry::Internal::Base
   package My::Free;
   use parent -norequire, 'My::Thing';
 
@@ -96,7 +96,8 @@ subtest 'unknown arguments' => sub {
     ],
     'pass in subclasses of the application and as arguments of a class';
 
-  ok !eval { Sentry::Base::unknown_arguments('My::Thing', 'ignore'); 1 };
+  ok !
+    eval { Sentry::Internal::Base::unknown_arguments('My::Thing', 'ignore'); 1 };
   like $@, qr/\AUnknown arguments either die or warn, not ignore at /;
 };
 
@@ -157,7 +158,8 @@ subtest 'accessors' => sub {
 
 subtest 'inheritance' => sub {
   my $child = My::Child->new;
-  is_deeply [$child->isa('My::Thing'), $child->isa('Sentry::Base')], [1, 1];
+  is_deeply [$child->isa('My::Thing'), $child->isa('Sentry::Internal::Base')],
+    [1, 1];
   is_deeply [$child->extra, $child->name], [1, 'default'];
 };
 
@@ -165,7 +167,7 @@ subtest 'attributes with an accessor of their own' => sub {
   is_deeply [
     My::Counter->new->count,
     My::Counter->new->count('3')->{count},
-    [Sentry::Base::attributes('My::Counter')]
+    [Sentry::Internal::Base::attributes('My::Counter')]
     ],
     [0, 3, ['count']];
 
@@ -187,21 +189,23 @@ subtest 'pragmas' => sub {
 
   my $code = <<'CODE';
 package My::Pragmas;
-use Sentry::Base;
+use Sentry::Internal::Base;
 sub add ($x, $y) { return $x + $y }
 add(1, 2);
 CODE
   is eval $code, 3, 'signatures';    ## no critic (BuiltinFunctions::ProhibitStringyEval)
   is_deeply \@warnings, [], 'no experimental warnings';
 
-  ok !eval "package My::Pragmas; use Sentry::Base; \$undeclared = 1; 1",    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+  ok !eval
+    "package My::Pragmas; use Sentry::Internal::Base; \$undeclared = 1; 1",    ## no critic (BuiltinFunctions::ProhibitStringyEval)
     'strict';
 };
 
 subtest 'only the features it needs' => sub {
-  ok eval "package My::Features; use Sentry::Base; state \$x; 1",           ## no critic (BuiltinFunctions::ProhibitStringyEval)
+  ok eval "package My::Features; use Sentry::Internal::Base; state \$x; 1",    ## no critic (BuiltinFunctions::ProhibitStringyEval)
     'state';
-  ok !eval "package My::Features; use Sentry::Base; given (1) { } 1",       ## no critic (BuiltinFunctions::ProhibitStringyEval)
+  ok !eval
+    "package My::Features; use Sentry::Internal::Base; given (1) { } 1",       ## no critic (BuiltinFunctions::ProhibitStringyEval)
     'no switch';
 };
 
@@ -220,6 +224,39 @@ max(1, 2);
 CODE
   is eval $code, 2, 'no strict, prototypes';    ## no critic (BuiltinFunctions::ProhibitStringyEval)
   is_deeply [\@warnings, \@My::Lax::ISA], [[], []];
+};
+
+{
+
+  package My::Clean;
+  use Sentry::Internal::Base -base;
+  use Scalar::Util qw(blessed reftype);
+  use constant LIMIT => 3;
+
+  has 'name';
+  our $reftype = 'kept';
+  our @blessed = ('kept');
+  sub own ($self) { return blessed($self) . ' ' . LIMIT }
+  sub alias : prototype($);
+  *alias = \&Scalar::Util::looks_like_number;
+  Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+}
+
+subtest 'clean_namespace' => sub {
+  my $object = My::Clean->new(name => 'x');
+  no warnings 'once';
+  is_deeply [
+    $object->own,
+    $object->name,
+    (
+      map { !!My::Clean->can($_) }
+        qw(blessed reftype has own name LIMIT alias)
+    ),
+    $My::Clean::reftype,
+    \@My::Clean::blessed,
+    ],
+    ['My::Clean 3', 'x', !!0, !!0, !!0, !!1, !!1, !!1, !!1, 'kept', ['kept']],
+    'removes imports and has; keeps own subs, constants, aliases made on purpose and variables';
 };
 
 done_testing;

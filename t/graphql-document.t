@@ -2,12 +2,12 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::GraphQL::Document;
+use Sentry::Internal::GraphQL::Document;
 
-describe 'Sentry::GraphQL::Document' => sub {
+describe 'Sentry::Internal::GraphQL::Document' => sub {
   describe 'operation' => sub {
     my $operation = sub (@args) {
-      return Sentry::GraphQL::Document->operation(@args);
+      return Sentry::Internal::GraphQL::Document->operation(@args);
     };
 
     it 'is the only operation of the document' => sub {

@@ -1,17 +1,17 @@
 package Sentry::Instrumentation::Db;
-use Sentry::Base 'Sentry::Instrumentation';
+use Sentry::Internal::Base 'Sentry::Instrumentation';
 
-use Sentry::Scope      ();
-use Sentry::Stacktrace ();
+use Sentry::Scope                ();
+use Sentry::Internal::Stacktrace ();
 
 # Its frames sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 use constant _MS_PER_SECOND => 1000;
 
-# Like sentry-python's enable_db_query_source: a slow query names the code
-# of the application that ran it, which Sentry's Queries insight shows.
+# A slow query names the code of the application that ran it, which
+# Sentry's Queries insight shows (Spec: telemetry/traces/#enabledbquerysource).
 # Called before the span finishes, inside the call of the application.
 sub add_query_source ($self, $span) {
   return if !$span;
@@ -22,7 +22,8 @@ sub add_query_source ($self, $span) {
     || $span->elapsed * _MS_PER_SECOND
     <= ($options->{db_query_source_threshold_ms} // 0);
 
-  $self->add_code_source($span, Sentry::Stacktrace->frames_from_caller);
+  $self->add_code_source($span,
+    Sentry::Internal::Stacktrace->frames_from_caller);
   return;
 }
 
@@ -68,13 +69,15 @@ sub query_parameters ($self, $values) {
   return \%parameters;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::Db - Internal: what database integrations record
+Sentry::Instrumentation::Db - What database integrations record
 
 =head1 SYNOPSIS
 
@@ -89,9 +92,12 @@ Sentry::Instrumentation::Db - Internal: what database integrations record
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. The
+The
 building block of the integrations of databases, a
 L<Sentry::Instrumentation>.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 METHODS
 

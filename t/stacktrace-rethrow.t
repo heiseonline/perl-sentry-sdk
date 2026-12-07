@@ -3,12 +3,12 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::SDK;
-use Sentry::Stacktrace::Registry;
+use Sentry::Internal::Stacktrace::Registry;
 use Sentry::Transport::Memory;
-use Sentry::Try qw(try_catch);
+use Sentry::Internal::Try qw(try_catch);
 use Try::Tiny;
 
-my $Registry = 'Sentry::Stacktrace::Registry';
+my $Registry = 'Sentry::Internal::Stacktrace::Registry';
 
 # The lines of the dies, by name
 my %Line;
@@ -72,7 +72,7 @@ describe 'A rethrow from a catch block' => sub {
     is thrown_at($@), $Line{helper};
   };
 
-  it 'keeps the throw of nested Sentry::Try blocks' => sub {
+  it 'keeps the throw of nested Sentry::Internal::Try blocks' => sub {
     eval { sentry_try_rethrows() };
     is thrown_at($@), $Line{sentry_try};
   };

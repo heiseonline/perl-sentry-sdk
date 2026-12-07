@@ -18,9 +18,9 @@ use Local::Capture qw(capture);
 use Log::Log4perl::Appender::TestBuffer;
 use Sentry::Integration::Log4perl;
 use Sentry::Integration::Logging;
-use Sentry::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json false true);
 use Sentry::SDK;
-use Sentry::Stacktrace::Registry;
+use Sentry::Internal::Stacktrace::Registry;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 
@@ -100,7 +100,7 @@ sub call_tracing ($log, $method, $message = "by $method") {
 sub breadcrumbs_of_program ($program) {
   my $preamble = <<'PERL';
 use Log::Log4perl;
-use Sentry::JSON qw(encode_json);
+use Sentry::Internal::JSON qw(encode_json);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 Log::Log4perl->init(\<<'CONF');
@@ -150,7 +150,7 @@ describe 'Sentry::Integration::Log4perl' => sub {
 
   before each => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
-    Sentry::Stacktrace::Registry->clear;
+    Sentry::Internal::Stacktrace::Registry->clear;
     init();
     configure_log4perl();
     Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
@@ -205,7 +205,7 @@ describe 'Sentry::Integration::Log4perl' => sub {
     };
   };
 
-  it 'sends no events by default, as sentry-python 3' => sub {
+  it 'sends no events by default' => sub {
     $transport = Sentry::Transport::Memory->new;
     Sentry::SDK->init({
       transport    => $transport,

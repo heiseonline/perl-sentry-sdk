@@ -1,16 +1,16 @@
 package Sentry::Integration::DBI;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use List::Util                       qw(sum0);
-use Sentry::Exception                ();
-use Sentry::Guard                    ();
-use Sentry::Instrumentation::Db::Sql qw(parameterize_sql sql_operation);
-use Sentry::Scope                    ();
-use Sentry::Stacktrace::Registry     ();
-use Scalar::Util                     qw(blessed);
-use Sentry::Util                     qw(trim);
+use List::Util                             qw(sum0);
+use Sentry::Internal::Exception            ();
+use Sentry::Internal::Guard                ();
+use Sentry::Instrumentation::Db::Sql       qw(parameterize_sql sql_operation);
+use Sentry::Scope                          ();
+use Sentry::Internal::Stacktrace::Registry ();
+use Scalar::Util                           qw(blessed);
+use Sentry::Internal::Text                 qw(trim);
 
 # Spans and breadcrumbs for SQL statements, following
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/
@@ -260,8 +260,8 @@ sub _patch_driver_connect ($self) {
   return;
 }
 
-# Like sentry-python's Django integration: a span "connect", with the data
-# source of the statements' spans and the user, but never the password
+# A span "connect", with the data source of the statements' spans and the
+# user, but never the password
 sub _connect ($self, $drh, $source, $user, $code) {
   return $self->instrumentation->in_span(
     {
@@ -336,10 +336,10 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
   );
 }
 
-# Like sentry-python's Django integration with db_transaction_spans: what
-# DBI and drivers do through methods rather than SQL of the application,
-# named after the SQL it stands for. Statements and attributes DBI runs and
-# stores meanwhile (e.g. begin_work turning AutoCommit off) are part of it.
+# What DBI and drivers do through methods rather than SQL of the
+# application, named after the SQL it stands for. Statements and attributes
+# DBI runs and stores meanwhile (e.g. begin_work turning AutoCommit off) are
+# part of it. Spec: telemetry/traces/sql-transactions/
 sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
   return $code->() if $In_statement;
   local $In_statement = 1;    ## no critic (Variables::ProhibitLocalVars)
@@ -371,7 +371,7 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
 # prepare is called often.
 sub _noting_error ($code, $handle = undef) {
   my $want  = wantarray;
-  my $guard = Sentry::Guard->new(\&_unwound, $handle);
+  my $guard = Sentry::Internal::Guard->new(\&_unwound, $handle);
   my @result;
   if    ($want)         { @result = $code->() }
   elsif (defined $want) { $result[0] = $code->() }
@@ -388,14 +388,13 @@ sub _unwound ($failed, $error, $handle) {
 # Under RaiseError, DBI dies with a string naming the handle's error: the
 # same type for every error, so deadlocks, duplicate keys and lost
 # connections of a statement would be one issue. The handle knows which
-# error it was. Like the exception classes per SQLSTATE of psycopg2
-# (sentry-python), the event gets the type DBI::Error[<SQLSTATE>], or
+# error it was. The event gets the type DBI::Error[<SQLSTATE>], or
 # DBI::Error[<driver>:<error code>] if the driver reports no specific
 # SQLSTATE. An object a HandleError callback throws for the error (e.g.
 # DBIx::Class::Exception) keeps its class: <class>[<code>]. The exception
 # the application gets stays as it was.
 sub _note_error ($handle, $error) {
-  my $exception = Sentry::Exception->new(thrown => $error);
+  my $exception = Sentry::Internal::Exception->new(thrown => $error);
   my $raised    = $exception->reported;
   return if !$handle || (ref $raised && !blessed $raised);
 
@@ -418,7 +417,7 @@ sub _note_error ($handle, $error) {
     || index(ref $raised ? $exception->message : $raised, $errstr) < 0;
 
   my $code = _error_code($err, $state, $driver) // return;
-  Sentry::Stacktrace::Registry->record_type($raised,
+  Sentry::Internal::Stacktrace::Registry->record_type($raised,
     (ref $raised || 'DBI::Error') . "[$code]");
   return;
 }
@@ -486,8 +485,7 @@ sub handle_data ($class, $dbh) {
   );
 }
 
-# Like sentry-python's SQLAlchemy integration: the database and the
-# module talking to it
+# The database and the module talking to it
 sub _driver_data ($driver) {
   $driver //= '';
   return (
@@ -549,6 +547,8 @@ sub _fetch ($handle, $key) {
   local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
   return eval { $handle->FETCH($key) };
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

@@ -1,5 +1,5 @@
 package Local::Sent;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter 'import';
 

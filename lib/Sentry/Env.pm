@@ -1,5 +1,5 @@
 package Sentry::Env;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Scalar::Util qw(blessed);
 
@@ -24,8 +24,8 @@ sub get ($name) {
   return defined $value && length $value ? $value : undef;
 }
 
-# The words of sentry-python's env_to_bool, also for options: Perl's truth
-# would turn "false" and "off" on
+# The flag words, also for options: Perl's truth would turn "false" and
+# "off" on
 my %FLAGS = (
   (map { ($_ => !!1) } qw(true t yes y on 1)),
   (map { ($_ => !!0) } qw(false f no n off 0)),
@@ -43,6 +43,8 @@ sub flag ($value) {
   }
   return length $value ? $FLAGS{ lc $value } : !!0;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

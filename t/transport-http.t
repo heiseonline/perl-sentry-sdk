@@ -11,25 +11,25 @@ use Mock::Sentry::Delivery;
 use POSIX ();
 use Sentry::DSN;
 use Sentry::Envelope;
-use Sentry::Event;
+use Sentry::Internal::Event;
 use Sentry::Envelope::Item;
-use Sentry::Logger qw(logger);
-use Sentry::Deadline;
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Deadline;
 use Sentry::SDK;
 use Sentry::Test::Clock;
 use Sentry::Transport::Http;
-use Sentry::Transport::Response;
-use Sentry::Transport::Queue;
-use Sentry::Transport::State;
-use Sentry::JSON qw(encode_json);
-use Sentry::Util qw(rfc3339);
+use Sentry::Internal::Transport::Response;
+use Sentry::Internal::Transport::Queue;
+use Sentry::Internal::Transport::State;
+use Sentry::Internal::JSON  qw(encode_json);
+use Sentry::Internal::Clock ();
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 # Runs $code with the system's monotonic clock, which deadlines go by, at
 # the time $now refers to, as is the rest of the example
 sub with_system_clock ($now, $code) {
-  stub('Sentry::Clock', 'system_monotonic', sub () {$$now});
+  stub('Sentry::Internal::Clock', 'system_monotonic', sub () {$$now});
   return $code->();
 }
 
@@ -49,7 +49,7 @@ sub transport_with ($http, %options) {
 
 sub send_event ($transport, $event) {
   return $transport->send_envelope(
-    Sentry::Event->from_hash($event)->to_envelope($transport->dsn));
+    Sentry::Internal::Event->from_hash($event)->to_envelope($transport->dsn));
 }
 
 sub response (%attributes) {
@@ -57,7 +57,7 @@ sub response (%attributes) {
 }
 
 sub network_error () {
-  return Sentry::Transport::Response->new(error => 'refused');
+  return Sentry::Internal::Transport::Response->new(error => 'refused');
 }
 
 sub send_span ($transport) {
@@ -107,8 +107,8 @@ describe 'Sentry::Transport::Http' => sub {
   my $transport;
 
   before each => sub {
-    Sentry::Transport::State->reset_all;
-    Sentry::Transport::Queue->reset_all;
+    Sentry::Internal::Transport::State->reset_all;
+    Sentry::Internal::Transport::Queue->reset_all;
 
     # Repeated warnings are only printed once a minute
     logger->_last_reported({});
@@ -207,7 +207,7 @@ describe 'Sentry::Transport::Http' => sub {
               header => {
                 event_id => 'abc',
                 dsn      => 'https://key@sentry.example.com/1',
-                sent_at  => rfc3339(EPOCH),
+                sent_at  => Sentry::Internal::Clock::rfc3339(EPOCH),
               },
               items => [{
                 header  => { type     => 'event', length  => 33 },
@@ -309,7 +309,7 @@ describe 'Sentry::Transport::Http' => sub {
     # E.g. a missing IO::Socket::SSL: nothing Sentry or the network did
     it 'counts failures of the SDK as such, without suspending sending' =>
       sub {
-        $http->next_response(Sentry::Transport::Response->new(
+        $http->next_response(Sentry::Internal::Transport::Response->new(
           error =>
           "Size of response body exceeds the maximum allowed of 65536\n",
           sdk_error => !!1,
@@ -337,7 +337,7 @@ describe 'Sentry::Transport::Http' => sub {
 
     # Every envelope fails alike, which the client reports alone would hide
     it 'warns about a broken configuration once per process' => sub {
-      $http->next_response(Sentry::Transport::Response->new(
+      $http->next_response(Sentry::Internal::Transport::Response->new(
         error => "IO::Socket::SSL 1.42 must be installed for https support\n",
         sdk_error     => !!1,
         misconfigured => !!1,
@@ -367,11 +367,11 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'logs failures of the SDK with debug' => sub {
-      $http->next_response(Sentry::Transport::Response->new(
+      $http->next_response(Sentry::Internal::Transport::Response->new(
         error     => "Wide character in request message body\n",
         sdk_error => !!1
       ));
-      my $logged = spy('Sentry::Logger', 'log');
+      my $logged = spy('Sentry::Internal::Logger', 'log');
       send_event($transport, {});
 
       is_matching [grep { $_->[1] =~ /failed in the SDK/ }
@@ -379,7 +379,7 @@ describe 'Sentry::Transport::Http' => sub {
         [[
           anything(),
           'Sending envelope failed in the SDK: Wide character in request message body',
-          'Sentry::Transport::Protocol'
+          'Sentry::Internal::Transport::Protocol'
         ]];
     };
 
@@ -387,9 +387,10 @@ describe 'Sentry::Transport::Http' => sub {
       $http->next_response(network_error());
       stderr_of {
         $transport->send_now(
-          Sentry::Event->from_hash({})->to_envelope($transport->dsn),
-          Sentry::Deadline->after(0))
-          for 1 .. 2;
+          Sentry::Internal::Event->from_hash({})
+            ->to_envelope($transport->dsn),
+          Sentry::Internal::Deadline->after(0)
+        ) for 1 .. 2;
       };
       $http->next_response(response());
       send_event($transport, {});
@@ -484,7 +485,7 @@ describe 'Sentry::Transport::Http' => sub {
         headers => { filename => 'a.txt' },
         payload => '{}'                       # the mock server parses JSON
       );
-      $transport->send_envelope(Sentry::Event->from_hash({})
+      $transport->send_envelope(Sentry::Internal::Event->from_hash({})
           ->to_envelope($transport->dsn, undef, $attachment));
       $transport->send_envelope(Sentry::Envelope->new->add_item($attachment));
 
@@ -570,8 +571,10 @@ describe 'Sentry::Transport::Http' => sub {
           sub {
             send_event($transport, {});
             $transport->send_now(
-              Sentry::Event->from_hash({})->to_envelope($transport->dsn),
-              Sentry::Deadline->after(0.2));
+              Sentry::Internal::Event->from_hash({})
+              ->to_envelope($transport->dsn),
+              Sentry::Internal::Deadline->after(0.2)
+            );
           }
         );
 
@@ -582,9 +585,9 @@ describe 'Sentry::Transport::Http' => sub {
       my $pauses;
 
       before each => sub {
-        stub('Sentry::Random', 'random', sub () {0.5});
-        $pauses = stub('Sentry::Transport::Delivery::HttpTiny', '_pause',
-          sub (@) { });
+        stub('Sentry::Internal::Random', 'random', sub () {0.5});
+        $pauses = stub('Sentry::Internal::Transport::Delivery::HttpTiny',
+          '_pause', sub (@) { });
       };
 
       my $transport_for = sub ($server) {
@@ -747,7 +750,7 @@ describe 'Sentry::Transport::Http' => sub {
       my $transport = transport_with($http, send_client_reports => 0);
       $transport->record_lost_event(before_send => 'error');
       $transport->_protocol->record_lost(network_error =>
-          Sentry::Event->from_hash({})->to_envelope($transport->dsn));
+          Sentry::Internal::Event->from_hash({})->to_envelope($transport->dsn));
 
       is_deeply $transport->client_reports->discarded_events, [];
     };
@@ -766,19 +769,19 @@ describe 'Sentry::Transport::Http' => sub {
     my $sent = sub () { scalar $http->requests->@* };
 
     it 'sends what it held back once released' => sub {
-      my $hold = Sentry::Transport::Queue->hold;
+      my $hold = Sentry::Internal::Transport::Queue->hold;
       send_event($transport, {}) for 1 .. 2;
       my $before = $sent->();
       $hold->release;
       $hold->release;
 
-      is_deeply [$before, $sent->(), Sentry::Transport::Queue->size],
-        [0, 2, 0];
+      is_deeply [$before, $sent->(),
+        Sentry::Internal::Transport::Queue->size], [0, 2, 0];
     };
 
     it 'sends once the last of nested holds is released' => sub {
-      my $outer = Sentry::Transport::Queue->hold;
-      my $inner = Sentry::Transport::Queue->hold;
+      my $outer = Sentry::Internal::Transport::Queue->hold;
+      my $inner = Sentry::Internal::Transport::Queue->hold;
       send_event($transport, {});
       $inner->release;
       my $before = $sent->();
@@ -789,7 +792,7 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'releases a hold that goes out of scope' => sub {
       {
-        my $hold = Sentry::Transport::Queue->hold;
+        my $hold = Sentry::Internal::Transport::Queue->hold;
         send_event($transport, {});
       }
 
@@ -798,7 +801,7 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'sends in the background right away' => sub {
       $http->in_loop(1);
-      my $hold = Sentry::Transport::Queue->hold;
+      my $hold = Sentry::Internal::Transport::Queue->hold;
       send_event($transport, {});
 
       is $sent->(), 1;
@@ -807,7 +810,7 @@ describe 'Sentry::Transport::Http' => sub {
     # logs.mdx, buffering: "a hard limit of 1000 queued log events", with
     # the up to 99 the client buffers
     it 'holds back 900 logs at most' => sub {
-      my $hold   = Sentry::Transport::Queue->hold;
+      my $hold   = Sentry::Internal::Transport::Queue->hold;
       my $stderr = stderr_of { send_logs($transport, 400) for 1 .. 3 };
       $hold->release;
 
@@ -839,7 +842,7 @@ describe 'Sentry::Transport::Http' => sub {
     it 'keeps 900 logs pending in the background at most' => sub {
       $http->in_loop(1);
       $http->defer(1);
-      my $hold   = Sentry::Transport::Queue->hold;
+      my $hold   = Sentry::Internal::Transport::Queue->hold;
       my $stderr = stderr_of { send_logs($transport, $_) for 450, 450, 1 };
       my $before = $sent->();
       $http->respond;
@@ -871,7 +874,7 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'drops envelopes beyond transport_queue_size and counts them' => sub {
       $transport->transport_queue_size(2);
-      my $hold   = Sentry::Transport::Queue->hold;
+      my $hold   = Sentry::Internal::Transport::Queue->hold;
       my $stderr = stderr_of { send_event($transport, {}) for 1 .. 3 };
       $hold->release;
 
@@ -895,7 +898,7 @@ describe 'Sentry::Transport::Http' => sub {
       my ($on_release, $flushed) = with_system_clock(
         \$now,
         sub {
-          my $hold = Sentry::Transport::Queue->hold;
+          my $hold = Sentry::Internal::Transport::Queue->hold;
           send_event($transport, {}) for 1 .. 3;
           $hold->release;
           ($sent->(), $transport->flush(1));
@@ -914,7 +917,7 @@ describe 'Sentry::Transport::Http' => sub {
       with_system_clock(
         \$now,
         sub {
-          my $hold = Sentry::Transport::Queue->hold;
+          my $hold = Sentry::Internal::Transport::Queue->hold;
           send_event($transport, {}) for 1 .. 3;
           $hold->release(before_response => 1);
         }
@@ -922,13 +925,13 @@ describe 'Sentry::Transport::Http' => sub {
 
       is_deeply [
         [map { $_->{seconds_left} } $http->requests->@*],
-        Sentry::Transport::Queue->size
+        Sentry::Internal::Transport::Queue->size
         ],
         [[0.2, 0.2 - 0.15], 1];
     };
 
     it 'sends held errors before held spans' => sub {
-      my $hold = Sentry::Transport::Queue->hold;
+      my $hold = Sentry::Internal::Transport::Queue->hold;
       for (1 .. 2) {
         send_span($transport);
         send_event($transport, {});
@@ -940,21 +943,21 @@ describe 'Sentry::Transport::Http' => sub {
 
     # E.g. flush($end - time) in an END block that came late
     it 'takes a flush timeout below 0 as no waiting' => sub {
-      my $hold = Sentry::Transport::Queue->hold;
+      my $hold = Sentry::Internal::Transport::Queue->hold;
       send_event($transport, {});
 
       is_deeply [$transport->flush(-1), $sent->()], [!!0, 0];
     };
 
     it 'drains the queue on flush also without DSN' => sub {
-      my $hold = Sentry::Transport::Queue->hold;
+      my $hold = Sentry::Internal::Transport::Queue->hold;
       send_event($transport, {});
 
       is_deeply [Sentry::Transport::Http->new->flush(1), $sent->()], [1, 1];
     };
 
     it 'lets flush limit every request by its timeout' => sub {
-      my $hold = Sentry::Transport::Queue->hold;
+      my $hold = Sentry::Internal::Transport::Queue->hold;
       send_event($transport, {});
       my $now = 1_000;
       with_system_clock(\$now, sub { $transport->flush(1) });
@@ -963,7 +966,7 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'leaves held envelopes of the parent to the parent' => sub {
-      my $hold = Sentry::Transport::Queue->hold;
+      my $hold = Sentry::Internal::Transport::Queue->hold;
       send_event($transport, {});
       my $in_child = in_child(sub {
         $transport->flush(1);
@@ -1109,7 +1112,7 @@ describe 'Sentry::Transport::Http' => sub {
 
     # A handler blocking the loop lets requests time out as well
     it 'goes on sending after failures that say nothing about Sentry' => sub {
-      $http->next_response(Sentry::Transport::Response->new(
+      $http->next_response(Sentry::Internal::Transport::Response->new(
         error        => 'Request timeout',
         inconclusive => !!1
       ));

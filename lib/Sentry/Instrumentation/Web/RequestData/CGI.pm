@@ -1,7 +1,7 @@
 package Sentry::Instrumentation::Web::RequestData::CGI;
-use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
-use Sentry::Try qw(try_catch);
+use Sentry::Internal::Try qw(try_catch);
 
 use constant _FORM_CONTENT_TYPE =>
   qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;
@@ -113,18 +113,23 @@ sub _single_or_list ($values) {
   return $values->@* == 1 ? $values->[0] : $values;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::RequestData::CGI - Internal: request data of a CGI object
+Sentry::Instrumentation::Web::RequestData::CGI - Request data of a CGI object
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads a L<CGI> object: form
+See L<Sentry::Instrumentation::Web::RequestData>. Reads a L<CGI> object: form
 parameters (C<application/x-www-form-urlencoded>, C<multipart/form-data>
 without uploads) and JSON bodies; other bodies are never sent.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =cut

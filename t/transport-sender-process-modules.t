@@ -7,58 +7,61 @@ use Local::HttpServer;
 use POSIX ();
 use Sentry::DSN;
 use Sentry::Envelope;
-use Sentry::Event;
-use Sentry::JSON qw(encode_json);
+use Sentry::Internal::Event;
+use Sentry::Internal::JSON qw(encode_json);
 use Sentry::Transport::Http;
-use Sentry::Transport::SenderProcess::Frame qw(CONFIG ENVELOPE FLUSH frame);
-use Socket                                  qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
+use Sentry::Internal::Transport::SenderProcess::Frame
+  qw(CONFIG ENVELOPE FLUSH frame);
+use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
 
 # The sender process runs once per worker: every module it loads costs
 # each worker. It loads what sending needs (see
-# Sentry::Transport::SenderProcess::Main), not the rest of the SDK, nor
+# Sentry::Internal::Transport::SenderProcess::Main), not the rest of the SDK, nor
 # IO::Socket::SSL for an http Sentry.
 
 use constant SENTRY_MODULES => [
   map {"Sentry/$_.pm"}
     qw(
-    Base
-    Clock
     DSN
-    Deadline
     Env
     Envelope
     Envelope/Item
-    JSON
-    Logger
-    Process
-    Process/Value
-    Random
-    Session/Aggregates
-    Steps
-    Transport/Backoff
-    Transport/ClientReports
-    Transport/ClientReports/NoOp
-    Transport/Connection
-    Transport/Delivery
-    Transport/Delivery/HttpTiny
-    Transport/Protocol
-    Transport/RateLimits
-    Transport/Request
-    Transport/Response
-    Transport/Retry
-    Transport/SenderProcess/Frame
-    Transport/SenderProcess/Main
-    Transport/State
-    Transport/Timeout
-    Try
-    URL
-    Util
+    Internal/Base
+    Internal/Clock
+    Internal/Deadline
+    Internal/JSON
+    Internal/Logger
+    Internal/Process
+    Internal/Process/Value
+    Internal/Random
+    Internal/ReleaseHealth/Aggregates
+    Internal/SdkIo
+    Internal/Steps
+    Internal/Text
+    Internal/Transport/Backoff
+    Internal/Transport/ClientReports
+    Internal/Transport/ClientReports/NoOp
+    Internal/Transport/Connection
+    Internal/Transport/Delivery
+    Internal/Transport/Delivery/HttpTiny
+    Internal/Transport/Protocol
+    Internal/Transport/RateLimits
+    Internal/Transport/Request
+    Internal/Transport/Response
+    Internal/Transport/Retry
+    Internal/Transport/SenderProcess/Frame
+    Internal/Transport/SenderProcess/Main
+    Internal/Transport/State
+    Internal/Transport/Timeout
+    Internal/Try
+    Internal/URL
+    Internal/Value
     )
 ];
 
 # What the sender's own code may use. Allowed are these and what they load
 # on this perl, e.g. what HTTP::Tiny needs to connect, and the JSON codec
-# Sentry::JSON picked.
+# Sentry::Internal::JSON picked.
 use constant DEPENDENCIES => qw(
   B
   Carp
@@ -106,7 +109,7 @@ sub modules_of_sender ($sentry, %options) {
     %options,
   );
   my @envelopes = map {
-    Sentry::Event->from_hash({ message => $_ })
+    Sentry::Internal::Event->from_hash({ message => $_ })
       ->to_envelope($transport->dsn)
       ->serialize
   } 'small', 'x' x (40 * 1024);
@@ -118,8 +121,8 @@ sub modules_of_sender ($sentry, %options) {
   if (!$pid) {
     open STDIN,  '<&', $sender or POSIX::_exit(1);
     open STDOUT, '>&', $writer or POSIX::_exit(1);
-    exec perl('-MSentry::Transport::SenderProcess::Main', '-e',
-      'Sentry::Transport::SenderProcess::Main->run; print "$_\n" for keys %INC'
+    exec perl('-MSentry::Internal::Transport::SenderProcess::Main', '-e',
+      'Sentry::Internal::Transport::SenderProcess::Main->run; print "$_\n" for keys %INC'
     ) or POSIX::_exit(1);
   }
   close $sender;

@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::Web::CGIHeader;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 # Servers running CGI or FastCGI applications do not tell them the HTTP
 # status of their response: it is in the CGI header the application prints,
@@ -47,20 +47,25 @@ sub _http_status ($header) {
   return $header =~ /^Location:/mi ? undef : _HTTP_OK;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::CGIHeader - Internal: the HTTP status of a CGI header
+Sentry::Instrumentation::Web::CGIHeader - The HTTP status of a CGI header
 
 =head1 DESCRIPTION
 
-Internal. Reads the CGI header a CGI or FastCGI application prints for the
+Reads the CGI header a CGI or FastCGI application prints for the
 HTTP status of its response: its C<Status> header or non-parsed status
 line, 302 for a C<Location> of another site, else 200; none for a
 C<Location> of the same site, which depends on the server.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 ATTRIBUTES
 

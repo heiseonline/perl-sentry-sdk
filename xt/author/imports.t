@@ -1,6 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib", "$FindBin::RealBin/../../t/lib";
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use File::Find         ();
 use Local::Capture     qw(capture);

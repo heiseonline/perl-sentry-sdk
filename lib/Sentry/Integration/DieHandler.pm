@@ -1,23 +1,23 @@
 package Sentry::Integration::DieHandler;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use B                                     ();
-use List::Util                            qw(any);
-use Sentry::Exception                     ();
-use Sentry::Guard                         ();
-use Sentry::Process                       ();
-use Sentry::Scope                         ();
-use Sentry::Session                       qw(CRASHED);
-use Sentry::Stacktrace                    ();
-use Sentry::Stacktrace::Registry          ();
-use Sentry::Util                          qw(signal_handler);
-use Sentry::Instrumentation::Web::Request ();
+use B                                        ();
+use List::Util                               qw(any);
+use Sentry::Internal::Exception              ();
+use Sentry::Internal::Guard                  ();
+use Sentry::Internal::Process                ();
+use Sentry::Scope                            ();
+use Sentry::Internal::ReleaseHealth::Session qw(CRASHED);
+use Sentry::Internal::Stacktrace             ();
+use Sentry::Internal::Stacktrace::Registry   ();
+use Sentry::Internal::Signal                 qw(signal_handler);
+use Sentry::Instrumentation::Web::Request    ();
 
 has capture_uncaught => 1;
 
-# Like sentry-python's excepthook integration
+# Spec: telemetry/errors/#mechanism-type-naming
 use constant _UNCAUGHT_MECHANISM =>
   { type => 'auto.perl.uncaught_exception', handled => 0 };
 
@@ -33,10 +33,11 @@ my $Handler;    # ours, once installed
 
 # autodie names the place of its exceptions as perl does, without the
 # final dot
-Sentry::Exception->register_adapter(
+Sentry::Internal::Exception->register_adapter(
   'autodie::exception',
   value => sub ($exception) {
-    Sentry::Exception::without_place($exception->message, dot_optional => 1);
+    Sentry::Internal::Exception::without_place($exception->message,
+      dot_optional => 1);
   }
 );
 
@@ -59,7 +60,7 @@ sub _handler_before ($previous) {
     my ($exception) = @_;
 
     # The innermost frame is the die itself
-    _on_die($exception, Sentry::Stacktrace->frames_from_caller)
+    _on_die($exception, Sentry::Internal::Stacktrace->frames_from_caller)
       if defined $exception;
 
     # perl calls no die handler that is running already, e.g. CGI::Carp's
@@ -95,7 +96,8 @@ sub _wrapping_by_mojolicious ($code, $exception, @rest) {
   return if $ok;
 
   guarded(sub {
-    Sentry::Stacktrace::Registry->record_wrapping($replacement, $exception)
+    Sentry::Internal::Stacktrace::Registry->record_wrapping($replacement,
+      $exception)
       if ref $replacement eq 'Mojo::Exception'
       && ($replacement->message // '') eq $exception;
   });
@@ -107,18 +109,18 @@ sub _wrapping_by_mojolicious ($code, $exception, @rest) {
 sub _on_die ($exception, $frames) {
   local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
   my $catching_height = _catching_height($frames);
-  Sentry::Guard->thrown($exception, $catching_height);
+  Sentry::Internal::Guard->thrown($exception, $catching_height);
 
   my $ends_program
     = !$Program_ends && defined $catching_height && !$catching_height;
   guarded(sub {
     $exception = _without_cgi_carp_stamp($exception) if $ends_program;
     my $local_variables = Sentry::Scope->get_client->local_variables;
-    Sentry::Stacktrace::Registry->record($exception, $frames,
+    Sentry::Internal::Stacktrace::Registry->record($exception, $frames,
       $local_variables && sub { $local_variables->capture($frames) });
 
     # Also when the application rethrows it once more
-    Sentry::Stacktrace::Registry->mark_reported($exception)
+    Sentry::Internal::Stacktrace::Registry->mark_reported($exception)
       if $Rethrowing_reported;
 
     _end_program($exception) if $ends_program;
@@ -128,17 +130,17 @@ sub _on_die ($exception, $frames) {
 
 # Code of the SDK around the application (e.g. a framework's request) that
 # captures the exceptions it fails with learns about it while perl unwinds
-# (see Sentry::Guard), with the request's data: it captures this one, too
+# (see Sentry::Internal::Guard), with the request's data: it captures this one, too
 sub _end_program ($exception) {
   $Program_ends = 1;
-  Sentry::Process->dies;
+  Sentry::Internal::Process->dies;
   _capture_uncaught($exception)
-    if !Sentry::Guard->hand_over_uncaught($exception);
+    if !Sentry::Internal::Guard->hand_over_uncaught($exception);
   _crash_session();
   return;
 }
 
-# The event of the exception crashed the session (see Sentry::Session),
+# The event of the exception crashed the session (see Sentry::Internal::ReleaseHealth::Session),
 # unless there is none yet: it was reported before, or an integration
 # captures it as perl unwinds. The process dies of it all the same.
 sub _crash_session () {
@@ -182,12 +184,12 @@ sub _catching_height ($frames) {
   for my $index (0 .. $frames->$#*) {
     my $frame = $frames->[$index];
     next
-      if $frame->[Sentry::Stacktrace::CALLER_SUBROUTINE] ne '(eval)'
-      || $frame->[Sentry::Stacktrace::CALLER_IS_REQUIRE];
+      if $frame->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] ne '(eval)'
+      || $frame->[Sentry::Internal::Stacktrace::CALLER_IS_REQUIRE];
     return $frames->@* - $index
-      if defined $frame->[Sentry::Stacktrace::CALLER_EVALTEXT]
+      if defined $frame->[Sentry::Internal::Stacktrace::CALLER_EVALTEXT]
       || !$index
-      || $frames->[$index - 1][Sentry::Stacktrace::CALLER_SUBROUTINE]
+      || $frames->[$index - 1][Sentry::Internal::Stacktrace::CALLER_SUBROUTINE]
       !~ /::BEGIN\z/;
   }
   return $^S ? undef : 0;
@@ -207,7 +209,7 @@ sub _capture_uncaught ($exception) {
 
   Sentry::Scope->get_current_scope->capture_exception($exception,
     { mechanism => { _UNCAUGHT_MECHANISM->%* } })
-    if !Sentry::Stacktrace::Registry->is_reported($exception);
+    if !Sentry::Internal::Stacktrace::Registry->is_reported($exception);
   return;
 }
 
@@ -246,6 +248,8 @@ sub in_front ($class, $code) {
   local $SIG{__DIE__} = _handler_before($current);
   return $code->();
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

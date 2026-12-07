@@ -1,5 +1,5 @@
 package Bench::Cases;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter   qw(import);
 use File::Spec ();

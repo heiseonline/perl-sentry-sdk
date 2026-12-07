@@ -2,10 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(stderr_of);
-use Local::Fork    qw(in_child);
-use Scalar::Util   qw(weaken);
-use Sentry::JSON   qw(false true);
+use Local::Capture         qw(debug_log_of stderr_of);
+use Local::Fork            qw(in_child);
+use Scalar::Util           qw(weaken);
+use Sentry::Internal::JSON qw(false true);
 use Sentry::SDK;
 use Sentry::Client::NoOp;
 use Sentry::Scope;
@@ -18,6 +18,12 @@ use Sentry::Tracing::NoopSpan;
 # starting them, their interface, what is sent of them and when
 
 use constant EPOCH => 1_767_225_600;
+
+# An id of another library, which stringifies to hex
+package My::HexId {
+  use overload '""' => sub ($self, @) {$$self}, fallback => 1;
+  sub new ($class, $hex) { return bless \$hex, $class }
+}
 
 my ($sentry, $clock, $ids);
 
@@ -240,6 +246,37 @@ describe 'Spans' => sub {
             span_id  => "@{[ $previous->span_id ]}",
             sampled  => true,
           },
+        ];
+    };
+
+    it 'sends only links with valid ids, as lowercase hex' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      my $log  = debug_log_of {
+        $root->add_links([
+          { trace_id => 'A' x 32,                 span_id => 'B' x 16 },
+          { trace_id => My::HexId->new('c' x 32), span_id => 'd' x 16 },
+          { trace_id => 'a' x 31,                 span_id => 'b' x 16 },
+          { trace_id => 'a' x 32,                 span_id => '0' x 16 },
+          { trace_id => 'a' x 32 },
+          'no link',
+        ]);
+      };
+      $root->end;
+
+      my ($sent) = grep { $_->{name} eq 'job' } sent()->@*;
+      is_deeply [$sent->{links}, [split /\n/, $log]],
+        [
+          [
+            { trace_id => 'a' x 32, span_id => 'b' x 16 },
+            { trace_id => 'c' x 32, span_id => 'd' x 16 },
+          ],
+          [
+            map {"[Sentry::Tracing::Span] Ignored a link without valid ids: $_"}
+            "trace_id @{['a' x 31]}, span_id @{['b' x 16]}",
+            "trace_id @{['a' x 32]}, span_id @{['0' x 16]}",
+            "trace_id @{['a' x 32]}, span_id undef",
+            "no link",
+          ]
         ];
     };
   };
@@ -799,7 +836,7 @@ describe 'Spans' => sub {
 
   describe 'sampling' => sub {
     it 'traces_sampler decides with name, trace and the attributes, also'
-      . ' at the top as in sentry-python 3' => sub {
+      . ' at the top level of its context' => sub {
         my @contexts;
         $sentry
         = Sentry::Test->start({
@@ -932,7 +969,7 @@ describe 'Spans' => sub {
       {
 
         package Local::Queue;
-        use Sentry::Base 'Sentry::Integration::Base';
+        use Sentry::Internal::Base 'Sentry::Integration::Base';
         sub setup_once ($self) { }
 
         sub process_span ($self, $span, $client) {
@@ -1040,7 +1077,7 @@ describe 'Spans' => sub {
       };
     };
 
-    # See Sentry::Tracing::LegacyInsightsAttributes
+    # See Sentry::Internal::Tracing::LegacyInsightsAttributes
     describe 'the attributes Insights reads' => sub {
       it 'are those of the span as sent, after before_send_span' => sub {
         $sentry = Sentry::Test->start({

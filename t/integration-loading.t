@@ -2,19 +2,19 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use File::Basename               qw(basename);
-use JSON::PP                     ();
-use Local::Capture               qw(capture);
-use Local::Mock                  qw(stub stub_env);
-use Sentry::Client::Integrations ();
-use Sentry::Integration          ();
+use File::Basename                         qw(basename);
+use JSON::PP                               ();
+use Local::Capture                         qw(capture);
+use Local::Mock                            qw(stub stub_env);
+use Sentry::Internal::Client::Integrations ();
+use Sentry::Internal::Integration          ();
 
 # Integrations are loaded once the application loads a module they
 # instrument. Most examples run in a perl of their own: this test has
 # loaded much.
 
 use constant _PREAMBLE => <<~'PERL';
-  use Sentry::Base;
+  use Sentry::Internal::Base;
   use JSON::PP ();
   use POSIX ();
   use Sentry::Instrumentation::Patcher ();
@@ -42,8 +42,8 @@ use constant _PREAMBLE => <<~'PERL';
   sub mismatches () {
     my $client = Sentry::SDK->get_client;
     return [
-      grep { !$client->get_integration($_) != !Sentry::Integration->is_due($_) }
-        Sentry::Integration->default_classes
+      grep { !$client->get_integration($_) != !Sentry::Internal::Integration->is_due($_) }
+        Sentry::Internal::Integration->default_classes
     ];
   }
   PERL
@@ -254,7 +254,7 @@ describe 'The default integrations' => sub {
           report([
             mismatches(),
             [map { Sentry::Instrumentation::Patcher::wrapped_method(\$_->[0]->can(\$_->[1])) } $methods],
-            [grep { \$_->can('is_disabled') && \$_->is_disabled } Sentry::Integration->default_classes],
+            [grep { \$_->can('is_disabled') && \$_->is_disabled } Sentry::Internal::Integration->default_classes],
           ]);
           PERL
 
@@ -282,7 +282,7 @@ describe 'The default integrations' => sub {
   it 'forget the clients of earlier inits waiting for their module' => sub {
     my $run = run_perl(<<~'PERL');
       init() for 1 .. 20;
-      report(Sentry::Integration->_waiting_clients('Sentry::Integration::NetFTP'));
+      report(Sentry::Internal::Integration->_waiting_clients('Sentry::Integration::NetFTP'));
       PERL
 
     is_deeply $run->{reports}, [1];
@@ -315,19 +315,20 @@ describe 'The default integrations' => sub {
   };
 };
 
-describe 'Sentry::Client::Integrations' => sub {
+describe 'Sentry::Internal::Client::Integrations' => sub {
   it 'has the mod_perl integration under mod_perl only' => sub {
     my @classes = map {
       stub_env(MOD_PERL => $_);
       [grep { $_ eq 'Sentry::Integration::ModPerl' }
-        map { ref $_ } Sentry::Client::Integrations->from_options({})->all];
+        map { ref $_ }
+          Sentry::Internal::Client::Integrations->from_options({})->all];
     } 'mod_perl/2.0.12', undef;
 
     is_deeply \@classes, [['Sentry::Integration::ModPerl'], []];
   };
 };
 
-describe 'Sentry::Integration' => sub {
+describe 'Sentry::Internal::Integration' => sub {
 
   # What loads an integration must be what it instruments: a module missing
   # would leave it unloaded
@@ -335,19 +336,20 @@ describe 'Sentry::Integration' => sub {
     my (%patched, $class);
     stub('Sentry::Instrumentation::Patcher',
       'when_loaded', sub ($module, $cb) { $patched{$class}{$module} = 1 });
-    for (grep { Sentry::Integration->modules($_) }
-      Sentry::Integration->default_classes) {
+    for (grep { Sentry::Internal::Integration->modules($_) }
+      Sentry::Internal::Integration->default_classes) {
       $class = $_;
-      Sentry::Integration->load($class);
+      Sentry::Internal::Integration->load($class);
       $class->new->setup_once;
     }
 
-    is_deeply \%patched, {
-      map {
-        ($_ => { map { ($_ => 1) } Sentry::Integration->modules($_) })
-      } grep { Sentry::Integration->modules($_) }
-        Sentry::Integration->default_classes
-    };
+    is_deeply \%patched,
+      {
+        map { ($_ =>
+          { map { ($_ => 1) } Sentry::Internal::Integration->modules($_) }) }
+        grep { Sentry::Internal::Integration->modules($_) }
+        Sentry::Internal::Integration->default_classes
+      };
   };
 
   it 'knows all integrations of the SDK' => sub {
@@ -358,7 +360,7 @@ describe 'Sentry::Integration' => sub {
 
     is_deeply [sort map {"Sentry::Integration::$_"}
       grep { !$not_default{$_} } @files],
-      [sort(Sentry::Integration->default_classes)];
+      [sort(Sentry::Internal::Integration->default_classes)];
   };
 };
 

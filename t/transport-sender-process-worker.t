@@ -21,9 +21,9 @@ describe_sender_process sub {
     my $pid = fork // die "Cannot fork: $!";
     return $pid if $pid;
     exec $^X, (map {"-I$_"} grep { !ref } @INC), '-e', <<~'PERL',
-      use Sentry::Runtime;
+      use Sentry::Internal::Runtime;
       use Sentry::SDK;
-      Sentry::Runtime->serves_requests(Sentry::Runtime::FASTCGI);
+      Sentry::Internal::Runtime->serves_requests(Sentry::Internal::Runtime::FASTCGI);
       Sentry::SDK->init({
         dsn => $ARGV[0], shutdown_timeout => $ARGV[1],
         send_client_reports => 0, http_timeout => 4,
@@ -46,9 +46,9 @@ describe_sender_process sub {
     return timed(sub {
       open my $output, '-|', $^X, $switches->@*,
         (map {"-I$_"} grep { !ref } @INC), '-e', <<~"PERL", @args
-        use Sentry::Runtime;
+        use Sentry::Internal::Runtime;
         use Sentry::SDK;
-        Sentry::Runtime->serves_requests(Sentry::Runtime::FASTCGI);
+        Sentry::Internal::Runtime->serves_requests(Sentry::Internal::Runtime::FASTCGI);
         $code
         PERL
         or die "Cannot run perl: $!";

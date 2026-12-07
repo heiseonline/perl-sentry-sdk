@@ -1,32 +1,32 @@
 package Sentry::Client;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Sentry::JSON                           qw(false true);
-use Sentry::Client::Buffers                ();
-use Sentry::Client::EventPipeline          ();
-use Sentry::Client::EventPipeline::Capture ();
-use Sentry::Client::Integrations           ();
-use Sentry::Event::Feedback                ();
-use Sentry::Client::ReleaseHealth          ();
-use Sentry::Client::Sender                 ();
-use Sentry::Client::Spans                  ();
-use Sentry::Client::Telemetry              ();
-use Sentry::Client::Monitor                ();
-use Scalar::Util                           qw(blessed);
-use Sentry::DSN                            ();
-use Sentry::Exception                      ();
-use Sentry::Tracing::PropagationTargets    ();
-use Sentry::Instrumentation::Patcher       ();
-use Sentry::Logger                         qw(logger);
-use Sentry::Severity                       ();
-use Sentry::Options                        ();
-use Sentry::Stacktrace                     ();
-use Sentry::Stacktrace::LocalVariables     ();
-use Sentry::Stacktrace::Origin             ();
-use Sentry::Stacktrace::Registry           ();
-use Sentry::Session                        qw(APPLICATION);
-use Sentry::Transport::Http                ();
-use Sentry::Try                            qw(try_catch);
+use Sentry::Internal::JSON                           qw(false true);
+use Sentry::Internal::Client::Buffers                ();
+use Sentry::Internal::Client::EventPipeline          ();
+use Sentry::Internal::Client::EventPipeline::Capture ();
+use Sentry::Internal::Client::Integrations           ();
+use Sentry::Internal::Event::Feedback                ();
+use Sentry::Internal::ReleaseHealth                  ();
+use Sentry::Internal::Client::Sender                 ();
+use Sentry::Internal::Client::Spans                  ();
+use Sentry::Internal::Telemetry                      ();
+use Sentry::Internal::Client::Monitor                ();
+use Scalar::Util                                     qw(blessed);
+use Sentry::DSN                                      ();
+use Sentry::Internal::Exception                      ();
+use Sentry::Internal::Tracing::PropagationTargets    ();
+use Sentry::Instrumentation::Patcher                 ();
+use Sentry::Internal::Logger                         qw(logger);
+use Sentry::Severity                                 ();
+use Sentry::Options                                  ();
+use Sentry::Internal::Stacktrace                     ();
+use Sentry::Internal::Stacktrace::LocalVariables     ();
+use Sentry::Internal::Stacktrace::Origin             ();
+use Sentry::Internal::Stacktrace::Registry           ();
+use Sentry::Internal::ReleaseHealth::Session         qw(APPLICATION);
+use Sentry::Transport::Http                          ();
+use Sentry::Internal::Try                            qw(try_catch);
 
 has _dsn => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 
@@ -41,19 +41,18 @@ has transport => sub ($self) {
 has _closed => 0;
 
 # Read-only: defaults are added once their module is loaded, see
-# Sentry::Client::Integrations
+# Sentry::Internal::Client::Integrations
 has _integrations => sub ($self) {
-  Sentry::Client::Integrations->from_options($self->_options);
+  Sentry::Internal::Client::Integrations->from_options($self->_options);
 };
 sub integrations ($self) { $self->_integrations }
 
-# Like sentry-python's client with its batchers and session flusher: what
-# is sent in batches and how logs, metrics and sessions get there is kept
-# apart from the events. The parts get what they use, not the client. The
+# What is sent in batches and how logs, metrics and sessions get there is
+# kept apart from the events. The parts get what they use, not the client. The
 # sdk metadata, set by init, is the sender's for envelopes, events and logs
 # alike.
 has _sender => sub ($self) {
-  Sentry::Client::Sender->new(
+  Sentry::Internal::Client::Sender->new(
     transport => $self->transport,
     dsn       => $self->_dsn,
     sdk       => $self->_options->sdk_metadata,
@@ -63,7 +62,7 @@ has buffers => sub ($self) {
 
   # The client holds the buffers: weakly back
   Scalar::Util::weaken(my $client = $self);
-  return Sentry::Client::Buffers->new(
+  return Sentry::Internal::Client::Buffers->new(
     sender               => $self->_sender,
     batch_flush_interval => $self->_options->{batch_flush_interval},
     sampling_context_of  => sub ($root) {
@@ -72,14 +71,14 @@ has buffers => sub ($self) {
   );
 };
 has _telemetry => sub ($self) {
-  Sentry::Client::Telemetry->new(
+  Sentry::Internal::Telemetry->new(
     options => $self->_options,
     sender  => $self->_sender,
     buffers => $self->buffers,
   );
 };
 has _spans => sub ($self) {
-  Sentry::Client::Spans->new(
+  Sentry::Internal::Client::Spans->new(
     options      => $self->_options,
     sender       => $self->_sender,
     buffers      => $self->buffers,
@@ -87,16 +86,16 @@ has _spans => sub ($self) {
   );
 };
 has _release_health => sub ($self) {
-  Sentry::Client::ReleaseHealth->new(
+  Sentry::Internal::ReleaseHealth->new(
     options => $self->_options,
     buffers => $self->buffers,
   );
 };
 
 # The way of errors, messages and feedback, see
-# Sentry::Client::EventPipeline
+# Sentry::Internal::Client::EventPipeline
 has _event_pipeline => sub ($self) {
-  Sentry::Client::EventPipeline->new(
+  Sentry::Internal::Client::EventPipeline->new(
     options        => $self->_options,
     sender         => $self->_sender,
     release_health => $self->_release_health,
@@ -135,7 +134,7 @@ sub is_active ($self) {
 }
 
 has _propagation_targets => sub ($self) {
-  Sentry::Tracing::PropagationTargets->new(
+  Sentry::Internal::Tracing::PropagationTargets->new(
     targets => $self->_options->{trace_propagation_targets});
 };
 
@@ -158,10 +157,11 @@ sub is_tracing_enabled ($self) {
   return Sentry::Options->is_tracing_enabled($self->_options);
 }
 
-# Backpressure handling, see Sentry::Client::Monitor
+# Backpressure handling, see Sentry::Internal::Client::Monitor
 has _monitor => sub ($self) {
   return undef if !$self->_options->{enable_backpressure_handling};
-  return Sentry::Client::Monitor->new(transport => $self->transport);
+  return Sentry::Internal::Client::Monitor->new(
+    transport => $self->transport);
 };
 
 # Root spans are sampled with their rate divided by 2 to the power of it
@@ -243,7 +243,7 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
   my %mechanism = (type => 'generic', (($hint // {})->{mechanism} // {})->%*);
   $mechanism{handled} = ($mechanism{handled} // 1) ? true : false;
 
-  my @chain = Sentry::Exception->new(thrown => $exception)->chain;
+  my @chain = Sentry::Internal::Exception->new(thrown => $exception)->chain;
   my @values;
   for my $id (0 .. $#chain) {
     my $value = $self->_exception_value($chain[$id], $id == 0);
@@ -282,7 +282,7 @@ sub _stacktrace_of ($self, $exception, $is_captured) {
     or return $is_captured ? $self->current_stacktrace : undef;
 
   my $local_variables = $self->local_variables;
-  return Sentry::Stacktrace->new(
+  return Sentry::Internal::Stacktrace->new(
     caller_frames   => $frames,
     local_variables => $local_variables
       && $local_variables->admit($exception->local_variables),
@@ -290,10 +290,10 @@ sub _stacktrace_of ($self, $exception, $is_captured) {
   );
 }
 
-# The frames are live: their variables are taken here, like sentry-python
-# does for the current stack
+# The frames are live: their variables are taken here
 sub current_stacktrace ($self) {
-  my $stacktrace = Sentry::Stacktrace->from_caller($self->stacktrace_options);
+  my $stacktrace
+    = Sentry::Internal::Stacktrace->from_caller($self->stacktrace_options);
   my $local_variables = $self->local_variables;
   $stacktrace->local_variables(
     $local_variables->capture_from_caller($stacktrace->caller_frames))
@@ -312,7 +312,8 @@ sub stacktrace_options ($self) {
 # For every stack trace the client takes, and its local variables
 has _origin => sub ($self) {
   my $options = $self->_options;
-  return Sentry::Stacktrace::Origin->new(map { ($_ => $options->{$_}) }
+  return Sentry::Internal::Stacktrace::Origin->new(
+    map { ($_ => $options->{$_}) }
     grep { $options->{$_} } qw(in_app_include in_app_exclude project_root));
 };
 
@@ -320,13 +321,13 @@ has _origin => sub ($self) {
 # the die handler asks at every die, events count what they send.
 has local_variables => sub ($self) {
   return undef if !$self->_options->{include_local_variables};
-  return Sentry::Stacktrace::LocalVariables->new(origin => $self->_origin);
+  return Sentry::Internal::Stacktrace::LocalVariables->new(
+    origin => $self->_origin);
 };
 
-# Rethrown, the exception may end the program: it is reported once, as
-# sentry-python's dedupe integration does
+# Rethrown, the exception may end the program: it is reported once
 sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
-  Sentry::Stacktrace::Registry->mark_reported($exception);
+  Sentry::Internal::Stacktrace::Registry->mark_reported($exception);
   $hint = { original_exception => $exception, ($hint // {})->%* };
   my $event = $self->event_from_exception($exception, $hint);
 
@@ -336,11 +337,11 @@ sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
 # Returns the event id, or undef if the feedback was not sent
 sub capture_feedback ($self, $feedback, $hint = undef, $scope = undef) {
   return $self->_capture_event(
-    Sentry::Event::Feedback->from_feedback($feedback),
+    Sentry::Internal::Event::Feedback->from_feedback($feedback),
     $hint, $scope);
 }
 
-# Logs and metrics, see Sentry::Client::Telemetry
+# Logs and metrics, see Sentry::Internal::Telemetry
 sub capture_log ($self, $log, $scope = undef) {
   return if $self->_closed;
   $self->_telemetry->capture_log($log, $scope);
@@ -353,7 +354,7 @@ sub capture_metric ($self, $metric, $scope = undef) {
   return;
 }
 
-# A span that ended, see Sentry::Client::Spans. $scope: the data of the
+# A span that ended, see Sentry::Internal::Client::Spans. $scope: the data of the
 # scopes it is sent with. A closed client takes no more spans.
 sub capture_span ($self, $span, $scope = Sentry::Scope->new) {
   return if $self->_closed;
@@ -390,13 +391,13 @@ sub disconnect ($self) {
 }
 
 # Returns the event id, or undef if the event was not sent. $event: a
-# Sentry::Event or its data. %how: message (captured by capture_message).
+# Sentry::Internal::Event or its data. %how: message (captured by capture_message).
 sub _capture_event ($self, $event, $hint = undef, $scope = undef, %how) {
   return undef if $self->_closed;
 
   my $sent = $self->_event_pipeline->run(
     $event,
-    Sentry::Client::EventPipeline::Capture->new(
+    Sentry::Internal::Client::EventPipeline::Capture->new(
       client     => $self,
       hint       => { ($hint // {})->%* },
       scope      => $scope,
@@ -414,8 +415,8 @@ sub record_lost_event ($self, $reason, $category, $quantity = 1) {
 }
 
 # Sends what is pending within $timeout seconds (default: the option
-# shutdown_timeout, as in sentry-python). Returns whether all was sent. See
-# Sentry::SDK->flush.
+# shutdown_timeout). Returns whether all was sent. See Sentry::SDK->flush.
+# Spec: foundations/client/#shutdown
 sub flush ($self, $timeout = undef) {
   $self->buffers->send_all;
   return $self->transport->flush($timeout
@@ -432,7 +433,7 @@ sub close ($self, $timeout = undef) {
   return $flushed;
 }
 
-# Release health, see Sentry::Client::ReleaseHealth
+# Release health, see Sentry::Internal::ReleaseHealth
 sub start_session ($self, $scope, $mode = APPLICATION) {
   return $self->_release_health->start_session($scope, $mode);
 }
@@ -458,7 +459,7 @@ sub capture_session ($self, $session) {
   return;
 }
 
-# Returns the id of the check-in (a Sentry::CheckIn), or undef if it was
+# Returns the id of the check-in (a Sentry::Internal::CheckIn), or undef if it was
 # not sent. Check-ins pass no hooks: before_send is for errors (see
 # https://develop.sentry.dev/sdk/telemetry/check-ins/). The dynamic
 # sampling context of its trace becomes the trace header, see
@@ -479,6 +480,8 @@ sub capture_check_in ($self, $check_in, $dynamic_sampling_context = undef) {
 sub get_options ($self) {
   return $self->_options;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 
@@ -506,10 +509,15 @@ without DSN and C<transport>, a L<Sentry::Client::NoOp> with the same
 interface). The client applies the options (sampling, L<Sentry::SDK/"ignore_errors">,
 L<Sentry::SDK/"before_send">, limits...) and the data of the scopes to an
 event and passes it to its L<Sentry::Transport>, in the steps of
-L<Sentry::Client::EventPipeline>.
+C<Sentry::Internal::Client::EventPipeline>.
 
 Applications capture through L<Sentry::SDK>, which adds the data of the
 scopes in effect; there is no need to create a client.
+
+Methods that return objects of classes under C<Sentry::Internal::>
+(C<integrations>, C<current_stacktrace>, C<local_variables>,
+C<stacktrace_options>, C<buffers>) serve the SDK's own modules: those
+objects are opaque to applications and may change in any release.
 
 =head1 METHODS
 
@@ -561,19 +569,19 @@ transport; dies if the transport cannot be created.
 =head2 transport, integrations, setup_integrations
 
 The transport and the integrations of the client (a
-L<Sentry::Client::Integrations>), and installing the integrations.
+C<Sentry::Internal::Client::Integrations>), and installing the integrations.
 
 =head2 current_stacktrace
 
   my $stacktrace = $client->current_stacktrace;
 
-The stack of the caller (a L<Sentry::Stacktrace>), with its local
+The stack of the caller (a C<Sentry::Internal::Stacktrace>), with its local
 variables if L<Sentry::SDK/"include_local_variables"> is on.
 
 =head2 local_variables
 
 What takes the variables of the frames of thrown exceptions (a
-L<Sentry::Stacktrace::LocalVariables>), C<undef> if
+C<Sentry::Internal::Stacktrace::LocalVariables>), C<undef> if
 L<Sentry::SDK/"include_local_variables"> is off.
 
 =head2 is_sentry_url
@@ -616,7 +624,7 @@ text or a L<Sentry::LogEntry>.
   my $session = $client->start_session($isolation_scope, $mode);
   $client->end_session($session, $status);
 
-The sessions of L<Sentry::SDK/"RELEASE HEALTH"> (L<Sentry::Session>): of
+The sessions of L<Sentry::SDK/"RELEASE HEALTH"> (C<Sentry::Internal::ReleaseHealth::Session>): of
 the program (mode C<application>, one per client, continued by the client
 of the next L<Sentry::SDK/"init">) or of a request (mode C<request>, see
 L<Sentry::Instrumentation::Web::Request>). Ended sessions wait to be sent together: by
@@ -630,7 +638,7 @@ C<start_session> returns C<undef> without release.
   my $check_in_id
     = $client->capture_check_in($check_in, $dynamic_sampling_context);
 
-Sends a L<Sentry::CheckIn> with release and environment of the client and
+Sends a C<Sentry::Internal::CheckIn> with release and environment of the client and
 the dynamic sampling context of its trace (a hash reference, optional) as
 C<trace> envelope header, see L<Sentry::SDK/"capture_check_in">.
 
@@ -645,7 +653,7 @@ Captures feedback, see L<Sentry::SDK/"capture_feedback">.
   $client->capture_span($span, $scope);
 
 Sends a span that ended (see L<Sentry::Tracing::Span/"end">) with the data
-of C<$scope>, see L<Sentry::Client::Spans>: the attributes every span
+of C<$scope>, see C<Sentry::Internal::Client::Spans>: the attributes every span
 gets, the scopes' data for the root span, the integrations'
 L<Sentry::Integration::Base/"process_span">,
 L<Sentry::SDK/"before_send_span">, and into the buffer of its trace.
@@ -713,9 +721,9 @@ The event data of a message or an exception.
 
 =head2 stacktrace_options
 
-  my $stacktrace = Sentry::Stacktrace->from_caller($client->stacktrace_options);
+  my $stacktrace = Sentry::Internal::Stacktrace->from_caller($client->stacktrace_options);
 
-The arguments of L<Sentry::Stacktrace> that the options (C<project_root>,
+The arguments of C<Sentry::Internal::Stacktrace> that the options (C<project_root>,
 C<in_app_include>, C<in_app_exclude>, C<include_source_context>) imply.
 
 =head2 record_lost_event
@@ -727,7 +735,7 @@ L<Sentry::Transport/"record_lost_event">.
 
 =head2 buffers
 
-What is sent in batches (L<Sentry::Client::Buffers>).
+What is sent in batches (C<Sentry::Internal::Client::Buffers>).
 
 =head1 SEE ALSO
 

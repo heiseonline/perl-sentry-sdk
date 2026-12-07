@@ -1,11 +1,10 @@
 package Sentry::Envelope;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use List::Util             qw(any);
-use Sentry::Clock          ();
-use Sentry::JSON           qw(decode_json encode_json);
-use Sentry::Envelope::Item ();
-use Sentry::Util           qw(rfc3339);
+use List::Util              qw(any);
+use Sentry::Internal::Clock ();
+use Sentry::Internal::JSON  qw(decode_json encode_json);
+use Sentry::Envelope::Item  ();
 
 # https://develop.sentry.dev/sdk/foundations/envelopes/
 
@@ -13,7 +12,7 @@ has headers => sub { {} };
 has items   => sub { [] };
 
 # An envelope of items, e.g. sessions, or an event's (see
-# Sentry::Event/to_envelope). $sdk: name and version.
+# Sentry::Internal::Event/to_envelope). $sdk: name and version.
 sub for_items ($package, $dsn, $sdk, @items) {
   my $self = $package->new(headers => { _headers($dsn, $sdk) });
   $self->add_item($_) for @items;
@@ -78,11 +77,16 @@ sub parse ($package, $bytes) {
 
 # sent_at is the time of sending, so that Sentry can correct clock drift
 sub serialize ($self) {
-  my $headers
-    = { $self->headers->%*, sent_at => rfc3339(Sentry::Clock::now()) };
+  my $headers = {
+    $self->headers->%*,
+    sent_at =>
+      Sentry::Internal::Clock::rfc3339(Sentry::Internal::Clock::now())
+  };
   return join "\n", encode_json($headers),
     map { $_->serialize } $self->items->@*;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 
@@ -129,7 +133,7 @@ The L<Sentry::Envelope::Item> objects, an array reference.
   my $envelope = Sentry::Envelope->parse($bytes);
 
 The envelope of the bytes made by L</serialize>, e.g. in the sender
-process (L<Sentry::Transport::SenderProcess>). Payloads stay bytes and
+process (C<Sentry::Internal::Transport::SenderProcess>). Payloads stay bytes and
 are sent as they are; only client reports are decoded. Dies on malformed
 input.
 
@@ -150,7 +154,7 @@ Used by the SDK; not part of the public API, may change without notice.
   my $envelope = Sentry::Envelope->for_items($dsn, \%sdk, @items);
 
 An envelope of items, e.g. sessions or check-ins, or those of an event
-(see L<Sentry::Event/"to_envelope">).
+(see C<Sentry::Internal::Event>).
 
 =head2 has_event
 

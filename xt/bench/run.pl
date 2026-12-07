@@ -1,7 +1,7 @@
 #!/usr/bin/env perl
 use FindBin ();
 use lib "$FindBin::RealBin/lib", "$FindBin::RealBin/../../lib";
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Bench::Cases qw(cases);
 use Config       qw(%Config);

@@ -5,21 +5,21 @@ use Local::Spec;
 use Errno       ();
 use Local::Fork qw(in_child);
 use Local::Mock qw(stub);
-use Sentry::Deadline;
-use Sentry::Transport::Response;
-use Sentry::Transport::Retry;
-use Sentry::Random;
+use Sentry::Internal::Deadline;
+use Sentry::Internal::Transport::Response;
+use Sentry::Internal::Transport::Retry;
+use Sentry::Internal::Random;
 
 sub refused () {
-  return Sentry::Transport::Response->new(
+  return Sentry::Internal::Transport::Response->new(
     error     => 'Connection refused',
     transient => !!1
   );
 }
 
 sub retry ($seconds = 10) {
-  return Sentry::Transport::Retry->new(
-    deadline => Sentry::Deadline->after($seconds));
+  return Sentry::Internal::Transport::Retry->new(
+    deadline => Sentry::Internal::Deadline->after($seconds));
 }
 
 # Of a request the application does not wait for, unless $waited
@@ -27,11 +27,11 @@ sub pauses ($retry, $count = 3, $waited = !!0) {
   return [map { $retry->pause_after(refused(), $waited) } 1 .. $count];
 }
 
-describe 'Sentry::Transport::Retry' => sub {
+describe 'Sentry::Internal::Transport::Retry' => sub {
 
   # The middle of the jitter: the pauses as configured
   before each => sub {
-    stub('Sentry::Random', 'random', sub () {0.5});
+    stub('Sentry::Internal::Random', 'random', sub () {0.5});
   };
 
   it 'pauses 0.2, then 1 second in the background, then gives up' => sub {
@@ -45,7 +45,7 @@ describe 'Sentry::Transport::Retry' => sub {
 
   it 'varies the pauses by up to a quarter' => sub {
     my @randoms = (0, 0.999999);
-    stub('Sentry::Random', 'random', sub () { shift @randoms });
+    stub('Sentry::Internal::Random', 'random', sub () { shift @randoms });
 
     is_deeply [map { 0+ sprintf '%.3f', $_ } pauses(retry(), 2)->@*],
       [0.15, 1.25];
@@ -58,8 +58,12 @@ describe 'Sentry::Transport::Retry' => sub {
       is_deeply [
         map {
           $retry->pause_after(
-            Sentry::Transport::Response->new(status => $_, transient => !!1),
-            !!0)
+            Sentry::Internal::Transport::Response->new(
+              status    => $_,
+              transient => !!1
+            ),
+            !!0
+          )
         } 200,
         413, 429, 500,
         503
@@ -69,7 +73,7 @@ describe 'Sentry::Transport::Retry' => sub {
 
   it 'does not retry failures that would fail again' => sub {
     is retry()->pause_after(
-      Sentry::Transport::Response->new(
+      Sentry::Internal::Transport::Response->new(
         error => 'Size of response body exceeds the maximum allowed of 65536'
       ),
       !!0
@@ -85,7 +89,8 @@ describe 'Sentry::Transport::Retry' => sub {
 
   it 'counts only retries it allowed' => sub {
     my $retry = retry();
-    $retry->pause_after(Sentry::Transport::Response->new(status => 503), !!0);
+    $retry->pause_after(
+      Sentry::Internal::Transport::Response->new(status => 503), !!0);
 
     is $retry->pause_after(refused(), !!0), 0.2;
   };
@@ -94,7 +99,7 @@ describe 'Sentry::Transport::Retry' => sub {
 # The workers of a server come back at different times, also those forked
 # after their parent drew random numbers
 it 'varies the pauses in each forked child' => sub {
-  Sentry::Random::random();
+  Sentry::Internal::Random::random();
   my @pauses = map {
     in_child(sub { retry()->pause_after(refused(), !!0) })
   } 1 .. 2;
@@ -108,7 +113,8 @@ it 'knows the socket errors that may be gone a moment later' => sub {
     Errno::ECONNRESET(), Errno::EHOSTUNREACH(), Errno::ETIMEDOUT();
 
   is_deeply [
-    map { Sentry::Transport::Retry->is_socket_error($_) } @transient,
+    map { Sentry::Internal::Transport::Retry->is_socket_error($_) }
+      @transient,
     'nodename nor servname provided, or not known',
     'Name or service not known',
     undef

@@ -1,7 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Sentry::Severity qw(:all);
 use Test::More;

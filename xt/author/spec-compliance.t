@@ -1,8 +1,8 @@
 use FindBin ();
 use lib "$FindBin::RealBin/../../lib";
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Sentry::JSON qw(decode_json);
+use Sentry::Internal::JSON qw(decode_json);
 use Test::More;
 
 # Validates sentry-spec-compliance.json as Sentry's standard asks: with

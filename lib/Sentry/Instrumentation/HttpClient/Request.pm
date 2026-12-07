@@ -1,15 +1,15 @@
 package Sentry::Instrumentation::HttpClient::Request;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-has method     => sub { die 'method is required' };
-has url        => sub { die 'url is required' };      # a Sentry::URL, scrubbed
-has operation  => undef;
-has attributes => sub { {} };
+has method => sub { die 'method is required' };
+has url    => sub { die 'url is required' }; # a Sentry::Internal::URL, scrubbed
+has operation       => undef;
+has attributes      => sub { {} };
 has take_breadcrumb => undef;
 has requested_url   => sub { die 'requested_url is required' };
 has records_failure => !!1;
 
-# The frames of the code sending it (see Sentry::Stacktrace->frames_from_caller),
+# The frames of the code sending it (see Sentry::Internal::Stacktrace->frames_from_caller),
 # with enable_http_request_source
 has caller_frames => undef;
 
@@ -45,8 +45,9 @@ sub server_port ($self) {
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-spans:
 # named METHOD scheme://host/path, followed by the operation of
-# with_request_details in parentheses, as the JavaScript SDK's GraphQL
-# client integration names spans. url.full is the whole URL, scrubbed
+# with_request_details in parentheses
+# (https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#graphql-performance--client).
+# url.full is the whole URL, scrubbed
 # (https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls).
 sub span_context ($self) {
   my $operation = $self->operation;
@@ -78,18 +79,23 @@ sub _common_data ($self) {
   );
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::HttpClient::Request - Internal: an outgoing HTTP request as recorded
+Sentry::Instrumentation::HttpClient::Request - An outgoing HTTP request as recorded
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. Made by
+Made by
 L<Sentry::Instrumentation::HttpClient/"request">, already scrubbed.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 ATTRIBUTES
 
@@ -99,7 +105,7 @@ The HTTP method.
 
 =head2 url
 
-The URL as recorded, a L<Sentry::URL>: see
+The URL as recorded, a C<Sentry::Internal::URL>: see
 L<Sentry::DataScrubber/"outgoing_url">.
 
 =head2 requested_url

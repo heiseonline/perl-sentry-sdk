@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::Web::RequestData::Env;
-use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 # A CGI environment: of a FastCGI request, or of PSGI, whose environment
 # extends the CGI one
@@ -58,19 +58,24 @@ sub env ($self) {
   return $self->environment;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::RequestData::Env - Internal: request data of a CGI environment
+Sentry::Instrumentation::Web::RequestData::Env - Request data of a CGI environment
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads a CGI
+See L<Sentry::Instrumentation::Web::RequestData>. Reads a CGI
 environment (FastCGI, PSGI): method, URL, query string, headers and
 cookies. It never reads the body, which belongs to the application.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 METHODS
 

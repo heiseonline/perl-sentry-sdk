@@ -1,5 +1,5 @@
 package Local::NeedsMojolicious;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Test::More ();
 

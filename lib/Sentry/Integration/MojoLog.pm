@@ -1,5 +1,5 @@
 package Sentry::Integration::MojoLog;
-use Sentry::Base 'Sentry::Integration::Logging';
+use Sentry::Internal::Base 'Sentry::Integration::Logging';
 
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Severity                 ();
@@ -72,6 +72,8 @@ sub _caller_package () {
       || Sentry::Instrumentation::Patcher::is_wrapper_file($file));
   return $package // 'main';
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

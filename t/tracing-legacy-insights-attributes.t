@@ -2,9 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Tracing::LegacyInsightsAttributes qw(legacy_insights_attributes);
+use Sentry::Internal::Tracing::LegacyInsightsAttributes
+  qw(legacy_insights_attributes);
 
-describe 'Sentry::Tracing::LegacyInsightsAttributes' => sub {
+describe 'Sentry::Internal::Tracing::LegacyInsightsAttributes' => sub {
   my $legacy = sub ($attributes) {
     return { legacy_insights_attributes($attributes) };
   };

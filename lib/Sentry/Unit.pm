@@ -1,5 +1,5 @@
 package Sentry::Unit;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter qw(import);
 
@@ -42,6 +42,8 @@ our %EXPORT_TAGS = (
 );
 our @EXPORT_OK = map { $EXPORT_TAGS{$_}->@* } qw(duration information fraction);
 $EXPORT_TAGS{all} = \@EXPORT_OK;
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

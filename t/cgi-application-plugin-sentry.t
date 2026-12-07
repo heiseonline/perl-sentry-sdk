@@ -8,10 +8,10 @@ use Local::Match   qw(is_matching timestamp);
 use Local::Mock    qw(spy stub stub_env);
 use Mock::Sentry::Delivery;
 use Mock::Sentry::Transport::HTTP;
-use File::Temp   ();
-use POSIX        ();
-use Sentry::JSON qw(false);
-use Scalar::Util qw(refaddr weaken);
+use File::Temp             ();
+use POSIX                  ();
+use Sentry::Internal::JSON qw(false);
+use Scalar::Util           qw(refaddr weaken);
 use Sentry::Client;
 use Sentry::DSN;
 use Sentry::SDK;
@@ -75,7 +75,7 @@ sub in_process_scopes () {
 {
 
   package My::Application;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   use CGI::Application::Plugin::Sentry;
 
@@ -160,7 +160,7 @@ sub in_process_scopes () {
 {
 
   package My::ApplicationWithErrorMode;
-  use Sentry::Base 'My::Application';
+  use Sentry::Internal::Base 'My::Application';
 
   sub setup ($self) {
     $self->SUPER::setup;
@@ -177,7 +177,7 @@ sub in_process_scopes () {
 
   # Turns exceptions into error pages: exceptions may be answers
   package My::ApplicationWithNotFoundErrors;
-  use Sentry::Base 'My::Application';
+  use Sentry::Internal::Base 'My::Application';
 
   sub setup ($self) {
     $self->SUPER::setup;
@@ -193,7 +193,7 @@ sub in_process_scopes () {
 {
 
   package My::ApplicationDyingInPrerun;
-  use Sentry::Base 'My::Application';
+  use Sentry::Internal::Base 'My::Application';
 
   sub cgiapp_prerun ($self, $rm) {
     die "prerun failed\n";
@@ -204,13 +204,13 @@ sub in_process_scopes () {
 
   # Ends the process in teardown, as some CGI scripts do
   package My::ApplicationExiting;
-  use Sentry::Base 'My::Application';
+  use Sentry::Internal::Base 'My::Application';
 
   our $Sent_before_exit;
 
   sub teardown ($self) {
     open my $fh, '>', $Sent_before_exit or die "$Sent_before_exit: $!";
-    print {$fh} Sentry::JSON::encode_json(main::summaries());
+    print {$fh} Sentry::Internal::JSON::encode_json(main::summaries());
     close $fh or die "$Sent_before_exit: $!";
     exit 0;
   }
@@ -220,7 +220,7 @@ sub in_process_scopes () {
 
   # Serves several requests with one object, as FastCGI loops may do
   package My::ApplicationReused;
-  use Sentry::Base 'My::Application';
+  use Sentry::Internal::Base 'My::Application';
 
   sub cgiapp_prerun ($self, $rm) {
     die "prerun failed\n" if $self->query->param('die_in_prerun');
@@ -231,7 +231,7 @@ sub in_process_scopes () {
 {
 
   package My::ApplicationWithClosure;
-  use Sentry::Base 'My::Application';
+  use Sentry::Internal::Base 'My::Application';
 
   our $OPTIONS;
   our @SENT_BY;
@@ -254,7 +254,7 @@ sub in_process_scopes () {
 {
 
   package My::ApplicationWithoutOptions;
-  use Sentry::Base 'My::Application';
+  use Sentry::Internal::Base 'My::Application';
 
   sub cgiapp_init ($self) { }
 }
@@ -262,7 +262,7 @@ sub in_process_scopes () {
 {
 
   package My::ApplicationWithoutDsn;
-  use Sentry::Base 'My::Application';
+  use Sentry::Internal::Base 'My::Application';
 
   sub cgiapp_init ($self) {
     $self->param(sentry_options => {});
@@ -608,7 +608,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         print Sentry::SDK->get_client->get_options->{release} // 'none';
         PERL
       open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC),
-        '-MSentry::Base', '-MSentry::SDK', '-e', $code
+        '-MSentry::Internal::Base', '-MSentry::SDK', '-e', $code
         or die "Cannot run perl: $!";
       my $release = do { local $/; <$child> };
       close $child;
@@ -653,7 +653,9 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
       is_deeply [
         $? >> 8,
-        Sentry::JSON::decode_json(do { local $/ = undef; readline $sent })
+        Sentry::Internal::JSON::decode_json(
+          do { local $/ = undef; readline $sent }
+        )
         ],
         [
           0,
@@ -826,7 +828,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         [2, $mechanism, 'error', 1];
     };
 
-    # Like sentry-python, which counts only server errors as failures
+    # Only server errors count as failures
     it 'are answers if error_mode answers with a client error' => sub {
       run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
 

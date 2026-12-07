@@ -7,29 +7,30 @@ use List::Util                                      qw(any min);
 use Mojo::IOLoop                                    ();
 use Scalar::Util                                    qw(weaken);
 use Sentry::Integration::DieHandler                 ();
-use Sentry::Runtime                                 qw(MOJO PSGI);
+use Sentry::Internal::Runtime                       qw(MOJO PSGI);
 use Sentry::Scope                                   ();
 use Sentry::SDK                                     ();
-use Sentry::Transport::Delivery::Mojo               ();
+use Sentry::Internal::Transport::Delivery::Mojo     ();
 use Sentry::Instrumentation                         qw(guarded);
 use Sentry::Instrumentation::Web::Request           qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Mojo ();
-use Sentry::Stacktrace                              ();
+use Sentry::Internal::Stacktrace                    ();
 use Sub::Util                                       qw(set_subname subname);
 
 # Its hooks around the request run in a chain of closures Mojolicious
 # makes for each hook: a layer, see Sentry::Integration::HiddenFrames
-Sentry::Stacktrace->register_frame_filter(
+Sentry::Internal::Stacktrace->register_frame_filter(
   __PACKAGE__,
-  kind  => Sentry::Stacktrace::SDK_CODE,
+  kind  => Sentry::Internal::Stacktrace::SDK_CODE,
   layer => [qw(around_dispatch around_action)]
 );
 
 sub register ($self, $app, $conf) {
-  # The release health of the application is that of its requests, as with
-  # sentry-python's web frameworks: commands serving none (hypnotoad hot
-  # deploys and stops, routes, eval, job workers) would each add a session
-  Sentry::Runtime->runs_web_application;
+  # The release health of the application is that of its requests:
+  # commands serving none (hypnotoad hot deploys and stops, routes, eval,
+  # job workers) would each add a session
+  # Spec: telemetry/sessions/#session-modes
+  Sentry::Internal::Runtime->runs_web_application;
 
   # Right away, not when a server starts: commands, job queue workers and
   # code run at startup report as well. Preforking servers fork after this,
@@ -79,7 +80,8 @@ sub register ($self, $app, $conf) {
 
         # Events are sent in the background of the loop serving the request,
         # never making it wait
-        guarded(sub { Sentry::Transport::Delivery::Mojo->loop_iterates });
+        guarded(
+          sub { Sentry::Internal::Transport::Delivery::Mojo->loop_iterates });
         Sentry::Instrumentation::Web::Request->in_scopes(sub ($isolation) {
           guarded(sub { _start_request($c, $isolation) });
           Sentry::Integration::DieHandler->in_front($next);
@@ -175,7 +177,7 @@ sub _check_due_after ($loop) {
 # anyway. What it sends keeps no connection: the next send may be a minute
 # away.
 sub _send_due_when_idle () {
-  my $delivery = 'Sentry::Transport::Delivery::Mojo';
+  my $delivery = 'Sentry::Internal::Transport::Delivery::Mojo';
   return if !$delivery->is_usable || !$delivery->is_idle;
   guarded(sub {
     $delivery->without_keep_alive(sub { Sentry::SDK->get_client->send_due });
@@ -187,7 +189,7 @@ sub _send_due_when_idle () {
 # prefork command, only once the manager waits and in the workers for
 # hypnotoad, which starts the server before (and handles USR2 itself)
 sub _ignore_signals_after_server (@) {
-  Sentry::Runtime->ignores_after_server(qw(QUIT TTIN TTOU USR2));
+  Sentry::Internal::Runtime->ignores_after_server(qw(QUIT TTIN TTOU USR2));
   return;
 }
 
@@ -198,7 +200,8 @@ sub _ignore_signals_after_server (@) {
 # waited for at exit.
 sub _on_graceful_stop ($loop, @) {
   $SIG{QUIT} = 'IGNORE';    ## no critic (Variables::RequireLocalizedPunctuationVars)
-  guarded(sub { Sentry::Transport::Delivery::Mojo->loop_stops_gracefully });
+  guarded(
+    sub { Sentry::Internal::Transport::Delivery::Mojo->loop_stops_gracefully });
   return;
 }
 
@@ -218,7 +221,7 @@ sub _start_request ($c, $isolation) {
   # Sent in the background, nothing to hold back
   my $req    = $c->req;
   my $server = _server($req);
-  Sentry::Runtime->serves_requests($server) if $server;
+  Sentry::Internal::Runtime->serves_requests($server) if $server;
   my $request = Sentry::Instrumentation::Web::Request->begin(
     data => Sentry::Instrumentation::Web::RequestData::Mojo->new(
       req            => $req,
@@ -329,7 +332,7 @@ sub _name_callbacks ($routes, $action) {
 
 sub _name_route_callbacks ($route) {
   for my $child ($route->children->@*) {
-    Sentry::Stacktrace->name_anonymous_sub($child->to->{cb},
+    Sentry::Internal::Stacktrace->name_anonymous_sub($child->to->{cb},
       _route_name($child));
     _name_route_callbacks($child);
   }
@@ -347,6 +350,8 @@ sub _in_request_scope ($c, $cb) {
   my $scopes = $c->stash->{'sentry.scopes'};
   return $scopes ? Sentry::Scope->use_scopes($scopes->@*, $cb) : $cb->();
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

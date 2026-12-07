@@ -1,7 +1,7 @@
 package Local::EventsAtExit;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Sentry::JSON qw(decode_json encode_json);
+use Sentry::Internal::JSON qw(decode_json encode_json);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 

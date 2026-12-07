@@ -2,10 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Attributes qw(typed_attributes);
-use Sentry::JSON       qw(false true);
+use Sentry::Internal::Attributes qw(typed_attributes);
+use Sentry::Internal::JSON       qw(false true);
 
-describe 'Sentry::Attributes' => sub {
+describe 'Sentry::Internal::Attributes' => sub {
   describe 'typed_attributes()' => sub {
     it 'types plain values by how they were made' => sub {
       is_deeply typed_attributes({

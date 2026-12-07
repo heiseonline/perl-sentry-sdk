@@ -1,11 +1,11 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Local::Capture  qw(stderr_of);
 use IO::Socket::SSL ();
-use Sentry::Transport::Connection;
+use Sentry::Internal::Transport::Connection;
 use Test::More;
 
 use constant
@@ -21,7 +21,8 @@ sub proxy_for ($url, $env, %options) {
 
   my $proxy;
   my $stderr = stderr_of {
-    $proxy = Sentry::Transport::Connection->new(url => $url, %options)->proxy;
+    $proxy = Sentry::Internal::Transport::Connection->new(url => $url, %options)
+      ->proxy;
   };
   return [$proxy, [split /\n/, $stderr]];
 }
@@ -154,11 +155,15 @@ subtest 'only proxies HTTP::Tiny can use' => sub {
 
 subtest 'certificates are verified against ca_certs or the defaults' => sub {
   is_deeply [
-    Sentry::Transport::Connection->new(url => HTTPS)->ssl_options,
-    Sentry::Transport::Connection->new(url => HTTPS, ca_certs => '/ca.pem')
-      ->ssl_options,
-    Sentry::Transport::Connection->new(url => HTTP, ca_certs => '/ca.pem')
-      ->ssl_options,
+    Sentry::Internal::Transport::Connection->new(url => HTTPS)->ssl_options,
+    Sentry::Internal::Transport::Connection->new(
+      url      => HTTPS,
+      ca_certs => '/ca.pem'
+    )->ssl_options,
+    Sentry::Internal::Transport::Connection->new(
+      url      => HTTP,
+      ca_certs => '/ca.pem'
+    )->ssl_options,
     ],
     [
       {

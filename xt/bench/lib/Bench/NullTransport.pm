@@ -1,5 +1,5 @@
 package Bench::NullTransport;
-use Sentry::Base 'Sentry::Transport';
+use Sentry::Internal::Base 'Sentry::Transport';
 
 # Serializes like the HTTP transport does in the worker before it hands the
 # bytes to its sender process, and drops them: the work in the request

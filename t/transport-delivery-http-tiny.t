@@ -6,12 +6,12 @@ use Local::HttpServer;
 use Local::Fork qw(in_child);
 use Local::Mock qw(stub wrap);
 use Sentry::Test::Clock;
-use Sentry::Transport::Connection;
-use Sentry::Transport::Request;
-use Sentry::Deadline;
-use Sentry::Transport::Response;
-use Sentry::Transport::Retry;
-use Sentry::Transport::Delivery::HttpTiny;
+use Sentry::Internal::Transport::Connection;
+use Sentry::Internal::Transport::Request;
+use Sentry::Internal::Deadline;
+use Sentry::Internal::Transport::Response;
+use Sentry::Internal::Transport::Retry;
+use Sentry::Internal::Transport::Delivery::HttpTiny;
 use Time::HiRes;
 
 # For the real waits: far shorter than the default
@@ -27,9 +27,9 @@ sub delivery ($url, %connection) {
   my %options
     = map { exists $connection{$_} ? ($_ => delete $connection{$_}) : () }
     qw(timeout waited);
-  return Sentry::Transport::Delivery::HttpTiny->new(
+  return Sentry::Internal::Transport::Delivery::HttpTiny->new(
     connection =>
-      Sentry::Transport::Connection->new(url => $url, %connection),
+      Sentry::Internal::Transport::Connection->new(url => $url, %connection),
     %options,
   );
 }
@@ -40,7 +40,7 @@ sub post ($url, %connection) {
 
 sub post_with ($delivery, $url, $body = 'envelope', %request) {
   my @responses;
-  my $request = Sentry::Transport::Request->new(
+  my $request = Sentry::Internal::Transport::Request->new(
     %request,
     url         => $url,
     headers     => { 'X-Sentry-Auth' => 'Sentry sentry_key=key' },
@@ -62,7 +62,7 @@ it 'posts the request' => sub {
 
   is_deeply \@responses,
     [
-      Sentry::Transport::Response->new(
+      Sentry::Internal::Transport::Response->new(
         status      => 200,
         rate_limits => undef,
         retry_after => undef
@@ -96,7 +96,7 @@ sub kept_body ($status_line) {
 it 'never keeps the response body' => sub {
   is_deeply kept_body('HTTP/1.1 200 OK'),
     [
-      Sentry::Transport::Response->new(
+      Sentry::Internal::Transport::Response->new(
         status      => 200,
         rate_limits => undef,
         retry_after => undef
@@ -112,7 +112,7 @@ it 'gives up on big bodies of other responses' => sub {
 
   is_deeply [$response, $kept < 100_000],
     [
-      Sentry::Transport::Response->new(
+      Sentry::Internal::Transport::Response->new(
         error => "Size of response body exceeds the maximum allowed of 65536\n",
         sdk_error => !!1,
       ),
@@ -122,7 +122,7 @@ it 'gives up on big bodies of other responses' => sub {
 
 describe 'tells failures of the SDK and HTTP::Tiny from network errors' => sub {
   my $response_to = sub ($error) {
-    return Sentry::Transport::Delivery::HttpTiny::_response({
+    return Sentry::Internal::Transport::Delivery::HttpTiny::_response({
       status => 599, reason => 'Internal Exception', content => $error, });
   };
 
@@ -142,7 +142,7 @@ describe 'tells failures of the SDK and HTTP::Tiny from network errors' => sub {
 
     is_deeply [map { $response_to->($_) } @errors], [
       map {
-        Sentry::Transport::Response->new(
+        Sentry::Internal::Transport::Response->new(
           error         => $_,
           sdk_error     => !!1,
           misconfigured => !!1
@@ -158,9 +158,14 @@ describe 'tells failures of the SDK and HTTP::Tiny from network errors' => sub {
       "Size of response body exceeds the maximum allowed of 65536\n",
     );
 
-    is_deeply [map { $response_to->($_) } @errors],
-      [map { Sentry::Transport::Response->new(error => $_, sdk_error => !!1) }
-        @errors];
+    is_deeply [map { $response_to->($_) } @errors], [
+      map {
+        Sentry::Internal::Transport::Response->new(
+          error     => $_,
+          sdk_error => !!1
+        )
+      } @errors
+    ];
   };
 
   it 'failures on the way to Sentry' => sub {
@@ -173,7 +178,7 @@ describe 'tells failures of the SDK and HTTP::Tiny from network errors' => sub {
 
     is_deeply [map { $response_to->($_) } sort keys %errors], [
       map {
-        Sentry::Transport::Response->new(
+        Sentry::Internal::Transport::Response->new(
           error     => $_,
           transient => $errors{$_}
         )
@@ -199,7 +204,7 @@ it 'reads rate limits' => sub {
 
   is_deeply \@responses,
     [
-      Sentry::Transport::Response->new(
+      Sentry::Internal::Transport::Response->new(
         status      => 429,
         rate_limits => '60:error:key,3600:transaction:org',
         retry_after => 60,
@@ -368,8 +373,9 @@ describe 'tells transient failures from final ones' => sub {
 
   it 'failed name resolution is final' => sub {
     is_deeply [
-      map { Sentry::Transport::Delivery::HttpTiny::_is_transient($_) }
-        "Could not connect to 'sentry.invalid:443': nodename nor servname provided, or not known\n",
+      map {
+        Sentry::Internal::Transport::Delivery::HttpTiny::_is_transient($_)
+      } "Could not connect to 'sentry.invalid:443': nodename nor servname provided, or not known\n",
       "Could not connect to 'sentry.invalid:443': Name or service not known\n",
       ],
       [!!0, !!0];
@@ -381,15 +387,15 @@ my $pauses;
 
 describe 'retrying' => sub {
   before each => sub {
-    stub('Sentry::Random', 'random', sub () {0.5});
-    $pauses
-      = stub('Sentry::Transport::Delivery::HttpTiny', '_pause', sub (@) { });
+    stub('Sentry::Internal::Random', 'random', sub () {0.5});
+    $pauses = stub('Sentry::Internal::Transport::Delivery::HttpTiny',
+      '_pause', sub (@) { });
   };
 
   sub retry ($seconds = 10) {
     return (
-      retry => Sentry::Transport::Retry->new(
-        deadline => Sentry::Deadline->after($seconds)
+      retry => Sentry::Internal::Transport::Retry->new(
+        deadline => Sentry::Internal::Deadline->after($seconds)
       )
     );
   }

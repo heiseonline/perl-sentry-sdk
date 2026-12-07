@@ -3,10 +3,10 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Mock::Sentry::Delivery;
-use Sentry::JSON 'encode_json';
+use Sentry::Internal::JSON 'encode_json';
 use Sentry::DSN;
 use Sentry::Envelope;
-use Sentry::Event;
+use Sentry::Internal::Event;
 use Sentry::Envelope::Item;
 use Sentry::Test::Clock;
 
@@ -37,7 +37,7 @@ describe 'Sentry::Envelope' => sub {
       my $json       = encode_json({ message => "\x{263a}\nline" });
 
       is_deeply [
-        Sentry::JSON::decode_json($header)->{sent_at},
+        Sentry::Internal::JSON::decode_json($header)->{sent_at},
         substr($serialized, length $header),
         ],
         [
@@ -53,8 +53,9 @@ describe 'Sentry::Envelope' => sub {
     };
 
     it 'can be parsed' => sub {
-      my $event    = { event_id => 'abc', message => 'hi' };
-      my $envelope = Sentry::Event->from_hash($event)->to_envelope($dsn);
+      my $event = { event_id => 'abc', message => 'hi' };
+      my $envelope
+        = Sentry::Internal::Event->from_hash($event)->to_envelope($dsn);
 
       my $parsed
         = Mock::Sentry::Delivery::parse_envelope($envelope->serialize);

@@ -1,8 +1,8 @@
 package Sentry::Integration::FunctionsToTrace;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Logger                   qw(logger);
+use Sentry::Internal::Logger         qw(logger);
 use Sentry::Scope                    ();
 
 # The function specs of the option functions_to_trace, validated by
@@ -14,7 +14,7 @@ has _by_name => sub ($self) {
   +{ map { ($_->{qualified_name} => $_) } $self->functions->@* };
 };
 
-# The application's own code, like sentry-python's @trace
+# The application's own code. Spec: telemetry/traces/trace-origin/
 sub origin ($self) {'manual'}
 
 sub setup_once ($self) {
@@ -102,6 +102,8 @@ sub _traced ($self, $spec, $parent, $orig, $args) {
     sub ($) { $orig->($args->@*) }
   );
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

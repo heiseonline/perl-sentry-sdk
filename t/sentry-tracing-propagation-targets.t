@@ -2,13 +2,13 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Tracing::PropagationTargets;
+use Sentry::Internal::Tracing::PropagationTargets;
 
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/#tracepropagationtargets
-describe 'Sentry::Tracing::PropagationTargets' => sub {
+describe 'Sentry::Internal::Tracing::PropagationTargets' => sub {
   my sub matches ($targets, @urls) {
     my $matcher
-      = Sentry::Tracing::PropagationTargets->new(targets => $targets);
+      = Sentry::Internal::Tracing::PropagationTargets->new(targets => $targets);
     return [map { $matcher->matches($_) } @urls];
   }
 

@@ -1,12 +1,12 @@
 package Sentry::Instrumentation::Cache;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Exporter             qw(import);
-use List::Util           qw(any);
-use POSIX                qw(ceil);
-use Sentry::Clock        ();
-use Sentry::DataScrubber ();
-use Sentry::Util         qw(parameterize_key);
+use Exporter                       qw(import);
+use List::Util                     qw(any);
+use POSIX                          qw(ceil);
+use Sentry::Internal::Clock        ();
+use Sentry::DataScrubber           ();
+use Sentry::Internal::Parameterize qw(parameterize_key);
 
 our @EXPORT_OK = qw(byte_size cache_span_context host_and_port ttl);
 
@@ -42,7 +42,9 @@ sub byte_size (@values) {
 # Of an expiry in seconds ($in) or at a Unix time ($at).
 sub ttl (%expiry) {
   my $seconds
-    = exists $expiry{at} ? $expiry{at} - Sentry::Clock::now() : $expiry{in};
+    = exists $expiry{at}
+    ? $expiry{at} - Sentry::Internal::Clock::now()
+    : $expiry{in};
   return $seconds > 0 ? ceil($seconds) : 0;
 }
 
@@ -55,18 +57,23 @@ sub host_and_port ($server) {
   return ($host, 0+ $port);
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::Cache - Internal: span data of cache and key-value store clients
+Sentry::Instrumentation::Cache - Span data of cache and key-value store clients
 
 =head1 DESCRIPTION
 
-Internal helpers of L<Sentry::Integration::Redis> and
-L<Sentry::Integration::CacheMemcached>. Not meant to be used directly.
+Helpers of L<Sentry::Integration::Redis> and
+L<Sentry::Integration::CacheMemcached>, for integrations of other libraries alike.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 FUNCTIONS
 

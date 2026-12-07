@@ -3,16 +3,16 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Mock::Sentry::SourceFileRegistry;
-use Sentry::JSON qw(decode_json encode_json false true);
-use Sentry::Stacktrace::Frame;
+use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::Stacktrace::Frame;
 
-describe 'Sentry::Stacktrace::Frame' => sub {
+describe 'Sentry::Internal::Stacktrace::Frame' => sub {
   my $registry;
   my $frame;
 
   before each => sub {
     $registry = Mock::Sentry::SourceFileRegistry->new;
-    $frame    = Sentry::Stacktrace::Frame->new(
+    $frame    = Sentry::Internal::Stacktrace::Frame->new(
       _source_file_registry => $registry,
       module                => 'My::Module',
       abs_path              => '/app/lib/My/Module.pm',

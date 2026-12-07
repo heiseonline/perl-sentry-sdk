@@ -1,5 +1,5 @@
 package Bench::CGIApp;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use parent 'CGI::Application';
 

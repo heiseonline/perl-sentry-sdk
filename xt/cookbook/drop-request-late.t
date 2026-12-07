@@ -12,7 +12,7 @@ use Sentry::Test;
 {
 
   package My::App;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   use CGI::Application::Plugin::Sentry;
 

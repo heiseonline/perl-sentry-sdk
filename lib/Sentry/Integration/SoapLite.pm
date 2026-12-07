@@ -1,12 +1,12 @@
 package Sentry::Integration::SoapLite;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Scalar::Util            qw(blessed);
 use Sentry::Instrumentation qw(guarded);
 
 # Its wrappers sit between the application and SOAP::Lite: croak (e.g. of
 # the default on_fault) reports the application's line, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.rpc.soap_lite'}
 
@@ -79,6 +79,8 @@ sub _failed ($soap, $result) {
   my $transport = $soap->transport;
   return !!($transport && !$transport->is_success);
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

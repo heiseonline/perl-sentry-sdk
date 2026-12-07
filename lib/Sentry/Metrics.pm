@@ -1,15 +1,14 @@
 package Sentry::Metrics;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Scalar::Util   qw(blessed);
-use Sentry::Logger qw(logger);
-use Sentry::Scope  ();
-use Sentry::Try    qw(try_catch);
-use Sentry::Util   qw(described is_finite_number);
+use Scalar::Util             qw(blessed);
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Scope            ();
+use Sentry::Internal::Try    qw(try_catch);
+use Sentry::Internal::Value  qw(described is_finite_number);
 
 # https://develop.sentry.dev/sdk/telemetry/metrics/
-# Like sentry_sdk.metrics: the trace-connected metrics, not the statsd
-# metrics Sentry has dropped
+# The trace-connected metrics, not the statsd metrics Sentry has dropped
 
 use constant _OPTIONS => qw(attributes scope timestamp unit);
 
@@ -86,6 +85,8 @@ sub _epoch_of ($timestamp) {
     : $timestamp;
   return is_finite_number($epoch) && $epoch >= 0 ? 0+ $epoch : undef;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

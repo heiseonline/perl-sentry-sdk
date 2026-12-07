@@ -1,8 +1,8 @@
 package Sentry::Integration::Modules;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Scalar::Util       qw(blessed);
-use Sentry::Stacktrace ();
+use Scalar::Util                 qw(blessed);
+use Sentry::Internal::Stacktrace ();
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/modules/
 # The modules the process has loaded, from %INC, with their $VERSION.
@@ -39,7 +39,8 @@ sub _modules () {
       # The SDK's own modules but Sentry::SDK have no version, and there
       # are more than a hundred
       push $Unversioned->@*, $module
-        if !_add_version($module) && !Sentry::Stacktrace->is_sdk_module($file);
+        if !_add_version($module)
+        && !Sentry::Internal::Stacktrace->is_sdk_module($file);
     }
   }
   $Unversioned = [grep { !_add_version($_) } $Unversioned->@*];
@@ -66,6 +67,8 @@ sub _version_of ($module) {
     if ref $version && !(blessed $version && $version->isa('version'));
   return $version;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

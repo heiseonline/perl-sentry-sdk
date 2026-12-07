@@ -1,9 +1,9 @@
 package Sentry::Integration::HTMLTemplatePro;
-use Sentry::Base 'Sentry::Integration::HTMLTemplate';
+use Sentry::Internal::Base 'Sentry::Integration::HTMLTemplate';
 
 use Scalar::Util qw(reftype);
 
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.template.html_template_pro'}
 
@@ -34,6 +34,8 @@ sub _name_of_template ($template) {
     = (reftype $template // '') eq 'HASH' ? $template->{filename} : undef;
   return defined $filename && !ref $filename ? $filename : _INLINE;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

@@ -11,7 +11,7 @@ use Sentry::Test;
 {
 
   package My::Queue;
-  use Sentry::Base;
+  use Sentry::Internal::Base;
 
   sub new  ($class)      { return bless [], $class }
   sub push ($self, $job) { push @$self, $job; return }

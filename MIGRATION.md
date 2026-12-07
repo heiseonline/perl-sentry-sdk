@@ -519,9 +519,8 @@ Sentry::Test->stop;
   [`Sentry::Integration::Logging`](https://metacpan.org/pod/Sentry::Integration::Logging)
   takes key-value pairs.
 - `Sentry::Client->update_callbacks`, `Sentry::Options->with`, `force`,
-  `with_forced` and `last_given` are gone; `Client->integrations` is a
-  [`Sentry::Client::Integrations`](https://metacpan.org/pod/Sentry::Client::Integrations)
-  object.
+  `with_forced` and `last_given` are gone; `Client->integrations` is an
+  internal object (`Sentry::Internal::Client::Integrations`).
 - What Sentry shows changes: database span names hold the parameterized
   query (literals as `?`), span attributes use Sentry's keys (e.g.
   `code.file.path`, `url.full`, `db.query.parameter.<position>`; the query

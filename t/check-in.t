@@ -2,10 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(stderr_of);
-use Local::Scopes  qw(fresh_scopes);
-use Sentry::JSON   qw(decode_json encode_json);
-use Sentry::Logger qw(logger);
+use Local::Capture           qw(stderr_of);
+use Local::Scopes            qw(fresh_scopes);
+use Sentry::Internal::JSON   qw(decode_json encode_json);
+use Sentry::Internal::Logger qw(logger);
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test::Clock;

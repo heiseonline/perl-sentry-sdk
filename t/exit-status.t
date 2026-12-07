@@ -1,7 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Test::More;
 
@@ -11,10 +11,10 @@ my $Init = <<'PERL';
 use File::Spec;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
-use Sentry::Transport::Queue;
+use Sentry::Internal::Transport::Queue;
 Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
 Sentry::SDK->capture_message('at exit');
-our $hold = Sentry::Transport::Queue->hold;    # released at exit
+our $hold = Sentry::Internal::Transport::Queue->hold;    # released at exit
 PERL
 
 sub exit_status ($code) {

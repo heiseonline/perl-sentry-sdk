@@ -1,29 +1,31 @@
 package Sentry::Instrumentation::Web::Request;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Exporter                         qw(import);
-use List::Util                       qw(any);
-use Scalar::Util                     qw(weaken);
-use Sentry::Instrumentation          qw(guarded);
-use Sentry::Logger                   qw(logger);
-use Sentry::Options                  ();
-use Sentry::Runtime                  ();
-use Sentry::Attributes               qw(header_attributes);
-use Sentry::Scope                    ();
-use Sentry::Session                  qw(REQUEST);
-use Sentry::Tracing::IgnoreSpans     qw(is_ignored_span);
-use Sentry::Tracing::NoopSpan        ();
-use Sentry::Transport::ClientReports qw(EVENT_PROCESSOR);
-use Sentry::Transport::Queue         ();
-use Sentry::Try                      qw(try_catch);
-use Sentry::URL                      ();
-use Sentry::Util qw(parameterize_segment trim without_empty);
+use Exporter                                           qw(import);
+use Sentry::Internal::StatusCodes                      ();
+use Scalar::Util                                       qw(weaken);
+use Sentry::Instrumentation                            qw(guarded);
+use Sentry::Internal::Logger                           qw(logger);
+use Sentry::Options                                    ();
+use Sentry::Internal::Runtime                          ();
+use Sentry::Internal::Attributes                       qw(header_attributes);
+use Sentry::Scope                                      ();
+use Sentry::Internal::ReleaseHealth::Session           qw(REQUEST);
+use Sentry::Internal::Tracing::IgnoreSpans             qw(is_ignored_span);
+use Sentry::Tracing::NoopSpan                          ();
+use Sentry::Internal::Transport::ClientReports         qw(EVENT_PROCESSOR);
+use Sentry::Internal::Transport::Queue                 ();
+use Sentry::Internal::Try                              qw(try_catch);
+use Sentry::Internal::URL                              ();
+use Sentry::Internal::Parameterize                     qw(parameterize_segment);
+use Sentry::Internal::Text                             qw(trim);
+use Sentry::Internal::Value                            qw(without_empty);
 use Sentry::Instrumentation::Web::Request::Handle      ();
 use Sentry::Instrumentation::Web::RequestData::Adopted ();
 
 # Its wrappers sit between the application and the code it calls: croak
 # reports the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(http_transaction_name);
 
@@ -62,8 +64,7 @@ sub begin ($class, %args) {
   if (my $outer = $class->current) {
     $outer->set_name($args{name}, $args{source}) if defined $args{name};
 
-    # The framework handles the request, as sentry-python's Django
-    # integration names itself although the WSGI middleware started it
+    # The framework handles the request: its origin, not the server's
     $outer->span->set_attribute('sentry.origin' => $args{origin})
       if defined $args{origin} && $outer->span;
 
@@ -76,7 +77,7 @@ sub begin ($class, %args) {
     data            => $args{data},
     response_header => $args{response_header},
   );
-  Sentry::Runtime->runs_web_application;
+  Sentry::Internal::Runtime->runs_web_application;
 
   # Persistent processes serve many requests, each is a trace of its own
   # or continues the caller's. What the process did before belongs to no
@@ -110,7 +111,9 @@ sub begin ($class, %args) {
   return Sentry::Instrumentation::Web::Request::Handle->new(
     request => $self,
     owner   => 1,
-    ($args{hold} // 1) ? (_hold => Sentry::Transport::Queue->hold) : (),
+    ($args{hold} // 1)
+    ? (_hold => Sentry::Internal::Transport::Queue->hold)
+    : (),
   );
 }
 
@@ -160,8 +163,8 @@ sub _start_attributes ($self, $options) {
   );
 }
 
-# Like sentry-python's track_session of its WSGI middleware. Without one,
-# the errors of the request would count for the session of the process.
+# A session per request (Spec: telemetry/sessions/#session-modes). Without
+# one, the errors of the request would count for the session of the process.
 sub _start_session ($isolation) {
   my $client = Sentry::Scope->get_client;
   $isolation->session(undef);
@@ -176,9 +179,9 @@ sub _start_session ($isolation) {
 }
 
 # For traces_sampler, which may sample by any header: the request as span
-# attributes, like sentry-python 3, over the scrubbed ones the span starts
-# with. Unscrubbed: it stays in the process. Only made for a sampler, as
-# reading the request costs.
+# attributes over the scrubbed ones the span starts with. Unscrubbed: it
+# stays in the process. Only made for a sampler, as reading the request
+# costs. Spec: telemetry/traces/#sampling-context
 sub _sampling_context ($data) {
   return undef
     if !$data || !Sentry::Scope->get_client->get_options->{traces_sampler};
@@ -278,8 +281,9 @@ sub _is_local ($data) {
   my $asked = $first->('X-Forwarded-Host');
   return _is_local_host_header($asked) if defined $asked;
 
-  my $url  = $data->url;
-  my $host = defined $url ? lc(Sentry::URL->parse("$url")->host // '') : '';
+  my $url = $data->url;
+  my $host
+    = defined $url ? lc(Sentry::Internal::URL->parse("$url")->host // '') : '';
   return !!1
     if _LOCAL_HOSTS->{$host} || $host =~ /\.(?:localhost|127\.0\.0\.1)\z/;
   my $header = $first->('Host');
@@ -398,12 +402,10 @@ sub finish_span ($self, $http_status = undef) {
 # by the status of the span, whoever set it
 sub _drop_of_ignored_status ($span) {
   my $status = $span->get_attribute('http.response.status_code') // return;
-  my $codes
-    = Sentry::Scope->get_client->get_options->{trace_ignore_status_codes};
   return
-    if !
-    any { ref $_ ? $status >= $_->[0] && $status <= $_->[1] : $status == $_ }
-    $codes->@*;
+    if !Sentry::Internal::StatusCodes->of(
+      Sentry::Scope->get_client->get_options->{trace_ignore_status_codes})
+    ->contains($status);
 
   logger->log(
     "Not sending '@{[ $span->get_name ]}': its HTTP status $status is in "
@@ -437,13 +439,15 @@ sub _parameterize ($name, $source) {
   return join '/', map { parameterize_segment($_) } split m{/}, $name, -1;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::Request - Internal: the request core of the web integrations
+Sentry::Instrumentation::Web::Request - The request core of the web integrations
 
 =head1 SYNOPSIS
 
@@ -464,7 +468,7 @@ Sentry::Instrumentation::Web::Request - Internal: the request core of the web in
 
 =head1 DESCRIPTION
 
-Internal. The server side of a request, for the adapters of web frameworks
+The server side of a request, for the adapters of web frameworks
 and servers: one request in one isolation scope, its request data (see
 L<Sentry::Instrumentation::Web::RequestData>) in the scope's C<request>
 slot, an C<http.server> root span (whose name events get, also if it is not
@@ -482,6 +486,9 @@ still alive for the integrations processing it. Without an HTTP status of
 its own, the span gets the one the outer adapter has seen
 so far (the CGI header printed under CGI or FastCGI). Ending the request
 (its session, sending) stays with the outer adapter.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 METHODS
 

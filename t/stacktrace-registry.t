@@ -2,9 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Stacktrace::Registry;
+use Sentry::Internal::Stacktrace::Registry;
 
-my $Registry = 'Sentry::Stacktrace::Registry';
+my $Registry = 'Sentry::Internal::Stacktrace::Registry';
 
 # Frames of `main::run -> My::outer -> My::inner -> die`
 my @Die      = ('My',   'My.pm',  3,  '__ANON__');
@@ -12,7 +12,7 @@ my @In_inner = ('My',   'My.pm',  8,  'My::inner');
 my @Eval     = ('My',   'My.pm',  8,  '(eval)');
 my @In_outer = ('main', 'app.pl', 20, 'My::outer');
 
-describe 'Sentry::Stacktrace::Registry' => sub {
+describe 'Sentry::Internal::Stacktrace::Registry' => sub {
   my $original;
 
   before each => sub {
@@ -47,12 +47,12 @@ describe 'Sentry::Stacktrace::Registry' => sub {
 
   it 'keeps the original frames on a rethrow from a catch block of the SDK' =>
     sub {
-      my @try_catch = ('My', 'My.pm', 8, 'Sentry::Try::try_catch');
+      my @try_catch = ('My', 'My.pm', 8, 'Sentry::Internal::Try::try_catch');
       my $thrown    = [
         [@Die],
-        ['My',          'My.pm',         5,  'My::inner'],
-        ['Sentry::Try', 'Sentry/Try.pm', 20, 'My::__ANON__'],
-        ['Sentry::Try', 'Sentry/Try.pm', 17, '(eval)'],
+        ['My',                    'My.pm',                  5,  'My::inner'],
+        ['Sentry::Internal::Try', 'Sentry/Internal/Try.pm', 20, 'My::__ANON__'],
+        ['Sentry::Internal::Try', 'Sentry/Internal/Try.pm', 17, '(eval)'],
         [@try_catch],
         [@In_outer],
       ];
@@ -60,9 +60,13 @@ describe 'Sentry::Stacktrace::Registry' => sub {
       $Registry->record(
         "thrown\n",
         [
-          ['My',          'My.pm',         9,  '__ANON__'],
-          ['Sentry::Try', 'Sentry/Try.pm', 26, 'My::__ANON__'],
-          [@try_catch], [@In_outer],
+          ['My', 'My.pm', 9, '__ANON__'],
+          [
+            'Sentry::Internal::Try', 'Sentry/Internal/Try.pm',
+            26,                      'My::__ANON__'
+          ],
+          [@try_catch],
+          [@In_outer],
         ]
       );
       is_deeply $Registry->frames_for("thrown\n"), $thrown;

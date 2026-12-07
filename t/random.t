@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Mock    qw(stub);
-use Sentry::Random qw(random random_bytes);
+use Local::Mock              qw(stub);
+use Sentry::Internal::Random qw(random random_bytes);
 
 sub hex_of ($bytes) {
   return unpack 'H*', $bytes;
@@ -27,16 +27,18 @@ it 'a replaced or closed /dev/urandom handle is reopened'   =>
     open my $urandom, '<', '/dev/urandom' or die $!;
     open my $null,    '<', '/dev/null'    or die $!;
     my $device = (stat $urandom)[6];
-    my @valid  = map { !!Sentry::Random::_is_device($_, $device) } $urandom,
+    my @valid
+    = map { !!Sentry::Internal::Random::_is_device($_, $device) } $urandom,
     $null;
     close $urandom;
 
-    is_deeply [@valid, !!Sentry::Random::_is_device($urandom, $device)],
+    is_deeply [@valid,
+      !!Sentry::Internal::Random::_is_device($urandom, $device)],
     [!!1, !!0, !!0];
   };
 
 it 'random_bytes() falls back to rand() without /dev/urandom' => sub {
-  stub('Sentry::Random', '_urandom_bytes', sub (@) {undef});
+  stub('Sentry::Internal::Random', '_urandom_bytes', sub (@) {undef});
 
   my @bytes = map { srand 42; hex_of(random_bytes(8)) } 1 .. 2;
 
@@ -69,7 +71,8 @@ it 'random() and random_bytes() differ between forked processes' => sub {
 };
 
 it 'random() keeps an srand() of the application' => sub {
-  my $lib  = $INC{'Sentry/Random.pm'} =~ s{/Sentry/Random\.pm\z}{}r;
+  my $lib
+    = $INC{'Sentry/Internal/Random.pm'} =~ s{/Sentry/Internal/Random\.pm\z}{}r;
   my $code = q{
     srand 42;
     my $expected = rand;
@@ -78,7 +81,8 @@ it 'random() keeps an srand() of the application' => sub {
   };
 
   # A fresh process: random() has not been called there yet
-  open my $perl, '-|', $^X, "-I$lib", '-MSentry::Random=random', '-e', $code
+  open my $perl, '-|', $^X, "-I$lib", '-MSentry::Internal::Random=random',
+    '-e', $code
     or die $!;
 
   is do { local $/; <$perl> }, 'kept';

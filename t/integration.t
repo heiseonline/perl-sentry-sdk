@@ -6,7 +6,7 @@ use Local::Capture qw(stderr_of);
 use HTTP::Tiny;
 use LWP::UserAgent;
 use Sentry::Client;
-use Sentry::Integration;
+use Sentry::Internal::Integration;
 use Sentry::Integration::Base;
 use Sentry::Scope;
 use Sentry::SDK;
@@ -22,7 +22,7 @@ use Sentry::SDK;
 {
 
   package My::Integration;
-  use Sentry::Base 'Sentry::Integration::Base';
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
 
   has calls   => 0;
   has clients => sub { [] };
@@ -39,7 +39,7 @@ use Sentry::SDK;
 {
 
   package My::Hinting;
-  use Sentry::Base 'Sentry::Integration::Base';
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
 
   sub setup_once       ($self) { }
   sub missing_dsn_hint ($self) {'set it in the panel'}
@@ -105,7 +105,7 @@ describe 'disabled_integrations' => sub {
 
 describe 'An integration' => sub {
   before each => sub {
-    Sentry::Integration->reset_installed;
+    Sentry::Internal::Integration->reset_installed;
   };
 
   it 'is installed once per process and set up for every client' => sub {
@@ -123,9 +123,9 @@ describe 'An integration' => sub {
   # A global one would also run for the events of clients without the
   # integration: they process events with process_event instead
   it 'of the SDK adds no global event processor' => sub {
-    Sentry::Integration->setup([
-      map { Sentry::Integration->load($_); $_->new }
-        Sentry::Integration->default_classes
+    Sentry::Internal::Integration->setup([
+      map { Sentry::Internal::Integration->load($_); $_->new }
+        Sentry::Internal::Integration->default_classes
     ]);
 
     is_deeply Sentry::Scope::get_global_event_processors(), [];

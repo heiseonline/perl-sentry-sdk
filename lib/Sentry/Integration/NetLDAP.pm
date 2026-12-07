@@ -1,5 +1,5 @@
 package Sentry::Integration::NetLDAP;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
@@ -7,7 +7,7 @@ use Scalar::Util qw(blessed);
 
 # Its wrappers sit between the application and the directory: croak of
 # Net::LDAP reports the application's line, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.db.ldap'}
 
@@ -181,6 +181,8 @@ sub _masked_filter ($filter) {
   }{ "($1$2" . ($2 eq '=' && $3 eq '*' ? '*' : '?') . ')' }gerx;
   return $masked =~ /=(?![?*]\))/ ? '?' : $masked;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

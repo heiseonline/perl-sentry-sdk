@@ -18,7 +18,7 @@ my $process_isolation_scope = Sentry::SDK->get_isolation_scope;
 {
 
   package My::Base;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   # Common in applications; does not call import()
   use CGI::Application::Plugin::Sentry qw();
@@ -58,14 +58,14 @@ my $process_isolation_scope = Sentry::SDK->get_isolation_scope;
 {
 
   package My::App;
-  use Sentry::Base 'My::Base';
+  use Sentry::Internal::Base 'My::Base';
 }
 
 {
 
   # Loads the plugin again, as applications sharing a process do
   package My::OtherApp;
-  use Sentry::Base 'My::Base';
+  use Sentry::Internal::Base 'My::Base';
 
   use CGI::Application::Plugin::Sentry;
 }

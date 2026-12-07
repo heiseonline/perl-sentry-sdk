@@ -1,19 +1,19 @@
 package Sentry::Test::Ids;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Carp                qw(croak);
-use Sentry::Id          ();
-use Sentry::Id::CheckIn ();
-use Sentry::Id::Event   ();
-use Sentry::Id::Session ();
-use Sentry::Id::Span    ();
-use Sentry::Id::Trace   ();
+use Carp                          qw(croak);
+use Sentry::Internal::Id          ();
+use Sentry::Internal::Id::CheckIn ();
+use Sentry::Internal::Id::Event   ();
+use Sentry::Internal::Id::Session ();
+use Sentry::Internal::Id::Span    ();
+use Sentry::Internal::Id::Trace   ();
 
 # The ids the SDK makes; an unknown kind would count on its own
 use constant _ID_CLASSES => (
-  Sentry::Id::Event::,   Sentry::Id::CheckIn::,
-  Sentry::Id::Session::, Sentry::Id::Trace::,
-  Sentry::Id::Span::,
+  Sentry::Internal::Id::Event::,   Sentry::Internal::Id::CheckIn::,
+  Sentry::Internal::Id::Session::, Sentry::Internal::Id::Trace::,
+  Sentry::Internal::Id::Span::,
 );
 use constant _MAX => 2**32 - 1;
 
@@ -22,14 +22,14 @@ sub sequential ($class) {
   # Freed at once, the ids would be random again before the test ran
   croak 'Keep the object sequential returns: freed, ids are random again'
     if !defined wantarray;
-  croak 'Ids are sequential already' if Sentry::Id::source();
+  croak 'Ids are sequential already' if Sentry::Internal::Id::source();
 
   my $self = bless { counts => {} }, $class;
-  Sentry::Id::use_source($self);
+  Sentry::Internal::Id::use_source($self);
   return $self;
 }
 
-# Called by Sentry::Id for each id: the next number of its kind
+# Called by Sentry::Internal::Id for each id: the next number of its kind
 sub id_bytes ($self, $kind, $length) {
   state $known = { map { ($_->KIND => 1) } _ID_CLASSES };
   croak "Unknown kind of id: $kind" if !$known->{$kind};
@@ -39,34 +39,34 @@ sub id_bytes ($self, $kind, $length) {
 }
 
 sub restore ($self) {
-  Sentry::Id::use_source(undef) if $self->is_active;
+  Sentry::Internal::Id::use_source(undef) if $self->is_active;
   return;
 }
 
 sub is_active ($self) {
-  my $source = Sentry::Id::source();
+  my $source = Sentry::Internal::Id::source();
   return !!($source && $source == $self);
 }
 
 # The ids the SDK makes while sequential, to compare with
 sub event_id ($class, $n) {
-  return _id(Sentry::Id::Event::, $n)->to_string;
+  return _id(Sentry::Internal::Id::Event::, $n)->to_string;
 }
 
 sub check_in_id ($class, $n) {
-  return _id(Sentry::Id::CheckIn::, $n)->to_string;
+  return _id(Sentry::Internal::Id::CheckIn::, $n)->to_string;
 }
 
 sub session_id ($class, $n) {
-  return _id(Sentry::Id::Session::, $n)->to_uuid;
+  return _id(Sentry::Internal::Id::Session::, $n)->to_uuid;
 }
 
 sub trace_id ($class, $n) {
-  return _id(Sentry::Id::Trace::, $n)->to_string;
+  return _id(Sentry::Internal::Id::Trace::, $n)->to_string;
 }
 
 sub span_id ($class, $n) {
-  return _id(Sentry::Id::Span::, $n)->to_string;
+  return _id(Sentry::Internal::Id::Span::, $n)->to_string;
 }
 
 sub _id ($id_class, $n) {
@@ -84,6 +84,8 @@ sub _number ($n) {
     if !defined $n || $n !~ /\A[1-9][0-9]*\z/ || $n > _MAX;
   return $n;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 
@@ -176,7 +178,7 @@ of its own), in the order they were made.
 
 =head2 id_bytes
 
-Internal: the bytes of the next id of a kind, for L<Sentry::Id>.
+Internal: the bytes of the next id of a kind, for C<Sentry::Internal::Id>.
 
 =head1 SEE ALSO
 

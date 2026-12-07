@@ -1,5 +1,5 @@
 package Sentry::Tracing::NoopSpan;
-use Sentry::Base 'Sentry::Tracing::Span';
+use Sentry::Internal::Base 'Sentry::Tracing::Span';
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#noop-span
 # A span that is not recorded: its trace is not sampled (or tracing is
@@ -9,7 +9,7 @@ use Sentry::Base 'Sentry::Tracing::Span';
 # outgoing requests carry that span), or it is the root of a span tree that
 # is not recorded, or a span of such a tree.
 
-Sentry::Base::unknown_arguments(__PACKAGE__, 'warn');
+Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'warn');
 
 # The recorded span an ignored child stands in for
 has parent => undef;
@@ -119,6 +119,8 @@ sub dynamic_sampling_context ($self, $client) {
 }
 
 sub to_payload ($self) { die "A span that is not recorded is never sent\n" }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

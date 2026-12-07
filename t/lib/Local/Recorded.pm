@@ -1,5 +1,5 @@
 package Local::Recorded;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter 'import';
 use List::Util qw(first);
@@ -64,7 +64,7 @@ sub attributes_of ($span) {
 # The attributes of the span of an outgoing HTTP request whose breadcrumb
 # has $data: url.full is its url with the query (a fragment comes in
 # %more), server.address and server.port those of the url, unless relative
-# (its status code also a string, see Sentry::Tracing::LegacyInsightsAttributes)
+# (its status code also a string, see Sentry::Internal::Tracing::LegacyInsightsAttributes)
 use constant _DEFAULT_PORTS => { http => 80, https => 443 };
 
 sub http_attributes ($data, %more) {

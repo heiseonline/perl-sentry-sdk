@@ -2,13 +2,14 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::AtExit;
+use Sentry::Internal::AtExit;
 use Sentry::SDK;
 
 # Runs $program in a perl of its own with the SDK, whose END block runs the
 # steps: [exit status, lines of STDOUT and STDERR]
 sub exited ($program) {
-  my $preamble = 'use Sentry::Base; use feature "say"; use Sentry::SDK;';
+  my $preamble
+    = 'use Sentry::Internal::Base; use feature "say"; use Sentry::SDK;';
   open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC), '-e',
     "open STDERR, '>&', STDOUT or die; $preamble $program"
     or die "Cannot run perl: $!";
@@ -17,15 +18,15 @@ sub exited ($program) {
   return [$? >> 8, \@lines];
 }
 
-describe 'Sentry::AtExit' => sub {
+describe 'Sentry::Internal::AtExit' => sub {
   it 'runs the steps by priority, then in the order of registration' => sub {
     is_deeply exited(<<~'PERL'),
       my $step = sub ($name) { sub { say $name } };
-      Sentry::AtExit->register(300, 'flush', $step->('flush'));
-      Sentry::AtExit->register(100, 'first request', $step->('first request'));
-      Sentry::AtExit->register(200, 'session', $step->('session'));
-      Sentry::AtExit->register(100, 'second request', $step->('second request'));
-      Sentry::AtExit->register(200, 'session', $step->('session, replaced'));
+      Sentry::Internal::AtExit->register(300, 'flush', $step->('flush'));
+      Sentry::Internal::AtExit->register(100, 'first request', $step->('first request'));
+      Sentry::Internal::AtExit->register(200, 'session', $step->('session'));
+      Sentry::Internal::AtExit->register(100, 'second request', $step->('second request'));
+      Sentry::Internal::AtExit->register(200, 'session', $step->('session, replaced'));
       END { say 'END block of the program' }
       PERL
       [
@@ -46,16 +47,16 @@ describe 'Sentry::AtExit' => sub {
     is_deeply exited(<<~'PERL'),
       sub serve {
         local $SIG{USR1} = sub { };
-        Sentry::Runtime->ignores_after_server('USR1');
+        Sentry::Internal::Runtime->ignores_after_server('USR1');
       }
       serve();
-      Sentry::AtExit->register(100, 'stopped', sub {
-        say 'exiting: ', Sentry::AtExit::is_exiting() ? 'yes' : 'no';
+      Sentry::Internal::AtExit->register(100, 'stopped', sub {
+        say 'exiting: ', Sentry::Internal::AtExit::is_exiting() ? 'yes' : 'no';
         say "USR1: $SIG{USR1}";
         kill USR1 => $$;
         say 'not stopped';
       });
-      say 'exiting: ', Sentry::AtExit::is_exiting() ? 'yes' : 'no';
+      say 'exiting: ', Sentry::Internal::AtExit::is_exiting() ? 'yes' : 'no';
       PERL
       [0, ['exiting: no', 'exiting: yes', 'USR1: IGNORE', 'not stopped']];
   };
@@ -64,11 +65,11 @@ describe 'Sentry::AtExit' => sub {
   # server's code, before any END block runs; until then it stays
   it 'lets a stopping process reach them, though signalled before' => sub {
     is_deeply exited(<<~'PERL'),
-      Sentry::AtExit->register(100, 'step', sub { say 'step' });
+      Sentry::Internal::AtExit->register(100, 'step', sub { say 'step' });
       END { kill USR1 => $$; say 'signalled' }
       sub serve {
         local $SIG{USR1} = sub { say 'stopping' };
-        Sentry::Runtime->ignores_after_server('USR1');
+        Sentry::Internal::Runtime->ignores_after_server('USR1');
         kill USR1 => $$;
       }
       serve();
@@ -83,20 +84,20 @@ describe 'Sentry::AtExit' => sub {
     is_deeply exited(<<~'PERL'),
       sub serve {
         local $SIG{USR1} = sub { };
-        Sentry::Runtime->ignores_after_server('USR1', 'USR2');
+        Sentry::Internal::Runtime->ignores_after_server('USR1', 'USR2');
       }
       serve();
-      say join ' ', Sentry::Runtime->signals_ignored_after_server;
+      say join ' ', Sentry::Internal::Runtime->signals_ignored_after_server;
       say $SIG{USR2} // 'DEFAULT';
       PERL
       [0, ['USR1', 'DEFAULT']];
   };
 
-  # Each step leaves what is the parent's alone (see Sentry::Process)
+  # Each step leaves what is the parent's alone (see Sentry::Internal::Process)
   it 'runs them in a forked child as well, after the fork resets' => sub {
     is_deeply exited(<<~'PERL'),
-      Sentry::Process->register_reset(0, 'reset', sub { say 'reset' });
-      Sentry::AtExit->register(100, 'step', sub { say "step" });
+      Sentry::Internal::Process->register_reset(0, 'reset', sub { say 'reset' });
+      Sentry::Internal::AtExit->register(100, 'step', sub { say "step" });
       my $pid = fork // die "fork: $!";
       exit 0 if !$pid;
       waitpid $pid, 0;
@@ -107,8 +108,8 @@ describe 'Sentry::AtExit' => sub {
 
   it 'runs the others if one fails, keeping the exit status' => sub {
     is_deeply exited(<<~'PERL'),
-      Sentry::AtExit->register(100, 'failing step', sub { die "broken\n" });
-      Sentry::AtExit->register(200, 'later step', sub { say 'later step' });
+      Sentry::Internal::AtExit->register(100, 'failing step', sub { die "broken\n" });
+      Sentry::Internal::AtExit->register(200, 'later step', sub { say 'later step' });
       exit 3;
       PERL
       [
@@ -122,7 +123,7 @@ describe 'Sentry::AtExit' => sub {
     require Sentry::Integration::CGI;
     require Sentry::Integration::FCGI;
 
-    is_deeply [Sentry::AtExit->steps],
+    is_deeply [Sentry::Internal::AtExit->steps],
       [
         'Sentry::Integration::CGI', 'Sentry::Integration::FCGI',
         'Sentry::SDK session',      'Sentry::SDK flush',
@@ -132,7 +133,7 @@ describe 'Sentry::AtExit' => sub {
   it 'checks steps when registered' => sub {
     my @errors = map {
       my @arguments = $_->@*;
-      eval { Sentry::AtExit->register(@arguments); 1 };
+      eval { Sentry::Internal::AtExit->register(@arguments); 1 };
       $@ =~ s/ at .*//sr;
     } ['high', 'x', sub { }], [undef, 'x', sub { }], [1, 'x', 'code'];
     is_deeply \@errors,

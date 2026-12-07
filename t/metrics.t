@@ -5,7 +5,7 @@ use Local::Spec;
 use Local::Capture qw(stderr_of);
 use Local::Scopes  qw(fresh_scopes);
 use Sentry::Envelope::Item;
-use Sentry::JSON qw(decode_json encode_json false);
+use Sentry::Internal::JSON qw(decode_json encode_json false);
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test::Clock;

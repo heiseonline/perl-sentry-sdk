@@ -14,7 +14,7 @@ BEGIN {
 }
 use lib "$FindBin::RealBin/lib",
   $ENV{BENCH_RELATIVE_INC} ? 'lib' : "$FindBin::RealBin/../../lib";
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Bench::Cases qw(find_case);
 use List::Util   qw(any);

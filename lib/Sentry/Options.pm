@@ -1,18 +1,19 @@
 package Sentry::Options;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Carp           ();
-use Cwd            ();
-use Hash::Util     qw(lock_hashref);
-use List::Util     qw(any);
-use Scalar::Util   qw(blessed looks_like_number refaddr);
-use Sentry::Env    ();
-use Sentry::DSN    ();
-use Sentry::Logger qw(logger);
-use Sys::Hostname  ();
-use Sentry::Try    qw(try_catch);
-use Sentry::Util   qw(described is_finite_number);
-use Sub::Util      qw(set_subname);
+use Carp                          ();
+use Cwd                           ();
+use Hash::Util                    qw(lock_hashref);
+use List::Util                    qw(any);
+use Scalar::Util                  qw(blessed looks_like_number refaddr);
+use Sentry::Env                   ();
+use Sentry::DSN                   ();
+use Sentry::Internal::Logger      qw(logger);
+use Sentry::Internal::StatusCodes ();
+use Sys::Hostname                 ();
+use Sentry::Internal::Try         qw(try_catch);
+use Sentry::Internal::Value       qw(described is_finite_number);
+use Sub::Util                     qw(set_subname);
 
 # Unknown options die (with debug) where init was called
 our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
@@ -76,7 +77,7 @@ my %VALIDATORS = (
   transport_queue_size        => \&_positive_integer,
   _metadata                   => \&_hash,
 
-  # Like sentry-python's
+  # Spec: telemetry/traces/#dbquerysourcethresholdms
   db_query_source_threshold_ms => \&_non_negative_number,
 
  # https://develop.sentry.dev/sdk/telemetry/traces/#httprequestsourcethresholdms
@@ -136,7 +137,8 @@ my %DEFAULTS = (
   transport_queue_size        => \&_DEFAULT_TRANSPORT_QUEUE_SIZE,
   trust_incoming_sampling     => sub {1},
 
-  # Like sentry-python's
+  # Spec: telemetry/traces/#dbquerysourcethresholdms,
+  # telemetry/traces/backpressure/#configuration
   db_query_source_threshold_ms => \&_DEFAULT_DB_QUERY_SOURCE_MS,
   enable_backpressure_handling => sub {1},
 
@@ -204,9 +206,8 @@ sub callback_names ($package) {
   return _CALLBACKS;
 }
 
-# Like sentry-python, which raises a TypeError, but a library loaded in
-# production must not die: a misspelled option is reported once per
-# process. While debugging, dying is what gets it fixed.
+# A library loaded in production must not die: a misspelled option is
+# reported once per process. While debugging, dying is what gets it fixed.
 {
   my %warned;
 
@@ -230,9 +231,9 @@ sub _validated ($name, $value) {
 }
 
 # Options the SDK reads from SENTRY_* environment variables if not given:
-# those of sentry-python (dsn, environment, release; debug is read by
-# Sentry::Logger) and of sentry-javascript (traces_sample_rate), and what a
+# those of the spec (debug is read by Sentry::Internal::Logger) and what a
 # deployment sets per host or build. Invalid values die in for_init.
+# Spec: foundations/client/configuration/#environment-variables
 use constant _ENV_OPTIONS => qw(dist dsn enable_logs environment
   max_breadcrumbs release sample_rate send_default_pii server_name
   traces_sample_rate);
@@ -275,14 +276,14 @@ sub for_init ($package, $given) {
   return $package->with_env($given);
 }
 
-# Unlike sentry-python, other words are no flag: whether personal data or
+# Words other than the flag words are no flag: whether personal data or
 # logs are sent must not hinge on a typo
 sub _env_flag ($value) {
   return Sentry::Env::flag($value)
     // die "not a flag (${\ Sentry::Env::FLAG_WORDS })\n";
 }
 
-# Like sentry-python's has_tracing_enabled
+# Spec: telemetry/traces/#sdk-configuration
 sub is_tracing_enabled ($package, $options) {
   return defined $options->{traces_sample_rate}
     || defined $options->{traces_sampler};
@@ -402,23 +403,10 @@ sub _strings ($value) {
   return [$strings->@*];
 }
 
-# HTTP status codes and inclusive ranges of them as [from, to]. Not a
-# single code: [500, 599] would be two codes or a range.
-use constant _STATUS_CODE => qr/\A[1-5][0-9]{2}\z/;
-
+# Kept as the normalized plain list: the options are the application's to
+# read
 sub _status_codes ($value) {
-  my $invalid = "not a list of HTTP status codes and ranges [from, to]\n";
-  die $invalid if ref $value ne 'ARRAY';
-  my @codes;
-  for my $code ($value->@*) {
-    my @range = ref $code eq 'ARRAY' ? $code->@* : ($code);
-    die $invalid
-      if (ref $code && @range != 2)
-      || any { !defined || ref || $_ !~ _STATUS_CODE } @range;
-    die $invalid if @range == 2 && $range[0] > $range[1];
-    push @codes, ref $code ? [map { 0+ $_ } @range] : 0+ $code;
-  }
-  return \@codes;
+  return Sentry::Internal::StatusCodes->parse($value)->codes;
 }
 
 # An empty DSN turns the SDK off on purpose
@@ -457,8 +445,8 @@ sub _integrations ($value) {
 
 use constant _FUNCTION_KEYS => qw(qualified_name op description);
 
-# Like sentry-python: [{ qualified_name => 'Pkg::sub' }], here with an op
-# and description of the span, too
+# [{ qualified_name => 'Pkg::sub' }], with an op and description of the
+# span, too
 sub _functions ($value) {
   die "not a list of hashes\n"
     if ref $value ne 'ARRAY' || any { ref $_ ne 'HASH' } $value->@*;
@@ -549,6 +537,8 @@ sub _span_filter ($filter) {
     attributes => { ($attributes // {})->%* },
   };
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

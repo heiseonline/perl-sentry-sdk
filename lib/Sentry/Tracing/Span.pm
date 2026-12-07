@@ -1,42 +1,43 @@
 package Sentry::Tracing::Span;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Scalar::Util                     qw(blessed weaken);
-use Sentry::Clock                    ();
-use Sentry::FeatureFlags             ();
-use Sentry::Id::Span                 ();
-use Sentry::Id::Trace                ();
-use Sentry::JSON                     qw(false true);
-use Sentry::Logger                   qw(logger);
-use Sentry::Process                  ();
-use Sentry::Transport::ClientReports ();
+use Scalar::Util                               qw(blessed weaken);
+use Sentry::Internal::Clock                    ();
+use Sentry::FeatureFlags                       ();
+use Sentry::Internal::Id::Span                 ();
+use Sentry::Internal::Id::Trace                ();
+use Sentry::Internal::JSON                     qw(false true);
+use Sentry::Internal::Logger                   qw(logger);
+use Sentry::Internal::Process                  ();
+use Sentry::Internal::Transport::ClientReports ();
 
 # https://develop.sentry.dev/sdk/telemetry/spans/
 # A span that is recorded and sent to Sentry once it ends, on its own (span
 # streaming). Started by Sentry::Scope->start_span; spans that are not
 # recorded are Sentry::Tracing::NoopSpans with the same interface.
 
-Sentry::Base::unknown_arguments(__PACKAGE__, 'warn');
+Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'warn');
 
-# Like sentry-python: a span records the first flags evaluated in it
+# A span records the first flags evaluated in it
+# Spec: foundations/client/integrations/feature-flags/#tracking-feature-flag-evaluations
 use constant MAX_FLAGS => 10;
 
 use constant _STATUSES => { ok => 1, error => 1 };
 
-# 4xx and 5xx responses are errors, as sentry-python records them
+# 4xx and 5xx responses are errors
+# Spec: foundations/client/integrations/http-client/#performance-spans
 use constant _FIRST_ERROR_STATUS => 400;
 
 has name            => '';
-has trace_id        => sub { Sentry::Id::Trace->generate };
-has span_id         => sub { Sentry::Id::Span->generate };
+has trace_id        => sub { Sentry::Internal::Id::Trace->generate };
+has span_id         => sub { Sentry::Internal::Id::Span->generate };
 has parent_span_id  => undef;
 has start_timestamp => undef;    # taken when made, see new
 has end_timestamp   => undef;
 
 # When the span started by the monotonic clock, if it took its start
-# itself: its end is the start plus the duration measured with it, as in
-# sentry-python, so setting the system's time meanwhile cannot end it
-# before it began
+# itself: its end is the start plus the duration measured with it, so
+# setting the system's time meanwhile cannot end it before it began
 has _started_at => undef;
 
 # ok or error; undef while not set, which is sent as ok
@@ -50,7 +51,7 @@ has _flag_count => 0;
 # after its root: the root holds nothing of its descendants.
 has _root => undef;
 
-# The process that started it (see Sentry::Process->id), the only one to
+# The process that started it (see Sentry::Internal::Process->id), the only one to
 # send it: a forked child holds copies of its parent's spans
 has _owner => undef;
 
@@ -70,8 +71,8 @@ has [qw(_active_in _previous_span _previous_context _isolation_scope
 has name_source         => undef;
 has propagation_context => sub ($self) {
   return undef if !$self->is_root_span;
-  require Sentry::Tracing::PropagationContext;
-  return Sentry::Tracing::PropagationContext->new(
+  require Sentry::Internal::Tracing::PropagationContext;
+  return Sentry::Internal::Tracing::PropagationContext->new(
     trace_id => $self->trace_id);
 };
 has sample_rate     => undef;
@@ -83,10 +84,10 @@ has _drop_reason => undef;
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
-  $self->{_owner} //= Sentry::Process->id;
+  $self->{_owner} //= Sentry::Internal::Process->id;
   if (!defined $self->{start_timestamp}) {
-    $self->{start_timestamp} = Sentry::Clock::now();
-    $self->{_started_at}     = Sentry::Clock::monotonic();
+    $self->{start_timestamp} = Sentry::Internal::Clock::now();
+    $self->{_started_at}     = Sentry::Internal::Clock::monotonic();
   }
 
   # Made now: in the order spans start, and before a fork
@@ -107,8 +108,9 @@ sub _now ($self) {
   my $started_at = $self->_started_at;
   return
     defined $started_at
-    ? $self->start_timestamp + (Sentry::Clock::monotonic() - $started_at)
-    : Sentry::Clock::now();
+    ? $self->start_timestamp
+    + (Sentry::Internal::Clock::monotonic() - $started_at)
+    : Sentry::Internal::Clock::now();
 }
 
 # Seconds since it started, by the monotonic clock if it can
@@ -116,8 +118,8 @@ sub elapsed ($self) {
   my $started_at = $self->_started_at;
   return
     defined $started_at
-    ? Sentry::Clock::monotonic() - $started_at
-    : Sentry::Clock::now() - $self->start_timestamp;
+    ? Sentry::Internal::Clock::monotonic() - $started_at
+    : Sentry::Internal::Clock::now() - $self->start_timestamp;
 }
 
 # Recorded spans are sampled; see Sentry::Tracing::NoopSpan for the others
@@ -132,7 +134,7 @@ sub has_ended ($self) { return defined $self->end_timestamp }
 # has copies of its parent's spans, which the parent sends; spans the child
 # starts in them are its own.
 sub is_own ($self) {
-  return Sentry::Process->owns($self->_owner);
+  return Sentry::Internal::Process->owns($self->_owner);
 }
 
 sub is_root_span ($self) { return !$self->_root }
@@ -146,7 +148,7 @@ sub ignore ($self) {
     logger->warn('Only root spans can be ignored once started');
     return $self;
   }
-  return $self->drop(Sentry::Transport::ClientReports::IGNORED);
+  return $self->drop(Sentry::Internal::Transport::ClientReports::IGNORED);
 }
 
 # Of a root span: it and its children are not sent, which the client
@@ -233,8 +235,8 @@ sub remove_attribute ($self, $key) {
   return $self;
 }
 
-# A flag evaluated again takes the new result, also in a full span, where
-# sentry-python drops it: the span would show a result no longer true
+# A flag evaluated again takes the new result, also in a full span: the
+# span would show a result no longer true otherwise
 sub set_flag ($self, $flag, $result) {
   $result = Sentry::FeatureFlags->checked($flag, $result) // return $self;
   my $key        = "flag.evaluation.$flag";
@@ -269,7 +271,19 @@ sub _link ($link) {
     }
     if blessed $link && $link->can('span_id');
   my %link = ref $link eq 'HASH' ? $link->%* : ();
-  $_ = "$_" for grep {defined} @link{qw(trace_id span_id)};
+  # Objects that stringify to hex (ids of other libraries) count as hex
+  my ($trace_id, $span_id)
+    = map { defined $_ ? "$_" : undef } @link{qw(trace_id span_id)};
+  $trace_id = Sentry::Internal::Id::Trace->parse($trace_id);
+  $span_id  = Sentry::Internal::Id::Span->parse($span_id);
+  if (!$trace_id || !$span_id) {
+    my $given = ref $link eq 'HASH'
+      ? join ', ', map {"$_ @{[ $link{$_} // 'undef' ]}"} qw(trace_id span_id)
+      : $link // 'undef';
+    logger->log("Ignored a link without valid ids: $given", __PACKAGE__);
+    return;
+  }
+  @link{qw(trace_id span_id)} = ("$trace_id", "$span_id");
   $link{sampled} = $link{sampled} ? true : false if exists $link{sampled};
   return \%link;
 }
@@ -425,6 +439,8 @@ sub to_payload ($self) {
   };
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
@@ -519,12 +535,14 @@ L<Sentry::FeatureFlags/checked>).
   $span->add_link({ trace_id => $trace_id, span_id => $span_id,
     attributes => { 'sentry.link.type' => 'previous_trace' } });
 
-Links to other spans, e.g. of other traces.
+Links to other spans, e.g. of other traces. A link given as hash needs a
+valid C<trace_id> and C<span_id> (hex, in any case); others are left out,
+with a debug message.
 
 =head2 trace_id, span_id, parent_span_id
 
 The ids of the trace, of the span and of its parent: hex strings or
-objects that stringify to them (see L<Sentry::Id>).
+objects that stringify to them (see C<Sentry::Internal::Id>).
 
 =head2 start_timestamp, end_timestamp
 

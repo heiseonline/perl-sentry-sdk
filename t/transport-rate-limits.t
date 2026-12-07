@@ -2,16 +2,15 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use List::Util        qw(max);
-use Local::LinearTime qw(linear_ok);
-use Sentry::Clock;
+use List::Util qw(max);
+use Sentry::Internal::Clock;
 use Sentry::Test::Clock;
-use Sentry::Transport::RateLimits;
-use Sentry::Transport::Response;
+use Sentry::Internal::Transport::RateLimits;
+use Sentry::Internal::Transport::Response;
 
 sub limits_after ($code, %headers) {
-  my $limits = Sentry::Transport::RateLimits->new;
-  $limits->update(Sentry::Transport::Response->new(
+  my $limits = Sentry::Internal::Transport::RateLimits->new;
+  $limits->update(Sentry::Internal::Transport::Response->new(
     status      => $code,
     rate_limits => $headers{'X-Sentry-Rate-Limits'},
     retry_after => $headers{'Retry-After'},
@@ -21,11 +20,14 @@ sub limits_after ($code, %headers) {
 
 # The seconds each category is limited for
 sub until_of ($limits, @categories) {
-  return [map { max 0, $limits->limited_until($_) - Sentry::Clock::monotonic() }
-      @categories];
+  return [
+    map {
+      max 0, $limits->limited_until($_) - Sentry::Internal::Clock::monotonic()
+    } @categories
+  ];
 }
 
-describe 'Sentry::Transport::RateLimits' => sub {
+describe 'Sentry::Internal::Transport::RateLimits' => sub {
   my $clock;
 
   # Retry-After as HTTP-date is read by the wall clock
@@ -86,18 +88,14 @@ describe 'Sentry::Transport::RateLimits' => sub {
     is_deeply until_of($limits, qw(error transaction)), [10, 0];
   };
 
-  it 'reads entries in linear time' => sub {
-    my $header_of = sub ($size) { '10:error:' . (' ' x $size) . 'x' };
-    linear_ok(
-      sub ($size) {
-        my $header = $header_of->($size);
-        sub { limits_after(200, 'X-Sentry-Rate-Limits' => $header) }
-      },
-      4096
-    );
+  # Linear time: t/linear-work.t
+  it 'reads entries with long runs of spaces' => sub {
     is_deeply until_of(
-      limits_after(200, 'X-Sentry-Rate-Limits' => $header_of->(65536)),
-      'error'),
+      limits_after(
+        200, 'X-Sentry-Rate-Limits' => '10:error:' . (' ' x 65536) . 'x'
+      ),
+      'error'
+      ),
       [10];
   };
 

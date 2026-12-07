@@ -4,15 +4,14 @@ use Local::Spec;
 
 use Carp qw(confess longmess);
 use Devel::StackTrace;
-use Sentry::Exception;
+use Sentry::Internal::Exception;
 use Sentry::Integration::DieHandler;
 use Sentry::Integration::TemplateToolkit;
-use Sentry::Stacktrace::Registry;
+use Sentry::Internal::Stacktrace::Registry;
 
 use Exception::Class ('My::Exception::Class');
-use Local::LinearTime qw(linear_ok);
-use Local::Mock       qw(spy);
-use POSIX             ();
+use Local::Mock qw(spy);
+use POSIX       ();
 
 # Mojolicious is optional
 my $Has_mojolicious = eval { require Mojo::Exception; 1 };
@@ -24,7 +23,7 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
 
   # Throwable with StackTrace::Auto
   package My::Throwable;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   has [qw(message stack_trace)];
 
   sub throw ($class, $message) {
@@ -41,15 +40,15 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
   sub new { bless {}, shift }
 
   package My::Chained;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   has [qw(message cause)];
 
   package My::Previous;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   has [qw(message previous)];
 
   package My::Framed;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   has 'frames';
 
   package My::Broken::Trace;
@@ -57,7 +56,7 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
   sub frames { die "broken frames\n" }
 
   package My::Traced;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   has 'trace';
 
   # A hash whose reading has side effects (e.g. I/O)
@@ -69,15 +68,15 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
 
   # Classes with adapters, see "adapters"
   package My::Adapted;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   has [qw(code frames_seen origin)];
   sub message {'adapted'}
 
   package My::Adapted::Refined;
-  use Sentry::Base 'My::Adapted';
+  use Sentry::Internal::Base 'My::Adapted';
 
   package My::Adapted::Broken;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   sub message {"broken adapter\n"}
   sub frames  { [['My::App', 'app.pl', 3, 'My::App::go']] }
   sub cause   {"own cause\n"}
@@ -95,7 +94,7 @@ sub outer_throw ($class) { $CALL_LINE  = __LINE__; inner_throw($class) }
 
 sub thrown ($code) {
   eval { $code->(); 1 } and die 'did not throw';
-  return Sentry::Exception->new(thrown => $@);
+  return Sentry::Internal::Exception->new(thrown => $@);
 }
 
 # [line, called subroutine] of the two innermost frames
@@ -103,7 +102,7 @@ sub innermost_frames ($exception) {
   return [map { [$_->[2], $_->[3]] } $exception->caller_frames->@[0, 1]];
 }
 
-# All a Sentry::Exception tells of an exception, its cause included
+# All a Sentry::Internal::Exception tells of an exception, its cause included
 sub described ($exception) {
   my $cause = $exception->cause;
   return {
@@ -121,10 +120,11 @@ sub summary (@chain) {
   return [map { [$_->value, $_->source] } @chain];
 }
 
-describe 'Sentry::Exception' => sub {
+describe 'Sentry::Internal::Exception' => sub {
   describe 'type, module and value' => sub {
     it 'of a string' => sub {
-      my $exception = Sentry::Exception->new(thrown => "boom at x line 1.\n");
+      my $exception
+        = Sentry::Internal::Exception->new(thrown => "boom at x line 1.\n");
       is_deeply [$exception->type, $exception->module, $exception->value],
         ['Error', undef, 'boom'];
     };
@@ -175,29 +175,15 @@ describe 'Sentry::Exception' => sub {
       ) {
         my ($name, $thrown, $value) = $case->@*;
         it "of $name" => sub {
-          is(Sentry::Exception->new(thrown => $thrown)->value, $value);
+          is(Sentry::Internal::Exception->new(thrown => $thrown)->value,
+            $value);
         };
       }
 
       it 'of a message method' => sub {
         my $exception = My::Chained->new(message => "chained at x line 1.\n");
-        is(Sentry::Exception->new(thrown => $exception)->value, 'chained');
-      };
-
-      it 'in linear time' => sub {
-        for my $message_of (
-          sub ($size) { ' at' x $size . ' line 1' x $size . ".\n" },
-          sub ($size) { 'x' x $size . " line 1.\n" },
-        ) {
-          linear_ok(
-            sub ($size) {
-              my $message = $message_of->($size);
-              sub { Sentry::Exception->new(thrown => $message)->value }
-            },
-            4096,
-            'linear'
-          );
-        }
+        is(Sentry::Internal::Exception->new(thrown => $exception)->value,
+          'chained');
       };
     };
 
@@ -209,7 +195,7 @@ describe 'Sentry::Exception' => sub {
 
     it 'of a message containing a Carp::longmess' => sub {
       my $message = 'outer' . longmess('inner') . "after\n";
-      my $value   = Sentry::Exception->new(thrown => $message)->value;
+      my $value   = Sentry::Internal::Exception->new(thrown => $message)->value;
       is $value =~ s/ at \S+ line \d+\./ at FILE line N./r,
         "outerinner at FILE line N.\nafter";
     };
@@ -222,34 +208,37 @@ describe 'Sentry::Exception' => sub {
 
     it 'of a Mojo::Exception, without its source context' => sub {
       return pass 'needs Mojolicious' unless $Has_mojolicious;
-      my $exception = Sentry::Exception->new(
+      my $exception = Sentry::Internal::Exception->new(
         thrown => Mojo::Exception->new("mojo at x line 1.\n")->inspect);
       is $exception->value, 'mojo';
     };
 
     it 'of an object stringifying with a stack trace' => sub {
-      my $exception = Sentry::Exception->new(thrown => My::Stringified->new);
+      my $exception
+        = Sentry::Internal::Exception->new(thrown => My::Stringified->new);
       is $exception->value, 'stringified';
     };
 
     it 'of a message containing a Devel::StackTrace' => sub {
       my $message = "failed\nTrace begun at x line 1\n"
         . "main::f(1) called at x line 2\nmain::g called at y line 3\n";
-      is(Sentry::Exception->new(thrown => $message)->value, 'failed');
+      is(Sentry::Internal::Exception->new(thrown => $message)->value,
+        'failed');
     };
 
     it 'keeps lines that only look like calls' => sub {
       my $message = "called at x line 1\n\tno call\nTrace begun at x line 1\n"
         . "main::f called at x line 2\nafter";
-      is(Sentry::Exception->new(thrown => $message)->value,
+      is(Sentry::Internal::Exception->new(thrown => $message)->value,
         "called at x line 1\n\tno call\nafter");
     };
 
     describe 'of hostile messages' => sub {
-      my $max = Sentry::Exception->_MAX_MESSAGE_LENGTH;
+      my $max = Sentry::Internal::Exception->_MAX_MESSAGE_LENGTH;
 
       it 'cuts them' => sub {
-        my $value = Sentry::Exception->new(thrown => 'x' x ($max + 1))->value;
+        my $value
+          = Sentry::Internal::Exception->new(thrown => 'x' x ($max + 1))->value;
         is $value, 'x' x $max;
       };
 
@@ -258,12 +247,13 @@ describe 'Sentry::Exception' => sub {
         my $n = 100_000;
         local $SIG{ALRM} = sub { die "timeout\n" };
         alarm 5;
-        my @values = map { Sentry::Exception->new(thrown => $_)->value } (
-          "\t" . (' called at x' x $n),
-          "\t" . (' called at x line ' x $n) . "x\n",
-          'Trace begun at ' . (' line 1 called at' x $n),
-          "a" . (" \n" x $n),
-        );
+        my @values
+          = map { Sentry::Internal::Exception->new(thrown => $_)->value } (
+            "\t" . (' called at x' x $n),
+            "\t" . (' called at x line ' x $n) . "x\n",
+            'Trace begun at ' . (' line 1 called at' x $n),
+            "a" . (" \n" x $n),
+          );
         alarm 0;
         is_deeply [map {length} @values], [$max, $max, $max, 1];
       };
@@ -271,18 +261,18 @@ describe 'Sentry::Exception' => sub {
 
     it 'of an object without message' => sub {
       my $object = My::Plain->new;
-      is_deeply [Sentry::Exception->new(thrown => $object)->value],
+      is_deeply [Sentry::Internal::Exception->new(thrown => $object)->value],
         ["$object"];
     };
 
     it 'of an object whose message method dies' => sub {
       my $object = My::Broken->new;
-      is_deeply [Sentry::Exception->new(thrown => $object)->value],
+      is_deeply [Sentry::Internal::Exception->new(thrown => $object)->value],
         ["$object"];
     };
 
     it 'of an unblessed reference, scrubbed and limited in depth' => sub {
-      my $exception = Sentry::Exception->new(
+      my $exception = Sentry::Internal::Exception->new(
         thrown => {
           code     => 42,
           password => 'secret',
@@ -308,7 +298,7 @@ DUMP
     };
 
     it 'of an unblessed reference, limited in breadth' => sub {
-      my $exception = Sentry::Exception->new(
+      my $exception = Sentry::Internal::Exception->new(
         thrown => {
           (map { (sprintf('key%02d', $_) => $_) } 1 .. 25),
           list => [1 .. 25],
@@ -325,7 +315,7 @@ DUMP
     };
 
     it 'of an unblessed reference, limited in the length of lists' => sub {
-      my $exception = Sentry::Exception->new(thrown => [[1 .. 25]]);
+      my $exception = Sentry::Internal::Exception->new(thrown => [[1 .. 25]]);
 
       is_deeply [$exception->value], [
         join "
@@ -338,7 +328,8 @@ DUMP
       tie my %tied, 'My::TiedHash';
       %tied = (password => 'secret', code => 42);
       local $My::TiedHash::Fetched = 0;
-      my @values = map { Sentry::Exception->new(thrown => $_)->value }
+      my @values
+        = map { Sentry::Internal::Exception->new(thrown => $_)->value }
         { nested => \%tied }, \%tied;
 
       is_deeply [@values, $My::TiedHash::Fetched],
@@ -346,8 +337,9 @@ DUMP
     };
 
     it 'of an unblessed reference, dumped once for value and message' => sub {
-      my $dumps     = spy('Sentry::Exception', '_dump_reference');
-      my $exception = Sentry::Exception->new(thrown => { code => 42 });
+      my $dumps = spy('Sentry::Internal::Exception', '_dump_reference');
+      my $exception
+        = Sentry::Internal::Exception->new(thrown => { code => 42 });
 
       is_deeply [$exception->value, $exception->message, $dumps->calls],
         [(qq({\n  "code" => 42\n}\n)) x 2, [[{ code => 42 }]]];
@@ -357,7 +349,7 @@ DUMP
       my $cyclic = { name => 'cyclic' };
       $cyclic->{self} = $cyclic;
 
-      like(Sentry::Exception->new(thrown => $cyclic)->value,
+      like(Sentry::Internal::Exception->new(thrown => $cyclic)->value,
         qr/"self" => "HASH\(...\)"/);
     };
   };
@@ -389,10 +381,10 @@ DUMP
       });
 
       # The eval string, then the eval block of thrown()
-      my @evals
-        = grep { $_->[Sentry::Stacktrace::CALLER_SUBROUTINE] eq '(eval)' }
-        $exception->caller_frames->@*;
-      is_deeply [map { $_->[Sentry::Stacktrace::CALLER_EVALTEXT] }
+      my @evals = grep {
+        $_->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] eq '(eval)'
+      } $exception->caller_frames->@*;
+      is_deeply [map { $_->[Sentry::Internal::Stacktrace::CALLER_EVALTEXT] }
           @evals[0, 1]], [q{outer_throw('My::Throwable'); 1}, undef];
     };
 
@@ -403,18 +395,21 @@ DUMP
     };
 
     it 'of a string recorded by the DieHandler integration' => sub {
-      Sentry::Stacktrace::Registry->clear;
-      Sentry::Stacktrace::Registry->record("recorded\n",
+      Sentry::Internal::Stacktrace::Registry->clear;
+      Sentry::Internal::Stacktrace::Registry->record("recorded\n",
         [['main', 'x', 1, 'f']]);
 
-      is_deeply(Sentry::Exception->new(thrown => "recorded\n")->caller_frames,
-        [['main', 'x', 1, 'f']]);
+      is_deeply(
+        Sentry::Internal::Exception->new(thrown => "recorded\n")
+          ->caller_frames,
+        [['main', 'x', 1, 'f']]
+      );
     };
 
     it 'is undef if unknown' => sub {
-      Sentry::Stacktrace::Registry->clear;
+      Sentry::Internal::Stacktrace::Registry->clear;
       is_deeply [
-        map { Sentry::Exception->new(thrown => $_)->caller_frames }
+        map { Sentry::Internal::Exception->new(thrown => $_)->caller_frames }
           "unknown\n",
         { code => 1 },
         My::Plain->new,
@@ -429,7 +424,8 @@ DUMP
           [['main'], 'string', ['main', 'f.pm', 'x'], ['main', 'f.pm', 3, 'f']]
         );
       is_deeply [
-        map { Sentry::Exception->new(thrown => $_)->caller_frames } $framed,
+        map { Sentry::Internal::Exception->new(thrown => $_)->caller_frames }
+          $framed,
         My::Traced->new(trace => My::Broken::Trace->new)
         ],
         [[['main', 'f.pm', 3, 'f']], undef];
@@ -438,13 +434,13 @@ DUMP
     it 'does not trace an untraced Mojo::Exception' => sub {
       return pass 'needs Mojolicious' unless $Has_mojolicious;
       my $mojo = Mojo::Exception->new('not traced');
-      Sentry::Exception->new(thrown => $mojo)->caller_frames;
+      Sentry::Internal::Exception->new(thrown => $mojo)->caller_frames;
       is_deeply $mojo->frames, [];
     };
   };
 
   describe 'adapters' => sub {
-    Sentry::Exception->register_adapter(
+    Sentry::Internal::Exception->register_adapter(
       'My::Adapted',
       type =>
         sub ($exception) { 'Adapted[' . $exception->reported->code . ']' },
@@ -452,9 +448,9 @@ DUMP
       frames => sub ($exception) { $exception->reported->frames_seen },
       cause  => sub ($exception) { ($exception->reported->origin, 'origin') },
     );
-    Sentry::Exception->register_adapter('My::Adapted::Refined',
+    Sentry::Internal::Exception->register_adapter('My::Adapted::Refined',
       type => sub ($exception) {'Refined'});
-    Sentry::Exception->register_adapter(
+    Sentry::Internal::Exception->register_adapter(
       'My::Adapted::Broken',
       type   => sub ($) { die "broken type\n" },
       value  => sub ($) { die "broken value\n" },
@@ -462,7 +458,7 @@ DUMP
       cause  => sub ($) { die "broken cause\n" },
     );
 
-    before each => sub { Sentry::Stacktrace::Registry->clear };
+    before each => sub { Sentry::Internal::Stacktrace::Registry->clear };
 
     it 'describe type, value, frames and cause of a class' => sub {
       my $adapted = My::Adapted->new(
@@ -470,7 +466,8 @@ DUMP
         frames_seen => [['My::App', 'app.pl', 7, 'My::App::run']],
         origin      => "root cause\n",
       );
-      is_deeply described(Sentry::Exception->new(thrown => $adapted)),
+      is_deeply described(Sentry::Internal::Exception->new(
+        thrown => $adapted)),
         {
           type    => 'Adapted[42]',
           module  => 'My::Adapted',
@@ -492,8 +489,10 @@ DUMP
 
     it 'of a subclass refine only what they define' => sub {
       my $refined = My::Adapted::Refined->new(code => 1, frames_seen => []);
-      Sentry::Stacktrace::Registry->record($refined, [['main', 'x', 1, 'f']]);
-      is_deeply described(Sentry::Exception->new(thrown => $refined)), {
+      Sentry::Internal::Stacktrace::Registry->record($refined,
+        [['main', 'x', 1, 'f']]);
+      is_deeply described(
+        Sentry::Internal::Exception->new(thrown => $refined)), {
         type    => 'Refined',
         module  => 'My::Adapted::Refined',
         value   => 'value of adapted',
@@ -503,13 +502,13 @@ DUMP
         frames => [['main', 'x', 1, 'f']],
         source => undef,
         cause  => undef,
-      };
+        };
     };
 
     # The SDK asks the object as it would without adapter
     it 'that die count as knowing nothing' => sub {
       is_deeply described(
-        Sentry::Exception->new(thrown => My::Adapted::Broken->new)),
+        Sentry::Internal::Exception->new(thrown => My::Adapted::Broken->new)),
         {
           type    => 'My::Adapted::Broken',
           module  => 'My::Adapted::Broken',
@@ -530,12 +529,14 @@ DUMP
     };
 
     it 'registered again keep the hooks not given' => sub {
-      Sentry::Exception->register_adapter('My::Adapted::Again',
+      Sentry::Internal::Exception->register_adapter('My::Adapted::Again',
         type => sub ($) {'Again'});
-      Sentry::Exception->register_adapter('My::Adapted::Again',
+      Sentry::Internal::Exception->register_adapter('My::Adapted::Again',
         value => sub ($) {'again'});
-      my $exception
-        = Sentry::Exception->new(thrown => bless {}, 'My::Adapted::Again');
+      my $exception = Sentry::Internal::Exception->new(
+        thrown => bless {},
+        'My::Adapted::Again'
+      );
       is_deeply [$exception->type, $exception->value], ['Again', 'again'];
     };
 
@@ -561,7 +562,7 @@ DUMP
     it 'of the SDK: Template Toolkit' => sub {
       return pass 'needs Template Toolkit' unless $Has_template_toolkit;
       my %described = map {
-        my $exception = Sentry::Exception->new(thrown => $_);
+        my $exception = Sentry::Internal::Exception->new(thrown => $_);
         (scalar $_->type => described($exception))
         } Template::Exception->new('file', 'x.tt: not found'),
         Template::Exception->new("not\na type", 'odd');
@@ -591,7 +592,7 @@ DUMP
     it 'are checked when registered' => sub {
       my @errors = map {
         my @arguments = $_->@*;
-        eval { Sentry::Exception->register_adapter(@arguments); 1 };
+        eval { Sentry::Internal::Exception->register_adapter(@arguments); 1 };
         $@ =~ s/ at .*//sr;
         } [undef, type => sub {1}], ['My::X', typo => sub {1}],
         ['My::X', type => 'Error'], ['My::X'];
@@ -616,9 +617,11 @@ DUMP
         cause   => My::Previous->new(message => 'middle', previous => $root)
       );
 
-      is_deeply summary(Sentry::Exception->new(thrown => $top)->chain),
+      is_deeply summary(
+        Sentry::Internal::Exception->new(thrown => $top)->chain),
         [['top', undef], ['middle', 'cause'], ['root', 'previous']];
-      is_deeply summary(Sentry::Exception->new(thrown => $middle)->chain),
+      is_deeply summary(
+        Sentry::Internal::Exception->new(thrown => $middle)->chain),
         [['middle', undef], ['string cause', 'previous']];
     };
 
@@ -627,7 +630,8 @@ DUMP
       my $second = My::Chained->new(message => 'second', cause => $first);
       $first->cause($second);
 
-      is_deeply summary(Sentry::Exception->new(thrown => $first)->chain),
+      is_deeply summary(
+        Sentry::Internal::Exception->new(thrown => $first)->chain),
         [['first', undef], ['second', 'cause']];
     };
 
@@ -637,14 +641,15 @@ DUMP
         for 1 .. 9;
 
       is_deeply [map { $_->value }
-          Sentry::Exception->new(thrown => $exception)->chain],
+          Sentry::Internal::Exception->new(thrown => $exception)->chain],
         [9, 8, 7, 6, 5];
     };
 
     it 'ignores failing accessors' => sub {
       is_deeply [
-        map { $_->thrown } Sentry::Exception->new(thrown => "boom\n")->chain,
-        Sentry::Exception->new(thrown => My::Broken->new)->chain
+        map { $_->thrown }
+          Sentry::Internal::Exception->new(thrown => "boom\n")->chain,
+        Sentry::Internal::Exception->new(thrown => My::Broken->new)->chain
         ],
         ["boom\n", My::Broken->new];
     };

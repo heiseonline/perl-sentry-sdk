@@ -1,5 +1,5 @@
 package Local::IncomingTrace;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter 'import';
 

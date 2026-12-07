@@ -1,0 +1,151 @@
+package Sentry::Internal::Stacktrace::Origin;
+use Sentry::Internal::Base -base;
+
+use Config     qw(%Config);
+use Cwd        ();
+use File::Spec ();
+use List::Util qw(any first);
+
+# Tells whether the code of a frame belongs to the application or to a
+# library, and how to name its file.
+
+# Detection touches the file system and is the same for every frame of the
+# process
+my $Library_dirs;
+
+# Perl names files relative to the working directory it had when it loaded
+# them ($0, relative @INC entries). The one at loading the SDK is the
+# closest to that, also after the application changed it.
+my $Start_dir = Cwd::getcwd();
+
+# Code given with perl -e is the application's. Embedding interpreters
+# (mod_perl) name their own outermost frame -e, too: then $0 is the
+# server. Taken at loading, before applications set a process title.
+my $Program = $0;
+
+has project_root   => sub { Cwd::getcwd() };
+has program        => $Program;
+has library_dirs   => sub { $Library_dirs //= [_detect_library_dirs()] };
+has in_app_include => sub { [] };
+has in_app_exclude => sub { [] };
+
+# Modules named by in_app_include/in_app_exclude override the location
+sub is_in_app ($self, $module, $filename) {
+  return 1 if _has_module_prefix($module, $self->in_app_include);
+  return 0 if _has_module_prefix($module, $self->in_app_exclude);
+  return $self->program eq '-e' if $filename eq '-e';
+  return 0                      if defined $self->_library_dir_of($filename);
+
+  # Relative names are either relative to an application lib directory or no
+  # file at all (string eval, templates)
+  return 1 if !File::Spec->file_name_is_absolute($filename);
+
+  return _is_below(_path($filename), $self->_root);
+}
+
+# Templates are application code wherever the application keeps them
+# (a template root apart from the code, shared by several checkouts): the
+# project root does not tell. Only those shipped in a library are not.
+sub is_template_in_app ($self, $name, $file) {
+  return !!1 if _has_module_prefix($name, $self->in_app_include);
+  return !!0 if _has_module_prefix($name, $self->in_app_exclude);
+  return !defined $file || !defined $self->_library_dir_of($file);
+}
+
+# Relative names of existing files are made absolute; others (string eval,
+# -e, templates) are no file at all
+sub abs_path ($self, $filename) {
+  return $filename if File::Spec->file_name_is_absolute($filename);
+  my $path = _abs($filename);
+  return -f $path ? $path : $filename;
+}
+
+# Library files are named like their module (Mojo/Exception.pm), application
+# files relative to the project root
+sub filename ($self, $filename) {
+  my $library_dir = $self->_library_dir_of($filename);
+
+  return File::Spec->abs2rel(_abs($filename), $library_dir)
+    if defined $library_dir;
+  return File::Spec->abs2rel($filename, $self->_root)
+    if File::Spec->file_name_is_absolute($filename)
+    && _is_below(_path($filename), $self->_root);
+  return $filename;
+}
+
+# A path of the options: the file itself or any below the directory.
+# Relative ones are relative to the project root. Symbolic links are not
+# resolved, neither are they in the names of files perl reports.
+sub is_at_or_below ($self, $filename, $path) {
+  my $dir
+    = File::Spec->file_name_is_absolute($path)
+    ? _path($path)
+    : _path(File::Spec->catdir($self->_root, $path));
+  return _is_below(_path(_abs($filename)), $dir);
+}
+
+sub _library_dir_of ($self, $filename) {
+  my $path = _path(_abs($filename));
+  return first { _is_below($path, $_) } $self->library_dirs->@*;
+}
+
+# Perl's own and CPAN directories plus those of local::lib and Carton, which
+# may live inside the project root. Most specific first, so that
+# filenames are relative to the arch directory, not to its parent.
+sub _detect_library_dirs () {
+  my @config
+    = grep { defined && length }
+    @Config{
+    qw(privlibexp archlibexp sitelibexp sitearchexp vendorlibexp vendorarchexp)
+    };
+  my @local
+    = grep { !ref && m{(?:^|/)lib/perl5(?:/|$)|/(?:site|vendor)_perl(?:/|$)} }
+    @INC;
+
+  my %unique        = map  { (_path(_abs($_)) => 1) } @config, @local;
+  my @longest_first = sort { length $b <=> length $a } keys %unique;
+  return @longest_first;
+}
+
+sub _has_module_prefix ($module, $prefixes) {
+  return 0 if !defined $module;
+  return any { $module eq $_ || index($module, "${_}::") == 0 } $prefixes->@*;
+}
+
+sub _is_below ($path, $dir) {
+  return $path eq $dir || index($path, $dir eq '/' ? '/' : "$dir/") == 0;
+}
+
+# Unknown if the working directory is gone: then nothing is below it
+sub _root ($self) {
+  my $root = $self->project_root;
+  return defined $root ? _path(_abs($root)) : "\0";
+}
+
+sub _abs ($file) {
+  return File::Spec->rel2abs($file, $Start_dir);
+}
+
+sub _path ($file) {
+  my $path = "$file";
+  $path =~ s{(?<=.)/+\z}{};
+  return $path;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Internal::Stacktrace::Origin - Internal: application code or library
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Tells
+whether the file of a stack trace frame belongs to the application or to a
+library and how to name the file: relative to the project root or to its
+library directory. See L<Sentry::SDK/"project_root"> and
+L<Sentry::SDK/"in_app_include, in_app_exclude">.
+
+=cut

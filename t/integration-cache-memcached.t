@@ -9,7 +9,7 @@ use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::CacheMemcached;
-use Sentry::JSON qw(false true);
+use Sentry::Internal::JSON qw(false true);
 use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;

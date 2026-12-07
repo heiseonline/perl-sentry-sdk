@@ -1,14 +1,14 @@
 package Sentry::FeatureFlags;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use B              ();
-use Scalar::Util   qw(blessed);
-use Sentry::JSON   qw(false true);
-use Sentry::Logger qw(logger);
-use Sentry::Util   qw(described);
+use B                        ();
+use Scalar::Util             qw(blessed);
+use Sentry::Internal::JSON   qw(false true);
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Value  qw(described);
 
-# https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/
-# As sentry-python's FlagBuffer: the flags evaluated last, at most CAPACITY.
+# https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#tracking-feature-flag-evaluations:
+# the flags evaluated last, at most CAPACITY.
 
 use constant CAPACITY => 100;
 
@@ -81,8 +81,7 @@ sub clone ($self) {
   );
 }
 
-# Like sentry-python merging scopes: the flags of later buffers count as
-# evaluated after those of earlier ones
+# The flags of later buffers count as evaluated after those of earlier ones
 sub merged ($class, @buffers) {
   my $merged = $class->new;
   for my $buffer (@buffers) {
@@ -99,6 +98,8 @@ sub to_context ($self) {
     ],
   };
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

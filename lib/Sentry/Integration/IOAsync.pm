@@ -1,5 +1,5 @@
 package Sentry::Integration::IOAsync;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Hash::Util::FieldHash            qw(fieldhash);
 use List::Util                       qw(none);
@@ -172,6 +172,8 @@ sub _created_by_application () {
   }
   return !!0;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

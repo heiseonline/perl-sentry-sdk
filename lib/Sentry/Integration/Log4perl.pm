@@ -1,12 +1,12 @@
 package Sentry::Integration::Log4perl;
-use Sentry::Base 'Sentry::Integration::Logging';
+use Sentry::Internal::Base 'Sentry::Integration::Logging';
 
 use Sentry::Instrumentation ();
 
-use Sentry::Integration::Log4perl::TracingCall ();
-use Sentry::Instrumentation::Patcher           ();
-use Sentry::Scope                              ();
-use Sentry::Severity                           ();
+use Sentry::Internal::Integration::Log4perl::TracingCall ();
+use Sentry::Instrumentation::Patcher                     ();
+use Sentry::Scope                                        ();
+use Sentry::Severity                                     ();
 
 # The origin of its Sentry logs
 sub origin ($self) {'auto.log.log4perl'}
@@ -90,7 +90,7 @@ sub incompatibility ($self, $module) {
 our $Tracing_call;    ## no critic (Variables::ProhibitPackageVars)
 
 # Carp's stack trace leaves out the wrapper's frame
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub _collecting_lines ($level, $hand_over_name) {
   my $glob = do {
@@ -122,7 +122,7 @@ sub _collecting_lines ($level, $hand_over_name) {
 
     # Recorded at the latest when the call ends, e.g. by exit
     local $Tracing_call
-      = Sentry::Integration::Log4perl::TracingCall->new(\&_record,
+      = Sentry::Internal::Integration::Log4perl::TracingCall->new(\&_record,
         $logger->{category}, $level);
 
     # Perl 5.34 warns of a redefined sub, though the glob is localized
@@ -209,7 +209,7 @@ sub _custom_severity ($level) {
   return $standard && _SEVERITY->{$standard};
 }
 
-# strict, warnings and signatures of Sentry::Base are in effect for the file
+# strict, warnings and signatures of Sentry::Internal::Base are in effect for the file
 package Sentry::Integration::Log4perl::Appender;    ## no critic (Modules::ProhibitMultiplePackages)
 
 # Called as Log4perl calls appenders. Returns false: Log4perl counts the
@@ -219,6 +219,8 @@ sub log ($self, $params, $category, $level) {
     sub { $self->{on_log}->($category, $level, $params->{message}) });
   return 0;
 }
+
+Sentry::Internal::Base::clean_namespace('Sentry::Integration::Log4perl');
 
 1;
 

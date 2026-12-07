@@ -4,15 +4,15 @@ use Local::Spec;
 
 use Carp ();
 use Exception::Class ('My::TracedError');
-use File::Basename qw(dirname);
-use File::Spec     ();
-use Local::Mock    qw(stub);
-use Sentry::JSON   qw(decode_json encode_json);
+use File::Basename         qw(dirname);
+use File::Spec             ();
+use Local::Mock            qw(stub);
+use Sentry::Internal::JSON qw(decode_json encode_json);
 use Sentry::SDK;
-use Sentry::Stacktrace::LocalVariables;
-use Sentry::Stacktrace::Origin;
-use Sentry::Stacktrace::Registry;
-use Sentry::Clock;
+use Sentry::Internal::Stacktrace::LocalVariables;
+use Sentry::Internal::Stacktrace::Origin;
+use Sentry::Internal::Stacktrace::Registry;
+use Sentry::Internal::Clock;
 use Sentry::Transport::Memory;
 use Tie::Hash ();
 use Try::Tiny;
@@ -23,11 +23,11 @@ our $Transport;
 # Where Sentry::Fake (defined by the tests) is loaded from to pass for a
 # module of the SDK: only those of the SDK's directory are. Not a lexical,
 # see $Transport.
-our $SDK_FAKE = dirname($INC{'Sentry/Stacktrace.pm'}) . '/Fake.pm';
+our $SDK_FAKE = dirname($INC{'Sentry/SDK.pm'}) . '/Fake.pm';
 
 sub init (%options) {
   $Transport = Sentry::Transport::Memory->new;
-  Sentry::Stacktrace::Registry->clear;
+  Sentry::Internal::Stacktrace::Registry->clear;
   # The spec runner lives below the project root, but is no application
   # code: its frames would take the place of those of this file
   Sentry::SDK->init({
@@ -346,7 +346,8 @@ describe 'Local variables of stack frames' => sub {
     local $INC{'Sentry/Fake.pm'} = $SDK_FAKE;
     eval { Sentry::Fake::throws() };
 
-    is(Sentry::Stacktrace::Registry->variables_for("internal\n"), undef);
+    is(Sentry::Internal::Stacktrace::Registry->variables_for("internal\n"),
+      undef);
   };
 
   it 'go to the innermost frames of a recursion' => sub {
@@ -369,7 +370,7 @@ describe 'Local variables of stack frames' => sub {
     local $INC{'Sentry/Fake.pm'} = $SDK_FAKE;
     eval { Sentry::Fake::croaks() };
 
-    is(Sentry::Stacktrace::Registry->variables_for($@), undef);
+    is(Sentry::Internal::Stacktrace::Registry->variables_for($@), undef);
   };
 
   it 'are those of the caller of croak and confess' => sub {
@@ -390,7 +391,7 @@ describe 'Local variables of stack frames' => sub {
     it "are those of the thrower under CGI::Carp $import" => sub {
       my $code = <<~"PERL";
         use CGI::Carp $import;
-        use Sentry::JSON qw(encode_json);
+        use Sentry::Internal::JSON qw(encode_json);
         use Sentry::SDK;
         use Sentry::Transport::Memory;
         my \$transport = Sentry::Transport::Memory->new;
@@ -425,13 +426,14 @@ describe 'Local variables of stack frames' => sub {
   };
 };
 
-describe 'Sentry::Stacktrace::LocalVariables' => sub {
-  my $local_variables = Sentry::Stacktrace::LocalVariables->new;
-  my $frames          = sub { Sentry::Stacktrace->from_caller->caller_frames };
+describe 'Sentry::Internal::Stacktrace::LocalVariables' => sub {
+  my $local_variables = Sentry::Internal::Stacktrace::LocalVariables->new;
+  my $frames
+    = sub { Sentry::Internal::Stacktrace->from_caller->caller_frames };
 
   it 'takes the innermost 5 frames of the application only' => sub {
-    my $variables = Sentry::Stacktrace::LocalVariables->new(
-      origin => Sentry::Stacktrace::Origin->new(
+    my $variables = Sentry::Internal::Stacktrace::LocalVariables->new(
+      origin => Sentry::Internal::Stacktrace::Origin->new(
         in_app_exclude => ['My::Lib', 'Local::Spec']
       )
     );
@@ -480,9 +482,9 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
 
   # Counted at every throw, also of exceptions caught right away
   it 'takes the stacks of up to 200 throws per second' => sub {
-    my $variables = Sentry::Stacktrace::LocalVariables->new;
+    my $variables = Sentry::Internal::Stacktrace::LocalVariables->new;
     my $now       = 1000;
-    stub('Sentry::Clock', 'system_monotonic', sub () {$now});
+    stub('Sentry::Internal::Clock', 'system_monotonic', sub () {$now});
     my @taken = map { $variables->capture($frames->()) } 1 .. 250;
     $now++;
     push @taken, $variables->capture($frames->());
@@ -496,7 +498,7 @@ describe 'Events' => sub {
 
   # Within one second
   my $events_with_variables = sub ($throws, $reported) {
-    stub('Sentry::Clock', 'system_monotonic', sub () {1000});
+    stub('Sentry::Internal::Clock', 'system_monotonic', sub () {1000});
     eval { calls_fails() } for 1 .. $throws;
     my @variables = map {
       eval { calls_fails() };

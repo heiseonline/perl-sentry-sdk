@@ -1,16 +1,16 @@
 package Sentry::Instrumentation::HttpClient;
-use Sentry::Base 'Sentry::Instrumentation';
+use Sentry::Internal::Base 'Sentry::Instrumentation';
 
 use Sentry::Instrumentation::HttpClient::FailedRequests ();
 use Sentry::Instrumentation::HttpClient::Request        ();
-use Sentry::JSON                                        qw(true);
+use Sentry::Internal::JSON                              qw(true);
 use Sentry::Scope                                       ();
-use Sentry::Stacktrace                                  ();
-use Sentry::Tracing::Baggage                            qw(with_sentry_entries);
+use Sentry::Internal::Stacktrace                        ();
+use Sentry::Internal::Tracing::Baggage                  qw(with_sentry_entries);
 
 # Its frames sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # What a client library sending its requests over HTTP (e.g. GraphQL::Client)
 # knows about the request it is sending, for the HTTP client integration
@@ -43,7 +43,7 @@ sub request ($self, $method, $url) {
   my $details = $Request_details // {};
   return Sentry::Instrumentation::HttpClient::Request->new(
     Sentry::Scope->get_client->get_options->{enable_http_request_source}
-    ? (caller_frames => Sentry::Stacktrace->frames_from_caller)
+    ? (caller_frames => Sentry::Internal::Stacktrace->frames_from_caller)
     : (),
     method => $method,
     url => $self->scrubber(($details->{sensitive_query_parameters} // [])->@*)
@@ -110,8 +110,6 @@ sub record_response ($self, $span, $request, %response) {
   $self->_add_request_source($span, $request) if $span;
   if ($span && $status) {
     $span->set_http_status($status);
-
-    # As the JavaScript SDK records it
     $span->set_attribute('http.response.body.size' => $body_size)
       if defined $body_size;
   }
@@ -227,13 +225,15 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
   return;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::HttpClient - Internal: what HTTP client integrations record
+Sentry::Instrumentation::HttpClient - What HTTP client integrations record
 
 =head1 SYNOPSIS
 
@@ -258,10 +258,13 @@ Sentry::Instrumentation::HttpClient - Internal: what HTTP client integrations re
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. The
+The
 building block of the integrations of HTTP clients, a
 L<Sentry::Instrumentation>: span (op C<http.client>), breadcrumb (type and
 category C<http>) and trace headers of an outgoing request.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 METHODS
 

@@ -1,5 +1,5 @@
 package Sentry::Integration::LibXSLT;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
@@ -9,7 +9,7 @@ use Sentry::DataScrubber  ();
 
 # Its wrappers sit between the application and XML::LibXSLT: croak reports
 # the application's line, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.template.libxslt'}
 
@@ -83,6 +83,8 @@ sub _name_of_source ($source) {
     ? Sentry::DataScrubber->from_current_client->url($uri)
     : $uri;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

@@ -1,5 +1,5 @@
 package Local::Recipe;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter 'import';
 use Cwd            qw(abs_path);

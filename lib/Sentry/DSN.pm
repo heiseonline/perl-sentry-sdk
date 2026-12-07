@@ -1,8 +1,8 @@
 package Sentry::DSN;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Socket      qw(AF_INET AF_INET6 inet_ntop inet_pton);
-use Sentry::URL ();
+use Socket                qw(AF_INET AF_INET6 inet_ntop inet_pton);
+use Sentry::Internal::URL ();
 
 # Loopback and private networks: a DSN pointing there is a local or
 # in-house relay. Only IP literals count, a host name may resolve anywhere.
@@ -35,7 +35,7 @@ has host_port  => sub ($self) { $self->_url->host_port };
 has org_id => sub ($self) { ($self->host // '') =~ /\Ao(\d+)\./ ? $1 : undef };
 
 sub parse ($package, $url) {
-  return $url && Sentry::DSN->new(_url => Sentry::URL->parse($url));
+  return $url && Sentry::DSN->new(_url => Sentry::Internal::URL->parse($url));
 }
 
 # With the secret key, if any: for the SDK's own processes
@@ -56,7 +56,7 @@ use constant _DEFAULT_PORTS => { http => 80, https => 443 };
 # Below /api/<project id>/: envelope, store, security, minidump ...
 sub is_endpoint ($self, $url) {
   my $project_id = $self->project_id // return !!0;
-  my $parsed     = Sentry::URL->parse($url);
+  my $parsed     = Sentry::Internal::URL->parse($url);
   return !!0 if lc($parsed->host // '') ne lc($self->host // '');
   return !!0 if _port($parsed) ne _port($self->_url);
   my $prefix = ($self->path // '') . "/api/$project_id/";
@@ -95,23 +95,24 @@ sub _is_private_address ($host) {
 
 sub _parse_user ($self, $auth) {
   my ($user) = split /:/, $auth, 2;
-  return defined $user ? Sentry::URL::unescape($user) : undef;
+  return defined $user ? Sentry::Internal::URL::unescape($user) : undef;
 }
 
 sub _parse_pass ($self, $auth) {
   my (undef, $pass) = split /:/, $auth, 2;
-  return defined $pass ? Sentry::URL::unescape($pass) : undef;
+  return defined $pass ? Sentry::Internal::URL::unescape($pass) : undef;
 }
 
-# Like sentry-python: the project id is the last segment, all digits, the
-# path what comes before it. Unlike there, a trailing slash is tolerated, as
-# it always was.
+# The project id is the last segment, all digits, the path what comes
+# before it. A trailing slash is tolerated, as it always was.
 has _path_parts => sub ($self) {
   my $path = ($self->_url->path // '') =~ s{/\z}{}r;
   my ($prefix, $last) = $path =~ m{\A(.*)/([^/]*)\z}s;
   return [$prefix, $last] if defined $last && $last =~ /\A\d+\z/;
   return [$path, undef];
 };
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 
@@ -189,7 +190,7 @@ asks.
 =head2 to_string
 
 The DSN as given, secret key included: for the SDK's own processes (see
-L<Sentry::Transport::SenderProcess>), never for events.
+C<Sentry::Internal::Transport::SenderProcess>), never for events.
 
 =head2 to_public_string
 

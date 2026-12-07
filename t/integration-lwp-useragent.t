@@ -11,7 +11,7 @@ use Mock::LWP::UserAgent;
 use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Integration::LwpUserAgent;
-use Sentry::JSON qw(encode_json);
+use Sentry::Internal::JSON qw(encode_json);
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 

@@ -1,5 +1,5 @@
 package Sentry::Integration::MongoDB;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
@@ -7,12 +7,12 @@ use List::Util                       qw(any);
 use Scalar::Util                     qw(blessed);
 use Sentry::DataScrubber             ();
 use Sentry::Instrumentation::Patcher ();
-use Sentry::JSON                     qw(encode_json);
+use Sentry::Internal::JSON           qw(encode_json);
 use Sentry::Scope                    ();
-use Sentry::Util                     qw(truncate);
+use Sentry::Internal::Text           qw(truncate);
 
 # Spans for the commands of the official driver, from its command
-# monitoring events, like sentry-python's PyMongo integration
+# monitoring events
 
 sub origin ($self) {'auto.db.mongodb'}
 
@@ -59,7 +59,7 @@ my %SAFE_STAGES = map { ($_ => 1) } qw($limit $skip);
 use constant {
   _MASKED      => '"?"',
   _FILTERED    => '"[Filtered]"',
-  _MORE        => '"[MaxProperties ~]"',         # as Sentry::Normalizer
+  _MORE        => '"[MaxProperties ~]"',       # as Sentry::Internal::Normalizer
   _MORE_FIELDS => '"...":"[MaxProperties ~]"',
   _MAX_DEPTH   => 10,
   _MAX_BREADTH => 100,
@@ -351,6 +351,8 @@ sub _fields ($document) {
     if $document->isa('Tie::IxHash');
   return ();
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

@@ -2,14 +2,14 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Client::Buffer::Batch;
-use Sentry::Client::Buffer::Spans;
+use Sentry::Internal::Client::Buffer::Batch;
+use Sentry::Internal::Client::Buffer::Spans;
 
-describe 'Sentry::Client::Buffer' => sub {
+describe 'Sentry::Internal::Client::Buffer' => sub {
   my $buffer;
 
   before each => sub {
-    $buffer = Sentry::Client::Buffer::Batch->new(
+    $buffer = Sentry::Internal::Client::Buffer::Batch->new(
       item_type => 'log',
       max_items => 3,
       interval  => 5
@@ -55,16 +55,21 @@ describe 'Sentry::Client::Buffer' => sub {
   };
 };
 
-describe 'Sentry::Client::Buffer::Spans' => sub {
+describe 'Sentry::Internal::Client::Buffer::Spans' => sub {
   it 'needs the dynamic sampling context of the traces it sends' => sub {
     is_deeply [
       map {
         my @args = @$_;
-        eval { Sentry::Client::Buffer::Spans->new(@args); 1 } ? undef : $@
+        eval { Sentry::Internal::Client::Buffer::Spans->new(@args); 1 }
+          ? undef
+          : $@
       } [],
       [sampling_context_of => sub ($root) { {} }]
       ],
-      ["Sentry::Client::Buffer::Spans needs sampling_context_of\n", undef];
+      [
+        "Sentry::Internal::Client::Buffer::Spans needs sampling_context_of\n",
+        undef
+      ];
   };
 };
 

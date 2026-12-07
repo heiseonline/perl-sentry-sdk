@@ -1,5 +1,5 @@
 package Local::FakeServer;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 use IO::Select       ();
 use IO::Socket::INET ();

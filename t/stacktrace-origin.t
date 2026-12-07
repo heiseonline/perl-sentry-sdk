@@ -5,13 +5,13 @@ use Local::Spec;
 use Config     qw(%Config);
 use Cwd        qw(getcwd);
 use File::Spec ();
-use Sentry::Stacktrace::Origin;
+use Sentry::Internal::Stacktrace::Origin;
 
-describe 'Sentry::Stacktrace::Origin' => sub {
+describe 'Sentry::Internal::Stacktrace::Origin' => sub {
   my $origin;
 
   before each => sub {
-    $origin = Sentry::Stacktrace::Origin->new(
+    $origin = Sentry::Internal::Stacktrace::Origin->new(
       project_root => '/app',
       library_dirs =>
         ['/perl/lib/5.40/darwin', '/perl/lib/5.40', '/app/local/lib/perl5'],
@@ -39,7 +39,7 @@ describe 'Sentry::Stacktrace::Origin' => sub {
     it 'treats -e as application code only in a perl -e program' => sub {
       is_deeply [
         map {
-          !!Sentry::Stacktrace::Origin->new(program => $_)
+          !!Sentry::Internal::Stacktrace::Origin->new(program => $_)
             ->is_in_app('main', '-e')
         } '-e',
         '/usr/sbin/apache2'
@@ -124,7 +124,7 @@ describe 'Sentry::Stacktrace::Origin' => sub {
     before all => sub {
       local @INC = (@INC, '/carton/local/lib/perl5', '/srv/my-app/lib');
       $library_dirs = { map { ($_ => 1) }
-          Sentry::Stacktrace::Origin::_detect_library_dirs() };
+          Sentry::Internal::Stacktrace::Origin::_detect_library_dirs() };
     };
 
     it 'contains the directories perl installs modules to' => sub {

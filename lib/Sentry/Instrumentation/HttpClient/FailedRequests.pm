@@ -1,9 +1,9 @@
 package Sentry::Instrumentation::HttpClient::FailedRequests;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Hash::Util::FieldHash               qw(fieldhash);
-use List::Util                          qw(any);
-use Sentry::Tracing::PropagationTargets ();
+use Hash::Util::FieldHash                         qw(fieldhash);
+use Sentry::Internal::StatusCodes                 ();
+use Sentry::Internal::Tracing::PropagationTargets ();
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors:
 # which responses the HTTP client integrations capture as errors, by the
@@ -11,8 +11,8 @@ use Sentry::Tracing::PropagationTargets ();
 # [min, max] ranges) and failed_request_targets (matched like
 # trace_propagation_targets)
 has enabled      => !!0;
-has status_codes => sub { [] };
-has targets      => sub { Sentry::Tracing::PropagationTargets->new };
+has status_codes => sub { Sentry::Internal::StatusCodes->new };
+has targets      => sub { Sentry::Internal::Tracing::PropagationTargets->new };
 
 # Asked for per response: one per client's options, which never change
 fieldhash my %Of_options;
@@ -20,17 +20,16 @@ fieldhash my %Of_options;
 sub of_options ($class, $options) {
   return $Of_options{$options} //= $class->new(
     enabled      => !!$options->capture_failed_requests,
-    status_codes => $options->failed_request_status_codes,
-    targets      => Sentry::Tracing::PropagationTargets->new(
+    status_codes =>
+      Sentry::Internal::StatusCodes->of($options->failed_request_status_codes),
+    targets => Sentry::Internal::Tracing::PropagationTargets->new(
       targets => $options->failed_request_targets
     ),
   );
 }
 
 sub captures_status ($self, $status) {
-  return $self->enabled
-    && any { ref $_ ? $status >= $_->[0] && $status <= $_->[1] : $status == $_ }
-    $self->status_codes->@*;
+  return $self->enabled && $self->status_codes->contains($status);
 }
 
 sub captures_url ($self, $url) {
@@ -40,6 +39,8 @@ sub captures_url ($self, $url) {
 sub captures ($self, $status, $url) {
   return $self->captures_status($status) && $self->targets->matches($url);
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

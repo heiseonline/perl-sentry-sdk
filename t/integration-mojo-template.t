@@ -10,12 +10,12 @@ use Mojo::Exception;
 use Mojo::Template;
 use Mojolicious;
 use Sentry::Client;
-use Sentry::Exception;
-use Sentry::JSON qw(decode_json encode_json true);
+use Sentry::Internal::Exception;
+use Sentry::Internal::JSON qw(decode_json encode_json true);
 use Sentry::Scope;
 use Sentry::Integration::MojoTemplate;
-use Sentry::Stacktrace;
-use Sentry::Stacktrace::Origin;
+use Sentry::Internal::Stacktrace;
+use Sentry::Internal::Stacktrace::Origin;
 use Sentry::Transport::Memory;
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Sentry::Instrumentation::Patcher qw(restore_all);
@@ -40,17 +40,21 @@ for my $name (keys %templates) {
 my $HELPER_DIE_LINE;
 my $STACK;
 
-my $origin = Sentry::Stacktrace::Origin->new;
+my $origin = Sentry::Internal::Stacktrace::Origin->new;
 
 # The frames of templates as sent, of frames in caller() layout
 sub template_frames ($caller_frames) {
-  my $frames = Sentry::Stacktrace->new(origin => $origin,
-    caller_frames => $caller_frames)->frames;
+  my $frames = Sentry::Internal::Stacktrace->new(
+    origin        => $origin,
+    caller_frames => $caller_frames
+  )->frames;
   return [grep { ($_->{module} // '') =~ /\.html\.ep\z/ }
     map { decode_json(encode_json($_)) } $frames->@*];
 }
 
-sub take_stack { $STACK = Sentry::Stacktrace->from_caller->caller_frames }
+sub take_stack {
+  $STACK = Sentry::Internal::Stacktrace->from_caller->caller_frames;
+}
 
 # The spans sent of a root span as hashes of description (name), op, data
 # (attributes of the integration), status and timestamp (end)
@@ -92,7 +96,7 @@ sub rendered_by_app (@renderings) {
 sub template_frames_of_render (@rendering) {
   my (undef, $outputs) = rendered_by_app(@rendering)->@*;
   return template_frames(
-    Sentry::Exception->new(thrown => $outputs->[0])->caller_frames);
+    Sentry::Internal::Exception->new(thrown => $outputs->[0])->caller_frames);
 }
 
 sub fails_in_helper { $HELPER_DIE_LINE = __LINE__; die "boom\n" }
@@ -230,9 +234,10 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   it 'names templates in stacks taken while template code runs' => sub {
     rendered_by_app(['live/stack', format => 'html']);
     my @frames
-      = map { decode_json(encode_json($_)) }
-      Sentry::Stacktrace->new(origin => $origin, caller_frames => $STACK)
-      ->frames->@*;
+      = map { decode_json(encode_json($_)) } Sentry::Internal::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => $STACK
+      )->frames->@*;
 
     is_deeply [
       [grep { ($_->{module} // '') =~ /\.html\.ep\z/ } @frames],
@@ -279,7 +284,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       = $mt->name('template "y.html.ep"')->render(qq{y\n% die "y\\n";\n});
 
     is_deeply template_frames(
-      Sentry::Exception->new(thrown => $output)->caller_frames),
+      Sentry::Internal::Exception->new(thrown => $output)->caller_frames),
       [{
         in_app   => true,
         module   => 'y.html.ep',
@@ -356,7 +361,8 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
         namespace => 'Mojo::Template::Sandbox::deadbeef'
       );
       my $output = $mt->render("line 1\n<% main::fails_in_helper(); %>\n");
-      my @frames = Sentry::Stacktrace->new(caller_frames => $output->frames)
+      my @frames
+        = Sentry::Internal::Stacktrace->new(caller_frames => $output->frames)
         ->frames->@[-2, -1];
 
       # The template frame is named like the template file, also as
@@ -408,7 +414,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
         Sentry::Client->new(_options => $options));
 
       is_deeply [map { $_->module // '' }
-          Sentry::Stacktrace->new(caller_frames => $output->frames)
+          Sentry::Internal::Stacktrace->new(caller_frames => $output->frames)
           ->frames->@[-1]], ['Mojo::Template::Sandbox::cafe'];
     };
   }
@@ -420,7 +426,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       name      => 'template "x.html.ep"',
       namespace => 'My::App'
     )->render('x');
-    my @frames = Sentry::Stacktrace->new(
+    my @frames = Sentry::Internal::Stacktrace->new(
       caller_frames => [
         ['My::App', '/app/lib/My/App.pm', 3, 'My::App::helper'],
         ['My::App', '/app/lib/My/App.pm', 9, 'My::App::run'],
@@ -442,7 +448,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       namespace => 'Mojo::Template::Sandbox::deadbeef'
     );
     my $output = $mt->render('<% die "boom"; %>');
-    my $frame  = Sentry::Stacktrace->new(
+    my $frame  = Sentry::Internal::Stacktrace->new(
       origin        => $origin,
       caller_frames => $output->frames
     )->frames->[-1];

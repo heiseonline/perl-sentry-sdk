@@ -1,26 +1,26 @@
 package Plack::Middleware::SentrySDK;
-use Sentry::Base 'Plack::Middleware';
+use Sentry::Internal::Base 'Plack::Middleware';
 
-use Plack::Middleware::SentrySDK::Body             ();
+use Sentry::Internal::Plack::Body                  ();
 use Plack::Util                                    ();
-use Sentry::Guard                                  ();
+use Sentry::Internal::Guard                        ();
 use Sentry::Integration::DieHandler                ();
-use Sentry::Runtime                                qw(PSGI);
+use Sentry::Internal::Runtime                      qw(PSGI);
 use Sentry::Scope                                  ();
 use Sentry::Scope::Context                         ();
 use Sentry::SDK                                    ();
-use Sentry::Stacktrace                             ();
+use Sentry::Internal::Stacktrace                   ();
 use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
 
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # call is called through the closure of Plack::Component->to_app: a
 # layer, see Sentry::Integration::HiddenFrames
-Sentry::Stacktrace->register_frame_filter(
+Sentry::Internal::Stacktrace->register_frame_filter(
   __PACKAGE__,
-  kind  => Sentry::Stacktrace::SDK_CODE,
+  kind  => Sentry::Internal::Stacktrace::SDK_CODE,
   layer => ['call']
 );
 
@@ -34,7 +34,7 @@ sub prepare_app ($self) {
   Sentry::SDK->init(\%options) if %options;
 
   # Also the parent process of preforking servers, which serves no request
-  Sentry::Runtime->runs_web_application;
+  Sentry::Internal::Runtime->runs_web_application;
   return;
 }
 
@@ -49,7 +49,8 @@ sub call ($self, $env) {
     my ($request, $response);
     guarded(sub {
       # Not under CGI (Plack::Handler::CGI)
-      Sentry::Runtime->serves_requests(PSGI) if !$env->{'psgi.run_once'};
+      Sentry::Internal::Runtime->serves_requests(PSGI)
+        if !$env->{'psgi.run_once'};
 
       my $data = Sentry::Instrumentation::Web::RequestData::Env->new(
         environment => $env);
@@ -64,7 +65,7 @@ sub call ($self, $env) {
 
     # Servers like plackup in development wrap the application in a die
     # handler of their own
-    $response = Sentry::Guard->capturing(
+    $response = Sentry::Internal::Guard->capturing(
       sub {
         Sentry::Integration::DieHandler->in_front(sub { $self->app->($env) });
       },
@@ -109,7 +110,7 @@ sub _responded ($env, $request, $res) {
 
   if (@$res > 2) {
     guarded(sub { _set_content_length($env, $res) });
-    $res->[2] = Plack::Middleware::SentrySDK::Body->new(
+    $res->[2] = Sentry::Internal::Plack::Body->new(
       body     => $res->[2],
       on_close => sub {
         guarded(sub { $request->release });
@@ -150,6 +151,8 @@ sub _release_after_response ($env, $request) {
   };
   return 1;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

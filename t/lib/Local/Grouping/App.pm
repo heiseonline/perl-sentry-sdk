@@ -1,5 +1,5 @@
 package Local::Grouping::App;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Sentry::SDK;
 use Try::Tiny;

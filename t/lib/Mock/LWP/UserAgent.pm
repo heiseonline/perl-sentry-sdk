@@ -1,5 +1,5 @@
 package Mock::LWP::UserAgent;
-use Sentry::Base 'LWP::UserAgent';
+use Sentry::Internal::Base 'LWP::UserAgent';
 
 use HTTP::Response;
 use Local::HttpStatus qw(HTTP_OK);
@@ -12,13 +12,13 @@ has die_with         => undef;
 # Those of LWP::UserAgent this mock sets
 sub _arguments ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
   return (
-    Sentry::Base::attributes($class),
+    Sentry::Internal::Base::attributes($class),
     qw(max_redirect requests_redirectable)
   );
 }
 
 sub new ($class, @args) {
-  return Sentry::Base::new(
+  return Sentry::Internal::Base::new(
     $class,
     max_redirect          => 7,
     requests_redirectable => ['GET', 'HEAD'],

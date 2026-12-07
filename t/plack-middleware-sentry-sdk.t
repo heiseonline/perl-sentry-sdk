@@ -10,13 +10,13 @@ BEGIN {
 use CGI ();
 use Mock::Sentry::Delivery;
 use Sentry::DSN;
-use Sentry::JSON qw(decode_json encode_json);
+use Sentry::Internal::JSON qw(decode_json encode_json);
 use Sentry::Integration::CGIApplication;
 use Sentry::SDK;
 use Sentry::Test::Clock;
 use Sentry::Transport::Http;
 use Sentry::Transport::Memory;
-use Sentry::Transport::Queue;
+use Sentry::Internal::Transport::Queue;
 use Scalar::Util qw(weaken);
 
 my $transport;
@@ -77,11 +77,11 @@ sub summaries () {
 {
 
   package My::Error;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   has [qw(message cause)];
 
   package My::App;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->start_mode('dies');
@@ -91,7 +91,7 @@ sub summaries () {
   sub dies ($self) { die "run mode died\n" }
 
   package My::Routed;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->start_mode('show');
@@ -106,7 +106,7 @@ sub summaries () {
 
 our $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
   my $path = $env->{PATH_INFO};
-  push @held, Sentry::Transport::Queue->is_held;
+  push @held, Sentry::Internal::Transport::Queue->is_held;
   Sentry::SDK->configure_scope(sub ($scope) {
     $scope->set_transaction_name('GET My::Page');
   }) if $path =~ m{\A/renamed};
@@ -125,7 +125,7 @@ our $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
   return sub ($responder) {
     my $writer = $responder->([200, ['Content-Type' => 'text/plain']]);
     $writer->write('streamed');
-    push @held, Sentry::Transport::Queue->is_held;
+    push @held, Sentry::Internal::Transport::Queue->is_held;
     $writer->close;
     }
     if $path eq '/stream';
@@ -173,7 +173,7 @@ sub serve (%args) {
       if (ref $body eq 'ARRAY') { push @body, @$body }
       else {
         while (defined(my $line = $body->getline)) { push @body, $line }
-        push @held, Sentry::Transport::Queue->is_held;
+        push @held, Sentry::Internal::Transport::Queue->is_held;
         $body->close;
       }
       return;
@@ -184,9 +184,9 @@ sub serve (%args) {
     );
   };
   ref $res eq 'CODE' ? $res->($write) : $write->($res);
-  push @held, Sentry::Transport::Queue->is_held;
+  push @held, Sentry::Internal::Transport::Queue->is_held;
   $_->($env) for ($env->{'psgix.cleanup.handlers'} // [])->@*;
-  push @held, Sentry::Transport::Queue->is_held;
+  push @held, Sentry::Internal::Transport::Queue->is_held;
   return join '', @body;
 }
 
@@ -212,7 +212,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
   };
 
   after each => sub {
-    Sentry::Transport::Queue->reset_all;
+    Sentry::Internal::Transport::Queue->reset_all;
   };
 
   # Requests are the release health of a server, not its processes

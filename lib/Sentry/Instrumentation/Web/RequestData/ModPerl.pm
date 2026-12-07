@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::Web::RequestData::ModPerl;
-use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 # An Apache2::RequestRec. It must not be used once the request has ended:
 # its memory belongs to the request's pool, so it is let go (see detach).
@@ -71,18 +71,23 @@ sub _r ($self) {
   return $self->r // die "the request has ended\n";
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::RequestData::ModPerl - Internal: request data of a mod_perl request
+Sentry::Instrumentation::Web::RequestData::ModPerl - Request data of a mod_perl request
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads an
+See L<Sentry::Instrumentation::Web::RequestData>. Reads an
 L<Apache2::RequestRec>: method, URL, query string, headers and cookies.
 It never reads the body, which belongs to the application's handler.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =cut

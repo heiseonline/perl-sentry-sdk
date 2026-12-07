@@ -23,6 +23,9 @@
          "examples",
          "author",
          "builder"
+      ],
+      "namespace" : [
+         "Sentry::Internal"
       ]
    },
    "optional_features" : {

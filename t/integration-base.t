@@ -4,12 +4,12 @@ use Local::Spec;
 
 use Errno          ();
 use Local::Capture qw(stderr_of);
-use Sentry::Integration;
+use Sentry::Internal::Integration;
 use Sentry::Integration::Base;
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Scope;
 use Sentry::SDK;
-use Sentry::Util qw(as_sdk_io);
+use Sentry::Internal::SdkIo qw(as_sdk_io);
 
 {
 
@@ -28,7 +28,7 @@ use Sentry::Util qw(as_sdk_io);
 {
 
   package My::Passing;
-  use Sentry::Base 'Sentry::Integration::Base';
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
 
   sub install ($self) {
     $self->patch('My::Library', 'My::Library', 'fill',
@@ -40,7 +40,7 @@ use Sentry::Util qw(as_sdk_io);
 
   # Relies on more than it patches, e.g. private methods
   package My::Fragile;
-  use Sentry::Base 'Sentry::Integration::Base';
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
 
   has method => 'fetch';
 
@@ -57,7 +57,7 @@ use Sentry::Util qw(as_sdk_io);
 describe 'An integration whose preconditions fail' => sub {
   before each => sub {
     Sentry::Instrumentation::Patcher::restore_all();
-    Sentry::Integration->reset_installed;
+    Sentry::Internal::Integration->reset_installed;
     Sentry::Integration::Base->_reset_disabled;
   };
 
@@ -104,7 +104,7 @@ describe 'An integration whose preconditions fail' => sub {
 describe 'A patched function' => sub {
   before each => sub {
     Sentry::Instrumentation::Patcher::restore_all();
-    Sentry::Integration->reset_installed;
+    Sentry::Internal::Integration->reset_installed;
   };
 
   it "can assign to the caller's arguments" => sub {
@@ -124,7 +124,7 @@ describe 'A patched function' => sub {
 
   # Changes $! before it calls the original, as SDK code may
   package My::Clobbering;
-  use Sentry::Base 'Sentry::Integration::Base';
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
 
   sub install ($self) {
     $self->patch('My::Library', 'My::Library', 'errno',
@@ -135,7 +135,7 @@ describe 'A patched function' => sub {
 describe 'The original of a patched function' => sub {
   before each => sub {
     Sentry::Instrumentation::Patcher::restore_all();
-    Sentry::Integration->reset_installed;
+    Sentry::Internal::Integration->reset_installed;
   };
 
   it 'sees $! as the application left it' => sub {
@@ -153,7 +153,7 @@ describe 'The original of a patched function' => sub {
 describe "The SDK's own I/O" => sub {
   before each => sub {
     Sentry::Instrumentation::Patcher::restore_all();
-    Sentry::Integration->reset_installed;
+    Sentry::Internal::Integration->reset_installed;
     Sentry::Integration::Base->_reset_disabled;
   };
 

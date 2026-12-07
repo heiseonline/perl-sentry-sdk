@@ -11,3 +11,8 @@ name = "Sentry-SDK"
 # configuration and the pinned tool versions
 [FileGatherer]
 exclude_match = ['^tidy-all$', '^perlimports\.toml$', '^xt/author/', '^xt/mod_perl/', '^xt/e2e/', '^xt/bench/', '^sentry-spec-compliance\.json$', '^xt/cookbook/']
+
+# Sentry::Internal:: is not public API: PAUSE and MetaCPAN leave it out
+[no_index]
+directory = ['t', 'xt', 'inc', 'share', 'eg', 'examples', 'author', 'builder']
+namespace = ['Sentry::Internal']

@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::Web::RequestData::Mojo;
-use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 use Mojo::Parameters;
 
@@ -61,17 +61,22 @@ sub body ($self, $scrubber) {
   return $scrubber->body($self->req->body_params->to_hash);
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::RequestData::Mojo - Internal: request data of a Mojolicious request
+Sentry::Instrumentation::Web::RequestData::Mojo - Request data of a Mojolicious request
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads a
+See L<Sentry::Instrumentation::Web::RequestData>. Reads a
 L<Mojo::Message::Request>; the body only as form parameters.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =cut

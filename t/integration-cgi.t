@@ -5,7 +5,7 @@ use Local::Spec;
 use Local::Capture qw(capture);
 use File::Temp     qw(tempfile);
 use IO::Socket::INET;
-use Sentry::JSON qw(decode_json);
+use Sentry::Internal::JSON qw(decode_json);
 
 # Scripts run as a web server runs CGI scripts: a process of their own,
 # the request in its environment
@@ -29,11 +29,11 @@ my $sentry;
 END {
   if ($sentry) {
     open my $out, '>', $ENV{TEST_SENT_FILE} or die $!;
-    print {$out} Sentry::JSON::encode_json(
+    print {$out} Sentry::Internal::JSON::encode_json(
       { events => $sentry->events, root_spans => $sentry->root_spans });
   }
 }
-use Sentry::JSON ();
+use Sentry::Internal::JSON ();
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 
@@ -112,7 +112,7 @@ Sentry::SDK->init({
   transport      => Sentry::Transport::Memory->new,
   traces_sampler => sub {
     my ($context) = @_;
-    print STDERR Sentry::JSON::encode_json({
+    print STDERR Sentry::Internal::JSON::encode_json({
       map  { ($_ => $context->{$_}) }
       grep { /\A(?:url|http\.request)\./ } keys %$context
     });

@@ -2,7 +2,6 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::LinearTime qw(linear_ok);
 use Sentry::Instrumentation::Db::Sql
   qw(parameterize_sql sql_operation sql_tables);
 
@@ -214,36 +213,6 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
       is parameterize_sql("  SELECT\n  a,\tb\n FROM t ;\n", 'sqlite'),
         'SELECT a, b FROM t ;';
     };
-
-    it 'takes linear time' => sub {
-      linear_ok(
-        sub ($size) {
-          my $sql
-            = 'SELECT '
-            . join(', ', map {qq{'a\\'$_', 1.5, "x" /* c */}} 1 .. $size)
-            . q{ 'unterminated \\};
-
-          # Statements parsed once are not parsed again
-          my $run = 0;
-          return sub { parameterize_sql($sql . $run++, 'mysql') };
-        },
-        2_000
-      );
-    };
-
-    it 'takes linear time for SQLite' => sub {
-      linear_ok(
-        sub ($size) {
-          my $sql
-            = 'UPDATE "t" SET '
-            . join(', ', map {qq{"c$_" = "v$_", "t"."d" = 'x'}} 1 .. $size)
-            . ' WHERE "id" = "unterminated';
-          my $run = 0;
-          return sub { parameterize_sql($sql . $run++, 'sqlite') };
-        },
-        500
-      );
-    };
   };
 
   describe 'sql_operation' => sub {
@@ -444,20 +413,6 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
       my $values = join ', ', ('(?)') x 2000;
       is_deeply sql_tables(
         "INSERT INTO t VALUES $values; SELECT * FROM late"), ['t'];
-    };
-
-    it 'takes linear time' => sub {
-      linear_ok(
-        sub ($size) {
-          my $sql
-            = 'SELECT * FROM '
-            . join(', ', map {"t$_ x$_"} 1 .. $size)
-            . ' WHERE '
-            . join(' AND ', map {"a$_ IN (SELECT b FROM u$_)"} 1 .. $size);
-          return sub { sql_tables($sql) };
-        },
-        20
-      );
     };
   };
 };

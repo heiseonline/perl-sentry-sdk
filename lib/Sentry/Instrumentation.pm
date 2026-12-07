@@ -1,20 +1,20 @@
 package Sentry::Instrumentation;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Exporter                         qw(import);
-use List::Util                       qw(first);
-use Sentry::DataScrubber             ();
-use Sentry::Guard                    ();
-use Sentry::Logger                   qw(logger);
-use Sentry::Normalizer               ();
-use Sentry::Scope                    ();
-use Sentry::Stacktrace               ();
-use Sentry::Transport::ClientReports qw(NO_PARENT_SPAN);
-use Sentry::Try                      qw(try_catch);
+use Exporter                                   qw(import);
+use List::Util                                 qw(first);
+use Sentry::DataScrubber                       ();
+use Sentry::Internal::Guard                    ();
+use Sentry::Internal::Logger                   qw(logger);
+use Sentry::Internal::Normalizer               ();
+use Sentry::Scope                              ();
+use Sentry::Internal::Stacktrace               ();
+use Sentry::Internal::Transport::ClientReports qw(NO_PARENT_SPAN);
+use Sentry::Internal::Try                      qw(try_catch);
 
 # Its frames sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # Likewise for DBIx::Class, which reports its exceptions at the first frame
 # outside of its packages and of those such a frame's package names here
@@ -100,7 +100,7 @@ sub run_in_span ($span, $code, $on_finish = undef) {
   # Finishes the span while perl unwinds, without catching the exception:
   # a rethrow would call the application's die handler once more
   my $guard = ($span || $on_finish)
-    && Sentry::Guard->new(\&_unwound, $span, $on_finish);
+    && Sentry::Internal::Guard->new(\&_unwound, $span, $on_finish);
 
   my $want = wantarray;
   my @result;
@@ -175,8 +175,8 @@ sub set_attributes ($self, $span, $attributes) {
 # application sets is sent as it set it. Like the extra data of events:
 # normalized first (no cycles, objects as their string or TO_JSON data).
 sub scrubbed_attributes ($self, $attributes) {
-  my $normalizer
-    = Sentry::Normalizer->for_event(Sentry::Scope->get_client->get_options);
+  my $normalizer = Sentry::Internal::Normalizer->for_event(
+    Sentry::Scope->get_client->get_options);
   my %normalized = $attributes->%*;
   $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
   return $self->scrubber->event_data(\%normalized);
@@ -218,13 +218,13 @@ sub scrubber ($self, @sensitive_names) {
 # qualified, so that it holds the package
 sub add_code_source ($self, $span, $caller_frames) {
   my $client     = Sentry::Scope->get_client;
-  my $stacktrace = Sentry::Stacktrace->new(
+  my $stacktrace = Sentry::Internal::Stacktrace->new(
     caller_frames => $caller_frames,
     $client->stacktrace_options, include_source_context => 0
   );
-  # Code of string evals counts as the application's (see
-  # Sentry::Stacktrace::Origin), also that of libraries such as HTTP::Tiny,
-  # whose get and friends are made with one: it names no file to go to
+# Code of string evals counts as the application's (see
+# Sentry::Internal::Stacktrace::Origin), also that of libraries such as HTTP::Tiny,
+# whose get and friends are made with one: it names no file to go to
   my $frame
     = first { $_->in_app && $_->filename !~ /\A\(eval [0-9]+\)\z/ }
     reverse $stacktrace->frames->@*
@@ -240,18 +240,22 @@ sub add_code_source ($self, $span, $caller_frames) {
   return;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Instrumentation - Internal: what integrations record, scrubbed
+Sentry::Instrumentation - What integrations record, scrubbed
 
 =head1 SYNOPSIS
 
-  package Sentry::Integration::Foo;
-  use Sentry::Base 'Sentry::Integration::Base';
+  package My::Integration::Foo;
+  use parent 'Sentry::Integration::Base';
+  use feature 'signatures';
+  no warnings 'experimental::signatures';
 
   sub install ($self) {
     $self->patch(
@@ -272,7 +276,7 @@ Sentry::Instrumentation - Internal: what integrations record, scrubbed
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. The
+The
 building block every integration records its calls with: spans,
 breadcrumbs and attributes. What it records is scrubbed when it is
 recorded (see
@@ -286,6 +290,18 @@ L<Sentry::Instrumentation::Db> (queries) are built on this one;
 L<Sentry::Instrumentation::Cache> (functions for cache operations) and
 L<Sentry::Instrumentation::Web::Request> (requests served) stand apart. An integration gets its building block from
 L<Sentry::Integration::Base/"instrumentation">.
+
+=head1 STABILITY
+
+This module and those under it (L<Sentry::Instrumentation::HttpClient>,
+L<Sentry::Instrumentation::Db>, L<Sentry::Instrumentation::Db::Sql>,
+L<Sentry::Instrumentation::Cache>, L<Sentry::Instrumentation::Patcher> and
+C<Sentry::Instrumentation::Web::*>) are public API: the building blocks of
+the SDK's integrations, for integrations of other libraries alike. What
+their documentation describes changes incompatibly only with a new major
+version of the SDK; undocumented methods and those starting with an
+underscore are not part of it. Modules under C<Sentry::Internal::> never
+are (see L<Sentry::SDK/"PUBLIC API">).
 
 =head1 ATTRIBUTES
 
@@ -423,12 +439,12 @@ session cookie of the request served and C<@sensitive_names>.
 =head2 add_code_source
 
   $instrumentation->add_code_source($span,
-    Sentry::Stacktrace->frames_from_caller);
+    Sentry::Internal::Stacktrace->frames_from_caller);
 
 Adds the innermost frame of the application's code (see
 L<Sentry::SDK/"in_app_include, in_app_exclude">) among C<$caller_frames>
 (frames in the layout of C<caller>, as
-C<< Sentry::Stacktrace->frames_from_caller >> returns them) to the span, as
+C<< Sentry::Internal::Stacktrace->frames_from_caller >> returns them) to the span, as
 C<code.file.path>, C<code.line.number> and C<code.function.name> (fully
 qualified, e.g. C<My::Repository::find>), the attributes
 L<enableDbQuerySource|https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource>

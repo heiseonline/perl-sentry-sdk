@@ -1,20 +1,20 @@
 package Sentry::Integration::Logging;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use Carp                         ();
-use List::Util                   qw(any);
-use Scalar::Util                 qw(blessed);
-use Sentry::Exception            ();
-use Sentry::Logger               qw(logger);
-use Sentry::Scope                ();
-use Sentry::Severity             ();
-use Sentry::Stacktrace::Registry ();
+use Carp                                   ();
+use List::Util                             qw(any);
+use Scalar::Util                           qw(blessed);
+use Sentry::Internal::Exception            ();
+use Sentry::Internal::Logger               qw(logger);
+use Sentry::Scope                          ();
+use Sentry::Severity                       ();
+use Sentry::Internal::Stacktrace::Registry ();
 
 has level => Sentry::Severity::INFO;
-# Like sentry-python 3: messages are breadcrumbs, errors reach Sentry as
-# the exceptions the die handler and the frameworks capture
+# Messages are breadcrumbs, errors reach Sentry as the exceptions the die
+# handler and the frameworks capture
 has event_level => undef;
 # Sentry logs from this severity on, with the option enable_logs
 has logs_level => Sentry::Severity::INFO;
@@ -41,8 +41,7 @@ use constant _LOG_LEVEL => {
   Sentry::Severity::FATAL   => 'fatal',
 };
 
-# Logger name patterns => regex, for all logging integrations, like
-# sentry-python's ignore_logger
+# Logger name patterns => regex, for all logging integrations
 my %Ignored;
 
 # Set while a message is recorded: whatever the SDK logs meanwhile (e.g. a
@@ -87,8 +86,8 @@ sub wants ($self, $severity) {
     || $self->_sends_log($rank));
 }
 
-# Like the official SDKs, what the application logs becomes Sentry logs
-# only if it opted in: they count against a quota
+# What the application logs becomes Sentry logs only if it opted in: they
+# count against a quota. Spec: telemetry/logs/#auto-emitted-logs
 sub _sends_log ($self, $rank) {
   return !!($self->_logs_enabled && _reaches($rank, $self->logs_level));
 }
@@ -102,7 +101,7 @@ sub _reaches ($rank, $threshold) {
 use constant _RECORD_OPTIONS => { breadcrumb_only => 1, stack => 1 };
 
 # Records a message the application's logger wrote: an event from
-# event_level on, then a breadcrumb from level on, like sentry-python.
+# event_level on, then a breadcrumb from level on.
 # $parts are what the application passed the logger, which joins them with
 # $separator. %options: breadcrumb_only, the logger dies right after the
 # message, and that exception is the event; stack, the lines of a stack
@@ -162,9 +161,9 @@ sub _without_trailing_newlines ($message) {
   return ($message // '') =~ s/\n+\z//r;
 }
 
-# A message carrying an exception is reported as that exception, as
-# sentry-python does for records with exc_info, unless it has been
-# captured already (e.g. by a framework integration, which logs it, too)
+# A message carrying an exception is reported as that exception, unless it
+# has been captured already (e.g. by a framework integration, which logs
+# it, too)
 sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
   my ($exception, $reported) = _carried_exception($parts);
   return if $reported;
@@ -175,7 +174,8 @@ sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
     ? $client->event_from_exception($exception,
       { mechanism => { type => $self->origin, handled => !!1 } })
     : {};
-  Sentry::Stacktrace::Registry->mark_reported($exception) if defined $exception;
+  Sentry::Internal::Stacktrace::Registry->mark_reported($exception)
+    if defined $exception;
 
   my $scrubber = $self->instrumentation->scrubber;
   Sentry::Scope->get_current_scope->capture_event(
@@ -200,28 +200,33 @@ sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
 sub _carried_exception ($parts) {
   for my $part (grep {defined} $parts->@*) {
     if (!ref $part) {
-      my $thrown = Sentry::Stacktrace::Registry->message_ending($part) // next;
-      return ($thrown, Sentry::Stacktrace::Registry->is_reported($thrown));
+      my $thrown
+        = Sentry::Internal::Stacktrace::Registry->message_ending($part) // next;
+      return ($thrown,
+        Sentry::Internal::Stacktrace::Registry->is_reported($thrown));
     }
     if (!blessed $part) {
-      next if !Sentry::Stacktrace::Registry->knows($part);
-      return ($part, Sentry::Stacktrace::Registry->is_reported($part));
+      next if !Sentry::Internal::Stacktrace::Registry->knows($part);
+      return ($part,
+        Sentry::Internal::Stacktrace::Registry->is_reported($part));
     }
 
     # Mojolicious logs a string exception it caught wrapped in a new
     # Mojo::Exception
     my $text = $part->can('message') && $part->message;
     return ($part, 1)
-      if Sentry::Stacktrace::Registry->is_reported($part)
+      if Sentry::Internal::Stacktrace::Registry->is_reported($part)
       || ( defined $text
         && !ref $text
-        && Sentry::Stacktrace::Registry->is_reported($text));
+        && Sentry::Internal::Stacktrace::Registry->is_reported($text));
     return ($part, 0)
-      if Sentry::Stacktrace::Registry->knows($part)
-      || Sentry::Exception->new(thrown => $part)->caller_frames;
+      if Sentry::Internal::Stacktrace::Registry->knows($part)
+      || Sentry::Internal::Exception->new(thrown => $part)->caller_frames;
   }
   return;
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

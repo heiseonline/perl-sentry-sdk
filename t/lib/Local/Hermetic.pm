@@ -1,5 +1,5 @@
 package Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use File::Spec       ();
 use IO::Socket::INET ();
