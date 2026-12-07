@@ -574,6 +574,39 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
+  # Spec: foundations/client/data-collection/#file-path-collection
+  describe 'file_name()' => sub {
+    my @paths = (
+      '/srv/exports/jane-doe.zip', 'C:\\Users\\jane\\cv.PDF',
+      'archive.tar.gz',            '/srv/data/',
+      'invoice.janedoe',           'report.2024',
+      'README',                    '.profile',
+      '',                          '/',
+      undef,
+    );
+
+    it 'keeps only a common extension without send_default_pii' => sub {
+      is_deeply [map { $scrubber->file_name($_) } @paths],
+        [
+          '[Filtered].zip', '[Filtered].PDF',
+          '[Filtered].gz',  '[Filtered]',
+          '[Filtered]',     '[Filtered]',
+          '[Filtered]',     '[Filtered]',
+          undef,            undef,
+          undef,
+        ];
+    };
+
+    it 'gives the base name with send_default_pii' => sub {
+      is_deeply [map { $pii_scrubber->file_name($_) } @paths],
+        [
+          'jane-doe.zip',    'cv.PDF',      'archive.tar.gz', 'data',
+          'invoice.janedoe', 'report.2024', 'README',         '.profile',
+          undef,             undef,         undef,
+        ];
+    };
+  };
+
   describe 'source_code()' => sub {
     it 'masks literals assigned to sensitive names' => sub {
       my @lines = (

@@ -76,7 +76,7 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
       [
         AZ_OK,
         [[
-          'file.zip.write',                     'out.zip',
+          'file.zip.write',                     '[Filtered].zip',
           { 'file.size' => -s "$dir/out.zip" }, 'ok',
           'auto.file.archive_zip'
         ]]
@@ -89,7 +89,14 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
     my $data = { 'file.size' => -s $file };
 
     is_deeply [$zip->numberOfMembers, spans()],
-      [2, [['file.zip.read', 'in.zip', $data, 'ok', 'auto.file.archive_zip']]];
+      [
+        2,
+        [[
+          'file.zip.read', '[Filtered].zip',
+          $data,           'ok',
+          'auto.file.archive_zip'
+        ]]
+      ];
   };
 
   it 'records extracting, member by member or the tree' => sub {
@@ -111,12 +118,12 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
         [AZ_OK, AZ_OK],
         [
           [
-            'file.zip.extract', 'in.zip',
+            'file.zip.extract', '[Filtered].zip',
             $archive,           'ok',
             'auto.file.archive_zip'
           ],
           [
-            'file.zip.extract',    'single.txt',
+            'file.zip.extract',    '[Filtered].txt',
             { 'file.size' => 30 }, 'ok',
             'auto.file.archive_zip'
           ],
@@ -135,7 +142,10 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
     my $zip = Archive::Zip->new;
 
     is_deeply [$zip->addTree("$dir/src", 'src'), spans()],
-      [AZ_OK, [['file.zip.add', 'src', {}, 'ok', 'auto.file.archive_zip']]];
+      [
+        AZ_OK,
+        [['file.zip.add', '[Filtered]', {}, 'ok', 'auto.file.archive_zip']]
+      ];
   };
 
   it 'sets the status error for status codes other than AZ_OK' => sub {
@@ -146,7 +156,11 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
     is_deeply [$status, spans()],
       [
         AZ_IO_ERROR,
-        [['file.zip.read', 'missing.zip', {}, 'error', 'auto.file.archive_zip']]
+        [[
+          'file.zip.read', '[Filtered].zip',
+          {},              'error',
+          'auto.file.archive_zip'
+        ]]
       ];
   };
 
@@ -164,7 +178,7 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
       ->extractToFileNamed({ name => "$dir/extracted.txt" });
 
     is_deeply [map { $_->{name} } sent_spans()->@*],
-      ['out.zip', 'extracted.txt'];
+      ['[Filtered].zip', '[Filtered].txt'];
   };
 
   it 'records nothing without a client' => sub {
@@ -174,13 +188,28 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
       [AZ_OK, []];
   };
 
-  it 'adds the path with send_default_pii' => sub {
+  # Spec: foundations/client/data-collection/#file-path-collection
+  it 'names the file and adds its path only with send_default_pii' => sub {
     with_options(Sentry::Scope->get_client, send_default_pii => 1);
     my $zip = Archive::Zip->new;
     $zip->writeToFileNamed("$dir/out.zip");
 
-    is_deeply attributes_of(sent_spans()->[0]),
-      { 'file.path' => "$dir/out.zip", 'file.size' => -s "$dir/out.zip", };
+    is_deeply spans(),
+      [[
+        'file.zip.write', 'out.zip',
+        { 'file.path' => "$dir/out.zip", 'file.size' => -s "$dir/out.zip" },
+        'ok', 'auto.file.archive_zip'
+      ]];
+  };
+
+  it 'keeps no part of the name but a common extension' => sub {
+    my $zip = Archive::Zip->new;
+    $zip->addString('content', 'one.txt');
+    $zip->writeToFileNamed("$dir/$_")
+      for 'no-extension', 'odd.ext;rm', '.hidden', 'jane.doe';
+
+    is_deeply [map { $_->{name} } sent_spans()->@*],
+      ['[Filtered]', '[Filtered]', '[Filtered]', '[Filtered]'];
   };
 
   # The span is named after its op then

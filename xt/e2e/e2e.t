@@ -1017,13 +1017,13 @@ subtest 'ZIP archives' => sub {
   my @operations = sort { $a->{start_timestamp} <=> $b->{start_timestamp} }
     grep { $_->{op} =~ /\Afile\.zip\./ } (entry($export, 'spans') // [])->@*;
   is_deeply [map { join ' ', $_->{op}, $_->{description}, ($_->{status} // '') eq 'error' ? 'error' : () } @operations], [
-    'file.zip.add templates',
-    'file.zip.write export.zip',
-    'file.zip.read export.zip',
-    'file.zip.extract export.zip',    # the archive extracted from
-    'file.zip.read last-month.zip error',
-  ], 'a span per operation';
-  my ($read) = grep { $_->{description} eq 'export.zip' && $_->{op} eq 'file.zip.read' } @operations;
+    'file.zip.add [Filtered]',
+    'file.zip.write [Filtered].zip',
+    'file.zip.read [Filtered].zip',
+    'file.zip.extract [Filtered].zip',    # the archive extracted from
+    'file.zip.read [Filtered].zip error',
+  ], 'a span per operation, without file names (no PII)';
+  my ($read) = grep { $_->{op} eq 'file.zip.read' && ($_->{status} // '') ne 'error' } @operations;
   ok $read && $read->{data}{'file.size'} > 0,
     'the size of the archive' or diag explain $read && $read->{data};
   ok !(grep { exists $_->{data}{'file.path'} } @operations), 'no paths (no PII)';

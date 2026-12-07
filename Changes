@@ -403,6 +403,11 @@ Revision history for Sentry-SDK
       key, jwt, bearer, sso, saml, csrf, xsrf, credentials, session, sid,
       identity) are filtered, anywhere in the name and in any case, as
       the spec demands: also e.g. "keyword" or "author".
+    - Spans of Archive::Zip are named "[Filtered].zip" (a common
+      extension only) without send_default_pii, instead of the file's base name,
+      which may name a person or customer
+      (https://develop.sentry.dev/sdk/foundations/client/data-collection/#file-path-collection).
+      New: Sentry::DataScrubber->file_name.
 
     Sending
 

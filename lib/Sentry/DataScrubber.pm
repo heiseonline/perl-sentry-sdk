@@ -14,6 +14,7 @@ use Sentry::Internal::DataScrubber::Text ();
 use Sentry::Internal::DataScrubber::Url  qw(FILTERED);
 use Sentry::Internal::JSON               qw(decode_json encode_json);
 use Sentry::Internal::Parameterize       qw(parameterize_key);
+use Sentry::Internal::Text               qw(base_name);
 use Sentry::Internal::Try                qw(try_catch);
 use Sentry::Scope                        ();
 
@@ -218,6 +219,25 @@ sub _max_body_size ($self) {
 # send_default_pii, as in request names made from URLs.
 sub key ($self, $key) {
   return $self->send_default_pii ? $key : parameterize_key($key);
+}
+
+# Extensions that tell the kind of file and nothing about its content:
+# any other suffix (".janedoe", ".2024") may be part of the name
+use constant _FILE_EXTENSIONS => {
+  map { ($_ => 1) }
+    qw(7z bmp bz2 csv doc docx eml gif gz htm html ics jpeg
+    jpg js json log md mp3 mp4 odp ods odt pdf png ppt pptx rar rtf svg tar
+    tgz tif tiff tsv txt wav webp xls xlsx xml xz yaml yml zip zst)
+};
+
+# Spec: foundations/client/data-collection/#file-path-collection
+sub file_name ($self, $path) {
+  my $name = base_name($path) // return undef;
+  return $name if $self->send_default_pii;
+  my ($extension) = $name =~ /.\.([^.]+)\z/s;
+  return FILTERED
+    . (defined $extension
+      && _FILE_EXTENSIONS->{ lc $extension } ? ".$extension" : '');
 }
 
 sub url ($self, $url) {
@@ -674,6 +694,17 @@ exceeds C<max_request_body_size> or is no valid JSON.
 A cache key, object key or file path as recorded: without
 L</send_default_pii>, its C<:>- or C</>-separated parts that look like ids
 or tokens replaced by C<*>.
+
+=head2 file_name
+
+  my $name = $scrubber->file_name('/srv/exports/jane-doe.zip');
+  # "[Filtered].zip", with send_default_pii "jane-doe.zip"
+
+The name of a file an integration works on, for span names: its base
+name only with L</send_default_pii>, else C<[Filtered]> followed by the
+extension if it is a common one (C<.zip>, C<.pdf>, C<.csv> ...), as file
+names may name people or customers. Undef for a path without a name, such
+as C<undef>, C<''> or C</>.
 
 =head2 text
 

@@ -528,6 +528,8 @@ Sentry::Test->stop;
   instead of `code.function` and `code.namespace`),
   `OPTIONS` requests are not traced, errors carry the loaded modules,
   `capture_message` with `attach_stacktrace` sends a synthetic exception,
+  Archive::Zip spans are named `[Filtered].zip` without
+  `send_default_pii`, instead of the file's name,
   CGI::Application requests are named after method, class and run mode
   (`GET My::App#show`), and exceptions of the logging integrations have
   the mechanism of their origin (e.g. `auto.log.log4perl`). Adapt searches
