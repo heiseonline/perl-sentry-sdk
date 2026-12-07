@@ -23,7 +23,12 @@ my $transport;
 
 sub init (%options) {
   $transport = Sentry::Transport::Memory->new;
-  Sentry::SDK->init({ transport => $transport, release => '1.0', %options });
+  Sentry::SDK->init({
+    transport             => $transport,
+    release               => '1.0',
+    auto_session_tracking => 0,
+    %options
+  });
   return;
 }
 

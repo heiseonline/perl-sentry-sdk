@@ -57,7 +57,7 @@ sub add ($self, $name, $item, $send_now = !!0) {
   $self->_send($buffer)
     if $buffer->add($item)
     || $send_now
-    || $buffer->hands_over_at_once($self->sender);
+    || $buffer->hands_over_at_once($self->sender, $item);
   return;
 }
 

@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(capture);
+use Local::Fork    qw(in_child);
 use Local::HttpServer;
 use Local::Mock            qw(stub);
 use Local::Scopes          qw(fresh_scopes);
@@ -52,20 +53,38 @@ sub envelopes () {
 }
 
 # The session of the program; ($n) the nth the test started, which
-# lasted as long as the clock was advanced
+# lasted as long as the clock was advanced. Keys given undef are left out.
 sub application_session ($n = 1, %payload) {
+  my %session = (
+    sid       => Sentry::Test::Ids->session_id($n),
+    init      => true,
+    started   => '2026-01-01T00:00:30.000Z',
+    timestamp => '2026-01-01T00:00:30.000Z',
+    duration  => 0,
+    status    => 'exited',
+    attrs     => { release => 'app@1.0', environment => 'production' },
+    %payload,
+  );
   return [
     session => {
-      sid       => Sentry::Test::Ids->session_id($n),
-      init      => true,
-      started   => '2026-01-01T00:00:30.000Z',
-      timestamp => '2026-01-01T00:00:30.000Z',
-      duration  => 0,
-      status    => 'exited',
-      attrs     => { release => 'app@1.0', environment => 'production' },
-      %payload,
+      map { defined $session{$_} ? ($_ => $session{$_}) : () } keys %session
     }
   ];
+}
+
+# The first update of one still running
+sub running_session ($n = 1, %payload) {
+  return application_session($n, status => 'ok', duration => undef, %payload);
+}
+
+# A later update, $seconds after EPOCH
+sub later_update ($n, $seconds, %payload) {
+  return application_session(
+    $n,
+    init => undef,
+    seq  => (EPOCH + $seconds) * 1000,
+    %payload
+  );
 }
 
 # The counts of requests, of those started in the minute of EPOCH
@@ -131,6 +150,199 @@ describe 'Release health' => sub {
             )
           ]
         ];
+    };
+
+    # Sentry takes no update of a session started five days before: a
+    # long-running program must not keep it back until it exits
+    # Spec: telemetry/sessions/#session-updates-and-sending
+    it 'sends its state with each event that changes it after a minute' =>
+      sub {
+        init();
+        $clock->advance(60);
+        Sentry::SDK->capture_exception("handled\n");
+        my $first = envelopes;
+        Sentry::SDK->capture_message('a message', 'error');
+        $clock->advance(1);
+        Sentry::SDK->capture_exception("again\n");
+        $clock->advance(1.5);
+        Sentry::SDK->close;
+
+        is_deeply [$first, envelopes, sessions],
+        [
+          [['event', 'session']],
+          [['event', 'session'], ['event'], ['event', 'session'], ['session']],
+          [
+            running_session(
+              1,
+              errors    => 1,
+              timestamp => '2026-01-01T00:01:30.000Z'
+            ),
+            later_update(
+              1, 61,
+              errors    => 2,
+              status    => 'ok',
+              timestamp => '2026-01-01T00:01:31.000Z',
+              duration  => undef
+            ),
+            later_update(
+              1, 62.5,
+              errors    => 2,
+              timestamp => '2026-01-01T00:01:32.500Z',
+              duration  => 62.5
+            ),
+          ]
+        ];
+      };
+
+    # By then a program serving requests has told so
+    it 'waits a minute with its start, also with an event' => sub {
+      init();
+      Sentry::SDK->capture_exception("handled\n");
+      $clock->advance(59);
+      my $not_yet = Sentry::SDK->get_client->send_due;
+      $clock->advance(1);
+
+      is_deeply [$not_yet, Sentry::SDK->get_client->send_due,
+        envelopes, sessions],
+        [
+          !!0,
+          !!1,
+          [['event'], ['session']],
+          [
+            running_session(
+              1,
+              errors    => 1,
+              timestamp => '2026-01-01T00:01:30.000Z'
+            )
+          ]
+        ];
+    };
+
+    # Spec: telemetry/sessions/#session-modes
+    it 'is not sent for a program found to serve requests in its first minute'
+      => sub {
+        init();
+        Sentry::SDK->capture_exception("at start\n");
+        Sentry::Internal::Runtime->runs_web_application;
+        $clock->advance(60);
+        Sentry::SDK->get_client->send_due;
+        Sentry::SDK->close;
+
+        is_deeply envelopes, [['event']];
+      };
+
+    # Spec: telemetry/sessions/#attribute-immutability
+    it 'starts anew with a user set after its first update' => sub {
+      init();
+      $clock->advance(60);
+      Sentry::SDK->get_client->send_due;
+      Sentry::SDK->set_user({ id => 42 });
+      Sentry::SDK->capture_exception("for the user\n");
+      Sentry::SDK->close;
+      my %later = (
+        started   => '2026-01-01T00:01:30.000Z',
+        timestamp => '2026-01-01T00:01:30.000Z'
+      );
+
+      is_deeply sessions,
+        [
+          running_session(1, timestamp => '2026-01-01T00:01:30.000Z'),
+          later_update(
+            1, 60,
+            timestamp => '2026-01-01T00:01:30.000Z',
+            duration  => 60
+          ),
+          application_session(2, %later, did => '42', errors => 1),
+        ];
+    };
+
+    # The renewal sends what the buffer holds, the start of the new one
+    # included
+    it 'is a new one each day, once an event comes' => sub {
+      init();
+      $clock->advance(86_400);
+      Sentry::SDK->capture_exception("a day later\n");
+      Sentry::SDK->close;
+      my %next_day = (
+        started   => '2026-01-02T00:00:30.000Z',
+        timestamp => '2026-01-02T00:00:30.000Z'
+      );
+
+      is_deeply [envelopes, sessions],
+        [
+          [['session', 'session'], ['event', 'session'], ['session']],
+          [
+            running_session(2, %next_day),
+            application_session(
+              1,
+              timestamp => '2026-01-02T00:00:30.000Z',
+              duration  => 86_400
+            ),
+            later_update(
+              2, 86_400, %next_day,
+              errors   => 1,
+              status   => 'ok',
+              duration => undef
+            ),
+            later_update(
+              2, 86_400, %next_day,
+              errors => 1,
+              seq    => (EPOCH + 86_400) * 1000 + 1
+            ),
+          ]
+        ];
+    };
+
+    it 'is a new one each day while an event loop waits' => sub {
+      init();
+      $clock->advance(86_399);
+      Sentry::SDK->get_client->send_due;
+      $transport->clear;
+      $clock->advance(1);
+      Sentry::SDK->get_client->send_due;
+      my $not_yet = sessions;
+      $clock->advance(60);
+      Sentry::SDK->get_client->send_due;
+
+      is_deeply [$not_yet, sessions],
+        [
+          [],
+          [
+            later_update(
+              1, 86_460,
+              timestamp => '2026-01-02T00:00:30.000Z',
+              duration  => 86_400
+            ),
+            running_session(
+              2,
+              started   => '2026-01-02T00:00:30.000Z',
+              timestamp => '2026-01-02T00:01:30.000Z'
+            ),
+          ]
+        ];
+    };
+
+    it 'is not renewed by a forked child' => sub {
+      init();
+      $clock->advance(86_400);
+      my @in_child = in_child(sub {
+        Sentry::SDK->get_client->send_due;
+        return "@{[ Sentry::Scope->get_isolation_scope->session->sid ]}";
+      });
+
+      is_deeply \@in_child, [Sentry::Test::Ids->session_id(1)];
+    };
+
+    # The sender process counts the requests' sessions; a program's start
+    # waits all the same, its end goes at once
+    it 'waits with its start for a transport that counts sessions' => sub {
+      stub('Sentry::Transport::Memory', 'aggregates_sessions',
+        sub ($) { !!1 });
+      init();
+      my $at_start = envelopes;
+      Sentry::SDK->end_session;
+
+      is_deeply [$at_start, sessions], [[], [application_session(1)]];
     };
 
     it 'is counted as lost if sending it fails' => sub {
@@ -534,6 +746,17 @@ describe 'Release health' => sub {
         PERL
         [255, [['session', 'crashed']]];
       };
+
+    # The first client, closed by the init after it, leaves the session to
+    # the second one, which goes on with it
+    it 'sends a session another client goes on with once' => sub {
+      my $continued = $run->(<<~'PERL');
+        Sentry::SDK->get_client->send_due;
+        Sentry::SDK->init({ transport => $transport, release => 'app@1.0' });
+        PERL
+
+      is_deeply $continued, [0, [['session', 'exited']]];
+    };
 
     # E.g. CGI::Application under CGI, whose integration captures it
     it 'ends it as crashed with one an integration captures' => sub {

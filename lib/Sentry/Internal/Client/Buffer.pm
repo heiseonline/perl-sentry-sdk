@@ -59,9 +59,9 @@ sub take_batches ($self, %args) {
   return ({ items => \@items });
 }
 
-# Whether what it collects goes to $sender (a Sentry::Internal::Client::Sender) as
+# Whether $item goes to $sender (a Sentry::Internal::Client::Sender) as
 # soon as it comes, as its transport batches it itself
-sub hands_over_at_once ($self, $sender) {
+sub hands_over_at_once ($self, $sender, $item) {
   return !!0;
 }
 

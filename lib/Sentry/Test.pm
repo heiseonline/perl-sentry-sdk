@@ -126,9 +126,15 @@ sub check_ins ($self) {
   return $self->transport->check_ins;
 }
 
+# The latest update of each, in the order of their first updates
 sub sessions ($self) {
   $self->_send_buffered('sessions');
-  return $self->transport->sessions;
+  my (@order, %latest);
+  for my $update ($self->transport->sessions->@*) {
+    push @order, $update->{sid} if !$latest{ $update->{sid} };
+    $latest{ $update->{sid} } = $update;
+  }
+  return [@latest{@order}];
 }
 
 sub session_aggregates ($self) {
@@ -394,11 +400,12 @@ L<Sentry::SDK/"capture_check_in">.
   Sentry::SDK->close;
   is $sentry->sessions->[0]{status}, 'exited';
 
-The sessions of programs sent (see L<Sentry::SDK/"RELEASE HEALTH">),
-oldest first. A program's session is sent once it ended, when the client
-closes (L<Sentry::SDK/"close">, a new init, L</stop> or the end of
-L</run>). Sends the ended sessions the client still holds first, unless
-a L<Sentry::Test::Clock> is frozen: then they wait until due, as the test
+The sessions of programs sent (see L<Sentry::SDK/"RELEASE HEALTH">), each
+as its latest update says, oldest first. A program's session is sent when
+an event changes it, a minute after it started, and once it ended, when
+the client closes (L<Sentry::SDK/"close">, a new init, L</stop> or the
+end of L</run>). Sends what the client still holds first, unless a
+L<Sentry::Test::Clock> is frozen: then it waits until due, as the test
 says.
 
 =head2 session_aggregates

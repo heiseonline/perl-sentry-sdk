@@ -379,8 +379,10 @@ sub send_buffered ($self, @names) {
 
 # Cheap enough for every pass of a loop: a process serving no requests,
 # such as the manager of a preforking server, sends its logs, metrics and
-# sessions here instead of at exit. Returns whether anything was sent.
+# sessions here instead of at exit, and a daemon gets a new session each
+# day. Returns whether anything was sent.
 sub send_due ($self) {
+  $self->_release_health->renew_application_session;
   return $self->buffers->send_due;
 }
 

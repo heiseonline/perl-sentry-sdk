@@ -292,6 +292,7 @@
         "session-lifecycle": "1.7.1",
         "session-modes": "1.7.1",
         "session-update-payload": "1.7.1",
+        "session-updates": "1.7.1",
         "start-session": "1.7.1",
         "terminal-states": "1.7.1"
       }
