@@ -579,7 +579,7 @@ span's root span was ignored or dropped that way.
   $root->drop('event_processor');
 
 Internal. Of a root span that has not ended: drops it with its children
-like L</ignore>, which the client reports count under the reason given
+like L<ignore|/"ignore, is_ignored">, which the client reports count under the reason given
 (e.g. for L<Sentry::SDK/trace_ignore_status_codes>). C<drop_reason> is that
 reason, of the span's root span.
 

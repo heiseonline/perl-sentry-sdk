@@ -42,6 +42,9 @@ has response_header => undef;    # Sentry::Instrumentation::Web::CGIHeader
 # The isolation scope of the request, which holds the request: weakly
 has _isolation => undef;
 
+# Began without client: its trace and id are read once init gives it one
+has _awaits_client => !!0;
+
 # The request being served in the scopes in effect, if any
 sub current ($class) {
   my $request = Sentry::Scope->get_isolation_scope->request;
@@ -79,21 +82,26 @@ sub begin ($class, %args) {
   );
   Sentry::Internal::Runtime->runs_web_application;
 
+  # Without a client nothing of the request is sent, and most such
+  # processes never get one: what needs the request read (its trace and
+  # id) waits until init gives it one during the request, see
+  # _client_initialized. Until then it shares the trace of the process,
+  # which costs no ids per request.
+  my $has_client = Sentry::Scope->get_client->is_active;
+
   # Persistent processes serve many requests, each is a trace of its own
   # or continues the caller's. What the process did before belongs to no
   # request.
   my $isolation = Sentry::Scope->get_isolation_scope;
   my $current   = Sentry::Scope->get_current_scope;
   $_->set_span(undef)->set_transaction_name(undef) for $isolation, $current;
-  $isolation->continue_trace(_headers($args{data}))->clear_breadcrumbs;
-  $isolation->last_event_id(undef);
+  $isolation->clear_breadcrumbs->last_event_id(undef);
   $isolation->request($self);
   weaken($self->_isolation($isolation)->{_isolation});
   $self->session(_start_session($isolation));
-  guarded(sub {
-    my $request_id = $args{data} && $args{data}->request_id;
-    $isolation->set_tag(request_id => $request_id) if defined $request_id;
-  });
+
+  if   ($has_client) { $self->_read_trace_and_id }
+  else               { $self->_awaits_client(!!1) }
 
   # Events of a request whose span is not recorded get its name, too
   my $source = $args{source} // 'custom';
@@ -101,9 +109,12 @@ sub begin ($class, %args) {
   $isolation->transaction_name($name)->transaction_source($source);
 
   # Also without incoming trace: errors outside the span belong to its trace
-  $self->span($self->_start_span(
-    $current, $isolation, $name, $source, $args{origin} // 'auto.http'
-  ));
+  $self->span(
+    $has_client
+    ? $self->_start_span($current, $isolation, $name, $source,
+      $args{origin} // 'auto.http')
+    : _start_untraced($current, $isolation, $name)
+  );
 
   # The hold stays with the adapter: the scope and the span refer to each
   # other until the span ends, and an abandoned request must not hold
@@ -117,17 +128,49 @@ sub begin ($class, %args) {
   );
 }
 
+# Called by Sentry::SDK->init: the request in effect began without client,
+# and gets what needed one, as if it had had it from its start. Its span
+# stays one that records nothing: the client came after the request began.
+sub _client_initialized ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+  my $self = $class->current or return;
+  return if !$self->_awaits_client;
+  $self->_awaits_client(!!0);
+  my $isolation = $self->_isolation or return;
+  guarded(sub {
+    $self->_read_trace_and_id;
+    my $span = $self->span;
+    $span->propagation_context($isolation->propagation_context) if $span;
+  });
+  return;
+}
+
+# The incoming trace, and the id of the request its events are tagged with
+sub _read_trace_and_id ($self) {
+  my $isolation = $self->_isolation;
+  $isolation->continue_trace(_headers($self->data));
+  guarded(sub {
+    my $request_id = $self->data && $self->data->request_id;
+    $isolation->set_tag(request_id => $request_id) if defined $request_id;
+  });
+  return;
+}
+
+sub _start_untraced ($current, $isolation, $name) {
+  return Sentry::Tracing::NoopSpan->start_untraced(
+    name                => $name,
+    propagation_context => $isolation->propagation_context,
+    scopes              => [$isolation, $current],
+  );
+}
+
 # https://develop.sentry.dev/sdk/telemetry/spans/#attributes-at-span-start: with the
 # request as known at its start, which ignore_spans and traces_sampler
 # see. OPTIONS requests (CORS preflights) get none unless asked for:
 # https://develop.sentry.dev/sdk/telemetry/traces/#traceoptionsrequests
 sub _start_span ($self, $current, $isolation, $name, $source, $origin) {
   my $options = Sentry::Scope->get_client->get_options;
-  return Sentry::Tracing::NoopSpan->start_untraced(
-    name                => $name,
-    propagation_context => $isolation->propagation_context,
-    scopes              => [$isolation, $current],
-  ) if !$options->{trace_options_requests} && $self->_method eq 'OPTIONS';
+  return _start_untraced($current, $isolation, $name)
+    if !$options->{trace_options_requests} && $self->_method eq 'OPTIONS';
 
   return $current->start_span({
     name        => $name,

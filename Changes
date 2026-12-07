@@ -821,6 +821,10 @@ Revision history for Sentry-SDK
 
     Tracing
 
+    - The span of an instrumented call in a span ignored by ignore_spans,
+      recorded as a child of the span the ignored one stands in for, has
+      its attributes again (e.g. db.system.name, db.query.text); it had
+      only op and origin.
     - HTTP methods other than those of RFC 9110 and PATCH are "_OTHER" in
       the names of requests of all web integrations, as in OpenTelemetry's
       semantic conventions, so that clients cannot make names of their own
@@ -1254,6 +1258,43 @@ Revision history for Sentry-SDK
     - CGI::Application::Plugin::Sentry compares the options of every
       request with those it initialized the SDK with by a canonical
       string of its own instead of Data::Dumper: 47 -> 21 us per request.
+    - Scopes are cloned without making the defaults of the fields they
+      never had (2-3 instead of 11 us per clone): every request clones
+      its scopes, and its root span forks the current scope once more.
+      A request of the Plack middleware costs some 40 us less, with or
+      without client.
+    - A request served without client (no DSN, or before init) no longer
+      reads the request for its trace and id, starts no root span through
+      sampling and draws no ids; CGI::Application reads the request from
+      the CGI object only when asked. Until a client comes, the request
+      shares the trace of the process. If init gives the SDK a client
+      during the request (as CGI::Application::Plugin::Sentry does at the
+      first one), the request continues the incoming trace and gets its
+      request_id tag then, as before; its root span records nothing, as
+      before. Overhead per request without client: Plack middleware 112
+      -> 73 us, CGI::Application 236 -> 96 us, Mojolicious 130 -> 86 us.
+    - An instrumented call in a span tree that is not recorded (a trace
+      sampled out, e.g. at traces_sample_rate 0) starts its span without
+      describing the call: integrations may pass the span context as a
+      code reference, called only for a recorded span, and DBI parses the
+      DSN and the SQL operation only then. What stays observable stays:
+      the breadcrumb, the trace headers, one discarded span per call in
+      the client reports. HTTP client integrations take the frames for
+      enable_http_request_source only while the active span records. A
+      DBI query at rate 0 costs 38 instead of 51 us, an HTTP::Tiny request
+      94 instead of 115 us (its trace headers and breadcrumb are most of
+      it).
+    - Sentry::Client, with the event pipeline, the transport, HTTP::Tiny
+      and PadWalker, is loaded by init when it creates a client, not with
+      Sentry::SDK: a process without DSN (tests, commands, development)
+      starts in 49 instead of 64 ms and with 23 instead of 30 MB (139
+      instead of 183 modules). The adapters of persistent servers
+      (Plack::Middleware::SentrySDK, Mojolicious::Plugin::SentrySDK,
+      CGI::Application::Plugin::Sentry) still load it, so that preforking
+      servers, which load the application in their manager, share it with
+      their workers also where the SDK is initialized only in the worker.
+      An application initializing the SDK in each worker without these
+      adapters should load Sentry::Client before the fork.
     - The sender process loads only what sending needs: no longer the
       worker's half of the transport, IO::Compress::Gzip (envelopes are
       compressed with Compress::Raw::Zlib, loaded with the first large

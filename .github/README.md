@@ -703,6 +703,29 @@ More: [`new_trace`](https://metacpan.org/pod/Sentry::SDK#new_trace) · [Scopes](
 </details>
 
 <details>
+<summary><b>Share the SDK with the workers of a preforking server</b></summary>
+
+Workers forked from a parent share the memory of what the parent loaded. `init` loads the client code (some 7 MB) only when it creates a client, so a server whose workers each call `init` would load it once per worker. Load it in the parent, before the fork:
+
+<!-- recipe: preforking-workers -->
+```perl
+require Sentry::Client;    # or Sentry::SDK->init in the parent
+
+for (1 .. $workers) {
+  next if fork;
+  Sentry::SDK->init({ dsn => $dsn });
+  serve_requests();
+  exit;
+}
+```
+
+The adapters for [`Plack`](https://metacpan.org/pod/Plack::Middleware::SentrySDK), [`Mojolicious`](https://metacpan.org/pod/Mojolicious::Plugin::SentrySDK) and [`CGI::Application`](https://metacpan.org/pod/CGI::Application::Plugin::Sentry) load it for you.
+
+More: [`init`](https://metacpan.org/pod/Sentry::SDK#init)
+
+</details>
+
+<details>
 <summary><a id="recipe-feature-flags"></a><b>See which feature flags were on</b></summary>
 
 An error that only occurs with a new feature is found faster if the error tells which flags were evaluated. Record each evaluation where the application makes it:
@@ -806,6 +829,25 @@ CPAN installs the newest release of everything by default. To deploy exactly wha
 | [`Mojolicious`](https://metacpan.org/pod/Mojolicious) | optional; 8.0 and newer |
 | mod_perl | 2.0, prefork MPM |
 | Sentry | sentry.io and self-hosted 26.8 or newer; older versions drop the spans |
+
+## Overhead
+
+What the SDK adds, measured with [`xt/bench`](../xt/bench) on an Apple M5 Pro with perl 5.40.1 on macOS 26: median of 7 runs, nothing sent over the network (envelopes are serialized as for sending, then dropped). Other machines give other numbers; run `perl xt/bench/run.pl` on yours.
+
+| Per request | PSGI | CGI::Application | Mojolicious |
+|---|---|---|---|
+| SDK loaded, no DSN | 0.08 ms | 0.10 ms | 0.09 ms |
+| Errors only (`traces_sample_rate` 0) | 0.19 ms | 0.32 ms | 0.23 ms |
+| Every request traced (`traces_sample_rate` 1) | 0.45 ms | 0.59 ms | 0.51 ms |
+
+| Per call | Errors only | Traced |
+|---|---|---|
+| DBI query | 37 µs | 230 µs |
+| HTTP::Tiny request | 93 µs | 280 µs |
+
+A breadcrumb costs 1.4 µs, a Mojo::Log line 20 µs (it becomes a breadcrumb) or 76 µs with `enable_logs`, `capture_exception` 0.72 ms.
+
+Loading the SDK takes about 42 ms and 20 MB per process, `init` with a DSN another 17 ms and 8 MB (it loads the client). Preforking servers (hypnotoad, Starman, FastCGI process managers) that load it before forking share part of that memory between their workers (copy-on-write; not measured here).
 
 ## Upgrading from 1.x
 

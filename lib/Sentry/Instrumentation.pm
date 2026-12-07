@@ -9,6 +9,7 @@ use Sentry::Internal::Logger                   qw(logger);
 use Sentry::Internal::Normalizer               ();
 use Sentry::Scope                              ();
 use Sentry::Internal::Stacktrace               ();
+use Sentry::Internal::Tracing::SpanStart       ();
 use Sentry::Internal::Transport::ClientReports qw(NO_PARENT_SPAN);
 use Sentry::Internal::Try                      qw(try_catch);
 
@@ -128,20 +129,24 @@ sub start_child_span ($self, $parent, $span_context) {
 }
 
 sub _start_span ($self, $parent, $span_context, $active) {
+  my $scope = Sentry::Scope->get_current_scope;
+
+  # A span of a parent not recorded is not either (e.g. of a trace sampled
+  # out): nothing of the call needs describing
+  return Sentry::Internal::Tracing::SpanStart::start_unrecorded($scope,
+    $parent, $active)
+    if !Sentry::Internal::Tracing::SpanStart::standing_parent($parent)
+    ->is_recording;
+
+  $span_context = $span_context->() if ref $span_context eq 'CODE';
   my $data       = $span_context->{data} // {};
   my %attributes = (
-
-    # A span of a parent not recorded is not either
-    $parent->is_recording
-    ? (
-      $self->scrubbed_attributes($data)->%*,
-      ($span_context->{parameterized} // {})->%*
-      )
-    : (),
+    $self->scrubbed_attributes($data)->%*,
+    ($span_context->{parameterized} // {})->%*,
     'sentry.origin' => $span_context->{origin} // $self->origin,
     defined $span_context->{op} ? ('sentry.op' => $span_context->{op}) : (),
   );
-  return Sentry::Scope->get_current_scope->start_span({
+  return $scope->start_span({
     name        => $span_context->{description} // $span_context->{op} // '',
     parent_span => $parent,
     active      => $active,
@@ -353,7 +358,9 @@ describes the call as C<op>, C<description> (the span's name), C<data>
 parameterized form, e.g. a query with its literals as C<?>, set as they
 are, see
 L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk>)
-and C<origin> (default: L</"origin">). The span ends
+and C<origin> (default: L</"origin">). It may be a code reference
+returning them: it is called only for a span that is recorded, so that a
+call in a trace sampled out does not describe itself for nothing. The span ends
 in any case, with status C<error> if C<$code> dies and no status was set.
 The exception is not caught: the span ends while perl unwinds the stack, so
 the application's C<$SIG{__DIE__}> runs once per C<die>, as without the

@@ -10,6 +10,11 @@ use Sentry::SDK                         ();
 use Sentry::Internal::Stacktrace        ();
 use Sentry::Internal::Try               qw(try_catch);
 
+# What init loads: preforking servers load the application in their
+# manager, the plugin initializes the SDK at the first request of each
+# worker. Loaded here, the workers share it.
+require Sentry::Client;
+
 Sentry::Internal::Stacktrace->register_frame_filter(__PACKAGE__,
   kind => Sentry::Internal::Stacktrace::SDK_CODE);
 

@@ -23,7 +23,7 @@ sub install ($self) {
       my $recorded
         = $http->request($request->method, $request->uri->as_string);
       return $http->in_span(
-        $recorded->span_context,
+        sub { $recorded->span_context },
         sub ($span) {
           $http->propagate_trace(
             $span,

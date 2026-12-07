@@ -4,6 +4,7 @@ use Sentry::Internal::Base 'Sentry::Instrumentation';
 use Sentry::Instrumentation::HttpClient::FailedRequests ();
 use Sentry::Instrumentation::HttpClient::Request        ();
 use Sentry::Internal::JSON                              qw(true);
+use Sentry::Internal::Tracing::SpanStart                ();
 use Sentry::Scope                                       ();
 use Sentry::Internal::Stacktrace                        ();
 use Sentry::Internal::Tracing::Baggage                  qw(with_sentry_entries);
@@ -43,6 +44,7 @@ sub request ($self, $method, $url) {
   my $details = $Request_details // {};
   return Sentry::Instrumentation::HttpClient::Request->new(
     Sentry::Scope->get_client->get_options->{enable_http_request_source}
+      && _records_spans()
     ? (caller_frames => Sentry::Internal::Stacktrace->frames_from_caller)
     : (),
     method => $method,
@@ -107,7 +109,7 @@ sub record_response ($self, $span, $request, %response) {
   my ($status, $body_size) = @response{qw(status body_size)};
   $body_size
     = defined $body_size && $body_size =~ /\A[0-9]+\z/ ? 0+ $body_size : undef;
-  $self->_add_request_source($span, $request) if $span;
+  $self->_add_request_source($span, $request) if $span && $span->is_recording;
   if ($span && $status) {
     $span->set_http_status($status);
     $span->set_attribute('http.response.body.size' => $body_size)
@@ -142,6 +144,14 @@ sub record_response ($self, $span, $request, %response) {
       Sentry::Scope->get_client->get_options)
     ->captures($status, $request->requested_url);
   return;
+}
+
+# Whether a span started now would be recorded: in a trace sampled out
+# the frames would be taken for nothing
+sub _records_spans () {
+  my $active = Sentry::Scope->get_active_span or return !!0;
+  return Sentry::Internal::Tracing::SpanStart::standing_parent($active)
+    ->is_recording;
 }
 
 use constant _MS_PER_SECOND => 1000;
@@ -242,7 +252,7 @@ Sentry::Instrumentation::HttpClient - What HTTP client integrations record
   my $http    = $integration->instrumentation;
   my $request = $http->request($method, $url);
   $http->in_span(
-    $request->span_context,
+    sub { $request->span_context },
     sub ($span) {
       $http->propagate_trace($span, $url, sub (@args) { $req->header(@args) });
       return $orig->(...);

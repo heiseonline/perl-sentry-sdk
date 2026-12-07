@@ -78,7 +78,7 @@ sub _start ($self, $notification) {
   guarded(sub {
     my $parent = $notification && $notification->{parent} or return;
     $notification->{span} = $self->instrumentation->start_child_span($parent,
-      $notification->{request}->span_context);
+      sub { $notification->{request}->span_context });
   });
   return;
 }

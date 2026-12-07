@@ -7,7 +7,6 @@ use version 0.77                             ();
 use Sentry::Internal::AtExit                 ();
 use Sentry::Internal::CheckIn                ();
 use Sentry::Internal::CheckIn::MonitorConfig ();
-use Sentry::Client                           ();
 use Sentry::Internal::Client::Integrations   ();
 use Sentry::Internal::Clock                  ();
 use Sentry::Env                              ();
@@ -54,6 +53,12 @@ sub init ($package, $given_options = {}) {
   my $previous = $global->client;
   $global->set_client($client);
 
+  # E.g. by CGI::Application::Plugin::Sentry in a request a server
+  # integration began without client. Before SENTRY_TRACE, as when the
+  # request began with a client: SENTRY_TRACE then replaces the trace of
+  # its scope, not of its span.
+  Sentry::Instrumentation::Web::Request->_client_initialized if $client;    ## no critic (Subroutines::ProtectPrivateSubs)
+
   # A process started by a traced one, e.g. a job runner, continues its
   # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/).
   # Before the integrations: one may enter the scopes of a request.
@@ -97,6 +102,8 @@ sub init ($package, $given_options = {}) {
   my %warned;
 
   sub _new_client ($options) {
+    # Outside: a broken installation dies, as loading the SDK did
+    require Sentry::Client;
     return Sentry::Internal::Try::try_catch(
       sub { Sentry::Client->new(_options => $options) },
       sub ($error) {
@@ -547,8 +554,10 @@ them as with a client; the others return:
 =item *
 
 C<undef>: the C<capture_*> functions, L</capture_check_in>,
-L</last_event_id>, L</get_current_span>, L</get_traceparent>,
-L</get_baggage>
+L</last_event_id>, L<get_traceparent|/"get_traceparent, get_baggage">,
+L<get_baggage|/"get_traceparent, get_baggage">, and
+L</get_current_span> outside of a span (in a request served by a web
+integration: the request's L<Sentry::Tracing::NoopSpan>)
 
 =item *
 
@@ -567,7 +576,8 @@ L</continue_trace>, L</new_trace>, L</monitor> (which sends no check-ins)
 =item *
 
 nothing: the functions setting data, L</add_breadcrumb>,
-L</start_session>, L</end_session>, the methods of L</logger> and
+L<start_session|/"start_session, end_session">,
+L<end_session|/"start_session, end_session">, the methods of L</logger> and
 L</metrics>
 
 =back

@@ -4,6 +4,8 @@ use Local::Spec;
 
 use Sentry::Instrumentation::Web::RequestData;
 use Sentry::Instrumentation::Web::RequestData::CGI;
+use Sentry::SDK;
+use Sentry::Transport::Memory;
 
 describe 'Sentry::Instrumentation::Web::RequestData' => sub {
   describe 'parse_query' => sub {
@@ -55,43 +57,103 @@ describe 'Sentry::Instrumentation::Web::RequestData::Mojo' => sub {
 };
 
 describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
+  my $body        = 'user=jane&password=secret';
+  my %request_env = (
+    REQUEST_METHOD  => 'POST',
+    SERVER_NAME     => 'example.com',
+    SERVER_PORT     => 80,
+    SCRIPT_NAME     => '/app.cgi',
+    QUERY_STRING    => 'page=2',
+    HTTP_HOST       => 'example.com',
+    HTTP_USER_AGENT => 'test/1.0',
+    CONTENT_TYPE    => 'application/x-www-form-urlencoded',
+    CONTENT_LENGTH  => length $body,
+  );
+  my $described = {
+    method       => 'POST',
+    url          => 'http://example.com/app.cgi',
+    query_string => { page => 2 },
+    headers      => {
+      Host             => 'example.com',
+      'User-Agent'     => 'test/1.0',
+      'Content-Type'   => 'application/x-www-form-urlencoded',
+      'Content-Length' => length $body,
+    },
+    data => { user        => 'jane',        password    => '[Filtered]' },
+    env  => { SERVER_NAME => 'example.com', SERVER_PORT => 80 },
+  };
+
+  # Runs $cb in the environment of the request, with its body on STDIN
+  my $in_request = sub ($cb) {
+    local %ENV = %request_env;
+    open my $stdin, '<', \$body or die $!;
+    local *STDIN = $stdin;
+    require CGI;
+    return $cb->(
+      Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => CGI->new));
+  };
+
   # As in FastCGI loops that reset %ENV after each request, before the
   # transaction is sent
   it 'describes the request as it was when the data was created' => sub {
-    my $body = 'user=jane&password=secret';
-    my $data = do {
-      local %ENV = (
-        REQUEST_METHOD  => 'POST',
-        SERVER_NAME     => 'example.com',
-        SERVER_PORT     => 80,
-        SCRIPT_NAME     => '/app.cgi',
-        QUERY_STRING    => 'page=2',
-        HTTP_HOST       => 'example.com',
-        HTTP_USER_AGENT => 'test/1.0',
-        CONTENT_TYPE    => 'application/x-www-form-urlencoded',
-        CONTENT_LENGTH  => length $body,
-      );
-      open my $stdin, '<', \$body or die $!;
-      local *STDIN = $stdin;
-      require CGI;
-      Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => CGI->new);
-    };
+    Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+    on_finish(sub { Sentry::SDK->close });
+    my $data = $in_request->(sub ($data) {$data});
     local %ENV = (PATH => '/bin');
 
-    is_deeply $data->full,
-      {
-        method       => 'POST',
-        url          => 'http://example.com/app.cgi',
-        query_string => { page => 2 },
-        headers      => {
-          Host             => 'example.com',
-          'User-Agent'     => 'test/1.0',
-          'Content-Type'   => 'application/x-www-form-urlencoded',
-          'Content-Length' => length $body,
-        },
-        data => { user        => 'jane',        password    => '[Filtered]' },
-        env  => { SERVER_NAME => 'example.com', SERVER_PORT => 80 },
+    is_deeply $data->full, $described;
+  };
+
+  # Counts the calls of each method; url dies if asked to
+  {
+
+    package Local::CountingCGI;
+
+    sub new   ($class, %args) { bless { calls => {}, %args }, $class }
+    sub calls ($self)         { $self->{calls} }
+
+    for
+      my $method (qw(request_method url url_param http content_type raw_cookie))
+    {
+      no strict 'refs';
+      *$method = sub ($self, @) {
+        $self->{calls}{$method}++;
+        die "no url\n" if $method eq 'url' && $self->{url_dies};
+        return $method eq 'request_method' ? 'GET' : ();
       };
+    }
+  }
+
+  it 'asks the CGI object only for the method without client' => sub {
+    my $cgi = Local::CountingCGI->new;
+    my $data
+      = Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => $cgi);
+    my $method = $data->method;
+
+    is_deeply [$method, $cgi->calls], ['GET', { request_method => 1 }];
+  };
+
+  it 'reads the request once, failing as it did whenever asked' => sub {
+    Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+    on_finish(sub { Sentry::SDK->close });
+    my $cgi = Local::CountingCGI->new(url_dies => 1);
+    my $data
+      = Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => $cgi);
+    my @errors = map {
+      my $method = $_;
+      eval { $data->$method; 1 } ? undef : $@
+    } qw(url headers method);
+
+    is_deeply [\@errors, $cgi->calls],
+      [["no url\n", "no url\n", "no url\n"], { request_method => 1, url => 1 }];
+  };
+
+  # Nothing is sent after the request: it is read when asked
+  it 'describes the request during it without client' => sub {
+    is_deeply $in_request->(sub ($data) {
+      $data->full;
+      }),
+      $described;
   };
 };
 
