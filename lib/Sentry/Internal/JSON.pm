@@ -3,7 +3,6 @@ use Sentry::Internal::Base;
 
 use Exporter              qw(import);
 use overload              ();
-use POSIX                 ();
 use Scalar::Util          qw(blessed looks_like_number refaddr);
 use Sentry::Internal::Try qw(try_catch);
 
@@ -42,19 +41,16 @@ use constant _NON_ASCII => qr/[^\x00-\x7f]/;
 # What the codecs would die on, encode as null or, JSON::PP, as invalid JSON
 # becomes what Mojo::JSON made of it: data that cannot be encoded must
 # never cost the whole event. Cycles and what is too deep become null.
+#
+# Most of a payload needs nothing: plain hashes and arrays of finite numbers
+# and ASCII text. A container whose values all stay as they are goes to the
+# codec itself; only those with something to change are copied, so the
+# caller's data stays as it was either way.
 sub _jsonable ($value, $depth, $ancestors) {
   no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   my $type = ref $value;
-  if (!$type) {
-
-    # Every value of every payload passes here: numbers and ASCII text, the
-    # most, without a call
-    return $value          if !defined $value;
-    return _finite($value) if looks_like_number($value);
-    return $value          if $value !~ _NON_ASCII;
-    return _unicode($value);
-  }
-  return undef if $depth <= 0;
+  return _is_as_is($value) ? $value : _scalar($value) if !$type;
+  return undef                                        if $depth <= 0;
 
   my $address = refaddr $value;
   return undef if $ancestors->{$address};
@@ -69,15 +65,90 @@ sub _jsonable ($value, $depth, $ancestors) {
     return $failed ? _string($value) : _jsonable($data, $depth, $ancestors);
   }
 
-  return {
-    map { (($_ =~ _NON_ASCII ? _unicode($_) : $_) =>
-        _jsonable($value->{$_}, $depth - 1, $ancestors)) } keys $value->%*
-    }
-    if $type eq 'HASH';
-  return [map { _jsonable($_, $depth - 1, $ancestors) } $value->@*]
-    if $type eq 'ARRAY';
-  return $$value ? true : false if $type eq 'SCALAR';
+  return _hash($value, $depth - 1, $ancestors)  if $type eq 'HASH';
+  return _array($value, $depth - 1, $ancestors) if $type eq 'ARRAY';
+  return $$value ? true : false                 if $type eq 'SCALAR';
   return "$value";
+}
+
+# Every value of every payload passes here: finite numbers and ASCII text
+# stay. Infinity and NaN look like numbers, JSON knows neither. Of a copy:
+# numeric use would make the codecs write a string as number.
+sub _is_as_is ($value) {
+  return !defined $value
+    || (
+      looks_like_number($value) ? $value - $value == 0 : $value !~ _NON_ASCII);
+}
+
+sub _scalar ($value) {
+  return looks_like_number($value) ? "$value" : _unicode($value);
+}
+
+# The values of containers, without a call for those that stay (see
+# _is_as_is). Tied containers are read once, into a copy: their methods may
+# return other values each time, or do I/O.
+sub _hash ($hash, $depth, $ancestors) {
+  no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  return {
+    map { (($_ !~ _NON_ASCII ? $_ : _unicode($_)) =>
+        _jsonable($hash->{$_}, $depth, $ancestors)) } keys $hash->%*
+    }
+    if tied %$hash;
+
+  my $copy;
+  for my $key (keys $hash->%*) {
+    my $value    = $hash->{$key};
+    my $json_key = $key !~ _NON_ASCII ? $key : _unicode($key);
+    if (ref $value) {
+      my $jsonable = _jsonable($value, $depth, $ancestors);
+      next
+        if ref $jsonable
+        && refaddr $jsonable == refaddr $value
+        && $json_key eq $key;
+      $value = $jsonable;
+    } elsif (
+      !defined $value
+      || (looks_like_number($value)
+        ? $value - $value == 0
+        : $value !~ _NON_ASCII)
+    ) {
+      next if $json_key eq $key;
+      $value = $hash->{$key};
+    } else {
+      $value = _scalar($value);
+    }
+    $copy //= {%$hash};
+    delete $copy->{$key};
+    $copy->{$json_key} = $value;
+  }
+  return $copy // $hash;
+}
+
+sub _array ($array, $depth, $ancestors) {
+  no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  return [map { _jsonable($_, $depth, $ancestors) } $array->@*] if tied @$array;
+
+  my $copy;
+  for my $index (0 .. $#$array) {
+    my $value = $array->[$index];
+    if (ref $value) {
+      my $jsonable = _jsonable($value, $depth, $ancestors);
+      next if ref $jsonable && refaddr $jsonable == refaddr $value;
+      $value = $jsonable;
+    } elsif (
+      !defined $value
+      || (looks_like_number($value)
+        ? $value - $value == 0
+        : $value !~ _NON_ASCII)
+    ) {
+      next;
+    } else {
+      $value = _scalar($value);
+    }
+    $copy //= [@$array];
+    $copy->[$index] = $value;
+  }
+  return $copy // $array;
 }
 
 # An overloaded stringification may die
@@ -108,14 +179,6 @@ sub _unicode ($string) {
   my $invalid = _NO_SCALAR_VALUE;
   return $string if $string !~ $invalid;
   return $string =~ s/$invalid/\x{FFFD}/gr;
-}
-
-# JSON knows no infinity or NaN. For what looks like a number.
-sub _finite ($value) {
-
-  # Numeric use of a string would make the codecs write it as number
-  my $number = $value;
-  return $number != $number || abs $number > POSIX::DBL_MAX ? "$value" : $value;
 }
 
 sub decode_json ($bytes) {

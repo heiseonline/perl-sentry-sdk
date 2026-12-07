@@ -1254,6 +1254,19 @@ Revision history for Sentry-SDK
 
   Performance
 
+    - capture_exception of an error 30 frames deep takes about a quarter
+      less with the same local variables (2.0 instead of 2.6 ms in xt/bench's
+      capture-exception-deep; 0.55 instead of 0.74 ms 5 frames deep). The
+      in-app rules and the names of stack trace files are worked out once
+      per file instead of per frame and event; the JSON encoder hands
+      hashes and arrays that need no conversion to the codec as they are
+      instead of copying every one; the event scrubber remembers how a key
+      is named across events and scrubs the values of hashes and arrays
+      without a call per value. The JSON stays the same (but for which of
+      two keys wins that are equal once decoded from UTF-8, arbitrary
+      before as well). This pays for about half of what the local
+      variables of every frame of the application cost (see Errors and
+      messages).
     - The code of a default integration is loaded only once the application
       loads a module it instruments, also after init (e.g. a require during
       a request), instead of all of them with the SDK. CGI scripts and

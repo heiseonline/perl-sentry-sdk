@@ -3,6 +3,8 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Internal::Base;
 
+use B            ();
+use Scalar::Util qw(dualvar);
 use Test::More;
 use Sentry::Internal::JSON qw(decode_json encode_json false true);
 
@@ -97,6 +99,54 @@ subtest 'data nested too deep becomes null' => sub {
 subtest 'NaN becomes a string' => sub {
   my $nan = 9**9**9 - 9**9**9;
   is encode_json([$nan]), qq{["$nan"]};
+};
+
+subtest 'dualvars are what the codec makes of them' => sub {
+  is encode_json([dualvar(5, 'five'), dualvar(1.5, '1.5')]), '["five",1.5]';
+};
+
+# Data that needs nothing is handed to the codec as it is: the codec must
+# see the same scalars, and the caller's data must stay as it was
+subtest 'the data encoded stays as it was' => sub {
+  my $numeric_string = '12';
+  my $bytes          = "Gr\xc3\xb6\xc3\x9fe";
+  my $object         = bless {}, 'My::Untouched';
+  my $data           = {
+    plain  => { list => [$numeric_string, 1, undef], name => 'x' },
+    bytes  => [$bytes],
+    object => $object,
+    shared => [],
+  };
+  $data->{again} = $data->{shared};
+  my $before = B::svref_2object(\$data->{plain}{list}[0])->FLAGS;
+
+  is encode_json($data),
+      qq({"again":[],"bytes":["Gr\xc3\xb6\xc3\x9fe"],"object":")
+    . "$object"
+    . '","plain":{"list":["12",1,null],"name":"x"},"shared":[]}';
+  is_deeply [
+    B::svref_2object(\$data->{plain}{list}[0])->FLAGS,
+    utf8::is_utf8($data->{bytes}[0]),
+    $data->{bytes}[0],
+    $data->{object},
+    ],
+    [$before, !!0, $bytes, $object];
+};
+
+subtest 'tied containers are read once, by the SDK' => sub {
+  require Tie::Hash;
+  {
+
+    package My::CountingHash;
+    use parent -norequire, 'Tie::StdHash';
+    our $Reads = 0;
+    sub FETCH ($self, $key) { $Reads++; return $self->{$key} }
+  }
+  tie my %tied, 'My::CountingHash';
+  %tied = (a => 1);
+
+  is_deeply [encode_json({ tied => \%tied }), $My::CountingHash::Reads],
+    ['{"tied":{"a":1}}', 1];
 };
 
 subtest 'decoding' => sub {

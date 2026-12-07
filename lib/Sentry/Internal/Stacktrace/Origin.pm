@@ -5,6 +5,7 @@ use Config     qw(%Config);
 use Cwd        ();
 use File::Spec ();
 use List::Util qw(any first);
+use Sub::Util  qw(set_subname);
 
 # Tells whether the code of a frame belongs to the application or to a
 # library, and how to name its file.
@@ -29,18 +30,29 @@ has library_dirs   => sub { $Library_dirs //= [_detect_library_dirs()] };
 has in_app_include => sub { [] };
 has in_app_exclude => sub { [] };
 
+# What a file tells is asked for every frame of every stack trace, and is
+# the same each time: it is remembered per file, and forgotten when one of
+# the attributes it follows from is set, or now and then, as each string
+# eval is a file of its own. Whether a relative name is an existing file is
+# remembered, too.
+use constant _MAX_REMEMBERED_FILES => 1000;
+
+for my $name (qw(project_root program library_dirs)) {
+  my $accessor   = __PACKAGE__->can($name);
+  my $forgetting = sub ($self, @value) {
+    delete $self->{_files} if @value;
+    return $self->$accessor(@value);
+  };
+  no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  *{$name} = set_subname(__PACKAGE__ . "::$name", $forgetting);
+}
+
 # Modules named by in_app_include/in_app_exclude override the location
 sub is_in_app ($self, $module, $filename) {
   return 1 if _has_module_prefix($module, $self->in_app_include);
   return 0 if _has_module_prefix($module, $self->in_app_exclude);
-  return $self->program eq '-e' if $filename eq '-e';
-  return 0                      if defined $self->_library_dir_of($filename);
-
-  # Relative names are either relative to an application lib directory or no
-  # file at all (string eval, templates)
-  return 1 if !File::Spec->file_name_is_absolute($filename);
-
-  return _is_below(_path($filename), $self->_root);
+  return $self->_file($filename)->{in_app};
 }
 
 # Templates are application code wherever the application keeps them
@@ -49,28 +61,61 @@ sub is_in_app ($self, $module, $filename) {
 sub is_template_in_app ($self, $name, $file) {
   return !!1 if _has_module_prefix($name, $self->in_app_include);
   return !!0 if _has_module_prefix($name, $self->in_app_exclude);
-  return !defined $file || !defined $self->_library_dir_of($file);
+  return !defined $file || !defined $self->_file($file)->{library_dir};
 }
 
 # Relative names of existing files are made absolute; others (string eval,
 # -e, templates) are no file at all
 sub abs_path ($self, $filename) {
-  return $filename if File::Spec->file_name_is_absolute($filename);
-  my $path = _abs($filename);
-  return -f $path ? $path : $filename;
+  return $self->_file($filename)->{abs_path}
+    //= File::Spec->file_name_is_absolute($filename)
+    ? $filename
+    : _existing_abs($filename);
 }
 
 # Library files are named like their module (Mojo/Exception.pm), application
 # files relative to the project root
 sub filename ($self, $filename) {
-  my $library_dir = $self->_library_dir_of($filename);
+  my $file = $self->_file($filename);
+  return $file->{name}
+    //= defined $file->{library_dir}
+    ? File::Spec->abs2rel(_abs($filename), $file->{library_dir})
+    : $file->{below_root} ? File::Spec->abs2rel($filename, $self->_root)
+    :                       $filename;
+}
 
-  return File::Spec->abs2rel(_abs($filename), $library_dir)
-    if defined $library_dir;
-  return File::Spec->abs2rel($filename, $self->_root)
-    if File::Spec->file_name_is_absolute($filename)
-    && _is_below(_path($filename), $self->_root);
-  return $filename;
+sub _file ($self, $filename) {
+  my $files = $self->{_files} //= {};
+  my $file  = $files->{$filename};
+  return $file if $file;
+
+  %$files = () if keys %$files >= _MAX_REMEMBERED_FILES;
+  return $files->{$filename} = $self->_facts_of($filename);
+}
+
+# What every question needs; the path and name are added when asked for
+# (see abs_path and filename): the in-app rules ask about every file, e.g.
+# of string evals, which have neither
+sub _facts_of ($self, $filename) {
+  my $library_dir = $self->_library_dir_of($filename);
+  my $absolute    = File::Spec->file_name_is_absolute($filename);
+  my $below_root  = $absolute && _is_below(_path($filename), $self->_root);
+  return {
+    library_dir => $library_dir,
+    below_root  => $below_root,
+
+    # Relative names are either relative to an application lib directory
+    # or no file at all (string eval, templates)
+    in_app => $filename eq '-e' ? $self->program eq '-e'
+    : defined $library_dir ? 0
+    : !$absolute           ? 1
+    :                        $below_root,
+  };
+}
+
+sub _existing_abs ($filename) {
+  my $path = _abs($filename);
+  return -f $path ? $path : $filename;
 }
 
 # A path of the options: the file itself or any below the directory.
