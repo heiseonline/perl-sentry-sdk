@@ -3,6 +3,8 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+2.1.2 2026-12-08T03:04:34Z
+
   - Ids in cache and Redis keys holding JSON become "*" also between
     quotes, brackets, braces and backslashes (as in escaped slashes,
     "\/"), e.g. fetch["http:\/\/example.org\/a\/42"]: each id no longer
