@@ -76,4 +76,35 @@ it 'parameterize_key() keeps the separators' => sub {
     ['session:*:cart', 'users/*/avatar.png', 'plain', '', undef];
 };
 
+it 'parameterize_key() finds ids in keys holding JSON' => sub {
+  is_deeply [
+    map { parameterize_key($_) }
+      'fetch["http:\/\/example.org\/articles\/3165902",{"ttl":3600}]',
+    'page:{"id":42,"tags":["news","2024"]}',
+    'outer:"[\"42\",\"news\"]"',
+    'user:{"mail":"jane@example.org"}',
+    'a//b/',
+    '/a',
+    '"x"',
+    ],
+    [
+      'fetch["http:\/\/example.org\/articles\/*",{"ttl":*}]',
+      'page:{"id":*,"tags":["news","*"]}',
+      'outer:"[\"*\",\"news\"]"',
+      'user:{"mail":"*"}',
+      'a//b/',
+      '/a',
+      '"x"',
+    ];
+};
+
+it 'parameterize_key() keeps keys with spaces and query strings as before' =>
+  sub {
+    is_deeply [
+      map { parameterize_key($_) } 'top 10 items', 'search?q=a&page=7',
+      'jane&doe@example.org'
+    ],
+    ['top 10 items', 'search?q=a&page=*', '*'];
+  };
+
 runtests;
