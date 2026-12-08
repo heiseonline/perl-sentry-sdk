@@ -22,11 +22,12 @@ sub parameterize_segment ($segment, $keeps = undef) {
     map { $keeps && $keeps->($_) ? $_ : _parameterize_part($_) } @parts;
 }
 
-# The parts of a key or path (between "/" and the separators of a segment)
-# that look like an id or token become "*"
+# The parts of a key or path that look like an id or token become "*".
+# Keys often hold JSON, also escaped ("\/", "\""): its quotes, brackets
+# and braces separate the parts as "/" does.
 sub parameterize_key ($key) {
   return undef if !defined $key;
-  return join '/', map { parameterize_segment($_) } split m{/}, $key, -1;
+  return $key =~ s{([^/\\"\[\]{}]+)}{parameterize_segment($1)}ger;
 }
 
 # Mail addresses in a segment become "*", ids and tokens stay: personal
@@ -139,7 +140,8 @@ Whether a value is a mail address, also escaped (C<%40>); handles
 
 =head2 parameterize_key
 
-A key or path with each segment between C</> parameterized as by
-L</parameterize_segment>.
+A key or path with each segment parameterized as by L</parameterize_segment>.
+Segments end at C</>, at backslashes and at the quotes, brackets and
+braces of JSON.
 
 =cut

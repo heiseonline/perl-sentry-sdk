@@ -3,6 +3,11 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Ids in cache and Redis keys holding JSON become "*" also between
+    quotes, brackets, braces and backslashes (as in escaped slashes,
+    "\/"), e.g. fetch["http:\/\/example.org\/a\/42"]: each id no longer
+    makes a span name of its own.
+
 2.1.1 2026-12-07T09:11:00Z
 
   - LWP::UserAgent: a request that got no response (connection error,
