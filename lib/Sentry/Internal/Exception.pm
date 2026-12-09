@@ -128,19 +128,18 @@ sub caller_frames ($self) {
     return $complete if $complete;
   }
 
-  # Frames in caller() layout, as Mojo::Exception keeps them. Asked first:
-  # its trace() would overwrite them; one made without has none.
-  if ($thrown->can('frames')) {
-    my $frames = _call($thrown, 'frames');
-    return (ref $frames eq 'ARRAY' && _complete_frames($frames->@*))
-      || $self->_recorded_frames;
+  # Mojo::Exception keeps frames in caller() layout, with the lines of
+  # templates. Asked first: its trace() would overwrite them; one made
+  # without has none.
+  if (try_catch(sub { $thrown->isa('Mojo::Exception') }, sub ($) {0})) {
+    return $self->_own_frames || $self->_recorded_frames;
   }
 
   for my $accessor (_STACK_TRACE_ACCESSORS) {
     my $trace = $thrown->can($accessor) && _call($thrown, $accessor);
     next if !blessed $trace || !$trace->can('frames');
 
-    return _complete_frames(try_catch(
+    my $complete = _complete_frames(try_catch(
       sub {
         # evaltext tells eval blocks from eval strings; frames of other
         # classes than Devel::StackTrace's may lack it
@@ -151,11 +150,21 @@ sub caller_frames ($self) {
       },
       sub ($) { () }
     ));
+    return $complete if $complete;
   }
 
-  # Objects without a trace of their own: where the die handler saw them
-  # thrown
-  return $self->_recorded_frames;
+  # Where the die handler saw it thrown. A frames method of another class
+  # is no contract: it may rebuild the stack from text and miss the place
+  # of the throw. It is asked only for an object not seen thrown.
+  return $self->_recorded_frames || $self->_own_frames;
+}
+
+# Frames in caller() layout from the object's frames method, if it has one
+sub _own_frames ($self) {
+  my $thrown = $self->reported;
+  return undef if !$thrown->can('frames');
+  my $frames = _call($thrown, 'frames');
+  return ref $frames eq 'ARRAY' ? _complete_frames($frames->@*) : undef;
 }
 
 sub _recorded_frames ($self) {
@@ -358,9 +367,11 @@ Internal; not part of the public API, may change without notice. Finds
 type, message, module, stack frames and causes of whatever was thrown, for
 the exception values of an event (see L<Sentry::SDK/"capture_exception">).
 Objects are asked by duck typing: a C<message> method, or their
-stringification; frames in C<caller()> layout from C<frames> (as
-L<Mojo::Exception> keeps them) or a L<Devel::StackTrace> from
-C<stack_trace> or C<trace> (L<Throwable>, L<Exception::Class>); the cause
+stringification; the frames of L<Mojo::Exception>, a
+L<Devel::StackTrace> from C<stack_trace> or C<trace> (L<Throwable>,
+L<Exception::Class>), else where the die handler saw the exception thrown
+(see L<Sentry::Integration::DieHandler>), and only for an object it did not
+see thrown, frames in C<caller()> layout from a C<frames> method; the cause
 from C<cause>, C<previous> or C<previous_exception>. Adapters registered
 for a class know better.
 

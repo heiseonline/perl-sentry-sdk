@@ -51,6 +51,14 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
   use Sentry::Internal::Base -base;
   has 'frames';
 
+  package My::FramedAndTraced;
+  use Sentry::Internal::Base -base;
+  has [qw(frames trace)];
+
+  package My::OddIsa;
+  sub new { bless {}, shift }
+  sub isa { die "no isa\n" }
+
   package My::Broken::Trace;
   sub new    { bless {}, shift }
   sub frames { die "broken frames\n" }
@@ -404,6 +412,91 @@ DUMP
           ->caller_frames,
         [['main', 'x', 1, 'f']]
       );
+    };
+
+    describe 'of an object with a frames method and a recorded throw' => sub {
+      my $recorded = [['main', 'thrown.pl', 7, 'main::fail']];
+
+      # The SDK saw the die; the method of a class it knows nothing about
+      # may rebuild the stack from text and miss the place it was thrown
+      it 'are the recorded frames for an unknown class' => sub {
+        Sentry::Internal::Stacktrace::Registry->clear;
+        my $framed
+          = My::Framed->new(frames => [['main', 'other.pl', 3, 'f']]);
+        Sentry::Internal::Stacktrace::Registry->record($framed, $recorded);
+
+        is_deeply(
+          Sentry::Internal::Exception->new(thrown => $framed)->caller_frames,
+          $recorded
+        );
+      };
+
+      # Mojo::Exception's frames name the lines of templates, which the
+      # recorded frames only know as the renderer's
+      it 'are its own for a Mojo::Exception' => sub {
+        return pass 'needs Mojolicious' unless $Has_mojolicious;
+        Sentry::Internal::Stacktrace::Registry->clear;
+        my $mojo = Mojo::Exception->new('traced')->trace;
+        Sentry::Internal::Stacktrace::Registry->record($mojo, $recorded);
+
+        is_deeply(
+          Sentry::Internal::Exception->new(thrown => $mojo)->caller_frames,
+          $mojo->frames);
+      };
+
+      it 'are the recorded frames if its stack trace has none' => sub {
+        Sentry::Internal::Stacktrace::Registry->clear;
+        my $both = My::FramedAndTraced->new(
+          frames => [['main', 'other.pl', 3, 'f']],
+          trace  => My::Broken::Trace->new,
+        );
+        Sentry::Internal::Stacktrace::Registry->record($both, $recorded);
+
+        is_deeply(
+          Sentry::Internal::Exception->new(thrown => $both)->caller_frames,
+          $recorded);
+      };
+    };
+
+    describe 'of an object with a frames method not seen thrown' => sub {
+      before each => sub { Sentry::Internal::Stacktrace::Registry->clear };
+
+      it 'are those of the method' => sub {
+        my $framed
+          = My::Framed->new(frames => [['main', 'other.pl', 3, 'f']]);
+        is_deeply(
+          Sentry::Internal::Exception->new(thrown => $framed)->caller_frames,
+          [['main', 'other.pl', 3, 'f']]
+        );
+      };
+
+      it 'are those of the method if its stack trace has none' => sub {
+        my $both = My::FramedAndTraced->new(
+          frames => [['main', 'other.pl', 3, 'f']],
+          trace  => My::Broken::Trace->new,
+        );
+        is_deeply(
+          Sentry::Internal::Exception->new(thrown => $both)->caller_frames,
+          [['main', 'other.pl', 3, 'f']]);
+      };
+
+      it 'are undef if the method dies' => sub {
+        is(
+          Sentry::Internal::Exception->new(thrown => My::Broken::Trace->new)
+            ->caller_frames,
+          undef
+        );
+      };
+    };
+
+    it 'survives an isa method that dies' => sub {
+      Sentry::Internal::Stacktrace::Registry->clear;
+      my $odd = My::OddIsa->new;
+      Sentry::Internal::Stacktrace::Registry->record($odd,
+        [['main', 'x', 1, 'f']]);
+      is_deeply(
+        Sentry::Internal::Exception->new(thrown => $odd)->caller_frames,
+        [['main', 'x', 1, 'f']]);
     };
 
     it 'is undef if unknown' => sub {

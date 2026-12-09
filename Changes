@@ -3,6 +3,14 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Exception objects whose class has a frames method of its own (not
+    Mojo::Exception) get the stack the die handler recorded where they
+    were thrown, no longer the one the method returns: such methods may
+    rebuild it from a Carp trace and lose the innermost frames, the throw
+    among them. The method still serves for objects not seen thrown. A
+    Devel::StackTrace (stack_trace, trace) now comes before such a frames
+    method, and one without usable frames no longer hides the others.
+
 2.1.2 2026-12-08T03:04:34Z
 
   - Ids in cache and Redis keys holding JSON become "*" also between

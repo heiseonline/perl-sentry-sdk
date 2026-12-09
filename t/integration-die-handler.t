@@ -34,6 +34,26 @@ my ($CALLS_CROAK_LINE, $CALLS_CONFESS_LINE);
 sub calls_croak   { $CALLS_CROAK_LINE   = __LINE__; My::Lib::checks() }
 sub calls_confess { $CALLS_CONFESS_LINE = __LINE__; My::Lib::confesses() }
 
+# An exception class whose own frames method rebuilds the stack from a
+# message (here: one frame), missing the place it was thrown and naming
+# packages after the subroutines, as hand-written adapters for older SDKs did
+package My::ParsedTrace {
+  sub new    ($class, $frames) { bless { frames => $frames }, $class }
+  sub frames ($self)           { $self->{frames} }
+}
+
+my ($PARSED_DIE_LINE, $CALLS_PARSED_LINE);
+
+sub throws_parsed ($frames) {
+  $PARSED_DIE_LINE = __LINE__ + 1;
+  die My::ParsedTrace->new($frames);
+}
+
+sub calls_throws_parsed ($frames) {
+  $CALLS_PARSED_LINE = __LINE__ + 1;
+  throws_parsed($frames);
+}
+
 package My::Wrapper {
   use Sentry::Internal::Base -base;
   has 'message';
@@ -302,6 +322,60 @@ describe 'Sentry::Integration::DieHandler' => sub {
           ['My::Lib', 'My::Lib::confesses',  $ABS_FILE, $My::Lib::CONFESS_LINE],
         ];
       };
+
+    it 'prefers the recorded throw to the frames of an unknown class' => sub {
+      my $eval_line = __LINE__ + 1;
+      eval { calls_throws_parsed([['main', 'other.pl', 3, 'main::f']]) };
+
+      is_deeply $frames_from->($eval_line, captured_frames($@)),
+        [
+          [undef, 'main::__ANON__',            $ABS_FILE, $eval_line],
+          [undef, 'main::calls_throws_parsed', $ABS_FILE, $CALLS_PARSED_LINE],
+          [undef, 'main::throws_parsed',       $ABS_FILE, $PARSED_DIE_LINE],
+        ];
+    };
+
+    # In caller() layout, innermost first: each names the subroutine called
+    # there, Sentry the one the line is in
+    it 'takes the frames of an unknown class it did not see thrown' => sub {
+      Sentry::Internal::Stacktrace::Registry->clear;
+      my $exception = My::ParsedTrace->new([
+        ['main', 'other.pl', 3, 'main::g'],
+        ['main', 'other.pl', 9, 'main::f'],
+      ]);
+
+      is_deeply [map { +{ $_->%{qw(module function filename lineno)} } }
+          captured_frames($exception)->@*],
+        [
+          {
+            module   => undef,
+            function => undef,
+            filename => 'other.pl',
+            lineno   => 9
+          },
+          {
+            module   => undef,
+            function => 'main::f',
+            filename => 'other.pl',
+            lineno   => 3,
+          },
+        ];
+    };
+
+    it 'keeps the first throw of an object with frames on rethrow' => sub {
+      my $eval_line = __LINE__ + 2;
+      eval {
+        eval { calls_throws_parsed([['main', 'other.pl', 3, 'main::f']]) };
+        die $@;
+      };
+
+      is_deeply $frames_from->($eval_line, captured_frames($@)),
+        [
+          [undef, 'main::__ANON__',            $ABS_FILE, $eval_line],
+          [undef, 'main::calls_throws_parsed', $ABS_FILE, $CALLS_PARSED_LINE],
+          [undef, 'main::throws_parsed',       $ABS_FILE, $PARSED_DIE_LINE],
+        ];
+    };
 
     it 'falls back to the capture location without a recorded stack' => sub {
       Sentry::Internal::Stacktrace::Registry->clear;
