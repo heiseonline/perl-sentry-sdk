@@ -3,6 +3,8 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+2.1.3 2026-12-09T08:10:34Z
+
   - Failed requests (HTTPClientError) group by method, server, path with
     ids as "*" and status code: a failing backend makes one issue per
     status instead of one per place calling it and per retry. A fingerprint
