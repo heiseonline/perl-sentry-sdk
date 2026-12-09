@@ -4,6 +4,7 @@ use Sentry::Internal::Base 'Sentry::Instrumentation';
 use Sentry::Instrumentation::HttpClient::FailedRequests ();
 use Sentry::Instrumentation::HttpClient::Request        ();
 use Sentry::Internal::JSON                              qw(true);
+use Sentry::Internal::Parameterize                      qw(parameterize_key);
 use Sentry::Internal::Tracing::SpanStart                ();
 use Sentry::Scope                                       ();
 use Sentry::Internal::Stacktrace                        ();
@@ -229,10 +230,31 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
           $response_headers  ? (headers   => $response_headers) : (),
         }
       },
+      fingerprint => _fingerprint($request, $status),
     },
     $details{hint} // {}
   );
   return;
+}
+
+# The spec leaves grouping open. By the stack, a backend failing would make
+# an issue per place calling it (and per retry), each with the same cause:
+# grouped instead by what was asked and the status, the ids of the path as
+# "*" also with send_default_pii. The exact status, not its class: a 500
+# of a bug must not hide in the issue of the 502 of a deploy.
+sub _fingerprint ($request, $status) {
+  my $url    = $request->url;
+  my $origin = $url->clone(
+    userinfo => undef,
+    path     => undef,
+    query    => undef,
+    fragment => undef
+  )->to_string;
+  my $path = $url->path;
+  return [
+    'HTTPClientError', $request->method, $origin,
+    parameterize_key(defined $path && length $path ? $path : '/'), "$status",
+  ];
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

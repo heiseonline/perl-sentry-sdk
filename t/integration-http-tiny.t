@@ -298,6 +298,33 @@ describe 'Sentry::Integration::HttpTiny' => sub {
       ];
   };
 
+  # Two places calling a failing backend, the second retrying: one issue
+  # per status, not per place
+  it 'groups failed requests by target, not by the calling code' => sub {
+    my $client = Sentry::Scope->get_client;
+    my $server = Local::HttpServer->start(
+      map {"HTTP/1.1 $_\r\nContent-Length: 0\r\n\r\n"} '502 Bad Gateway',
+      '502 Bad Gateway',
+      '503 Service Unavailable'
+    );
+
+    my $fetch_item
+      = sub ($id) { HTTP::Tiny->new->get($server->url("/items/$id")) };
+    my $retrying = sub ($id) {
+      HTTP::Tiny->new->get($server->url("/items/$id")) for 1, 2;
+    };
+    $fetch_item->(1);
+    $retrying->(2);
+    $server->requests;
+
+    my $origin = $server->url('') =~ s{/\z}{}r;
+    is_deeply [map { $_->{fingerprint} } $client->transport->events->@*],
+      [
+        (['HTTPClientError', 'GET', $origin, '/items/*', '502']) x 2,
+        ['HTTPClientError', 'GET', $origin, '/items/*', '503'],
+      ];
+  };
+
   it 'records no span without parent and counts it' => sub {
     $span->end;
     fresh_scopes(Sentry::Scope->get_client);
