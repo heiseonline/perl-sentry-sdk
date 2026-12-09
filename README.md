@@ -1750,6 +1750,12 @@ code: 503`, with the stack of the call), the request (method, URL as
 spans record it, query) and the `response` context (status code, body
 size).
 
+Such events group by method, server (scheme, host, port), path with ids as
+`*` and status code: one issue per backend and status, rather than one
+per place calling it and per retry. A 500 stays apart from the 502 of a
+deploy. The spec leaves
+grouping open; a fingerprint set in ["before\_send"](#before_send) wins.
+
 Only responses of a server count: a request that got none (connection,
 TLS, timeout) is a span with status `error`, not an event, even if its
 client makes up a status for it (LWP::UserAgent's 500 with

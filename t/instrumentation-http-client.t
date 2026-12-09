@@ -342,6 +342,57 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
         ];
     };
 
+    # One backend failing makes the same error at every place calling it:
+    # one issue per target and kind of failure, not per calling code
+    it 'groups by method, server, path and status' => sub {
+      $sentry = start({ failed_request_status_codes => [[400, 599]] });
+
+      respond(502, 'https://api.example.com/v1/items/42?page=2');
+      respond(502, 'https://api.example.com/v1/items/43');
+      respond(500, 'https://api.example.com/v1/items/42');
+      respond(404, 'http://api.example.com:8080/v1/items/42');
+
+      my $target
+        = ['HTTPClientError', 'GET', 'https://api.example.com', '/v1/items/*'];
+      is_deeply [map { $_->{fingerprint} } $sentry->events->@*],
+        [
+          [$target->@*, '502'],
+          [$target->@*, '502'],
+          [$target->@*, '500'],
+          [
+            'HTTPClientError',             'GET',
+            'http://api.example.com:8080', '/v1/items/*',
+            '404'
+          ],
+        ];
+    };
+
+    it 'groups ids of the path together also with send_default_pii' => sub {
+      $sentry = start({ send_default_pii => 1 });
+
+      respond(500, 'https://api.example.com/v1/users/7/orders/3f9a1c2b');
+
+      is_deeply $sentry->last_event->{fingerprint},
+        [
+          'HTTPClientError',         'GET',
+          'https://api.example.com', '/v1/users/*/orders/*',
+          '500'
+        ];
+    };
+
+    it 'lets before_send replace the fingerprint' => sub {
+      $sentry = start({
+        before_send => sub ($event, $) {
+          $event->{fingerprint} = ['mine'];
+          return $event;
+        },
+      });
+
+      respond(500);
+
+      is_deeply $sentry->last_event->{fingerprint}, ['mine'];
+    };
+
     it 'captures none with capture_failed_requests off' => sub {
       $sentry = start({ capture_failed_requests => 0 });
 

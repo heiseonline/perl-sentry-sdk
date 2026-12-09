@@ -3,6 +3,11 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Failed requests (HTTPClientError) group by method, server, path with
+    ids as "*" and status code: a failing backend makes one issue per
+    status instead of one per place calling it and per retry. A fingerprint
+    set in before_send wins.
+
   - Exception objects whose class has a frames method of its own (not
     Mojo::Exception) get the stack the die handler recorded where they
     were thrown, no longer the one the method returns: such methods may
