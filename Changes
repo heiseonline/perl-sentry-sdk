@@ -6,7 +6,8 @@ Revision history for Sentry-SDK
   - Failed requests (HTTPClientError) group by method, server, path with
     ids as "*" and status code: a failing backend makes one issue per
     status instead of one per place calling it and per retry. A fingerprint
-    set in before_send wins.
+    set in before_send wins. Such events start new issues once; the old
+    ones get no more events.
 
   - Exception objects whose class has a frames method of its own (not
     Mojo::Exception) get the stack the die handler recorded where they
@@ -15,6 +16,8 @@ Revision history for Sentry-SDK
     among them. The method still serves for objects not seen thrown. A
     Devel::StackTrace (stack_trace, trace) now comes before such a frames
     method, and one without usable frames no longer hides the others.
+    Errors of such classes may start new issues once, as their stacks
+    change.
 
 2.1.2 2026-12-08T03:04:34Z
 
