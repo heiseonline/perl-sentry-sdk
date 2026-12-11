@@ -68,6 +68,39 @@ Revision history for Sentry-SDK
     a copy of its own, so an event processor changing it changes neither
     the result execute returned nor the events captured later.
 
+  - Frames of code Moose generates (accessors, constructors, delegations,
+    compiled into Eval::Closure::Sandbox_N) are placed at the declaration
+    their name gives ("reader My::Class::x (defined at FILE line N)"):
+    file, line and source lines of the "has" (of make_immutable for
+    constructors), with the class of the generated method as module. The
+    module was the sandbox, whose number depends on what was compiled
+    before and differs between processes and deploys, splitting issues.
+    Sandboxes without a declaration are named without the number and,
+    like Type::Tiny's, are library code. Frames of string evals are named
+    "(eval)" without perl's counter (abs_path keeps it): Sentry groups
+    frames without module by that name, so errors in the code of
+    different string evals of one function of package main now group
+    together. Issues with such frames get new groups once.
+
+  - Anonymous classes and roles of Moose and Class::MOP (e.g. of
+    apply_all_roles on an object) are named without their serial number
+    in module and function, "Moose::Meta::Class::__ANON__::SERIAL": the
+    number counts the anonymous classes made before, which differs
+    between processes and split issues. Issues with such frames get new
+    groups once.
+
+  - Messages thrown in code generated with a "#line" directive naming its
+    declaration (Moose's "... at accessor My::C::num (defined at
+    lib/My/C.pm line 5) line 4.") lose the whole place, no longer only
+    from the last " at ": a " at " in parentheses is part of the file
+    name. Titles of such issues change once ("boom" instead of "boom at
+    accessor My::C::num (defined"); grouping is unchanged.
+
+  - Frames of Moo's generated accessors (string evals compiled into
+    Method::Generate::Accessor::_Generated) are application code only if
+    the class of the accessor is, by its file and in_app_include/exclude:
+    they counted as the application's, also between frames of libraries.
+
   - A continued trace whose sentry- baggage lacks a valid trace_id or
     public_key (e.g. set by a proxy, or by hand) gets a dynamic sampling
     context of its own, as one without sentry- baggage: the invalid one

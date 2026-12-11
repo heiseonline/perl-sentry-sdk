@@ -31,6 +31,23 @@ sub summary ($stacktrace) {
 
 my $CALL_LINE;
 
+# The frames as sent, of an application in /app with libraries in /perl/lib
+sub payloads (@caller_frames) {
+  my $stacktrace = Sentry::Internal::Stacktrace->new(
+    origin => Sentry::Internal::Stacktrace::Origin->new(
+      project_root => '/app',
+      library_dirs => ['/perl/lib']
+    ),
+    caller_frames => \@caller_frames,
+  );
+  return [map { $_->to_payload } $stacktrace->frames->@*];
+}
+
+# A file that does not exist has empty source lines
+my $no_source
+  = { pre_context => [], context_line => undef, post_context => [] };
+my $script = { filename => 'script', abs_path => '/app/script', %$no_source };
+
 sub inner_sub { return Sentry::Internal::Stacktrace->from_caller }
 sub outer_sub { $CALL_LINE = __LINE__; return inner_sub() }
 
@@ -773,35 +790,19 @@ describe 'Sentry::Internal::Stacktrace' => sub {
   # Code of a string eval has no file: its frames are as much the
   # application's as the code that compiled it, and have no source lines
   describe 'frames of eval strings' => sub {
-    my $payloads = sub (@caller_frames) {
-      my $stacktrace = Sentry::Internal::Stacktrace->new(
-        origin => Sentry::Internal::Stacktrace::Origin->new(
-          project_root => '/app',
-          library_dirs => ['/perl/lib']
-        ),
-        caller_frames => \@caller_frames,
-      );
-      return [map { $_->to_payload } $stacktrace->frames->@*];
-    };
-    # A file that does not exist has empty source lines
-    my $no_source
-      = { pre_context => [], context_line => undef, post_context => [] };
-    my $script
-      = { filename => 'script', abs_path => '/app/script', %$no_source };
-
     # HTTP::Tiny makes get and friends with one when it is loaded: the eval
     # is no longer on the stack, the file of the package compiled it
     it 'are library code where a library made a subroutine with one' => sub {
       local $INC{'Lib/Http.pm'} = '/perl/lib/Lib/Http.pm';
 
-      is_deeply $payloads->(
+      is_deeply payloads(
         ['Lib::Http', '(eval 7)',    2, 'Lib::Http::request'],
         ['main',      '/app/script', 9, 'Lib::Http::get'],
         ),
         [
           { %$script, lineno => 9, in_app => true },
           {
-            filename => '(eval 7)',
+            filename => '(eval)',
             abs_path => '(eval 7)',
             lineno   => 2,
             module   => 'Lib::Http',
@@ -811,8 +812,30 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         ];
     };
 
+    # Moo's accessors are compiled into a package of Moo's own, made when
+    # the class is loaded
+    it 'belong to the package of their subroutine, else' => sub {
+      local $INC{'Lib/Cursor.pm'} = '/perl/lib/Lib/Cursor.pm';
+
+      is_deeply payloads(
+        [
+          'Method::Generate::Accessor::_Generated',
+          '(eval 1383)', 20, 'Lib::Cursor::_build_result'
+        ],
+        ['main', '/app/script', 9, 'Lib::Cursor::result'],
+        )->[1],
+        {
+          filename => '(eval)',
+          abs_path => '(eval 1383)',
+          lineno   => 20,
+          module   => 'Method::Generate::Accessor::_Generated',
+          function => 'Lib::Cursor::result',
+          in_app   => false,
+        };
+    };
+
     it 'belong to the code running the eval, if it is on the stack' => sub {
-      is_deeply $payloads->(
+      is_deeply payloads(
         ['Lib::Tpl', '(eval 6)',             1,  'Lib::Tpl::helper'],
         ['Lib::Tpl', '/perl/lib/Lib/Tpl.pm', 30, '(eval)', 0, undef, 'x()'],
         ['main',     '/app/script',          9,  'Lib::Tpl::render'],
@@ -822,7 +845,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         [
           { %$script, lineno => 4, in_app => true },
           {
-            filename => '(eval 5)',
+            filename => '(eval)',
             abs_path => '(eval 5)',
             lineno   => 1,
             in_app   => true,
@@ -843,7 +866,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
             in_app   => false,
           },
           {
-            filename => '(eval 6)',
+            filename => '(eval)',
             abs_path => '(eval 6)',
             lineno   => 1,
             module   => 'Lib::Tpl',
@@ -855,14 +878,14 @@ describe 'Sentry::Internal::Stacktrace' => sub {
 
     # As perl names them with the debugger's flags ($^P & 0x100)
     it 'belong to the file in their name' => sub {
-      is_deeply $payloads->(
+      is_deeply payloads(
         ['Lib::Gen', '(eval 8)[/perl/lib/Lib/Gen.pm:12]', 1, 'Lib::Gen::x'],
         ['main',     '/app/script',                       9, 'Lib::Gen::run'],
         ),
         [
           { %$script, lineno => 9, in_app => true },
           {
-            filename => '(eval 8)[/perl/lib/Lib/Gen.pm:12]',
+            filename => '(eval)[/perl/lib/Lib/Gen.pm:12]',
             abs_path => '(eval 8)[/perl/lib/Lib/Gen.pm:12]',
             lineno   => 1,
             module   => 'Lib::Gen',
@@ -877,12 +900,12 @@ describe 'Sentry::Internal::Stacktrace' => sub {
       Sentry::Internal::Stacktrace->register_template_package(
         'Lib::Template::Doc');
 
-      is_deeply $payloads->(
+      is_deeply payloads(
         ['Lib::Template::Doc', '(eval 3)',    7, 'Lib::Template::Doc::render'],
         ['main',               '/app/script', 9, 'Lib::Template::Doc::process'],
         )->[1],
         {
-          filename => '(eval 3)',
+          filename => '(eval)',
           abs_path => '(eval 3)',
           lineno   => 7,
           module   => 'Lib::Template::Doc',
@@ -900,7 +923,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
       close $handle or die $!;
       chdir $dir    or die $!;
       my $payloads_in_dir = eval {
-        $payloads->(
+        payloads(
           ['main', '(eval 9)',    1, 'main::x'],
           ['main', '/app/script', 4, '(eval)', 0, undef, 'x()'],
         );
@@ -909,10 +932,183 @@ describe 'Sentry::Internal::Stacktrace' => sub {
 
       is_deeply $payloads_in_dir->[1],
         {
-          filename => '(eval 9)',
+          filename => '(eval)',
           abs_path => '(eval 9)',
           lineno   => 1,
           in_app   => true,
+        };
+    };
+  };
+
+  # Moose compiles accessors and constructors with Eval::Closure into a
+  # package Eval::Closure::Sandbox_N, N counting the closures compiled so
+  # far, naming the file after the declaration ("#line" directive)
+  describe 'frames of generated code' => sub {
+    it 'are placed at the declaration they were generated for' => sub {
+      is_deeply payloads(
+        [
+          'Eval::Closure::Sandbox_157',
+          'reader My::Shape::area (defined at /app/lib/My/Shape.pm line 7)',
+          8, 'My::Shape::_build_area'
+        ],
+        ['main', '/app/script', 9, 'My::Shape::area'],
+        ),
+        [
+          { %$script, lineno => 9, in_app => true },
+          {
+            filename => 'lib/My/Shape.pm',
+            abs_path => '/app/lib/My/Shape.pm',
+            %$no_source,
+            lineno   => 7,
+            module   => 'My::Shape',
+            function => 'My::Shape::area',
+            in_app   => true,
+          },
+        ];
+    };
+
+    it 'are library code where a library declared them' => sub {
+      is_deeply payloads(
+        [
+          'Eval::Closure::Sandbox_9',
+          'constructor Lib::Shape::new (defined at /perl/lib/Lib/Shape.pm line 30)',
+          45,
+          'Lib::Shape::BUILD'
+        ],
+        ['main', '/app/script', 9, 'Lib::Shape::new'],
+        )->[1],
+        {
+          filename => 'Lib/Shape.pm',
+          abs_path => '/perl/lib/Lib/Shape.pm',
+          %$no_source,
+          lineno   => 30,
+          module   => 'Lib::Shape',
+          function => 'Lib::Shape::new',
+          in_app   => false,
+        };
+    };
+
+    it 'are of the class they were generated for, declared in a role' => sub {
+      is_deeply payloads(
+        [
+          'Eval::Closure::Sandbox_3',
+          'reader My::Shape::id (defined at /app/lib/My/Role.pm line 5)',
+          8, 'My::Role::_build_id'
+        ],
+        ['main', '/app/script', 9, 'My::Shape::id'],
+        )->[1],
+        {
+          filename => 'lib/My/Role.pm',
+          abs_path => '/app/lib/My/Role.pm',
+          %$no_source,
+          lineno   => 5,
+          module   => 'My::Shape',
+          function => 'My::Shape::id',
+          in_app   => true,
+        };
+    };
+
+    # Not of the sandbox, which is no class: as code of main, by its file
+    it 'have no module where no function names the class' => sub {
+      is_deeply payloads([
+        'Eval::Closure::Sandbox_3',
+        'reader My::Shape::id (defined at /app/lib/My/Shape.pm line 5)',
+        8, 'My::Shape::_build_id'
+        ]),
+        [{
+          filename => 'lib/My/Shape.pm',
+          abs_path => '/app/lib/My/Shape.pm',
+          %$no_source,
+          lineno => 5,
+          in_app => true,
+        }];
+    };
+
+    it 'of delegations are placed at the attribute' => sub {
+      is_deeply payloads(
+        [
+          'Eval::Closure::Sandbox_12',
+          'inline delegation in My::Shape for size->width (attribute declared in /app/lib/My/Shape.pm at line 4)',
+          3,
+          'My::Size::width'
+        ],
+        ['main', '/app/script', 9, 'My::Shape::width'],
+        )->[1],
+        {
+          filename => 'lib/My/Shape.pm',
+          abs_path => '/app/lib/My/Shape.pm',
+          %$no_source,
+          lineno   => 4,
+          module   => 'My::Shape',
+          function => 'My::Shape::width',
+          in_app   => true,
+        };
+    };
+
+    # E.g. of a role applied to a role
+    it 'name anonymous classes and roles without their number' => sub {
+      is_deeply payloads(
+        [
+          'Moose::Meta::Role::__ANON__::SERIAL::4', '/app/lib/My/Role.pm',
+          3,                                        'My::Role::check'
+        ],
+        [
+          'main', '/app/script',
+          9,      'Moose::Meta::Role::__ANON__::SERIAL::4::run'
+        ],
+        )->[1],
+        {
+          filename => 'lib/My/Role.pm',
+          abs_path => '/app/lib/My/Role.pm',
+          %$no_source,
+          lineno   => 3,
+          module   => 'Moose::Meta::Role::__ANON__::SERIAL',
+          function => 'Moose::Meta::Role::__ANON__::SERIAL::run',
+          in_app   => true,
+        };
+    };
+
+    # Type constraints, closures compiled without a description: code of
+    # the library that compiled them
+    it 'name their sandbox without the number' => sub {
+      local $INC{'Eval/Closure.pm'} = '/perl/lib/Eval/Closure.pm';
+
+      is_deeply payloads(
+        ['Eval::Closure::Sandbox_42', '(eval 99)', 3, 'Lib::Type::check'],
+        [
+          'Lib::Type', '/perl/lib/Lib/Type.pm',
+          20,          'Eval::Closure::Sandbox_42::__ANON__'
+        ],
+        ['main', '/app/script', 9, 'Lib::Type::validate'],
+        )->[2],
+        {
+          filename => '(eval)',
+          abs_path => '(eval 99)',
+          lineno   => 3,
+          module   => 'Eval::Closure::Sandbox',
+          function => 'Eval::Closure::Sandbox::__ANON__',
+          in_app   => false,
+        };
+    };
+
+    # Its description is no file
+    it 'of Type::Tiny are library code without source' => sub {
+      local $INC{'Eval/TypeTiny.pm'} = '/perl/lib/Eval/TypeTiny.pm';
+
+      is_deeply payloads(
+        [
+          'Eval::TypeTiny::Sandbox', "compiled check 'Int'",
+          5,                         'Type::Tiny::_failed_check'
+        ],
+        ['main', '/app/script', 9, 'Eval::TypeTiny::Sandbox::__ANON__'],
+        )->[1],
+        {
+          filename => "compiled check 'Int'",
+          abs_path => "compiled check 'Int'",
+          lineno   => 5,
+          module   => 'Eval::TypeTiny::Sandbox',
+          function => 'Eval::TypeTiny::Sandbox::__ANON__',
+          in_app   => false,
         };
     };
   };
