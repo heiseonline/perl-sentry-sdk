@@ -3,14 +3,19 @@ use Sentry::Internal::Base -base;
 
 # https://develop.sentry.dev/sdk/foundations/transport/rate-limiting/
 
-use List::Util              qw(max min);
-use Sentry::Internal::Clock ();
-use Sentry::Internal::Text  qw(trim);
-use Sentry::Internal::Try   qw(try_catch);
-use Time::Local             qw(timegm);
+use List::Util                            qw(max min);
+use Sentry::Internal::Clock               ();
+use Sentry::Internal::Logger              qw(logger);
+use Sentry::Internal::Text                qw(trim truncate);
+use Sentry::Internal::Transport::Response ();
+use Sentry::Internal::Try                 qw(try_catch);
+use Time::Local                           qw(timegm);
 
 use constant _ALL_CATEGORIES      => '';
 use constant _DEFAULT_RETRY_AFTER => 60;
+
+# A header comes from anywhere, e.g. a proxy: the log shows its start
+use constant _MAX_LOGGED_HEADER => 100;
 
 # Sentry's own limits rarely last longer; an exhausted quota may (until the
 # end of the billing period), and costs a rejected request per hour then.
@@ -76,8 +81,18 @@ sub _retry_after ($value) {
   return $value if $value =~ _SECONDS;
 
   my $epoch = _http_date($value);
-  return _DEFAULT_RETRY_AFTER unless defined $epoch;
-  return max 0, $epoch - Sentry::Internal::Clock::now();
+  return max 0, $epoch - Sentry::Internal::Clock::now() if defined $epoch;
+
+  logger->log(
+    'Unreadable '
+      . Sentry::Internal::Transport::Response::RETRY_AFTER_HEADER
+      . ', waiting '
+      . _DEFAULT_RETRY_AFTER
+      . ' seconds: '
+      . truncate($value, _MAX_LOGGED_HEADER),
+    __PACKAGE__
+  );
+  return _DEFAULT_RETRY_AFTER;
 }
 
 # IMF-fixdate, the format servers must send (RFC 9110), e.g.
