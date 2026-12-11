@@ -295,7 +295,8 @@ Dispatched by L<CGI::Application::Dispatch> (also its C<::Regexp> and
 C<::PSGI> variants), the request is named after the method and the
 rule of the dispatch table that matched, source C<route>, e.g.
 C<GET /:app/:rm/:id> (without the C<[post]> a rule may be restricted to;
-the rules of C<::Regexp> as written, C<qr//> ones by their pattern).
+the rules of C<::Regexp> as written, C<qr//> ones by their pattern). The
+rule is the root span's C<http.route>.
 Requests of a subclass with a C<_parse_path> of its own that doesn't call
 the inherited one are named after the run mode. The SDK has to be loaded
 before dispatching: initialize it in the dispatch script, or load the
@@ -304,9 +305,10 @@ applications there when only this plugin sets it up.
 An application with a dispatch table of its own names the request after
 the route that matched with a route resolver: a code reference given to
 the integration, called with the application object as the request
-begins (source C<route>); the SDK's names after the run mode don't replace
-it. Where the application starts the request, as a CGI script without the
-CGI integration or a PSGI application of its own without middleware,
+begins (source C<route>, the route as C<http.route>); the SDK's names
+after the run mode don't replace it. Where the application starts the
+request, as a CGI script without the CGI integration or a PSGI
+application of its own without middleware,
 L<Sentry::SDK/traces_sampler> and L<Sentry::SDK/ignore_spans> see the
 route. Under a server integration (FastCGI, mod_perl, CGI, Plack, also
 the middleware serving C<psgi_app>, see

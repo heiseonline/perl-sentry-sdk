@@ -345,8 +345,7 @@ sub _note_closed_connection ($isolation) {
 
 sub _name_transaction ($c) {
   my $request = $c->stash->{'sentry.request'} or return;
-  my $route   = $c->match->endpoint->to_string || '/';
-  $request->set_name(http_transaction_name($c->req->method, $route), 'route');
+  $request->set_route($c->match->endpoint->to_string || '/');
   return;
 }
 
@@ -422,7 +421,8 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 Captures exceptions and records a root span per request (op
 C<http.server>, origin C<auto.http.mojolicious>), named after method and
-route (e.g. C<GET /users/:id>, source C<route>), or after method and path
+route (e.g. C<GET /users/:id>, source C<route>, the route as
+C<http.route>), or after method and path
 (e.g. C<GET /not-found>, ids and tokens replaced by C<*>) for requests
 that reach no action, with the attribute C<sentry.module.Mojolicious> (the
 version of Mojolicious). Static files get no span. The span ends with the

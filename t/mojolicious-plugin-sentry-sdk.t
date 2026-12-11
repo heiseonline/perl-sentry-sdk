@@ -510,6 +510,17 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
   };
 
+  it 'gives the root span the route matched' => sub {
+    $t->get_ok('/dies/nested/1')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    my ($root) = root_spans($http->requests)->@*;
+    is_deeply [
+      $root->{name},
+      $root->{attributes}->@{qw(sentry.segment.name.source http.route)}
+      ],
+      ['GET /dies/nested/:foo', 'route', '/dies/nested/:foo'];
+  };
+
   it 'sets the status of the root span of a failed request' => sub {
     $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
 
@@ -1147,10 +1158,11 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my ($root) = root_spans($http->requests)->@*;
     is_deeply [
-      $root->{name}, $root->{attributes}{'sentry.segment.name.source'},
+      $root->{name},
+      $root->{attributes}->@{qw(sentry.segment.name.source http.route)},
       $root->{status},
       ],
-      ['GET /not-found', 'url', 'error'];
+      ['GET /not-found', 'url', undef, 'error'];
   };
 
   it 'names requests of methods it does not know _OTHER' => sub {

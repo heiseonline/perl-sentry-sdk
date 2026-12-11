@@ -39,6 +39,13 @@ Revision history for Sentry-SDK
       kept for later) used the client in effect where it was called.
       Captures through Sentry::SDK are unchanged.
 
+    - The root span of a request has the route that matched as
+      http.route, as the span spec asks of servers: the route of
+      Mojolicious, the rule of CGI::Application::Dispatch or the route
+      of a route resolver given to Sentry::Integration::CGIApplication.
+      Web integrations name requests after a route with set_route of
+      Sentry::Instrumentation::Web::Request, or begin's route.
+
 2.1.4 2026-12-11T10:54:44Z
 
   Security

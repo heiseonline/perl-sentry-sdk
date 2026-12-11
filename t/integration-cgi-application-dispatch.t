@@ -212,6 +212,26 @@ describe 'CGI::Application::Dispatch' => sub {
       ];
   };
 
+  it 'gives the root span the rule as http.route' => sub {
+    dispatch('CGI::Application::Dispatch', '/shop/show/42');
+    Sentry::SDK->get_client->send_buffered('span');
+
+    is_deeply [
+      map {
+        my $attributes = $_->{attributes};
+        [
+          $_->{name},
+          map { $attributes->{$_}{value} }
+            qw(sentry.segment.name.source http.route)
+        ]
+      } grep { $_->{is_segment} }
+      map  { $_->payload->{items}->@* }
+      grep { $_->type eq 'span' }
+      map  { $_->items->@* } $transport->envelopes->@*
+      ],
+      [['GET /:app/:rm/:id', 'route', '/:app/:rm/:id']];
+  };
+
   it 'leaves out the HTTP method a rule is restricted to' => sub {
     dispatch('CGI::Application::Dispatch', $_, REQUEST_METHOD => 'POST')
       for qw(/order /pay);

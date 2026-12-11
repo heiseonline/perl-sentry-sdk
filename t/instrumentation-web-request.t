@@ -396,6 +396,76 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
     };
   };
 
+  # https://develop.sentry.dev/sdk/telemetry/spans/#span-attributes: the
+  # route matched is http.route, also where the name is the application's
+  describe 'with its route' => sub {
+    my sub routed () {
+      Sentry::SDK->flush;
+      return [
+        map {
+          my $root = $_;
+          [
+            $root->{name},
+            map { attribute($root, $_) }
+              qw(sentry.segment.name.source http.route)
+          ]
+        } $transport->root_spans->@*
+      ];
+    }
+
+    it 'from the start is named after it' => sub {
+      Sentry::Instrumentation::Web::Request->in_scopes(
+        sub ($) { begin(route => '/users/:id')->finish(200) });
+
+      is_deeply routed(), [['POST /users/:id', 'route', '/users/:id']];
+    };
+
+    it 'set later is named after it, unless the application named it' => sub {
+      for my $name (['POST /users/*', 'url'], ['Signup', 'custom']) {
+        Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+          begin()->set_name($name->@*)->set_route('/users/:id')->finish(200);
+        });
+      }
+
+      is_deeply routed(),
+        [
+          ['POST /users/:id', 'route',  '/users/:id'],
+          ['Signup',          'custom', '/users/:id'],
+        ];
+    };
+
+    it 'is set by an adapter adopting the request' => sub {
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+        my $server = begin();
+        Sentry::Instrumentation::Web::Request->begin(route => '/users/:id');
+        $server->finish(200);
+      });
+
+      is_deeply routed(), [['POST /users/:id', 'route', '/users/:id']];
+    };
+
+    # Whenever the route is known, whatever the request is called
+    it 'drops the request by the http.route of ignore_spans' => sub {
+      Sentry::SDK->init({
+        transport          => $transport,
+        traces_sample_rate => 1,
+        ignore_spans => [{ attributes => { 'http.route' => '/users/:id' } }],
+      });
+      Sentry::Instrumentation::Web::Request->in_scopes($_)
+        for sub ($) { begin(route => '/users/:id')->finish(200) },
+        sub ($) { begin()->set_route('/users/:id')->finish(200) }, sub ($) {
+          begin()
+          ->set_name('Signup', 'custom')
+          ->set_route('/users/:id')
+          ->finish(200);
+        };
+      Sentry::SDK->flush;
+
+      is_deeply [$transport->root_spans, $transport->discarded_events],
+        [[], [{ reason => 'ignored', category => 'span', quantity => 3 }]];
+    };
+  };
+
   it 'sends the logs of the request when it ends, not later' => sub {
     my $sent_before_finish;
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {

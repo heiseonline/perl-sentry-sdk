@@ -290,7 +290,7 @@ sub _prerun ($c, $rm) {
     $state->{request} = Sentry::Instrumentation::Web::Request->begin(
       data => $data,
       defined $route
-      ? (name => _with_method($state, $route), source => 'route')
+      ? (route => $route)
       : (name => _transaction_name($c, $state, $rm), source => 'component'),
       origin => 'auto.http.cgi_application',
     );

@@ -507,7 +507,9 @@ sub _run_mode_of ($sent) {
     type        => $sent->{type} // 'event',
     transaction => $root ? $sent->{name} : $sent->{transaction},
     source      => _source($sent),
-    tags        => $root ? undef : {
+    tags        => $root
+    ? undef
+    : {
       map { exists $tags->{$_} ? ($_ => $tags->{$_}) : () }
         qw(runmode runmode.requested cgiapp.class)
     },
@@ -519,7 +521,7 @@ sub _run_mode_of ($sent) {
 # context
 sub event_and_root (%named) {
   return [
-    { %named, source => undef, type => 'event' },
+    { %named, source => undef, type   => 'event' },
     { %named, tags   => undef, cgiapp => undef, type => 'root' }
   ];
 }
@@ -831,6 +833,19 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         is_deeply [\@sampled, !!($stderr =~ /route resolver failed: no table/)],
         [[['GET My::Plain#hello', 'component']], !!1];
       };
+
+    it 'give the root span the route as http.route' => sub {
+      $init->(sub ($app) {'/articles/:id'});
+      run_app('My::Plain', PATH_INFO => '/articles/42');
+
+      is_deeply [
+        map { [
+          $_->{name},
+          $_->{attributes}->@{qw(sentry.segment.name.source http.route)}
+        ] } grep { _is_root($_) } sent()->@*
+        ],
+        [['GET /articles/:id', 'route', '/articles/:id']];
+    };
   };
 
   describe 'front controllers naming requests at run time' => sub {
