@@ -176,19 +176,50 @@ sub _run ($orig, $c, @args) {
     return Sentry::Internal::Guard->capturing(
       sub { $orig->($c, @args) },
       sub ($failed, $error) {
-        _end_failed_request($c, $error) if $failed;
+        if ($failed) {
+          _end_failed_request($c, $error);
+        } else {
+
+          # Left by exit or loop control, in teardown or before it
+          _end_request($c);
+          _flush_response();
+          _release_request($c);
+        }
         _release_wrappings();
       },
-      \&_release_wrappings
+      sub (@) {
+        _end_request($c);
+        _release_wrappings();
+      }
     );
   });
 
-  # The client gets the response printed so far while the events are sent.
-  # (A tied STDOUT, as of mod_perl, flushes on print with $| set.)
+  _flush_response();
+  _release_request($c);
+  return $response;
+}
+
+# The client gets the response printed so far while the events are sent.
+# (A tied STDOUT, as of mod_perl, flushes on print with $| set.)
+sub _flush_response () {
   guarded(sub { STDOUT->printflush }) if !$ENV{CGI_APP_RETURN_ONLY};
+  return;
+}
+
+# Once all of teardown has run, not in the integration's callback, which
+# runs before most others: what the later callbacks and the application's
+# teardown call (e.g. disconnecting from a database) belongs to the request
+sub _end_request ($c) {
+  my $state   = $c->{ +__PACKAGE__ } or return;
+  my $request = $state->{request}    or return;
+  guarded(sub { $request->finish($state->{http_status}) });
+  return;
+}
+
+sub _release_request ($c) {
   my $state = delete $c->{ +__PACKAGE__ };
   _release($state) if $state && $state->{request};
-  return $response;
+  return;
 }
 
 # A PSGI server writes the response after run returned: with a cleanup
@@ -387,8 +418,15 @@ sub _end_failed_request ($c, $error) {
       _capture_unhandled($error);
     }
     my $request = $state->{request} or return _fail_outer_request();
-    $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR)
-      ->release_before_response;
+    $request->fail;
+
+    # Teardown failed: the client has the response already
+    if ($state->{printed}) {
+      $request->finish($state->{http_status});
+      _flush_response();
+      return $request->release;
+    }
+    $request->finish(_HTTP_INTERNAL_SERVER_ERROR)->release_before_response;
   });
   return;
 }
@@ -443,17 +481,16 @@ sub _capture_unhandled ($error) {
 # An exception error_mode answers with a redirect or a client error (e.g.
 # 404 for a "not found" exception) is how the application answers, not a
 # failure: only server errors count as failed requests.
-# Error pages with status 200 or of unknown status are failures.
+# Error pages with status 200 or of unknown status are failures. The
+# request ends only after all of teardown (_end_request).
 sub _teardown ($c) {
   my $state = $c->{ +__PACKAGE__ } or return;
   guarded(sub {
-    my $http_status = _http_status($c);
-    my $failed      = exists $state->{error} && !_is_answer($http_status);
-    _capture_error($state) if $failed;
-
-    my $request = $state->{request} or return;
-    $request->fail if $failed;
-    $request->finish($http_status);
+    my $http_status = $state->{http_status} = _http_status($c);
+    $state->{printed} = !$ENV{CGI_APP_RETURN_ONLY} && !_psgi_env($c);
+    return if !exists $state->{error} || _is_answer($http_status);
+    _capture_error($state);
+    $state->{request}->fail if $state->{request};
   });
 }
 

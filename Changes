@@ -131,6 +131,18 @@ Revision history for Sentry-SDK
     151". Text that only looks like a place (e.g. "at config.ini line 12") is
     kept. Grouping is unchanged; titles of such issues change once.
 
+  - CGI::Application: the span of a request ends once run returns, after
+    all teardown callbacks and the application's teardown method. It
+    ended in the SDK's teardown callback, which runs before most others:
+    what came later (e.g. a plugin disconnecting from a database, objects
+    destroyed in teardown) had no parent span. Its spans were missing
+    from sampled traces and were counted as no_parent_span in the client
+    reports, also in requests not sampled. An exception in teardown (or
+    exit with an error status) now ends the span with status error, as
+    documented; it ended with status ok before. Its HTTP status stays
+    that of the response printed, or is 500 if the caller gets the
+    response (PSGI, CGI_APP_RETURN_ONLY).
+
   - Requests of CGI::Application::Dispatch::Regexp are named after their
     rule without anchors and without the flags perl writes around qr//
     interpolated into it, e.g. "GET /articles/" instead of "GET

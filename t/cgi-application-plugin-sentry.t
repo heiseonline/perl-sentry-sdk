@@ -14,6 +14,7 @@ use POSIX                  ();
 use Sentry::Internal::JSON qw(false);
 use Scalar::Util           qw(refaddr weaken);
 use Sentry::Client;
+use Sentry::Internal::AtExit ();
 use Sentry::DSN;
 use Sentry::SDK;
 use Sentry::Transport::Http;
@@ -291,14 +292,7 @@ sub in_process_scopes () {
   package My::ApplicationExiting;
   use Sentry::Internal::Base 'My::Application';
 
-  our $Sent_before_exit;
-
-  sub teardown ($self) {
-    open my $fh, '>', $Sent_before_exit or die "$Sent_before_exit: $!";
-    print {$fh} Sentry::Internal::JSON::encode_json(main::summaries());
-    close $fh or die "$Sent_before_exit: $!";
-    exit 0;
-  }
+  sub teardown ($self) { exit 0 }
 }
 
 {
@@ -788,9 +782,17 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
   describe 'request scopes' => sub {
     it 'send the root span of a request exiting in teardown' => sub {
       my $sent = File::Temp->new;
-      local $My::ApplicationExiting::Sent_before_exit = $sent->filename;
-      my $pid = fork // die "fork: $!";
+      my $pid  = fork // die "fork: $!";
       if (!$pid) {
+        Sentry::Internal::AtExit->register(
+          Sentry::Internal::AtExit::FLUSH + 1,
+          'what was sent',
+          sub {
+            open my $fh, '>', $sent->filename or die "$sent: $!";
+            print {$fh} Sentry::Internal::JSON::encode_json(summaries());
+            close $fh or die "$sent: $!";
+          }
+        );
         eval { run_app('My::ApplicationExiting') };
         POSIX::_exit(1);    # only if it did not exit
       }
