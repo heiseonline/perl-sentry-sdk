@@ -101,6 +101,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
           exception => { $exception->%{qw(type value mechanism)} },
           request   => $_->{request},
           response  => $_->{contexts}{response},
+          graphql   => $_->{contexts}{graphql_request},
         }
       } $transport->events_sent->@*
     ];
@@ -322,25 +323,39 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
     };
     my $graphql_request = sub (%request)
     { { api_target => 'graphql', method => 'POST', url => $url, %request } };
+
+    # What the events of the unit of work get; undef leaves a field out
+    my $graphql_context = sub (%context) {
+      my %all = (
+        method         => 'POST',
+        url            => $url,
+        operation_name => 'GetUser',
+        operation_type => 'query',
+        status_code    => 200,
+        %context,
+      );
+      return { map { defined $all{$_} ? ($_ => $all{$_}) : () } keys %all };
+    };
     my $app_error = {
       type      => 'Error',
       value     => 'app failed',
       mechanism => { type => 'generic', handled => true },
     };
 
-    it 'creates no event; errors of its unit of work get the request' => sub {
-      my $response;
-      my $scopes = $unit->(sub {
-        $response = GraphQL::Client->new(url => "$url?token=abc")
+    it 'creates no event; errors of its unit of work get it as context' =>
+      sub {
+        my $response;
+        my $scopes = $unit->(sub {
+          $response = GraphQL::Client->new(url => "$url?token=abc")
           ->execute(QUERY, VARIABLES);
-      });
-      my $sent_by_call = $transport->events_sent;
-      $in_unit->($scopes, sub { $capture->("app failed\n") });
-      $unit->(sub { $capture->("next request failed\n") });
+        });
+        my $sent_by_call = $transport->events_sent;
+        $in_unit->($scopes, sub { $capture->("app failed\n") });
+        $unit->(sub { $capture->("next request failed\n") });
 
-      is_deeply [
-        $response,                       $sent_by_call,
-        $graphql_breadcrumbs->($scopes), $events->()
+        is_deeply [
+          $response,                       $sent_by_call,
+          $graphql_breadcrumbs->($scopes), $events->()
         ],
         [
           { errors => ERRORS, data => undef },
@@ -349,17 +364,19 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
           [
             {
               exception => $app_error,
-              request => $graphql_request->(query_string => 'token=[Filtered]'),
-              response => undef,
+              request   => undef,
+              response  => undef,
+              graphql => $graphql_context->(query_string => 'token=[Filtered]'),
             },
             {
               exception => { $app_error->%*, value => 'next request failed' },
               request   => undef,
               response  => undef,
+              graphql   => undef,
             },
           ]
         ];
-    };
+      };
 
     describe 'with capture_failed_requests' => sub {
       my $graphql_error = {
@@ -388,11 +405,13 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
                 exception => $graphql_error,
                 request   => $graphql_request->(),
                 response  => { type => 'response', status_code => 200 },
+                graphql   => undef,
               },
               {
                 exception => $app_error,
-                request   => $graphql_request->(),
+                request   => undef,
                 response  => undef,
+                graphql   => $graphql_context->(),
               },
             ],
             ['GetUser', 'query', '200'],
@@ -448,8 +467,21 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
             request  => { method => 'GET', url => $other->url('/other') },
             response =>
             { type => 'response', status_code => 503, body_size => 0, },
+            graphql => undef,
           };
         };
+
+      it 'gives its own event not the context of an earlier one' => sub {
+        $init->(capture_failed_requests => 1);
+        my $again = server({ errors => ERRORS, data => undef });
+        $unit->(sub {
+          GraphQL::Client->new(url => $url)->execute(QUERY);
+          GraphQL::Client->new(url => $again->url('/graphql'))
+            ->execute(QUERY);
+        });
+
+        is_deeply [map { $_->{graphql} } $events->()->@*], [undef, undef];
+      };
 
       it 'captures none to other URLs than failed_request_targets' => sub {
         $init->(
@@ -462,7 +494,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       };
     };
 
-    it 'thrown with unpack, gives its exception the request' => sub {
+    it 'thrown with unpack, gives its exception the context' => sub {
       my $error;
       my $scopes = $unit->(sub {
         $error = eval {
@@ -483,13 +515,15 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
               value     => 'no such user',
               mechanism => { type => 'generic', handled => true },
             },
-            request  => $graphql_request->(),
+            request  => undef,
             response => undef,
+            graphql  => $graphql_context->(),
           }]
         ];
     };
 
-    it 'keeps what it does not set of the request of the event' => sub {
+    # The request served, e.g. by Plack::Middleware::Sentry::SDK
+    it 'leaves the request of the event alone' => sub {
       my $scopes = $unit->(sub {
         GraphQL::Client->new(url => $url)->execute(QUERY);
       });
@@ -507,8 +541,32 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
         }
       );
 
-      is_deeply $transport->events_sent->[0]{request},
-        $graphql_request->(headers => { Accept => 'text/html' });
+      my $event = $transport->events_sent->[0];
+      is_deeply [$event->{request}, $event->{contexts}{graphql_request}],
+        [
+          {
+            url     => 'https://app.example.com/users',
+            method  => 'GET',
+            headers => { Accept => 'text/html' },
+          },
+          $graphql_context->()
+        ];
+    };
+
+    it 'leaves a context of the same name to the application' => sub {
+      my $scopes = $unit->(sub {
+        GraphQL::Client->new(url => $url)->execute(QUERY);
+      });
+      $in_unit->(
+        $scopes,
+        sub {
+          Sentry::Scope->get_current_scope->set_context(
+            graphql_request => { mine => 1 });
+          $capture->("app failed\n");
+        }
+      );
+
+      is_deeply $events->()->[0]{graphql}, { mine => 1 };
     };
 
     it 'adds document, variables and errors with send_default_pii' => sub {
@@ -523,15 +581,16 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
           [$breadcrumb->('graphql.errors' => ['no such user'])],
           [{
             exception => $app_error,
-            request   => $graphql_request->(
+            request   => undef,
+            response  => undef,
+            graphql   => $graphql_context->(
               data => {
                 query         => QUERY,
                 operationName => 'GetUser',
                 variables     => { id => 1, password => '[Filtered]' },
-              }
+              },
+              response => { errors => ERRORS, data => undef },
             ),
-            response =>
-            { type => 'response', data => { errors => ERRORS, data => undef } },
           }]
         ];
     };
@@ -558,7 +617,12 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       );
 
       is_deeply $events->(),
-        [{ exception => $app_error, request => undef, response => undef }];
+        [{
+          exception => $app_error,
+          request   => undef,
+          response  => undef,
+          graphql   => undef
+        }];
     };
 
     it 'is forgotten once a later request succeeds' => sub {
@@ -570,7 +634,12 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       $in_unit->($scopes, sub { $capture->("app failed\n") });
 
       is_deeply $events->(),
-        [{ exception => $app_error, request => undef, response => undef }];
+        [{
+          exception => $app_error,
+          request   => undef,
+          response  => undef,
+          graphql   => undef
+        }];
     };
 
     it 'includes errors of the transport' => sub {
@@ -583,7 +652,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
 
       is_deeply [
         $graphql_breadcrumbs->($scopes),
-        [map { $_->{request} } $events->()->@*]
+        [map { $_->{graphql} } $events->()->@*]
         ],
         [
           [
@@ -595,7 +664,13 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
               operation_type => 'query',
             )
           ],
-          [{ api_target => 'graphql', method => 'POST', url => $failing_url }]
+          [
+            $graphql_context->(
+              url            => $failing_url,
+              status_code    => 500,
+              operation_name => undef,
+            )
+          ]
         ];
     };
 
@@ -617,7 +692,12 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
               operation_type            => 'query',
             )
           ],
-          [{ exception => $app_error, request => undef, response => undef }]
+          [{
+            exception => $app_error,
+            request   => undef,
+            response  => undef,
+            graphql   => undef
+          }]
         ];
     };
 
@@ -648,8 +728,9 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
             [$operation_breadcrumb],
             [{
               exception => $app_error,
-              request   => $graphql_request->(),
-              response  => undef
+              request   => undef,
+              response  => undef,
+              graphql   => $graphql_context->(status_code => undef),
             }]
           ];
         };
@@ -667,9 +748,13 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
         is_deeply [
           [$future->failure]->[1],
           $graphql_breadcrumbs->($scopes),
-          [map { $_->{request} } $events->()->@*]
+          [map { $_->{graphql} } $events->()->@*]
           ],
-          ['graphql', [$operation_breadcrumb], [$graphql_request->()]];
+          [
+            'graphql',
+            [$operation_breadcrumb],
+            [$graphql_context->(status_code => undef)]
+          ];
       };
     };
   };

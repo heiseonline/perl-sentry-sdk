@@ -1028,7 +1028,8 @@ Requests of L<AnyEvent::HTTP>.
 =item L<Sentry::Integration::GraphQLClient>
 
 Requests of L<GraphQL::Client>: the operation on the span of its HTTP
-request, a request that failed on the events of the unit of work.
+request, a request that failed as a context of the events of the unit of
+work.
 
 =item L<Sentry::Integration::NetApnsSimple>
 
