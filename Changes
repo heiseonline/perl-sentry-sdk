@@ -3,6 +3,21 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - A file counts as below project_root also if only its real path
+    does (symbolic links resolved once per directory), for in_app, its
+    name and source_context_exclude. A script run by a path through a
+    link to the application's directory (/srv/current/app.pl, the
+    working directory being /srv/releases/42) was library code with its
+    absolute name, while its modules, loaded through FindBin's real
+    path, were application code. Such frames become application code
+    named relative to the project root, which may group their issues
+    anew.
+
+  - Below the root directory as project root (the working directory of
+    many daemons), file names keep their leading slash: they were sent
+    as opt/app/lib/My/App.pm. Grouping, by module or base name of the
+    file, stays.
+
   - Frames of Mojolicious's helper namespaces (e.g. reply in
     $c->reply->exception) name their function
     Mojolicious::Renderer::Helpers::exception: the proxy class's name

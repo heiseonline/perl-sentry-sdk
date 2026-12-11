@@ -1878,9 +1878,12 @@ at all, this decides only its sampling. The spec has no such option.
   Sentry::SDK->init({ project_root => '/srv/my-app' });
 
 The application's directory: stack trace frames of files below it are
-application code, and their file names are sent relative to it. Defaults
-to the working directory at C<init>; when L<Mojolicious::Plugin::SentrySDK>
-initializes the SDK, to the application's home.
+application code, and their file names are sent relative to it. A file
+counts as below it also if only their real paths say so (symbolic links
+resolved, once per directory). Defaults to the working directory at
+C<init>; when L<Mojolicious::Plugin::SentrySDK> initializes the SDK, to
+the application's home. Below the root directory F</>, the working
+directory of many daemons, every file is, and names stay absolute.
 
 =head3 http_proxy, https_proxy
 
@@ -2416,8 +2419,7 @@ credentials. A string is a path, relative ones relative to
 L</project_root>: the file itself and every file below it as a directory
 (C<conf> matches C<conf/Db.pm>, not C<conference.pm>). A regex is matched
 against the absolute path of the file. Paths are compared as given,
-symbolic links not resolved: name files as perl loads them (e.g. below
-the same L</project_root>). A single string or regex may be given for a
+else by their real paths, as files to L</project_root>. A single string or regex may be given for a
 list of one. Their frames are sent without source lines, as
 with L</include_source_context> off.
 

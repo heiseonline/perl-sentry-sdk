@@ -1171,10 +1171,11 @@ L<Sentry::SDK/"project_root"> (default: the working directory at C<init>;
 in Mojolicious applications their home) and not in a library directory
 (perl's own, CPAN's, L<local::lib>, Carton's F<local/lib/perl5>).
 
-If the application's modules live outside the working directory, e.g. a
-daemon started from F</> or modules installed into a library directory,
-their frames count as library code and issues are grouped by frames of
-CPAN modules. Name them instead:
+If the application's modules live outside the working directory or are
+installed into a library directory, their frames count as library code
+and issues are grouped by frames of CPAN modules. A daemon started from
+F</> has every file outside the library directories as application code,
+also shared modules of other applications. Name them instead:
 
   Sentry::SDK->init({
     in_app_include => ['My::App', 'My::Shared'],    # module name prefixes
