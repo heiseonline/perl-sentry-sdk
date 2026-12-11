@@ -439,16 +439,19 @@ sub _location ($self, $module, $filename, $line, $function, $eval_in_app) {
     = _is_template_file($filename) ? ($filename->path, $filename->name)
     : defined $eval ? ($filename, _eval_name($filename))
     :   ($origin->abs_path($filename), $origin->filename($filename));
-  return {
-    module   => _names_code($module) ? $package : undef,
-    abs_path => $abs_path,
-    filename => $name,
-    line     => $line,
-    in_app   => _is_template_file($filename)
+  my $in_app
+    = _is_template_file($filename)
     ? $origin->is_template_in_app($package, $abs_path)
     : defined $sandbox ? _is_sandbox_in_app($origin, $package, $sandbox)
-    : defined $eval    ? _is_eval_in_app($origin, $package, $eval, $eval_in_app)
-    : $origin->is_in_app($package, $filename),
+    : defined $eval
+    ? _is_eval_in_app($origin, $package, $eval, $function, $eval_in_app)
+    : $origin->is_in_app($package, $filename);
+  return {
+    module                 => _names_code($module) ? $package : undef,
+    abs_path               => $abs_path,
+    filename               => $name,
+    line                   => $line,
+    in_app                 => $in_app,
     include_source_context => !defined $eval
       && !defined $sandbox
       && $self->_includes_source_of($abs_path),
@@ -524,15 +527,17 @@ sub _is_sandbox_in_app ($origin, $package, $module) {
 
 # Application code if the code that compiled it is: the file in its name,
 # else the file of its package where the eval ran as the package was loaded
-# (HTTP::Tiny makes get and friends so), else the code running the eval
-# on the stack ($enclosing, undef if none), else, as any file perl names
-# relatively, the application's.
-sub _is_eval_in_app ($origin, $package, $file, $enclosing) {
+# (HTTP::Tiny makes get and friends so), else that of the package of its
+# subroutine (Moo compiles accessors into a package of its own), else the
+# code running the eval on the stack ($enclosing, undef if none), else, as
+# any file perl names relatively, the application's.
+sub _is_eval_in_app ($origin, $package, $file, $function, $enclosing) {
   return $origin->is_in_app($package, $file) if length $file;
   return !!1 if defined $package && $Template_packages{$package};
-  if (defined $package && $package ne 'main') {
-    my $loaded = $INC{ ($package =~ s{::}{/}gr) . '.pm' };
-    return $origin->is_in_app($package, $loaded)
+  for my $owner (grep { defined && $_ ne 'main' } $package,
+    _package_of($function)) {
+    my $loaded = $INC{ ($owner =~ s{::}{/}gr) . '.pm' };
+    return $origin->is_in_app($owner, $loaded)
       if defined $loaded && !ref $loaded;
   }
   return $enclosing // !!1;

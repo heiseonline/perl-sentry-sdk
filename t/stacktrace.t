@@ -812,6 +812,28 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         ];
     };
 
+    # Moo's accessors are compiled into a package of Moo's own, made when
+    # the class is loaded
+    it 'belong to the package of their subroutine, else' => sub {
+      local $INC{'Lib/Cursor.pm'} = '/perl/lib/Lib/Cursor.pm';
+
+      is_deeply payloads(
+        [
+          'Method::Generate::Accessor::_Generated',
+          '(eval 1383)', 20, 'Lib::Cursor::_build_result'
+        ],
+        ['main', '/app/script', 9, 'Lib::Cursor::result'],
+        )->[1],
+        {
+          filename => '(eval)',
+          abs_path => '(eval 1383)',
+          lineno   => 20,
+          module   => 'Method::Generate::Accessor::_Generated',
+          function => 'Lib::Cursor::result',
+          in_app   => false,
+        };
+    };
+
     it 'belong to the code running the eval, if it is on the stack' => sub {
       is_deeply payloads(
         ['Lib::Tpl', '(eval 6)',             1,  'Lib::Tpl::helper'],

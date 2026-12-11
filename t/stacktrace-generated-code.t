@@ -1,6 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Event qw(throw_frames);
+use Local::Match qw(integer is_matching string_matching);
 use Local::Spec;
 
 use Sentry::SDK;
@@ -13,13 +14,14 @@ use Sentry::Test;
 my $lib = "$FindBin::RealBin/lib/Local/GeneratedCode";
 
 # The two innermost frames of the error $code throws
-sub innermost_frames ($code) {
+sub innermost_frames ($code, %options) {
   my $sentry = Sentry::Test->start({
     dsn                     => 'https://key@example.com/1',
     project_root            => $lib,
     in_app_exclude          => ['main'],
     traces_sample_rate      => 0,
     include_local_variables => 0,
+    %options,
   });
   eval { $code->(); 1 } or Sentry::SDK->capture_exception($@);
   Sentry::Test->stop;
@@ -125,6 +127,47 @@ describe 'Frames of Moose accessors' => sub {
             '# an anonymous class for them. Its lines are part of the expectations.',
             '',
             q{has label => (is => 'ro', lazy => 1, builder => '_build_label');},
+            '',
+          ],
+          post_context => ['', '1;'],
+        },
+      ];
+  };
+};
+
+describe 'Frames of Moo accessors' => sub {
+  it 'are code of the class they were generated for' => sub {
+    return pass 'Moo is not installed'
+      if !eval { require Moo; require Local::GeneratedCode::Cursor; 1 };
+    my $frames = innermost_frames(
+      sub { Local::GeneratedCode::Cursor->new->result },
+      in_app_exclude => ['main', 'Local::GeneratedCode::Cursor']
+    );
+
+    # Perl's counter of string evals depends on what ran before
+    is_matching $frames,
+      [
+        {
+          filename => '(eval)',
+          abs_path => string_matching(qr/\A\(eval [0-9]+\)\z/),
+          lineno   => integer(),
+          module   => 'Method::Generate::Accessor::_Generated',
+          function => 'Local::GeneratedCode::Cursor::result',
+          in_app   => 0,
+        },
+        {
+          filename     => 'Cursor.pm',
+          abs_path     => "$lib/Cursor.pm",
+          lineno       => 8,
+          module       => 'Local::GeneratedCode::Cursor',
+          function     => 'Local::GeneratedCode::Cursor::_build_result',
+          in_app       => 0,
+          context_line => 'sub _build_result { die "no result\n" }',
+          pre_context  => [
+            '',
+            '# Code of a library for t/stacktrace-generated-code.t, by in_app_exclude',
+            '',
+            q{has result => (is => 'lazy');},
             '',
           ],
           post_context => ['', '1;'],

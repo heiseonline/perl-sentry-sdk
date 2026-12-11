@@ -96,6 +96,11 @@ Revision history for Sentry-SDK
     name. Titles of such issues change once ("boom" instead of "boom at
     accessor My::C::num (defined"); grouping is unchanged.
 
+  - Frames of Moo's generated accessors (string evals compiled into
+    Method::Generate::Accessor::_Generated) are application code only if
+    the class of the accessor is, by its file and in_app_include/exclude:
+    they counted as the application's, also between frames of libraries.
+
   - A continued trace whose sentry- baggage lacks a valid trace_id or
     public_key (e.g. set by a proxy, or by hand) gets a dynamic sampling
     context of its own, as one without sentry- baggage: the invalid one
