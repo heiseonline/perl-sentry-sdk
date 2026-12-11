@@ -88,6 +88,11 @@ sub root (%fields) {
   );
 }
 
+# Attributes of $count strings of 100,000 characters each
+sub blobs ($count, $char = 'x') {
+  return { map { ("blob.$_" => $char x 100_000) } 1 .. $count };
+}
+
 sub discarded () {
   return [sort { $a->{reason} cmp $b->{reason} } $sentry->discarded_events->@*];
 }
@@ -1182,6 +1187,41 @@ describe 'Spans' => sub {
       is sent()->[0]{attributes}{password}, 'hunter2';
     };
 
+    # Relay rejects a span beyond its size limit whole; max_value_length is
+    # for events
+    it 'strings of attributes cut after 100,000 characters' => sub {
+      $sentry = Sentry::Test->start({
+        traces_sample_rate   => 1,
+        default_integrations => 0,
+        max_value_length     => 10,
+      })->reset;
+      my $long = 'x' x 100_001;
+      my $root = Sentry::SDK->start_span({
+        name       => 'nightly job',
+        attributes => {
+          text  => $long,
+          most  => 'x' x 100_000,
+          count => 12345678901234567,
+          list  => [$long],
+        },
+      });
+      $clock->advance(1);
+      $root->end;
+      is_deeply sent(),
+        [
+          root(
+            name       => 'nightly job',
+            attributes => {
+              'sentry.segment.name' => 'nightly job',
+              text                  => 'x' x 99_997 . '...',
+              most                  => 'x' x 100_000,
+              count                 => 12345678901234567,
+              list                  => ['x' x 99_997 . '...'],
+            }
+          )
+        ];
+    };
+
     describe 'before_send_span' => sub {
       it 'changes name, status and attributes, but cannot drop the span' =>
         sub {
@@ -1402,11 +1442,35 @@ describe 'Spans' => sub {
 
       it 'of spans whose root has not ended go once about 5 MB wait' => sub {
         my $root = Sentry::SDK->start_span({ name => 'job' });
-        Sentry::SDK->start_span({
-          name => 'big', attributes => { blob => 'x' x 2_500_000 } })->end
-          for 1 .. 2;
+        Sentry::SDK->start_span({ name => 'big', attributes => blobs(17) })
+          ->end
+          for 1 .. 3;
         is_deeply [map { $_->items->[0]->headers->{item_count} }
-            $sentry->envelopes->@*], [2];
+            $sentry->envelopes->@*], [2, 1];
+      };
+
+      # Relay's default limit of a span item is 12 MiB (max_container_size)
+      it 'hold about 5 MB at most, a bigger span alone' => sub {
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        Sentry::SDK->start_span({ name => "step $_" })->end for 1 .. 3;
+        Sentry::SDK->start_span({ name => 'big', attributes => blobs(20) })
+          ->end;
+        # 4.2 MB in UTF-8
+        Sentry::SDK->start_span({
+          name => 'bigger', attributes => blobs(14, "\x{20ac}"), })->end;
+        Sentry::SDK->start_span({ name => 'huge', attributes => blobs(55) })
+          ->end;
+        $root->end;
+        is_deeply [
+          map {
+            my $item = $_->items->[0];
+            [
+              $item->headers->{item_count},
+              length($item->serialize) < 5_000_000 ? 'small' : 'big'
+            ]
+          } $sentry->envelopes->@*
+          ],
+          [[4, 'small'], [1, 'small'], [1, 'big'], [1, 'small']];
       };
 
       it 'carry the incoming trace as it came, following its decision' =>

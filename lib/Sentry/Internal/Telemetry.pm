@@ -146,12 +146,10 @@ sub _with_scope_attributes ($scope, $telemetry) {
 # (https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing);
 # logs the SDK's integrations collect were scrubbed when they collected
 # them. Normalized like event data: cycles would never end, objects (e.g.
-# URIs) are sent as their string or TO_JSON data.
+# URIs) are sent as their string or TO_JSON data, strings are cut.
 sub _normalized ($options, $attributes) {
-  my $normalizer = Sentry::Internal::Normalizer->for_event($options);
-  my %normalized = $attributes->%*;
-  $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
-  return \%normalized;
+  return Sentry::Internal::Normalizer->for_attributes($options)
+    ->normalize_attributes($attributes);
 }
 
 # The hook sees attributes as they were given; they are typed after it.

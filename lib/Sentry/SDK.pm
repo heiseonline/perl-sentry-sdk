@@ -664,7 +664,12 @@ L</batch_flush_interval> (5 seconds by default). Perl has no flusher
 thread: the interval is checked whenever a span ends and where
 integrations wait for work (see L<Sentry::Client/"send_due">), and
 L</flush> and L</close> (also at exit) send what is left. An envelope carries spans of one trace only, with
-its dynamic sampling context frozen when they are sent.
+its dynamic sampling context frozen when they are sent, and at most 1000
+spans and about 5 MB (a bigger span goes alone): Relay rejects all spans
+of an envelope beyond its size limit. Strings of attributes (also of logs
+and metrics) are cut after 100,000 characters, not after
+L</max_value_length>: Relay trims spans and logs to their size itself,
+but rejects one beyond its limit (10 MiB a span, 2 MiB a log) whole.
 
 Without transactions, L</before_send> no longer sees the traces of
 requests; what it dropped by URL, header or tag is decided elsewhere.
@@ -2217,9 +2222,10 @@ errors and messages, not to spans.
 =head3 max_value_length
 
 Strings of the data in events are cut after this many characters, default
-8192: breadcrumbs (e.g. SQL statements), span descriptions and data,
-request data (e.g. header values), contexts, extra data, the user and the
-parameters of messages. 0 disables the limit. Messages and exception
+8192: breadcrumbs (e.g. SQL statements), request data (e.g. header
+values), contexts, extra data, the user and the parameters of messages.
+0 disables the limit. Attributes of spans, logs and metrics are cut after
+100,000 characters instead (see L</TRACING>). Messages and exception
 values are sent whole: Sentry limits them, and
 L<the spec|https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/>
 asks SDKs not to; only exception values beyond 65,536 characters are cut.

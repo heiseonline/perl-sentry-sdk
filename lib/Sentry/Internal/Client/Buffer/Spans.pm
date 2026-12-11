@@ -1,6 +1,7 @@
 package Sentry::Internal::Client::Buffer::Spans;
 use Sentry::Internal::Base 'Sentry::Internal::Client::Buffer';
 
+use bytes                   ();
 use Sentry::Internal::Clock ();
 use Sentry::Envelope::Item  ();
 
@@ -11,7 +12,10 @@ use Sentry::Envelope::Item  ();
 # 1000 spans or about 5 MB; all are sent once the oldest span has waited
 # the interval (the option batch_flush_interval; checked when spans come
 # and by send_due: Perl has no flusher thread), by flush and at exit. At the end of a request nothing more: the
-# request's trace went with its root span.
+# request's trace went with its root span. An envelope holds at most 1000
+# spans and about 5 MB, unless a span alone is bigger: Relay rejects all
+# spans of an item beyond its size limit (max_container_size, by default
+# 12 MiB).
 
 use constant {
   MAX_SPANS => Sentry::Envelope::Item::MAX_SPANS,
@@ -20,6 +24,8 @@ use constant {
   # Bytes estimated of a span and of each attribute besides its value
   _SPAN_BYTES      => 210,
   _ATTRIBUTE_BYTES => 50,
+  _LINK_BYTES      => 80,    # trace and span id
+  _ELEMENT_BYTES   => 3,     # quotes and comma
 };
 
 has sends_at_request_end => !!0;
@@ -28,7 +34,7 @@ has sends_at_request_end => !!0;
 # context of its trace, frozen as late as possible
 has sampling_context_of => undef;
 
-# trace id => { spans => [{ payload, root, segment_name }], bytes }
+# trace id => { spans => [{ payload, root, segment_name, bytes }], bytes }
 has _traces => sub { {} };
 
 # Of traces that are due, in the order they became due
@@ -59,8 +65,9 @@ sub add ($self, $item, $now = Sentry::Internal::Clock::monotonic()) {
 sub keep ($self, $item) {
   my $trace = $self->_traces->{ $item->{payload}{trace_id} }
     //= { spans => [], bytes => 0 };
+  $item->{bytes} = _estimated_bytes($item->{payload});
   push $trace->{spans}->@*, $item;
-  $trace->{bytes} += _estimated_bytes($item->{payload});
+  $trace->{bytes} += $item->{bytes};
   return;
 }
 
@@ -76,7 +83,7 @@ sub drop_spans_of ($self, $root) {
   if (@kept) {
     $trace->{spans} = \@kept;
     $trace->{bytes} = 0;
-    $trace->{bytes} += _estimated_bytes($_->{payload}) for @kept;
+    $trace->{bytes} += $_->{bytes} for @kept;
   } else {
     delete $traces->{$trace_id};
   }
@@ -108,14 +115,17 @@ sub _batches ($self, @trace_ids) {
   my $traces = $self->_traces;
   my @batches;
   for my $trace_id (@trace_ids) {
-    my $spans    = delete($traces->{$trace_id})->{spans};
-    my $root     = $spans->[0]{root};
-    my $trace    = $self->sampling_context_of->($root);
-    my @payloads = map { _with_current_segment_name($_) } $spans->@*;
-    push @batches,
-      map { {
-        trace => $trace, items => [Sentry::Envelope::Item->for_spans($_)] } }
-      _chunks(\@payloads);
+    my $spans = delete($traces->{$trace_id})->{spans};
+    my $root  = $spans->[0]{root};
+    my $trace = $self->sampling_context_of->($root);
+    for my $chunk (_chunks($spans)) {
+      my @payloads = map { _with_current_segment_name($_) } $chunk->@*;
+      push @batches,
+        {
+          trace => $trace,
+          items => [Sentry::Envelope::Item->for_spans(\@payloads)]
+        };
+    }
   }
   my $left = 0;
   $left += $_->{spans}->@* for values $traces->%*;
@@ -125,9 +135,20 @@ sub _batches ($self, @trace_ids) {
   return @batches;
 }
 
-sub _chunks ($payloads) {
+# Of at most MAX_SPANS spans and MAX_BYTES, but for a bigger span alone
+sub _chunks ($spans) {
   my @chunks;
-  push @chunks, [splice $payloads->@*, 0, MAX_SPANS] while $payloads->@*;
+  my $bytes = 0;
+  for my $span ($spans->@*) {
+    if (!@chunks
+      || $chunks[-1]->@* >= MAX_SPANS
+      || $bytes + $span->{bytes} > MAX_BYTES) {
+      push @chunks, [];
+      $bytes = 0;
+    }
+    push $chunks[-1]->@*, $span;
+    $bytes += $span->{bytes};
+  }
   return @chunks;
 }
 
@@ -152,15 +173,34 @@ sub _with_current_segment_name ($item) {
   };
 }
 
-# Quick, not exact
+# Quick, not exact: JSON escapes are not counted, so text of control
+# characters (6 bytes each, e.g. "\u0000") takes more; the margin to
+# Relay's limit is for them
 sub _estimated_bytes ($payload) {
-  my $bytes = _SPAN_BYTES;
-  for my $attribute (values(($payload->{attributes} // {})->%*)) {
-    my $value = $attribute->{value};
-    $bytes += _ATTRIBUTE_BYTES
-      + length(ref $value eq 'ARRAY' ? "@$value" : $value // '');
+  my @links = ($payload->{links} // [])->@*;
+  my $bytes
+    = _SPAN_BYTES + _utf8_bytes($payload->{name}) + _LINK_BYTES * @links;
+  for my $attributes (grep { ref eq 'HASH' } $payload->{attributes},
+    map { $_->{attributes} } @links) {
+    for my $attribute (values $attributes->%*) {
+      my $value = $attribute->{value};
+      $bytes += _ATTRIBUTE_BYTES;
+      $bytes
+        += ref $value eq 'ARRAY'
+        ? _ELEMENT_BYTES * @$value + _utf8_bytes(join '', @$value)
+        : _utf8_bytes($value);
+    }
   }
   return $bytes;
+}
+
+# Bytes of strings without UTF-8 flag count 2 each beyond ASCII: exact for
+# Latin-1, more than UTF-8 encoded text takes
+sub _utf8_bytes ($text) {
+  return 0 if !defined $text;
+  return utf8::is_utf8($text)
+    ? bytes::length($text)
+    : length($text) + ($text =~ tr/\x80-\xff//);
 }
 
 1;
@@ -177,6 +217,7 @@ Internal; not part of the public API, may change without notice. A
 L<Sentry::Internal::Client::Buffer> of spans by trace (see
 L<the span buffer|https://develop.sentry.dev/sdk/telemetry/spans/#span-buffer>):
 C<take_batches> returns the traces due, each as items of at most 1000 spans
-with the trace's dynamic sampling context for the envelope header.
+and about 5 MB with the trace's dynamic sampling context for the envelope
+header.
 
 =cut

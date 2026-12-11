@@ -349,6 +349,23 @@ describe 'Sentry::SDK->logger' => sub {
       );
   };
 
+  # Relay rejects a log beyond its size limit whole; max_value_length is
+  # for events
+  it 'cuts strings of attributes after 100,000 characters' => sub {
+    init(max_value_length => 5);
+    my $long = 'x' x 100_001;
+    Sentry::SDK->logger->info('%s', ['abcdefgh'],
+      { text => $long, list => [$long] });
+
+    is_deeply sent_logs->[0]{attributes},
+      attributes(
+        'sentry.message.template'    => '%s',
+        'sentry.message.parameter.0' => 'abcdefgh',
+        text                         => 'x' x 99_997 . '...',
+        list => { type => 'array', value => ['x' x 99_997 . '...'] },
+      );
+  };
+
   it 'drops attributes that are no hash' => sub {
     Sentry::Scope->get_current_scope->capture_log(
       { level => 'info', body => 'Listed', attributes => [1, 2] });

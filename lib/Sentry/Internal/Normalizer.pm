@@ -39,12 +39,31 @@ use constant {
   LEFT_OUT_HASH  => '[Object]',
 };
 
-# For the parts of one event, or the attributes of a log or metric
+# For the parts of one event
 sub for_event ($class, $options) {
   return $class->new(
     depth            => $options->{normalize_depth},
     max_breadth      => $options->{normalize_max_breadth},
     max_value_length => $options->{max_value_length},
+    node_budget      => MAX_EVENT_NODES,
+  );
+}
+
+# Strings of attributes, which max_value_length does not limit (nor does
+# it in sentry-python or sentry-javascript): integrations bound what they
+# record (e.g. the values of a query), and Relay trims spans and logs to
+# their size, largest attributes first. Only an item beyond Relay's limit
+# (10 MiB a span, 2 MiB a log) is rejected whole; this keeps a few big
+# values below it. sentry-python's max_value_length was 100,000 until it
+# dropped the limit.
+use constant MAX_ATTRIBUTE_LENGTH => 100_000;
+
+# For the attributes of a span, log or metric
+sub for_attributes ($class, $options) {
+  return $class->new(
+    depth            => $options->{normalize_depth},
+    max_breadth      => $options->{normalize_max_breadth},
+    max_value_length => MAX_ATTRIBUTE_LENGTH,
     node_budget      => MAX_EVENT_NODES,
   );
 }
@@ -61,6 +80,13 @@ sub normalize ($self, $data) {
     ancestors        => {},
   );
   return _normalize(\%context, $data, $self->depth);
+}
+
+# Of the attributes of a span, log or metric: a copy, each value
+# normalized, plain strings too
+sub normalize_attributes ($self, $attributes) {
+  return { map { ($_ => $self->normalize($attributes->{$_})) }
+      keys $attributes->%* };
 }
 
 # Runs for every value of every event: plain subroutines, no methods
@@ -188,7 +214,8 @@ Sentry::Internal::Normalizer - Internal: limits the data of events
 
 Internal; not part of the public API, may change without notice. Copies
 arbitrary data of contexts, extra data, the user, request data,
-breadcrumbs and spans so that it cannot break serialization or bloat the event:
+breadcrumbs and the attributes of spans, logs and metrics so that it
+cannot break serialization or bloat the event:
 cycles are broken, depth, breadth, string length and optionally the
 number of values (per call or for all calls together) are limited,
 objects become their C<TO_JSON> data or their

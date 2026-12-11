@@ -265,6 +265,16 @@ describe 'Sentry::SDK->metrics' => sub {
         sent_metrics->@*], [[string('k-123'), string('form')]];
   };
 
+  it 'cuts strings of attributes after 100,000 characters' => sub {
+    init(max_value_length => 5);
+    Sentry::SDK->metrics->count('logins', 1,
+      { attributes => { method => 'password', note => 'x' x 100_001 } });
+
+    is_deeply [map { [$_->{attributes}->@{qw(method note)}] }
+        sent_metrics->@*],
+      [[string('password'), string('x' x 99_997 . '...')]];
+  };
+
   it 'sends cyclic attributes' => sub {
     my %node = (name => 'a');
     $node{children} = [\%node];

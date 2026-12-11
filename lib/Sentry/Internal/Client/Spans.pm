@@ -198,15 +198,14 @@ sub _set_missing ($attributes, %add) {
   return;
 }
 
-# No cycles, objects as their string or TO_JSON data. Not scrubbed: what
+# No cycles, objects as their string or TO_JSON data, strings cut (see
+# Normalizer::MAX_ATTRIBUTE_LENGTH). Not scrubbed: what
 # integrations collect was scrubbed when they collected it, what the
 # application sets is sent as it set it (see
 # https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing).
 sub _normalized ($options, $attributes) {
-  my $normalizer = Sentry::Internal::Normalizer->for_event($options);
-  my %normalized = $attributes->%*;
-  $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
-  return \%normalized;
+  return Sentry::Internal::Normalizer->for_attributes($options)
+    ->normalize_attributes($attributes);
 }
 
 # The hook gets a deep copy with plain attributes and may change name and
