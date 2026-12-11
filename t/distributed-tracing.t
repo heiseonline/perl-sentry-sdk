@@ -49,6 +49,13 @@ $frontend->routes->get(
     $c->render(text => $res->code);
   }
 );
+$frontend->routes->get(
+  '/ignored/*target' => sub ($c) {
+    Sentry::SDK->ignore_current_request;
+    my $res = $backend_ua->get('/' . $c->stash('target'))->result;
+    $c->render(text => $res->code);
+  }
+);
 
 # The root spans and errors sent, by the path of their request, and all
 # spans
@@ -128,6 +135,31 @@ describe 'A trace across services' => sub {
         $frontend->{envelope}->headers->{trace}
       ];
   };
+
+  # Spans of the backend would have no parent in Sentry
+  it 'is not recorded by the backend once the frontend ignored its request' =>
+    sub {
+      Test::Mojo->new($frontend)->get_ok('/ignored/backend');
+      Sentry::SDK->flush;
+
+      is_deeply [
+        [map { $_->{name} } $transport->spans->@*],
+        [
+          sort { $a->{reason} cmp $b->{reason} }
+          $transport->discarded_events->@*
+        ],
+      ],
+      [
+        [],
+        [
+          { reason => 'ignored', category => 'span', quantity => 2 },
+
+          # The test's own request, outside of any span
+          { reason => 'no_parent_span', category => 'span', quantity => 1 },
+          { reason => 'sample_rate',    category => 'span', quantity => 1 },
+        ]
+      ];
+    };
 };
 
 runtests;

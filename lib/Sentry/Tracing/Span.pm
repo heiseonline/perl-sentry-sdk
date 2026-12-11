@@ -161,8 +161,8 @@ sub is_root_span ($self) { return !$self->_root }
 
 # The spec ignores spans only when they start (ignore_spans), but the spans
 # of a root span wait in the buffer until it ends: a decision taken later,
-# e.g. after the dispatch of a request, can still drop them. The trace
-# keeps its sampling decision, which callees may have followed already.
+# e.g. after the dispatch of a request, can still drop them. Outgoing
+# requests in it pass on a negative decision then (see to_trace_parent).
 sub ignore ($self) {
   if (!$self->is_root_span) {
     logger->warn('Only root spans can be ignored once started');
@@ -421,24 +421,30 @@ sub get_trace_context ($self) {
   };
 }
 
+# Negative once its root span was dropped: callees would record spans
+# whose parents are never sent. Requests sent before cannot be recalled.
 sub to_trace_parent ($self, $client = undef) {
-  return join '-', $self->trace_id, $self->span_id, 1;
+  return join '-', $self->trace_id, $self->span_id, $self->is_ignored ? 0 : 1;
 }
 
 # The one of the trace, made from the root span if it is the head of the
 # trace, frozen once made. Names made from URLs are left out: they may carry
-# ids and are no good for sampling rules.
+# ids and are no good for sampling rules. Not sampled once the root span
+# was dropped, as to_trace_parent says.
 sub dynamic_sampling_context ($self, $client) {
-  my $root = $self->root_span;
-  my $name = $root->name;
-  return $root->propagation_context->freeze_dynamic_sampling_context(
-    $client,
+  my $root        = $self->root_span;
+  my $name        = $root->name;
+  my $propagation = $root->propagation_context;
+  my %trace       = (
     defined $root->sample_rate
     ? (sample_rate => $root->sample_rate, sampled => 'true')
     : (),
     ($root->name_source // '') ne 'url'
       && length $name ? (transaction => $name) : (),
   );
+  return $root->is_ignored
+    ? $propagation->not_sampled_dynamic_sampling_context($client, %trace)
+    : $propagation->freeze_dynamic_sampling_context($client, %trace);
 }
 
 # The span as sent (span v2), attributes as plain values
@@ -597,8 +603,10 @@ of the dynamic sampling context. See L<Sentry::SDK/"set_transaction_name">.
 
 Of a span started without parent: ignores it with all its children after
 it started, as L<Sentry::SDK/"ignore_current_request"> does for the unit of
-work running now; on other spans it warns and does nothing. C<is_ignored> tells whether the
-span's root span was ignored or dropped that way.
+work running now, including that outgoing requests pass on a negative
+sampling decision until it ends; on other spans it warns and does
+nothing. C<is_ignored> tells whether the span's root span was ignored or
+dropped that way.
 
 =head2 drop, drop_reason
 

@@ -709,6 +709,37 @@ describe 'Spans' => sub {
         [join('-', trace_id(1), span_id(1), 0), 'false'];
     };
 
+    it 'of a root span ignored in an incoming sampled trace pass on a'
+      . ' negative decision' => sub {
+        $sentry = Sentry::Test->start({
+          traces_sample_rate => 1, ignore_spans => ['health'] })->reset;
+        my @propagated = Sentry::SDK->continue_trace(
+          {
+            'sentry-trace' => trace_id(7) . '-' . span_id(7) . '-1',
+            baggage        => 'sentry-trace_id='
+            . trace_id(7)
+            . ',sentry-sample_rate=0.5,sentry-sample_rand=0.25'
+            . ',sentry-sampled=true,sentry-public_key='
+            . HEAD_PUBLIC_KEY,
+          },
+          sub ($) {
+            Sentry::SDK->start_span({ name => 'health' });
+            return Sentry::Scope->trace_propagation;
+          }
+        );
+        is_deeply \@propagated,
+        [
+          join('-', trace_id(7), span_id(1), 0),
+          {
+            trace_id    => trace_id(7),
+            sample_rate => '0.5',
+            sample_rand => '0.25',
+            sampled     => 'false',
+            public_key  => HEAD_PUBLIC_KEY,
+          }
+        ];
+      };
+
     it 'are those of an ignored root span, each counted' => sub {
       $sentry = Sentry::Test->start({
         traces_sample_rate => 1, ignore_spans => [qr/\Ahealth/], })->reset;
@@ -723,25 +754,116 @@ describe 'Spans' => sub {
   # For decisions on what is known only later than the start, e.g. the run
   # mode of a request: its spans wait in the buffer until it ends
   describe 'ignoring the root span later' => sub {
-    it 'drops it with the children not sent yet, each counted, and keeps'
-      . ' the decision for the trace' => sub {
-        my $root = Sentry::SDK->start_span({ name => 'job' });
-        Sentry::SDK->start_span({ name => 'before' })->end;
-        my $open = Sentry::SDK->start_span({ name => 'open' });
+    it 'drops it with the children not sent yet, each counted' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      Sentry::SDK->start_span({ name => 'before' })->end;
+      my $open = Sentry::SDK->start_span({ name => 'open' });
+      Sentry::SDK->ignore_current_request;
+      my $after = Sentry::SDK->start_span({ name => 'after' });
+      $_->end for $after, $open, $root;
+
+      is_deeply [sent(), discarded()],
+        [[], [{ reason => 'ignored', category => 'span', quantity => 4 }]];
+    };
+
+    # Callees would record spans whose parents never arrive
+    it 'passes on a negative decision from then on, also from spans started'
+      . ' before' => sub {
+        my $root   = Sentry::SDK->start_span({ name => 'job' });
+        my $open   = Sentry::SDK->start_span({ name => 'open' });
+        my @before = Sentry::Scope->trace_propagation;
         Sentry::SDK->ignore_current_request;
-        my $after      = Sentry::SDK->start_span({ name => 'after' });
-        my $propagated = Sentry::SDK->get_traceparent;
-        my $sampled
-        = $root->dynamic_sampling_context(Sentry::SDK->get_client)->{sampled};
+        my $after   = Sentry::SDK->start_span({ name => 'after' });
+        my @after   = Sentry::Scope->trace_propagation;
+        my $of_open = $open->to_trace_parent;
+        my $of_root = $root->to_trace_parent;
         $_->end for $after, $open, $root;
 
-        is_deeply [sent(), discarded(), $propagated, $sampled],
+        my %context = (
+          environment => 'production',
+          release     => 'shop@1.0',
+          sample_rand =>
+          sprintf('%.6f', $root->propagation_context->sample_rand),
+          sample_rate => '1',
+          trace_id    => trace_id(1),
+          transaction => 'job',
+        );
+        is_deeply [\@before, \@after, $of_open, $of_root],
         [
-          [],
-          [{ reason => 'ignored', category => 'span', quantity => 4 }],
-          join('-', trace_id(1), span_id(3), 1), 'true'
+          [
+            join('-', trace_id(1), span_id(2), 1),
+            { %context, sampled => 'true' }
+          ],
+          [
+            join('-', trace_id(1), span_id(2), 0),
+            { %context, sampled => 'false' }
+          ],
+          join('-', trace_id(1), span_id(2), 0),
+          join('-', trace_id(1), span_id(1), 0),
         ];
       };
+
+    it 'passes on a negative decision in an incoming trace, also with the'
+      . ' errors captured then' => sub {
+        my @propagated = Sentry::SDK->continue_trace(
+          {
+            'sentry-trace' => trace_id(7) . '-' . span_id(7) . '-1',
+            baggage        => 'sentry-trace_id='
+            . trace_id(7)
+            . ',sentry-sample_rate=0.5,sentry-sample_rand=0.25'
+            . ',sentry-sampled=true,sentry-public_key='
+            . HEAD_PUBLIC_KEY,
+          },
+          sub ($) {
+            my $root = Sentry::SDK->start_span({ name => 'job' });
+            Sentry::SDK->ignore_current_request;
+            Sentry::SDK->capture_message('failed');
+            my @propagated = Sentry::Scope->trace_propagation;
+            $root->end;
+            return @propagated;
+          }
+        );
+
+        my %context = (
+          trace_id    => trace_id(7),
+          sample_rate => '0.5',
+          sample_rand => '0.25',
+          sampled     => 'false',
+          public_key  => HEAD_PUBLIC_KEY,
+        );
+        is_deeply [\@propagated, $sentry->envelopes->[0]->headers->{trace}],
+        [[join('-', trace_id(7), span_id(1), 0), \%context], \%context];
+      };
+
+    it 'leaves the decision of other root spans of the trace' => sub {
+      my ($sample_rand, @propagated) = Sentry::SDK->continue_trace(
+        { 'sentry-trace' => trace_id(7) . '-' . span_id(7) . '-1' },
+        sub ($) {
+          my $ignored = Sentry::SDK->start_span({ name => 'job' });
+          $ignored->ignore;
+          Sentry::Scope->trace_propagation;
+          $ignored->end;
+          my $other      = Sentry::SDK->start_span({ name => 'other' });
+          my @propagated = Sentry::Scope->trace_propagation;
+          $other->end;
+          return ($other->propagation_context->sample_rand, @propagated);
+        }
+      );
+
+      is_deeply \@propagated,
+        [
+          join('-', trace_id(7), span_id(2), 1),
+          {
+            environment => 'production',
+            release     => 'shop@1.0',
+            sample_rand => sprintf('%.6f', $sample_rand),
+            sample_rate => '1',
+            sampled     => 'true',
+            trace_id    => trace_id(7),
+            transaction => 'job',
+          }
+        ];
+    };
 
     it 'cannot recall children sent already: drops the rest' => sub {
       my $root = Sentry::SDK->start_span({ name => 'job' });

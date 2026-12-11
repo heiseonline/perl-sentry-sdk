@@ -1,6 +1,8 @@
 package Sentry::Tracing::NoopSpan;
 use Sentry::Internal::Base 'Sentry::Tracing::Span';
 
+use Sentry::Internal::Transport::ClientReports ();
+
 # https://develop.sentry.dev/sdk/telemetry/spans/#noop-span
 # A span that is not recorded: its trace is not sampled (or tracing is
 # disabled), or it matched ignore_spans. It has the interface of a span,
@@ -108,15 +110,23 @@ sub to_trace_parent ($self, $client = undef) {
   return join '-', $trace->trace_id, $trace->span_id, $sampled ? 1 : 0;
 }
 
+# A root ignored here leaves a context that says sampled (e.g. the
+# incoming one) to nobody: callees would record spans whose parents never
+# arrive. Others pass on what the head of the trace decided.
 sub dynamic_sampling_context ($self, $client) {
   return $self->parent->dynamic_sampling_context($client) if $self->parent;
-  my $root = $self->root_span;
-  return $root->propagation_context->freeze_dynamic_sampling_context(
-    $client,
+  my $root        = $self->root_span;
+  my $propagation = $root->propagation_context;
+  return $propagation->dynamic_sampling_context($client)
+    if !defined $root->propagated_sampled;
+  my %trace = (
     defined $root->sample_rate ? (sample_rate => $root->sample_rate) : (),
     sampled => 'false',
-  ) if defined $root->propagated_sampled;
-  return $root->propagation_context->dynamic_sampling_context($client);
+  );
+  return ($root->reason // '') eq
+    Sentry::Internal::Transport::ClientReports::IGNORED
+    ? $propagation->not_sampled_dynamic_sampling_context($client, %trace)
+    : $propagation->freeze_dynamic_sampling_context($client, %trace);
 }
 
 sub to_payload ($self) { die "A span that is not recorded is never sent\n" }

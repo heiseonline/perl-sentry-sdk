@@ -292,6 +292,17 @@ sub freeze_dynamic_sampling_context ($self, $client, %trace) {
   return { $frozen->%* };
 }
 
+# Of a trace whose root span here is not recorded: not sampled, also if
+# frozen before as sampled (e.g. incoming, or before the root span was
+# ignored), so that callees do not record spans whose parents never arrive.
+# Frozen as %trace tells: other root spans of the trace share it.
+sub not_sampled_dynamic_sampling_context ($self, $client, %trace) {
+  return {
+    $self->freeze_dynamic_sampling_context($client, %trace)->%*,
+    sampled => 'false'
+  };
+}
+
 1;
 
 =encoding utf8
@@ -380,6 +391,16 @@ The dynamic sampling context of the trace. If the trace came without one
 (or with C<sentry-> baggage lacking a valid C<trace_id> or C<public_key>),
 the client makes it from the given values when it is first needed, and it
 stays the same from then on.
+
+=head2 not_sampled_dynamic_sampling_context
+
+  my $context = $propagation->not_sampled_dynamic_sampling_context($client,
+    sample_rate => 0.5);
+
+The same, but not sampled (C<sampled> C<false>) even if it was frozen as
+sampled: of a trace whose root span is not recorded here, e.g. as it was
+ignored, so that the services called do not record spans whose parents
+never arrive. The frozen context itself is left as it is.
 
 =head2 adopt_sampling_decision
 
