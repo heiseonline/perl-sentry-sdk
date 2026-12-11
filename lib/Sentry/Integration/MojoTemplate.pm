@@ -3,13 +3,18 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use File::Basename                                qw(basename);
-use File::Spec                                    ();
-use Hash::Util::FieldHash                         qw(fieldhash);
-use Scalar::Util                                  qw(blessed refaddr);
-use Sentry::Internal::Integration::TemplateFrames qw(template_file);
-use Sentry::Scope                                 ();
-use Sentry::Internal::Stacktrace                  ();
+use File::Basename        qw(basename);
+use File::Spec            ();
+use Hash::Util::FieldHash qw(fieldhash);
+use Scalar::Util          qw(blessed refaddr);
+## no perlimports
+use Sentry::Integration::DieHandler ();    # called by the templates' code
+## use perlimports
+use Sentry::Internal::Guard ();
+use Sentry::Internal::Integration::TemplateFrames
+  qw(rendered_template_file template_file);
+use Sentry::Scope                ();
+use Sentry::Internal::Stacktrace ();
 
 sub origin ($self) {'auto.template.mojo_template'}
 
@@ -39,6 +44,18 @@ fieldhash my %Path_of;
 # name them also after rendering (an exception captured later), and there
 # are no more than the application has templates and renderers.
 my %Templates;
+
+# Mojo::Template puts a die handler of its own in effect right before the
+# code of a template runs, which hides the SDK's: an exception object it
+# lets through would only be seen as the renderer rethrows it, without the
+# place it was thrown. The template's code puts the SDK's in front again.
+# Without a newline: Mojo::Template puts it on the line of the template's
+# first one, whose lines stay as they are. Whether the SDK's handler is in
+# effect, and enabled, is told while the template runs (see
+# Sentry::Integration::DieHandler), not by fix_stacktrace: that is about
+# names only.
+use constant _DIE_HANDLER_IN_FRONT => 'local $SIG{__DIE__} = '
+  . 'Sentry::Integration::DieHandler->handler_in_front;';
 
 # Mojo::Template's (SandBox) and those of Mojolicious::Plugin::EPRenderer,
 # which contain a hash value: only template code
@@ -85,10 +102,13 @@ sub install ($self) {
     sub ($integration, $orig, $mojo_template, @args) {
       my $recorded = $Rendering && $Rendering == $mojo_template;
       local $Rendering = undef;    ## no critic (Variables::ProhibitLocalVars)
-      return $orig->($mojo_template, @args) if $recorded;
-
-      return $integration->_in_template_span($mojo_template,
-        sub { $orig->($mojo_template, @args) });
+      my $process = sub {
+        $integration->_with_die_handler($mojo_template,
+          sub { $orig->($mojo_template, @args) });
+      };
+      return $recorded
+        ? $process->()
+        : $integration->_in_template_span($mojo_template, $process);
     }
   );
 
@@ -103,7 +123,9 @@ sub install ($self) {
       my $integration
         = Sentry::Scope->get_client->get_integration(__PACKAGE__);
       return undef if !$integration || !$integration->fix_stacktrace;
-      return sub ($frame) { _rewritten_frame(\%Templates, $frame) };
+      return sub ($frames) {
+        [map { _rewritten_frame(\%Templates, $_) } $frames->@*];
+      };
     }
   );
 
@@ -134,6 +156,20 @@ sub _in_template_span ($self, $mojo_template, $render) {
       return $output;
     },
   );
+}
+
+# Compiles the template with the SDK's die handler in front of
+# Mojo::Template's (see _DIE_HANDLER_IN_FRONT), and leaves its prepend as it was
+sub _with_die_handler ($self, $mojo_template, $process) {
+  return $process->() if $mojo_template->compiled;
+
+  my $prepend = $mojo_template->prepend;
+  my $restore
+    = Sentry::Internal::Guard->new(
+      sub ($, $, $template, $original) { $template->prepend($original) },
+      $mojo_template, $prepend);
+  $mojo_template->prepend(_DIE_HANDLER_IN_FRONT . $prepend);
+  return $process->();
 }
 
 sub _remember ($mojo_template) {
@@ -237,9 +273,13 @@ sub _rewritten_frame ($templates, $frame) {
   my @rewritten = $frame->@*;
   if ($in_template) {
     my $name = _template_name($file);
-    @rewritten[0, 1]
-      = defined $name
-      ? ($name, template_file($name, $names->{$file}))
+    @rewritten[0, 1] = defined $name
+      ? (
+        $name,
+        defined $names->{$file}
+        ? rendered_template_file($name, $names->{$file})
+        : template_file($name)
+      )
       : ('', $file);
   }
   $rewritten[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE]
@@ -271,6 +311,14 @@ L<Mojolicious::Renderer>, get spans as well; the attribute C<compiled>
 C<error>. Errors raised
 while rendering are captured with the template's span.
 
+Exception objects thrown in code a template calls (e.g. a helper's
+C<die> with an object) get the stack trace of their throw, with the
+template's frame (see L<Sentry::Integration::DieHandler>): the templates
+compiled from L<Sentry::SDK/"init"> on put the SDK's die handler in front
+of the one Mojo::Template puts in effect for their code, which would hide
+it. Templates compiled before keep the stack of the renderer rethrowing
+them.
+
 =head1 ATTRIBUTES
 
 See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
@@ -294,8 +342,7 @@ a library directory (see L<Sentry::SDK/"in_app_include, in_app_exclude">). A tem
 compile gets a frame at the line perl names, as if its code ran there; the
 frame calling it then names no subroutine, also in the frames of the
 L<Mojo::Exception>. The frames of a Mojo::Exception are left as they are
-otherwise; the names are those of the stack trace sent.
-Default: 1.
+otherwise; the names are those of the stack trace sent. Default: 1.
 
 =head1 METHODS
 

@@ -3,6 +3,37 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Frames of templates carry the source lines of the file the template
+    engine read also if its name has none of the usual template
+    extensions (e.g. page.tpl or mail.txt for Template Toolkit): only
+    .ep, .mt, .tt, .tt2, .tmpl and .tx were read. Files named by code
+    (#line) or messages are still read by these extensions only.
+
+  - Frames of Template Toolkit templates are named after the template
+    (module and file name relative to INCLUDE_PATH, function the BLOCK)
+    in all stack traces, no longer only in those of the
+    Template::Exceptions Template->process returns: also for exceptions
+    the application captures in code a template calls and for stacks
+    taken while a template runs. Their module was the package the
+    template was compiled in, Template::Document when compiled anew and
+    Template::Provider when loaded from COMPILE_DIR, so the same error
+    made two issues, and all templates looked alike. A template below
+    several INCLUDE_PATH directories (e.g. tpl/ and tpl/mail/) is named
+    relative to the outermost. These issues get new groups. Template
+    frames of Template::Exceptions now carry the local variables of the
+    template's code where they are taken, as those of other exceptions
+    did. Of all template frames, the variable $output (the output
+    rendered so far) is left out: it may be big and hold any data of
+    the page.
+
+  - An exception object thrown in code a Mojo::Template template calls
+    (e.g. a helper's die with an object) has the stack trace of its
+    throw, with the template's frame: Mojo::Template's die handler hid
+    the SDK's while the template ran, so the trace ended where the
+    renderer rethrew it, the same for all templates. Its issues are now
+    split by template and thrower. Templates compiled before
+    Sentry::SDK->init keep the old behaviour.
+
   - A file counts as below project_root also if only its real path
     does (symbolic links resolved once per directory), for in_app, its
     name and source_context_exclude. A script run by a path through a

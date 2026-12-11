@@ -1844,7 +1844,8 @@ shebang line) and templates (`.ep`, `.mt`, `.tt`, `.tt2`, `.tmpl`,
 code (`#line`) and must not make the SDK send arbitrary files. Frames of
 templates (see [Sentry::Integration::TemplateToolkit](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ATemplateToolkit),
 [Sentry::Integration::HTMLTemplate](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AHTMLTemplate), [Sentry::Integration::MojoTemplate](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AMojoTemplate))
-carry the lines of the file the template engine read, none for templates
+carry the lines of the file the template engine read, whatever its
+extension, none for templates
 without a file (text, a `DATA` section) or a known line.
 Hard-coded credentials are masked: string literals assigned to sensitive
 names (`password => 'S3cret'` becomes `password => '[Filtered]'`,

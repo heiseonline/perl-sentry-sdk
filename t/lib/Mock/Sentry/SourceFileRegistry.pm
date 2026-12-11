@@ -3,8 +3,9 @@ use Sentry::Internal::Base -base;
 
 has requests => sub { [] };
 
-sub get_context_lines ($self, $file, $line) {
-  push $self->requests->@*, { file => $file, line => $line };
+sub get_context_lines ($self, $file, $line, $is_template = 0) {
+  push $self->requests->@*,
+    { file => $file, line => $line, is_template => $is_template };
   return {
     pre_context  => 'pre context',
     context_line => 'context line',

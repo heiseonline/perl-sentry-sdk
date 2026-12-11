@@ -41,7 +41,14 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
   it 'reads the source context of the absolute path' => sub {
     encode_json($frame);
     is_deeply $registry->requests,
-      [{ file => '/app/lib/My/Module.pm', line => 12 }];
+      [{ file => '/app/lib/My/Module.pm', line => 12, is_template => 0 }];
+  };
+
+  it 'reads that of a template as one' => sub {
+    $frame->is_template(1);
+    encode_json($frame);
+    is_deeply $registry->requests,
+      [{ file => '/app/lib/My/Module.pm', line => 12, is_template => 1 }];
   };
 
   it 'carries the variables of the frame' => sub {

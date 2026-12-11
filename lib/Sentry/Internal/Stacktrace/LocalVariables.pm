@@ -63,6 +63,17 @@ use constant { _SDK => 0, _HELPER => 1, _LIB => 2, _IN_APP => 3 };
 
 has origin => sub { Sentry::Internal::Stacktrace::Origin->new };
 
+# Variables not taken of the code of a package: package => { name => 1 },
+# see hide_variables
+my %Hidden;
+
+# For integrations: variables of code in $package that are not worth their
+# cost, e.g. the output a template engine has rendered so far
+sub hide_variables ($class, $package, @names) {
+  $Hidden{$package}{$_} = 1 for @names;
+  return;
+}
+
 # The variables of $frames, the current stack in caller() layout (see
 # Sentry::Internal::Stacktrace->from_caller) seen from a caller of this, where an
 # exception is thrown: [[file, line, {name => value}], ...], innermost
@@ -149,10 +160,14 @@ sub _first_frame_to_take ($self, $frames, $skip_sdk_callers) {
 }
 
 sub _frame_variables ($self, $frames, $index, $level, $text) {
-  my ($file, $line) = $frames->[$index]->@[1, 2];
+  my ($package, $file, $line) = $frames->[$index]->@[0, 1, 2];
   return [
     $file, $line,
-    _variables($level + 2, _enclosing_subroutine($frames, $index), $text)
+    _variables(
+      $level + 2,
+      _enclosing_subroutine($frames, $index),
+      $Hidden{ $package // '' }, $text
+    )
   ];
 }
 
@@ -210,13 +225,14 @@ sub _code_of ($self, $package, $file) {
 # are also the lexicals of the file, e.g. caches, which would be sent with
 # every frame of it: of a named subroutine, only its own and those it uses
 # are.
-sub _variables ($level, $subroutine, $text) {
+sub _variables ($level, $subroutine, $hidden, $text) {
   my $variables = PadWalker::peek_my($level);
   my $own       = _own_names($subroutine);
 
   # The first ones by name: a bigger hash would be sampled, varying
-  my @names
-    = sort grep { $own ? exists $own->{$_} : /\A[\$\@%]/ } keys $variables->%*;
+  my @names = sort grep {
+    ($own ? exists $own->{$_} : /\A[\$\@%]/) && !($hidden && $hidden->{$_})
+  } keys $variables->%*;
   my %values;
   if (@names > _MAX_BREADTH) {
     splice @names, _MAX_BREADTH - 1;
