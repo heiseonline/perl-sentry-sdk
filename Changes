@@ -3,326 +3,320 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
-  - Frames of templates carry the source lines of the file the template
-    engine read also if its name has none of the usual template
-    extensions (e.g. page.tpl or mail.txt for Template Toolkit): only
-    .ep, .mt, .tt, .tt2, .tmpl and .tx were read. Files named by code
-    (#line) or messages are still read by these extensions only.
+  Security
 
-  - Frames of Template Toolkit templates are named after the template
-    (module and file name relative to INCLUDE_PATH, function the BLOCK)
-    in all stack traces, no longer only in those of the
-    Template::Exceptions Template->process returns: also for exceptions
-    the application captures in code a template calls and for stacks
-    taken while a template runs. Their module was the package the
-    template was compiled in, Template::Document when compiled anew and
-    Template::Provider when loaded from COMPILE_DIR, so the same error
-    made two issues, and all templates looked alike. A template below
-    several INCLUDE_PATH directories (e.g. tpl/ and tpl/mail/) is named
-    relative to the outermost. These issues get new groups. Template
-    frames of Template::Exceptions now carry the local variables of the
-    template's code where they are taken, as those of other exceptions
-    did. Of all template frames, the variable $output (the output
-    rendered so far) is left out: it may be big and hold any data of
-    the page.
+    - Local variables of stack frames named like cookies were sent
+      unfiltered, e.g. a session token in $cookie or $auth_cookie. A
+      variable is now scrubbed like a key of its name without sigil:
+      $x_forwarded_for like that header, $code next to $state like an
+      OAuth authorization code. Regexes of the denylist are matched
+      against the name with and without sigil. Names with the word
+      "cookie" or "cookies" (auth_cookie, cookie_data, cookie2,
+      accept_cookies) are credentials, filtered whatever send_default_pii
+      says, unless a setting or consent follows (cookie_domain,
+      cookie_name, cookies_enabled). This applies to all names: variables,
+      event data, query and form parameters (also of URLs), cookie names,
+      name=value in text and options of commands. In commands, the value
+      after switches by GNU convention (--no-..., --keep-..., --enable-...
+      and alike) is no longer filtered when they are named like a
+      credential: "wget --keep-session-cookies URL" shows the URL. curl's
+      -b is filtered when it holds cookies (name=value).
 
-  - An exception object thrown in code a Mojo::Template template calls
-    (e.g. a helper's die with an object) has the stack trace of its
-    throw, with the template's frame: Mojo::Template's die handler hid
-    the SDK's while the template ran, so the trace ended where the
-    renderer rethrew it, the same for all templates. Its issues are now
-    split by template and thrower. Templates compiled before
-    Sentry::SDK->init keep the old behaviour.
+    - GraphQL::Client: the GraphQL response sent with send_default_pii is
+      filtered and limited like the variables: sensitive fields filtered,
+      left out above max_request_body_size. It was sent whole and
+      unfiltered. Each event gets a copy of its own, so an event processor
+      changing it changes neither the result execute returned nor the
+      events captured later.
 
-  - A file counts as below project_root also if only its real path
-    does (symbolic links resolved once per directory), for in_app, its
-    name and source_context_exclude. A script run by a path through a
-    link to the application's directory (/srv/current/app.pl, the
-    working directory being /srv/releases/42) was library code with its
-    absolute name, while its modules, loaded through FindBin's real
-    path, were application code. Such frames become application code
-    named relative to the project root, which may group their issues
-    anew.
+  Grouping
 
-  - Below the root directory as project root (the working directory of
-    many daemons), file names keep their leading slash: they were sent
-    as opt/app/lib/My/App.pm. Grouping, by module or base name of the
-    file, stays.
+    The changes below make the errors concerned start new issues once
+    (their old issues get no more events) or change their titles once.
 
-  - Frames of Mojolicious's helper namespaces (e.g. reply in
-    $c->reply->exception) name their function
-    Mojolicious::Renderer::Helpers::exception: the proxy class's name
-    holds the MD5 of the renderer's address, which differs with every
-    start of the application and between hosts. Errors without frames of
-    application code, which Sentry groups by all frames, got a new issue
-    per start. Those issues group anew once.
+    - Failed requests (HTTPClientError) with a server error or 429 group
+      by server (scheme, host in lower case, port unless the scheme's)
+      and status code only. 2.1.3 grouped them by method, server, path
+      and status: names in paths (e.g. /articles/news/) made one issue
+      per name, and a failing backend made dozens of issues titled the
+      same. Other statuses (e.g. a 404 asked for), mostly the caller's
+      mistake, keep grouping by method, server, path and status; their
+      issues go on, except for URLs with a host in upper case or the
+      scheme's port, for methods in lower case and for paths masked
+      differently now (see the names of spans below), whose events start
+      a new issue once. The message names what the issue groups, e.g.
+      "HTTP Client Error with status code: 502 from
+      https://api.example.com", "... 404 for GET
+      https://api.example.com/items/*"; titles change once. A fingerprint
+      set in before_send still wins.
 
-  - A Mojo::Exception thrown with throw under Mojolicious up to 8.18
-    gets the frame of its throw as innermost frame: that throw traced
-    from the caller of the throwing subroutine on, so the stack trace
-    ended one call too early. Its issues may get a new culprit and, by
-    the added in-app frame, group anew.
+    - Frames of generated code and of anonymous classes are named the
+      same in every process. Sentry groups perl frames by module and
+      function (frames without module by file name), and these held
+      counters or addresses that differ between processes, starts, hosts
+      and deploys, splitting issues:
+      Frames of code Moose generates (accessors, constructors,
+      delegations, compiled into Eval::Closure::Sandbox_N) are placed at
+      the declaration their name gives ("reader My::Class::x (defined at
+      FILE line N)"): file, line and source lines of the "has" (of
+      make_immutable for constructors), with the class of the generated
+      method as module. Sandboxes without a declaration are named without
+      the number and, like Type::Tiny's, are library code.
+      Anonymous classes and roles of Moose and Class::MOP (e.g. of
+      apply_all_roles on an object) are named without their serial number
+      in module and function, "Moose::Meta::Class::__ANON__::SERIAL".
+      Methods of Mojolicious's helper namespaces (e.g. reply in
+      $c->reply->exception) are named
+      Mojolicious::Renderer::Helpers::exception, without the MD5 of the
+      renderer's address: errors without frames of application code,
+      which Sentry groups by all frames, got a new issue per start.
+      Frames of string evals are named "(eval)" without perl's counter
+      (abs_path keeps it), so errors in the code of different string
+      evals of one function of package main group together.
+      Frames of Moo's generated accessors (compiled into
+      Method::Generate::Accessor::_Generated) are application code only
+      if the class of the accessor is, by its file and
+      in_app_include/exclude: they counted as the application's, also
+      between frames of libraries.
 
-  - Names of cache spans, of transactions made from the path and of
-    outgoing requests (and failed-request groups), as well as scrubbed
-    URLs and cache keys, replace an id or token after a name joined by
-    "_" or "-" by "*" ("session_3f9a1c2b4d5e" becomes "session_*"), there
-    also a short random token: 8 or more characters switching between
-    upper case, lower case and digits as random ones do
-    ("notify_Xk3pQ9zT" becomes "notify_*"). Parts joined by "=>" are
-    judged one by one ("uid=>42" and "uid => 42" become "uid=>*" and
-    "uid => *"). Such keys made a span name of their own per value,
-    thousands per application. After a name, names of short words in
-    camel case (e.g. "getIdByKey") and abbreviations with digits between
-    letters (e.g. "IPv6Addr") may become "*" too. Affected names and
-    groups change once.
+    - Templates: frames of Template Toolkit templates are named after the
+      template (module and file name relative to INCLUDE_PATH, function
+      the BLOCK) in all stack traces, no longer only in those of the
+      Template::Exceptions Template->process returns: also for exceptions
+      the application captures in code a template calls and for stacks
+      taken while a template runs. Their module was the package the
+      template was compiled in, Template::Document when compiled anew and
+      Template::Provider when loaded from COMPILE_DIR, so the same error
+      made two issues, and all templates looked alike. A template below
+      several INCLUDE_PATH directories (e.g. tpl/ and tpl/mail/) is named
+      relative to the outermost. Template frames of Template::Exceptions
+      now carry the local variables of the template's code where they
+      are taken, as those of other exceptions did; of all template
+      frames, the variable $output (the output rendered so far) is left
+      out: it may be big and hold any data of the page.
+      An exception object thrown in code a Mojo::Template template calls
+      (e.g. a helper's die with an object) has the stack trace of its
+      throw, with the template's frame: Mojo::Template's die handler hid
+      the SDK's while the template ran, so the trace ended where the
+      renderer rethrew it, the same for all templates. Such issues are
+      now split by template and thrower. Templates compiled before
+      Sentry::SDK->init keep the old behaviour.
 
-  - Requests from a CGI environment (CGI, FastCGI, PSGI) no longer show
-    empty Content-Type and Content-Length headers: servers such as nginx
-    set CONTENT_TYPE and CONTENT_LENGTH empty for requests without body,
-    which RFC 3875 defines as absent. Headers sent empty are kept.
+    - A Mojo::Exception thrown with throw under Mojolicious up to 8.18
+      gets the frame of its throw as innermost frame: that throw traced
+      from the caller of the throwing subroutine on, so the stack trace
+      ended one call too early. Its issues may get a new culprit and, by
+      the added in-app frame, group anew.
 
-  - Span envelopes hold about 5 MB at most besides 1000 spans, and strings
-    of the attributes of spans, logs and metrics are cut after 100,000
-    characters: Relay rejected all spans of an envelope beyond its size
-    limit (too_large:span), e.g. of a request whose spans carried big
-    values. A span bigger than 5 MB alone goes in an envelope of its own.
-    max_value_length no longer applies to attributes: strings nested in
-    them were cut after it (8192 characters by default), now after
-    100,000 as well; Relay trims spans and logs to their size itself.
+    - Exceptions Mojo::IOLoop's reactor reports (e.g. "I/O watcher
+      failed: ...") are reported as the exception thrown, with its type
+      and the frames of its throw. They were reported as the reactor's
+      text (for a verbose Mojo::Exception, with its source lines and
+      trace) with the reactor's stack, by which Sentry grouped unrelated
+      failures into one issue. One whose throw is unknown has no stack
+      trace; Sentry groups it by type and value. The reactor no longer
+      reports an exception reported already in the isolation scope it
+      fails in, e.g. captured by the application, or by MojoLog with
+      event_level error: after `$log->error("failed: $error"); die
+      $error` only the log's event remains. Likewise,
+      Mojolicious::Plugin::SentrySDK's reply.exception does not report
+      one reported in the request's isolation scope, e.g. captured by the
+      application before it renders the exception page; one captured in a
+      nested with_isolation_scope, new_trace or continue_trace is reported
+      again, and a long-lived exception object (e.g. a constant) by every
+      request. Under Mojolicious::Plugin::SentrySDK and Mojolicious's own
+      servers (daemon, prefork, hypnotoad, Test::Mojo), an exception page
+      failing the same way as the request (same type, message and place
+      of the throw, e.g. in a layout both use) no longer makes a second
+      event; another failure of the page is reported in the request's
+      scopes, with the frames of its throw. Under PSGI or CGI, the server
+      gets such a failure. The SDK's subscriber to the reactor's errors
+      now comes first: an error a subscriber registered with once handles
+      no longer ends the program.
 
-  - The PSGI applications of CGI::Application's psgi_app and of
-    CGI::Application::Dispatch::PSGI's as_psgi are served by
-    Plack::Middleware::SentrySDK (with Plack installed and the SDK
-    initialized): their requests begin before the application object is
-    created, so that the spans of cgiapp_init and setup (e.g. connecting
-    to a database) are part of the request; they were not recorded and
-    counted as no_parent_span in the client reports. As under the other
-    server integrations, traces_sampler sees the URL as name, requests
-    CGI::Application::Dispatch::PSGI answers itself (e.g. 404 for unknown
-    paths) get a root span named after the URL, responses of servers
-    without cleanup phase get a Content-Length header if they lack one,
-    and events are sent once the server has written the response. Only
-    applications built after Sentry::SDK->init or loading
-    CGI::Application::Plugin::Sentry.
+    - Exceptions of CGI::Application callbacks (e.g. in cgiapp_prerun) are
+      reported as the callback threw them, with its stack, no longer as
+      CGI::Application's "Error executing class callback in prerun stage:
+      ...", whose stack is that of call_hook: Sentry grouped all failures
+      of a stage of an application as one issue, now each failure gets
+      its own. Exception objects, too: they are reported with their
+      class, message and stack, as thrown in a run mode. ignore_errors
+      goes by the callback's exception: patterns written for "Error
+      executing ... callback" no longer match, the exception's class and
+      message do. before_send's original_exception stays
+      CGI::Application's message.
 
-  - Once the request (or root span) was ignored with
-    ignore_current_request or $span->ignore, or dropped as its route
-    matches ignore_spans, outgoing requests pass on a negative sampling
-    decision ("sentry-trace: ...-0", "sentry-sampled=false" in baggage)
-    until the root span ends, also from spans started before: the
-    services called recorded spans whose parent never arrives, showing as
-    traces without root. Errors captured meanwhile carry "sampled":
-    "false" in their trace header. Requests made before the decision
-    keep the positive one. A root span matching ignore_spans when it
-    starts now also passes on sentry-sampled=false in an incoming trace
-    whose baggage said true.
+    - A file counts as below project_root also if only its real path does
+      (symbolic links resolved once per directory), for in_app, its name
+      and source_context_exclude. A script run by a path through a link
+      to the application's directory (/srv/current/app.pl, the working
+      directory being /srv/releases/42) was library code with its
+      absolute name, while its modules, loaded through FindBin's real
+      path, were application code. Such frames become application code
+      named relative to the project root, which may group their issues
+      anew. Below the root directory as project root (the working
+      directory of many daemons), file names keep their leading slash:
+      they were sent as opt/app/lib/My/App.pm. Grouping, by module or
+      base name of the file, stays there.
 
-  - Security: local variables of stack frames named like cookies were
-    sent unfiltered, e.g. a session token in $cookie or $sso_cookie. A
-    variable is now scrubbed like a key of its name without sigil:
-    $x_forwarded_for like that header, $code next to $state like an OAuth
-    authorization code. Regexes of the denylist are matched against the
-    name with and without sigil.
+    - Names of cache spans, of transactions made from the path and of
+      outgoing requests (and failed-request groups), as well as scrubbed
+      URLs and cache keys, replace an id or token after a name joined by
+      "_" or "-" by "*" ("session_3f9a1c2b4d5e" becomes "session_*"),
+      there also a short random token: 8 or more characters switching
+      between upper case, lower case and digits as random ones do
+      ("notify_Xk3pQ9zT" becomes "notify_*"). Parts joined by "=>" are
+      judged one by one ("uid=>42" and "uid => 42" become "uid=>*" and
+      "uid => *"). Such keys made a span name of their own per value,
+      thousands per application. After a name, names of short words in
+      camel case (e.g. "getIdByKey") and abbreviations with digits
+      between letters (e.g. "IPv6Addr") may become "*" too. Affected
+      names and groups change once.
 
-  - Names with the word "cookie" or "cookies" (sso_cookie, cookie_data,
-    cookie2, accept_cookies) are credentials, filtered whatever
-    send_default_pii says, unless a setting or consent follows
-    (cookie_domain, cookie_name, cookies_enabled). This applies to all
-    names: variables, event data, query and form parameters (also of
-    URLs), cookie names, name=value in text and options of commands.
+    - Titles: exceptions naming the place of their throw themselves,
+      without the final dot (e.g. DBIx::Class::Exception via
+      DBIx::Class::Carp), are titled without it if file and line are
+      those of a frame of their stack: the title differed per line, as
+      "Forbidden at lib/X.pm line 151". Text that only looks like a place
+      (e.g. "at config.ini line 12") is kept. Messages thrown in code
+      generated with a "#line" directive naming its declaration (Moose's
+      "... at accessor My::C::num (defined at lib/My/C.pm line 5) line
+      4.") lose the whole place, no longer only from the last " at ": a
+      " at " in parentheses is part of the file name ("boom" instead of
+      "boom at accessor My::C::num (defined"). Grouping is unchanged;
+      titles of such issues change once.
 
-  - Commands: the value after switches by GNU convention (--no-...,
-    --keep-..., --enable-... and alike) is no longer filtered when they
-    are named like a credential: "wget --keep-session-cookies URL" shows
-    the URL. curl's -b is filtered when it holds cookies (name=value).
+  Other changes
 
-  - Frames of templates whose line the engine's error message names
-    (compile errors of Mojo::Template, parse errors of Template Toolkit,
-    errors of HTML::Template) send their line as number: Sentry dropped
-    it, as text, with a processing error ("expected an unsigned
-    integer"). A line that is no line number is left out.
+    - A unit of work (a request served, a block of with_isolation_scope,
+      continue_trace or new_trace, with the threads of Coro created in
+      it) captures a failed request once by its fingerprint, a failed
+      GraphQL request by its fingerprint and GraphQL server: retries and
+      further calls made many events per request, all of the same issue.
+      Repeats are breadcrumbs of later events and count as
+      event_processor in the client reports. Outside of units of work
+      every one is captured.
 
-  - Span->end, start_timestamp and end_timestamp take times as text (e.g.
-    "1767225600.5") and date and time objects (DateTime, Time::Piece,
-    Time::Moment), like Sentry::Metrics, and send them as numbers: text
-    was sent as such, which Sentry rejects. Anything else is ignored with
-    a warning; the span then ends now, or keeps its time.
+    - GraphQL::Client: a GraphQL request that failed no longer becomes
+      the request of the events captured afterwards in the unit of work,
+      but their context graphql_request (method, url, query_string,
+      operation_name, operation_type, status_code, and with
+      send_default_pii data): their request stays the request served, so
+      its URL shows which endpoint of the application failed, no longer
+      the GraphQL server's URL mixed with the headers and body of the
+      request served. With send_default_pii, the GraphQL response moves
+      from their response context to the graphql_request context. The
+      GraphQLClientError event keeps the GraphQL request as its request
+      and the response in its response context, like HTTPClientError.
+      Filters, searches and before_send hooks that rely on
+      request.api_target being graphql or on the GraphQL URL in the
+      request of the application's events no longer match them. The
+      message of a GraphQLClientError names the HTTP status if it is no
+      success, e.g. "GraphQL request failed: query GetUser (HTTP 502)":
+      failures of the transport and errors of the response group apart
+      and looked the same. Titles of such issues change once.
 
-  - A GraphQL request that failed no longer becomes the request of the
-    events captured afterwards in the unit of work, but their context
-    graphql_request (method, url, query_string, operation_name,
-    operation_type, status_code, and with send_default_pii data):
-    their request stays the request served, so its URL shows which
-    endpoint of the application failed, no longer the GraphQL server's
-    URL mixed with the headers and body of the request served. With
-    send_default_pii, the GraphQL response moves from their response
-    context to the graphql_request context. The GraphQLClientError event
-    keeps the GraphQL request as its request, like HTTPClientError.
-    Filters, searches and before_send hooks that rely on
-    request.api_target being graphql or on the GraphQL URL in the request
-    of the application's events no longer match them.
+    - Trace propagation: once the request (or root span) was ignored with
+      ignore_current_request or $span->ignore, or dropped as its route
+      matches ignore_spans, outgoing requests pass on a negative sampling
+      decision ("sentry-trace: ...-0", "sentry-sampled=false" in baggage)
+      until the root span ends, also from spans started before: the
+      services called recorded spans whose parent never arrives, showing
+      as traces without root. Errors captured meanwhile carry "sampled":
+      "false" in their trace header. Requests made before the decision
+      keep the positive one. A root span matching ignore_spans when it
+      starts now also passes on sentry-sampled=false in an incoming trace
+      whose baggage said true. A continued trace whose sentry- baggage
+      lacks a valid trace_id or public_key (e.g. set by a proxy, or by
+      hand) gets a dynamic sampling context of its own, as one without
+      sentry- baggage: the invalid one was passed on as it was, and
+      Sentry dropped all spans of the trace ("missing_dsc"). A trace_id in
+      upper case is passed on in lower case. Buffered spans of a client
+      that is gone are sent without trace header instead of an empty,
+      invalid one.
 
-  - The GraphQL response sent with send_default_pii is filtered and
-    limited like the variables: sensitive fields filtered, left out above
-    max_request_body_size. It was sent whole and unfiltered in the
-    response context. It goes to the response context of
-    GraphQLClientError and to the graphql_request context. Each event gets
-    a copy of its own, so an event processor changing it changes neither
-    the result execute returned nor the events captured later.
+    - Spans: envelopes hold about 5 MB at most besides 1000 spans, and
+      strings of the attributes of spans, logs and metrics are cut after
+      100,000 characters: Relay rejected all spans of an envelope beyond
+      its size limit (too_large:span), e.g. of a request whose spans
+      carried big values. A span bigger than 5 MB alone goes in an
+      envelope of its own. max_value_length no longer applies to
+      attributes: strings nested in them were cut after it (8192
+      characters by default), now after 100,000 as well; Relay trims
+      spans and logs to their size itself. Span->end, start_timestamp and
+      end_timestamp take times as text (e.g. "1767225600.5") and date and
+      time objects (DateTime, Time::Piece, Time::Moment), like
+      Sentry::Metrics, and send them as numbers: text was sent as such,
+      which Sentry rejects. Anything else is ignored with a warning; the
+      span then ends now, or keeps its time.
 
-  - Frames of code Moose generates (accessors, constructors, delegations,
-    compiled into Eval::Closure::Sandbox_N) are placed at the declaration
-    their name gives ("reader My::Class::x (defined at FILE line N)"):
-    file, line and source lines of the "has" (of make_immutable for
-    constructors), with the class of the generated method as module. The
-    module was the sandbox, whose number depends on what was compiled
-    before and differs between processes and deploys, splitting issues.
-    Sandboxes without a declaration are named without the number and,
-    like Type::Tiny's, are library code. Frames of string evals are named
-    "(eval)" without perl's counter (abs_path keeps it): Sentry groups
-    frames without module by that name, so errors in the code of
-    different string evals of one function of package main now group
-    together. Issues with such frames get new groups once.
+    - CGI::Application: the span of a request ends once run returns,
+      after all teardown callbacks and the application's teardown method.
+      It ended in the SDK's teardown callback, which runs before most
+      others: what came later (e.g. a plugin disconnecting from a
+      database, objects destroyed in teardown) had no parent span. Its
+      spans were missing from sampled traces and were counted as
+      no_parent_span in the client reports, also in requests not sampled.
+      An exception in teardown (or exit with an error status) now ends
+      the span with status error, as documented; it ended with status ok
+      before. Its HTTP status stays that of the response printed, or is
+      500 if the caller gets the response (PSGI, CGI_APP_RETURN_ONLY).
+      The PSGI applications of psgi_app and of
+      CGI::Application::Dispatch::PSGI's as_psgi are served by
+      Plack::Middleware::SentrySDK (with Plack installed and the SDK
+      initialized): their requests begin before the application object is
+      created, so that the spans of cgiapp_init and setup (e.g. connecting
+      to a database) are part of the request; they were not recorded and
+      counted as no_parent_span. As under the other server integrations,
+      traces_sampler sees the URL as name, requests
+      CGI::Application::Dispatch::PSGI answers itself (e.g. 404 for
+      unknown paths) get a root span named after the URL, responses of
+      servers without cleanup phase get a Content-Length header if they
+      lack one, and events are sent once the server has written the
+      response. Only applications built after Sentry::SDK->init or
+      loading CGI::Application::Plugin::Sentry.
+      An application run in a run mode (e.g. to embed its page), or an
+      object running itself again, is part of the request of the one
+      running it. It adopted that request, renamed it after itself and
+      ended its span when it returned: what the outer run mode did
+      afterwards had no parent span (counted as no_parent_span), and the
+      request was named after the inner application, whose tags replaced
+      the outer one's. Such requests are named after the outer
+      application again, which changes their names once. The inner
+      application's exceptions are still captured (as unhandled, also if
+      the outer run mode catches them), but fail the request only if they
+      leave the outer run; one leaving it is reported once, no longer
+      also as the outer run mode's; one while it is created (cgiapp_init,
+      setup) that the outer run mode catches no longer fails the request
+      either. A run mode nothing serves of an application
+      CGI::Application::Dispatch runs in a run mode is answered with 404,
+      without an error, as for dispatchers outside of run modes; one an
+      application run there by a dispatched one lacks is an error. Its
+      sentry_options apply only if the SDK has no client yet. An object
+      running itself again lost the state of the outer run, whose request
+      then ended without its HTTP status.
+      Requests of CGI::Application::Dispatch::Regexp are named after their
+      rule without anchors and without the flags perl writes around qr//
+      interpolated into it, e.g. "GET /articles/" instead of "GET
+      ^/articles/$", "(?:[0-9]+)" instead of "(?^u:[0-9]+)": the names
+      were hard to read. Such transactions get new names once.
 
-  - Anonymous classes and roles of Moose and Class::MOP (e.g. of
-    apply_all_roles on an object) are named without their serial number
-    in module and function, "Moose::Meta::Class::__ANON__::SERIAL": the
-    number counts the anonymous classes made before, which differs
-    between processes and split issues. Issues with such frames get new
-    groups once.
+    - Templates: frames of templates Mojo::Template (render_file) or
+      Template Toolkit read carry the source lines of the file also if
+      its name has none of the usual template extensions (e.g. page.tpl
+      or mail.txt for Template Toolkit): only .ep, .mt, .tt, .tt2, .tmpl
+      and .tx were read. Files named by code (#line) or messages are
+      still read by these extensions only. Frames of templates whose line
+      the engine's error message names (compile errors of Mojo::Template,
+      parse errors of Template Toolkit, errors of HTML::Template) send
+      their line as number: Sentry dropped it, as text, with a processing
+      error ("expected an unsigned integer"). A line that is no line
+      number is left out.
 
-  - Messages thrown in code generated with a "#line" directive naming its
-    declaration (Moose's "... at accessor My::C::num (defined at
-    lib/My/C.pm line 5) line 4.") lose the whole place, no longer only
-    from the last " at ": a " at " in parentheses is part of the file
-    name. Titles of such issues change once ("boom" instead of "boom at
-    accessor My::C::num (defined"); grouping is unchanged.
-
-  - Frames of Moo's generated accessors (string evals compiled into
-    Method::Generate::Accessor::_Generated) are application code only if
-    the class of the accessor is, by its file and in_app_include/exclude:
-    they counted as the application's, also between frames of libraries.
-
-  - A continued trace whose sentry- baggage lacks a valid trace_id or
-    public_key (e.g. set by a proxy, or by hand) gets a dynamic sampling
-    context of its own, as one without sentry- baggage: the invalid one
-    was passed on as it was, and Sentry dropped all spans of the trace
-    ("missing_dsc"). A trace_id in upper case is passed on in lower case.
-    Buffered spans of a client that is gone are sent without trace header
-    instead of an empty, invalid one.
-
-  - Failed requests (HTTPClientError) with a server error or 429 group by
-    server (scheme, host in lower case, port unless the scheme's) and
-    status code, no longer also by method and path: names in paths (e.g.
-    /articles/news/) made one issue per name, and a failing backend made
-    dozens of issues titled the same. Such events start new issues once;
-    the old ones get no more events. Other statuses (e.g. a 404 asked
-    for), mostly the caller's mistake, group by method, server and path as
-    before; their issues go on, except for URLs with a host in upper case
-    or the scheme's port and for methods in lower case, whose events start
-    a new issue once. The message names what the issue groups, e.g. "HTTP
-    Client Error with status code: 502 from https://api.example.com", "...
-    404 for GET https://api.example.com/items/*"; titles change once.
-
-  - A unit of work (a request served, a block of with_isolation_scope,
-    continue_trace or new_trace, with the threads of Coro created in it)
-    captures a failed request once by its fingerprint, a failed GraphQL
-    request by its fingerprint and GraphQL server: retries and further
-    calls made many events per request, all of the same issue. Repeats are
-    breadcrumbs of later events and count as event_processor in the client
-    reports. Outside of units of work every one is captured.
-
-  - The message of a GraphQLClientError names the HTTP status if it is no
-    success, e.g. "GraphQL request failed: query GetUser (HTTP 502)":
-    failures of the transport and errors of the response group apart and
-    looked the same. Titles of such issues change once.
-
-  - Exceptions naming the place of their throw themselves, without the
-    final dot (e.g. DBIx::Class::Exception via DBIx::Class::Carp), are
-    titled without it if file and line are those of a frame of their
-    stack: the title differed per line, as "Forbidden at lib/X.pm line
-    151". Text that only looks like a place (e.g. "at config.ini line 12") is
-    kept. Grouping is unchanged; titles of such issues change once.
-
-  - CGI::Application: the span of a request ends once run returns, after
-    all teardown callbacks and the application's teardown method. It
-    ended in the SDK's teardown callback, which runs before most others:
-    what came later (e.g. a plugin disconnecting from a database, objects
-    destroyed in teardown) had no parent span. Its spans were missing
-    from sampled traces and were counted as no_parent_span in the client
-    reports, also in requests not sampled. An exception in teardown (or
-    exit with an error status) now ends the span with status error, as
-    documented; it ended with status ok before. Its HTTP status stays
-    that of the response printed, or is 500 if the caller gets the
-    response (PSGI, CGI_APP_RETURN_ONLY).
-
-  - CGI::Application: an application run in a run mode (e.g. to embed
-    its page), or an object running itself again, is part of the request
-    of the one running it. It adopted that request, renamed it after
-    itself and ended its span when it returned: what the outer run mode
-    did afterwards had no parent span (counted as no_parent_span), and
-    the request was named after the inner application, whose tags
-    replaced the outer one's. Such requests are named after the outer
-    application again, which changes their names once. The inner
-    application's exceptions are still captured (as unhandled, also if
-    the outer run mode catches them), but fail the request only if they
-    leave the outer run; one leaving it is reported once, no longer also
-    as the outer run mode's; one while it is created (cgiapp_init, setup)
-    that the outer run mode catches no longer fails the request either.
-    A run mode nothing serves of an application CGI::Application::Dispatch
-    runs in a run mode is answered with 404, without an error, as for
-    dispatchers outside of run modes; one an application run there by a
-    dispatched one lacks is an error. Its sentry_options apply only if the
-    SDK has no client yet. An object running itself again lost the state of the
-    outer run, whose request then ended without its HTTP status.
-
-  - Requests of CGI::Application::Dispatch::Regexp are named after their
-    rule without anchors and without the flags perl writes around qr//
-    interpolated into it, e.g. "GET /articles/" instead of "GET
-    ^/articles/$", "(?:[0-9]+)" instead of "(?^u:[0-9]+)": the names were
-    hard to read. Such transactions get new names once.
-
-  - Exceptions of CGI::Application callbacks (e.g. in cgiapp_prerun) are
-    reported as the callback threw them, with its stack, no longer as
-    CGI::Application's "Error executing class callback in prerun stage:
-    ...", whose stack is that of call_hook: Sentry grouped all failures of
-    a stage of an application as one issue, now each failure gets its own.
-    Exception objects, too: they are reported with their class, message and
-    stack, as thrown in a run mode. ignore_errors goes by the callback's
-    exception: patterns written for "Error executing ... callback" no
-    longer match, the exception's class and message do. before_send's
-    original_exception stays CGI::Application's message.
-
-  - Exceptions Mojo::IOLoop's reactor reports (e.g. "I/O watcher failed:
-    ...") are reported as the exception thrown, with its type and the
-    frames of its throw. Before, they were reported as the reactor's text
-    (for a verbose Mojo::Exception, with its source lines and trace) with
-    the reactor's stack, by which Sentry grouped unrelated failures into
-    one issue. One whose throw is unknown has no stack trace; Sentry groups
-    it by type and value. Their grouping changes: they open new issues
-    once. The SDK's subscriber to the reactor's errors now comes first: an
-    error a subscriber registered with once handles no longer ends the
-    program.
-
-  - The reactor no longer reports an exception reported already in the
-    isolation scope it fails in, e.g. captured by the application, or by
-    MojoLog with event_level error: after `$log->error("failed: $error");
-    die $error` only the log's event remains.
-    Mojolicious::Plugin::SentrySDK's reply.exception does not report one
-    reported in the request's isolation scope, e.g. captured by the
-    application before it renders the exception page; one captured in a
-    nested with_isolation_scope, new_trace or continue_trace is reported
-    again. A long-lived exception object (e.g. a constant) is reported by
-    every request.
-
-  - Under Mojolicious::Plugin::SentrySDK and Mojolicious's own servers
-    (daemon, prefork, hypnotoad, Test::Mojo), an exception page failing
-    the same way as the request (same type, message and place of the
-    throw, e.g. in a layout both use) no longer makes a second event.
-    Another failure of the page is reported in the request's scopes, with
-    the frames of its throw. Under PSGI or CGI, the server gets such a
-    failure.
+    - Requests from a CGI environment (CGI, FastCGI, PSGI) no longer show
+      empty Content-Type and Content-Length headers: servers such as nginx
+      set CONTENT_TYPE and CONTENT_LENGTH empty for requests without body,
+      which RFC 3875 defines as absent. Headers sent empty are kept.
 
 2.1.3 2026-12-09T08:10:34Z
 
