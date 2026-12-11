@@ -1028,7 +1028,8 @@ Requests of L<AnyEvent::HTTP>.
 =item L<Sentry::Integration::GraphQLClient>
 
 Requests of L<GraphQL::Client>: the operation on the span of its HTTP
-request, a request that failed on the events of the unit of work.
+request, a request that failed as a context of the events of the unit of
+work.
 
 =item L<Sentry::Integration::NetApnsSimple>
 
@@ -1736,7 +1737,9 @@ How much of a request body (form parameters, JSON) to send: C<none>, C<small>
 (up to 1000 bytes), C<medium> (up to 10000 bytes, default) or C<always>,
 the values of the
 L<spec|https://develop.sentry.dev/sdk/foundations/client/configuration/#request-body-size>.
-Bodies above the limit are left out entirely.
+Bodies above the limit are left out entirely. It limits the GraphQL response
+L<Sentry::Integration::GraphQLClient> sends with L</send_default_pii> as
+well.
 
 =head3 record_sql_params
 

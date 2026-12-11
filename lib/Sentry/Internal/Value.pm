@@ -5,7 +5,18 @@ use B            ();
 use Exporter     qw(import);
 use Scalar::Util qw(blessed looks_like_number);
 
-our @EXPORT_OK = qw(described is_finite_number is_number without_empty);
+our @EXPORT_OK
+  = qw(deep_copy described is_finite_number is_number without_empty);
+
+# Of normalized or scrubbed data: hashes, lists and plain values, no
+# cycles. Objects (e.g. JSON booleans) are kept, not copied.
+sub deep_copy ($data) {
+  return
+    ref $data eq 'HASH'
+    ? { map { ($_ => deep_copy($data->{$_})) } keys $data->%* }
+    : ref $data eq 'ARRAY' ? [map { deep_copy($_) } $data->@*]
+    :                        $data;
+}
 
 # A value as a warning or error message shows it
 sub described ($value) {
@@ -66,6 +77,12 @@ Sentry::Internal::Value - Internal: what kind of value a value is
 Internal; not part of the public API, may change without notice.
 
 =head1 FUNCTIONS
+
+=head2 deep_copy
+
+A copy of data without cycles whose hashes and arrays are its own, at
+any depth: changing it leaves the original alone. Other references are
+kept.
 
 =head2 described
 

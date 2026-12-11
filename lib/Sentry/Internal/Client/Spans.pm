@@ -9,7 +9,8 @@ use Sentry::Internal::Logger     qw(logger);
 use Sentry::Internal::Normalizer ();
 use Sentry::Internal::Tracing::LegacyInsightsAttributes
   qw(legacy_insights_attributes);
-use Sentry::Internal::Try qw(try_catch);
+use Sentry::Internal::Try   qw(try_catch);
+use Sentry::Internal::Value qw(deep_copy);
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#single-span-processing-pipeline
 # What a client does with a span that ended (captureSpan): the attributes
@@ -212,7 +213,7 @@ sub _normalized ($options, $attributes) {
 # attributes; it cannot drop the span. Spec: telemetry/spans/#data-scrubbing
 sub _before_send_span ($options, $payload) {
   my $hook = $options->{before_send_span} or return $payload;
-  my $copy = _deep_copy($payload);
+  my $copy = deep_copy($payload);
   my ($result, $failed)
     = call_hook(before_send_span => $hook, $copy, {}, 'its changes');
   return $payload if $failed;
@@ -230,16 +231,6 @@ sub _before_send_span ($options, $payload) {
     if defined $result->{status}
     && ($result->{status} eq 'ok' || $result->{status} eq 'error');
   return \%changed;
-}
-
-# Of normalized data (attributes of span and links): hashes, lists and
-# plain values, no cycles
-sub _deep_copy ($data) {
-  return
-    ref $data eq 'HASH'
-    ? { map { ($_ => _deep_copy($data->{$_})) } keys $data->%* }
-    : ref $data eq 'ARRAY' ? [map { _deep_copy($_) } $data->@*]
-    :                        $data;
 }
 
 sub _serialized ($payload) {

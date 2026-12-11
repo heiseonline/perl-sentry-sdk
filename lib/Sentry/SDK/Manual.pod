@@ -794,14 +794,15 @@ results.
   # span (op http.client): "POST https://api.example.com/graphql (query GetUser)",
   # with graphql.operation.type and graphql.operation.name;
   die encode_json($result->{errors}) if $result->{errors};
-  # the event of the die has the GraphQL request as request
+  # the event of the die has the GraphQL request as context graphql_request
 
 L<GraphQL::Client> (L<Sentry::Integration::GraphQLClient>): the HTTP
 client integration records the request, this one adds the operation and
 records a breadcrumb of type C<graphql>. Errors of the response create an
 event of their own (see L<Sentry::SDK/"capture_failed_requests">); the
 events captured afterwards in the unit of work (e.g. the request served)
-get the GraphQL request. The document, the variables and the errors only
+get the GraphQL request as context C<graphql_request>, their C<request>
+staying the request served. The document, the variables and the errors only
 with L<Sentry::SDK/"send_default_pii">.
 
   $s3->bucket('photos')->add_key_filename("users/$id/avatar.png", $file);
