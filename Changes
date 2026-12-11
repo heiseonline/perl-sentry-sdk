@@ -3,6 +3,20 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Names of cache spans, of transactions made from the path and of
+    outgoing requests (and failed-request groups), as well as scrubbed
+    URLs and cache keys, replace an id or token after a name joined by
+    "_" or "-" by "*" ("session_3f9a1c2b4d5e" becomes "session_*"), there
+    also a short random token: 8 or more characters switching between
+    upper case, lower case and digits as random ones do
+    ("notify_Xk3pQ9zT" becomes "notify_*"). Parts joined by "=>" are
+    judged one by one ("uid=>42" and "uid => 42" become "uid=>*" and
+    "uid => *"). Such keys made a span name of their own per value,
+    thousands per application. After a name, names of short words in
+    camel case (e.g. "getIdByKey") and abbreviations with digits between
+    letters (e.g. "IPv6Addr") may become "*" too. Affected names and
+    groups change once.
+
   - Requests from a CGI environment (CGI, FastCGI, PSGI) no longer show
     empty Content-Type and Content-Length headers: servers such as nginx
     set CONTENT_TYPE and CONTENT_LENGTH empty for requests without body,
