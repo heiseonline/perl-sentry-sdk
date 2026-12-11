@@ -34,6 +34,9 @@ Sentry::Internal::Stacktrace->register_frame_filter(
   layer => [qw(around_dispatch around_action)]
 );
 
+# Of its root spans and the exceptions it captures
+sub origin ($self) {'auto.http.mojolicious'}
+
 sub register ($self, $app, $conf) {
   # The release health of the application is that of its requests:
   # commands serving none (hypnotoad hot deploys and stops, routes, eval,
@@ -132,12 +135,8 @@ sub register ($self, $app, $conf) {
             return
               if Sentry::Internal::Exception->new(thrown => $exception)
               ->is_reported(Sentry::Scope->get_isolation_scope);
-            Sentry::Scope->get_current_scope->capture_exception(
-              $exception,
-              {
-                mechanism => { type => 'auto.http.mojolicious', handled => 0 }
-              }
-            );
+            Sentry::Scope->get_current_scope->capture_exception($exception,
+              { mechanism => { type => __PACKAGE__->origin, handled => 0 } });
           }) if defined $exception;
 
           # Rendering the page may fail, too: the exception leaves the
@@ -266,7 +265,7 @@ sub _start_request ($c, $isolation) {
     name =>
       http_transaction_name($req->method, $req->url->path->to_abs_string),
     source => 'url',
-    origin => 'auto.http.mojolicious',
+    origin => __PACKAGE__->origin,
     hold   => 0,
   );
   $c->stash->{'sentry.request'} = $request;
@@ -570,6 +569,11 @@ effect and passes the isolation scope. Returns the callback's result.
   my $config = $plugin->register(Mojolicious->new, \%options);
 
 Register Sentry in L<Mojolicious> application.
+
+=head2 origin
+
+C<auto.http.mojolicious>: the origin of its root spans and the mechanism
+of the exceptions it captures.
 
 =head1 SEE ALSO
 

@@ -17,6 +17,9 @@ use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
 # inherit it, but neither serve nor end it
 my $Serving;
 
+# Of its root spans
+sub origin ($self) {'auto.http.cgi'}
+
 # Nothing to patch: a CGI process is one request
 sub install ($self) {
   return;
@@ -73,7 +76,7 @@ sub _begin () {
       data            => $data,
       name            => http_transaction_name($data->method, $data->path),
       source          => 'url',
-      origin          => 'auto.http.cgi',
+      origin          => __PACKAGE__->origin,
       response_header => $header,
     ),
   };

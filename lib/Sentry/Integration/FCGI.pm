@@ -33,6 +33,9 @@ my $Before_init;
 # header: the request's state
 my %Reading_header;
 
+# Of its root spans
+sub origin ($self) {'auto.http.fcgi'}
+
 # A FastCGI loop (FCGI directly, CGI::Fast, or anything built on FCGI)
 # serves one request from Accept to Finish or the next Accept. Finish is
 # when the client gets the end of the response, so that is when to send.
@@ -312,7 +315,7 @@ sub _begin_request ($state, $environment, $stdout) {
     data            => $data,
     name            => http_transaction_name($data->method, $data->path),
     source          => 'url',
-    origin          => 'auto.http.fcgi',
+    origin          => __PACKAGE__->origin,
     response_header => $state->{header},
   );
   return $state;

@@ -22,6 +22,8 @@ use constant _ORIGINS => {
   'Graphics::Magick' => 'auto.image.graphics_magick',
 };
 
+sub origins ($self) { sort values _ORIGINS->%* }
+
 # The methods recorded, by their op. Sentry has no ops for image
 # processing; these follow its category.action scheme. Each method has
 # aliases (ReadImage, read, readimage), and Mogrify one per operation

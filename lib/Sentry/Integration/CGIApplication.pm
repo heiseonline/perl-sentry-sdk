@@ -24,9 +24,6 @@ use constant {
   _HTTP_INTERNAL_SERVER_ERROR => 500,
 };
 
-use constant _MECHANISM =>
-  { type => 'auto.http.cgi_application', handled => 0 };
-
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
@@ -61,6 +58,9 @@ sub new ($class, @args) {
     if defined $self->route && ref $self->route ne 'CODE';
   return $self;
 }
+
+# Of its root spans and the exceptions it captures
+sub origin ($self) {'auto.http.cgi_application'}
 
 # Every CGI::Application subclass of the process is instrumented, whether it
 # loads the plugin or not: applications that cannot be changed get the
@@ -292,7 +292,7 @@ sub _prerun ($c, $rm) {
       defined $route
       ? (route => $route)
       : (name => _transaction_name($c, $state, $rm), source => 'component'),
-      origin => 'auto.http.cgi_application',
+      origin => __PACKAGE__->origin,
     );
     _describe_run_mode($c, $rm, $rm);
 
@@ -519,7 +519,7 @@ sub _release_wrappings (@) {
 
 sub _capture_unhandled ($error) {
   Sentry::Scope->get_current_scope->capture_exception($error,
-    { mechanism => { _MECHANISM->%* } });
+    { mechanism => { type => __PACKAGE__->origin, handled => 0 } });
   return;
 }
 
