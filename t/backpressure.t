@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(stderr_of);
-use Local::Fork    qw(in_child);
+use Local::Capture       qw(stderr_of);
+use Local::Fork          qw(in_child);
+use Local::IncomingTrace qw(HEAD_PUBLIC_KEY);
 use Sentry::Internal::Client::Backpressure;
 use Sentry::SDK;
 use Sentry::Test::Clock;
@@ -215,7 +216,10 @@ describe 'Backpressure handling' => sub {
         for my $baggage (
             'sentry-trace_id='
           . ('a' x 32)
-          . ',sentry-sample_rate=0.5,sentry-sampled=true,sentry-sample_rand=0.4',
+          . ',sentry-public_key='
+          . HEAD_PUBLIC_KEY
+          . ',sentry-sample_rate=0.5,sentry-sampled=true'
+          . ',sentry-sample_rand=0.4',
           undef
         ) {
           my $span = start(
@@ -254,7 +258,10 @@ describe 'Backpressure handling' => sub {
               sentry_trace => ('a' x 32) . '-' . ('b' x 16) . '-1',
               baggage      => 'sentry-trace_id='
               . ('a' x 32)
-              . ',sentry-sample_rate=1,sentry-sample_rand=0.1',
+              . ',sentry-public_key='
+              . HEAD_PUBLIC_KEY
+              . ',sentry-sample_rate=1'
+              . ',sentry-sample_rand=0.1',
             ),
           );
           push @rates,

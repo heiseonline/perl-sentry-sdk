@@ -68,7 +68,7 @@ has buffers => sub ($self) {
     sender               => $self->_sender,
     batch_flush_interval => $self->_options->{batch_flush_interval},
     sampling_context_of  => sub ($root) {
-      return $client ? $root->dynamic_sampling_context($client) : {};
+      return $client && $root->dynamic_sampling_context($client);
     },
   );
 };

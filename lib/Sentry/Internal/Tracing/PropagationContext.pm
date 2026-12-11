@@ -93,12 +93,23 @@ sub from_incoming ($class, %args) {
   # on as it is. Heads of older SDKs leave out sample_rand.
   $self->_dynamic_sampling_context({
     $baggage->%*,
+    trace_id    => $trace_id->to_string,
     sample_rand => defined $incoming_rand
     ? $baggage->{sample_rand}
     : _format_sample_rand($self->sample_rand)
   })
-    if $baggage->%*;
+    if _is_complete_dsc($baggage);
   return $self;
+}
+
+# Relay rejects the spans of a context without trace_id or valid
+# public_key (its ProjectKey: 32 ASCII characters): sentry- baggage
+# lacking either (e.g. a proxy's) is none, and the trace gets its own as
+# if it came without. A trace_id of the baggage is that of the trace.
+sub _is_complete_dsc ($baggage) {
+  return
+    defined $baggage->{trace_id}
+    && ($baggage->{public_key} // '') =~ /\A[[:ascii:]]{32}\z/;
 }
 
 # The context continuing the trace of incoming headers, or undef: like
@@ -365,7 +376,8 @@ The C<sentry-trace> header value, with L</outgoing_sampled>.
   my $context = $propagation->freeze_dynamic_sampling_context($client,
     sample_rate => 0.5, sampled => 'true');
 
-The dynamic sampling context of the trace. If the trace came without one,
+The dynamic sampling context of the trace. If the trace came without one
+(or with C<sentry-> baggage lacking a valid C<trace_id> or C<public_key>),
 the client makes it from the given values when it is first needed, and it
 stays the same from then on.
 

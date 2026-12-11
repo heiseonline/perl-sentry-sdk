@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Capture           qw(stderr_of);
 use Local::Scopes            qw(fresh_scopes);
+use Local::IncomingTrace     qw(HEAD_PUBLIC_KEY);
 use Sentry::Internal::JSON   qw(decode_json encode_json);
 use Sentry::Internal::Logger qw(logger);
 use Sentry::SDK;
@@ -143,7 +144,8 @@ describe 'Cron monitoring' => sub {
           'sentry-trace' => ['a' x 32 . '-' . 'b' x 16 . '-1'],
           baggage        => [
             'sentry-trace_id=' . 'a' x 32,
-            'sentry-public_key=key,sentry-sample_rate=0.5,sentry-sampled=true',
+            'sentry-public_key=' . HEAD_PUBLIC_KEY,
+            'sentry-sample_rate=0.5,sentry-sampled=true',
             'sentry-sample_rand=0.25'
           ],
         },
@@ -156,7 +158,7 @@ describe 'Cron monitoring' => sub {
       is_deeply $transport->envelopes->[0]->headers->{trace},
         {
           trace_id    => 'a' x 32,
-          public_key  => 'key',
+          public_key  => HEAD_PUBLIC_KEY,
           sample_rate => '0.5',
           sampled     => 'true',
           sample_rand => '0.25',

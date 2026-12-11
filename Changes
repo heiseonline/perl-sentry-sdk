@@ -25,6 +25,14 @@ Revision history for Sentry-SDK
     a copy of its own, so an event processor changing it changes neither
     the result execute returned nor the events captured later.
 
+  - A continued trace whose sentry- baggage lacks a valid trace_id or
+    public_key (e.g. set by a proxy, or by hand) gets a dynamic sampling
+    context of its own, as one without sentry- baggage: the invalid one
+    was passed on as it was, and Sentry dropped all spans of the trace
+    ("missing_dsc"). A trace_id in upper case is passed on in lower case.
+    Buffered spans of a client that is gone are sent without trace header
+    instead of an empty, invalid one.
+
   - Exceptions naming the place of their throw themselves, without the
     final dot (e.g. DBIx::Class::Exception via DBIx::Class::Carp), are
     titled without it if file and line are those of a frame of their
