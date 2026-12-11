@@ -1586,8 +1586,9 @@ A request's root span renamed to its route once a framework knows it
 (e.g. a Mojolicious route, or the route resolver of
 [Sentry::Integration::CGIApplication](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ACGIApplication) under a server integration) is
 matched again with its new name: if a pattern matches, it is dropped with
-the spans it has so far, also counted as `ignored`. Spans already sent
-and the decision passed on to the services called are beyond recall.
+the spans it has so far, also counted as `ignored`, and passes on a
+negative sampling decision for the rest of the request. Spans already sent and requests
+made before are beyond recall.
 
 ### trace\_ignore\_status\_codes
 
@@ -2340,8 +2341,14 @@ children started later are not recorded. Each is counted as `ignored` in
 the client reports. Children sent already, after
 ["batch\_flush\_interval"](#batch_flush_interval) (5 seconds) or with 1000 spans or 5 MB waiting,
 cannot be recalled: Sentry shows them without the span of the unit of
-work. The trace keeps its sampling decision, which the services it called
-may have followed. In a forked child, only the child's spans are dropped
+work. Until it ends, outgoing requests pass on a negative sampling
+decision (`sentry-trace` ending in `-0`, baggage with
+`sentry-sampled=false`), also those of spans started before: the
+services called do not record spans whose parent never arrives. Requests
+made before have passed on the positive one, and those services' spans
+show without their parent. Errors are still captured, with that negative
+decision in their dynamic sampling context while the span runs. In a
+forked child, only the child's spans are dropped
 (see ["TRACING"](#tracing)). Does nothing while no span is recorded, or once the
 span of the unit of work has ended.
 See also ["ignore" in Sentry::Tracing::Span](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ASpan#ignore).

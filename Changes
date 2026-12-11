@@ -3,6 +3,18 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Once the request (or root span) was ignored with
+    ignore_current_request or $span->ignore, or dropped as its route
+    matches ignore_spans, outgoing requests pass on a negative sampling
+    decision ("sentry-trace: ...-0", "sentry-sampled=false" in baggage)
+    until the root span ends, also from spans started before: the
+    services called recorded spans whose parent never arrives, showing as
+    traces without root. Errors captured meanwhile carry "sampled":
+    "false" in their trace header. Requests made before the decision
+    keep the positive one. A root span matching ignore_spans when it
+    starts now also passes on sentry-sampled=false in an incoming trace
+    whose baggage said true.
+
   - Security: local variables of stack frames named like cookies were
     sent unfiltered, e.g. a session token in $cookie or $sso_cookie. A
     variable is now scrubbed like a key of its name without sigil:
