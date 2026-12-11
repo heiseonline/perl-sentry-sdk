@@ -364,9 +364,29 @@ sub _fail_outer_request () {
 }
 
 sub _capture_unhandled ($error) {
-  Sentry::Scope->get_current_scope->capture_exception($error,
+  Sentry::Scope->get_current_scope->capture_exception(
+    _callback_exception($error),
     { mechanism => { _MECHANISM->%* } });
   return;
+}
+
+# CGI::Application's call_hook dies with "Error executing class callback in
+# prerun stage: $@", with the stack of call_hook for every callback: the
+# callback's own throw is reported instead, as for run modes. Objects were
+# stringified into the message and cannot be found by it.
+sub _callback_exception ($error) {
+  return $error if ref $error;
+  my ($thrown) = $error =~ /
+    \A Error \s executing \s (?:object|class) \s callback
+    \s in \s \w+ \s stage: \s (.+) \z
+  /xs or return $error;
+
+  # Without a recorded throw (e.g. without the die handler) the wrapper's
+  # stack is the better one
+  my $callback_exception = _callback_exception($thrown);
+  return Sentry::Internal::Stacktrace::Registry->frames_for($callback_exception)
+    ? $callback_exception
+    : $error;
 }
 
 # An exception error_mode answers with a redirect or a client error (e.g.

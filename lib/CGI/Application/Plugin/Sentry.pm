@@ -406,8 +406,12 @@ is known, at the end of C<run>.
 
 Exceptions outside of run modes that end C<run> (e.g. in C<cgiapp_prerun>
 or C<teardown>) are captured the same way, and the span ends with the
-status C<error>. If C<error_mode> dies, the exception of the run mode it
-handled is captured instead of its own. Exceptions while the application object is created (in C<cgiapp_init> or
+status C<error>. A callback's string exception is reported as the callback
+threw it, with its stack, not as CGI::Application's "Error executing class
+callback in prerun stage: ..." around it, whose stack is the same for every
+callback; an exception object keeps that message. If C<error_mode> dies,
+the exception of the run mode it handled is captured instead of its own.
+Exceptions while the application object is created (in C<cgiapp_init> or
 C<setup>) are captured as well, once the SDK has been initialized: the
 plugin does that at the first request, so only an initialization before
 (e.g. at process start) covers the first object.
