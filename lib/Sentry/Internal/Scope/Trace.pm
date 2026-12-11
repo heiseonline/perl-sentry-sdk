@@ -1,6 +1,7 @@
 package Sentry::Internal::Scope::Trace;
 use Sentry::Internal::Base;
 
+use Sentry::Internal::Logger                      qw(logger);
 use Sentry::Internal::Process                     ();
 use Sentry::Internal::Tracing::PropagationContext ();
 
@@ -35,12 +36,22 @@ sub propagation_context ($scope, @value) {
 # continue)
 sub continued ($headers, $client) {
   my $options = $client->get_options;
-  return Sentry::Internal::Tracing::PropagationContext->from_headers(
+  my $class   = 'Sentry::Internal::Tracing::PropagationContext';
+  return $class->from_headers(
     $headers,
     org_id         => $client->org_id,
     strict         => $options->{strict_trace_continuation},
     trust_sampling => $options->{trust_incoming_sampling},
-  ) // Sentry::Internal::Tracing::PropagationContext->new;
+  )->value_or(
+    sub ($reason, $detail) {
+      logger->log(
+        "Not continuing the incoming trace: $reason"
+          . (defined $detail ? ": $detail" : ''), $class
+        )
+        if $reason ne Sentry::Internal::Tracing::PropagationContext::NO_HEADER;
+      return $class->new;
+    }
+  );
 }
 
 # What events and outgoing requests carry of the trace: the span while

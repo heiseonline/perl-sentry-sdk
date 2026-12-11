@@ -5,9 +5,9 @@ use Exporter                                  qw(import);
 use Scalar::Util                              qw(looks_like_number);
 use Sentry::Internal::Id::Span                ();
 use Sentry::Internal::Id::Trace               ();
-use Sentry::Internal::Logger                  qw(logger);
-use Sentry::Internal::Text                    qw(truncate);
 use Sentry::Internal::Random                  qw(random);
+use Sentry::Internal::Text                    qw(truncate);
+use Sentry::Result                            ();
 use Sentry::Internal::Tracing::Baggage        qw(sentry_entries);
 use Sentry::Internal::Tracing::SamplingMethod ();
 
@@ -39,8 +39,8 @@ has _dynamic_sampling_context => undef;
 
 use constant _SAMPLE_RAND_PRECISION => 1_000_000;
 
-# A header comes from anywhere: the log shows its start
-use constant _MAX_LOGGED_HEADER => 100;
+# A header comes from anywhere: the detail shows its start
+use constant _MAX_HEADER_DETAIL => 100;
 
 # Of distributed tracing, see
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
@@ -52,39 +52,47 @@ use constant {
 
 our @EXPORT_OK = qw(BAGGAGE_HEADER SENTRY_TRACE_HEADER TRACEPARENT_HEADER);
 
+# Why an incoming trace is not continued
+use constant {
+  NO_HEADER      => 'no ' . SENTRY_TRACE_HEADER . ' header',
+  INVALID_HEADER => 'invalid ' . SENTRY_TRACE_HEADER . ' header',
+  FOREIGN_ORG    => 'trace of another organization',
+};
+
 # traceid-spanid[-sampled]; the ids are checked by their classes
 use constant _SENTRY_TRACE => qr/\A\s*(\w+)-(\w+)(?:-([01]))?\s*\z/a;
 
 # The context continuing the trace of incoming sentry-trace and baggage
-# headers, or undef if there is none to continue: no or a malformed
+# headers, or why there is none to continue: no or a malformed
 # sentry-trace, or one of another organization. %args: sentry_trace,
 # baggage, org_id (of this SDK), strict (strict_trace_continuation),
 # trust_sampling (trust_incoming_sampling, default true).
 sub from_incoming ($class, %args) {
   my $header = $args{sentry_trace};
-  return undef if !defined $header || $header eq '';
+  return Sentry::Result->fail(NO_HEADER) if !defined $header || $header eq '';
   my ($trace_id, $parent_span_id, $sampled) = $header =~ _SENTRY_TRACE;
   $trace_id       = Sentry::Internal::Id::Trace->parse($trace_id);
   $parent_span_id = Sentry::Internal::Id::Span->parse($parent_span_id);
-  if (!$trace_id || !$parent_span_id) {
-    logger->log(
-      'Invalid sentry-trace header, starting a new trace: '
-        . truncate($header, _MAX_LOGGED_HEADER),
-      __PACKAGE__
-    );
-    return undef;
-  }
+  return Sentry::Result->fail(INVALID_HEADER,
+    truncate($header, _MAX_HEADER_DETAIL))
+    if !$trace_id || !$parent_span_id;
 
   # Baggage of another trace says nothing about this one
   my $baggage = sentry_entries($args{baggage});
   $baggage = {} if lc($baggage->{trace_id} // $trace_id) ne $trace_id;
 
-  return undef
-    if !_continues_org($baggage->{org_id}, $args{org_id}, $args{strict});
+  my ($incoming_org, $own_org) = ($baggage->{org_id}, $args{org_id});
+  return Sentry::Result->fail(FOREIGN_ORG,
+        'org_id '
+      . ($incoming_org // 'unknown')
+      . ', own '
+      . ($own_org // 'unknown'))
+    if !_continues_org($incoming_org, $own_org, $args{strict});
 
   # The caller's decision, sample_rand and dynamic sampling context are
   # all the sampling it would decide: this service becomes the head of it
-  return $class->new(trace_id => $trace_id, parent_span_id => $parent_span_id)
+  return Sentry::Result->ok(
+    $class->new(trace_id => $trace_id, parent_span_id => $parent_span_id))
     if !($args{trust_sampling} // 1);
 
   my $self = $class->new(
@@ -110,7 +118,7 @@ sub from_incoming ($class, %args) {
     : _format_sample_rand($self->sample_rand)
   })
     if _is_complete_dsc($baggage);
-  return $self;
+  return Sentry::Result->ok($self);
 }
 
 # Relay rejects the spans of a context without trace_id or valid
@@ -123,7 +131,7 @@ sub _is_complete_dsc ($baggage) {
     && ($baggage->{public_key} // '') =~ /\A[[:ascii:]]{32}\z/;
 }
 
-# The context continuing the trace of incoming headers, or undef: like
+# The context continuing the trace of incoming headers, or why not: like
 # from_incoming, with the headers of a request. Names are case-insensitive
 # and may be given as CGI variables (HTTP_BAGGAGE); other variables of a
 # CGI environment (e.g. SENTRY_TRACE) are no headers. A trace has one
@@ -327,7 +335,9 @@ Sentry::Internal::Tracing::PropagationContext - Internal: the trace of a unit of
   my $context = Sentry::Internal::Tracing::PropagationContext->from_incoming(
     sentry_trace => $headers->{'sentry-trace'},
     baggage      => $headers->{baggage},
-  ) // Sentry::Internal::Tracing::PropagationContext->new;
+  )->value_or(sub ($reason) {
+    Sentry::Internal::Tracing::PropagationContext->new;
+  });
 
 =head1 DESCRIPTION
 
@@ -354,9 +364,10 @@ Continues the trace of incoming headers (C<sentry_trace>, C<baggage>), see
 L</SYNOPSIS>; C<org_id> and C<strict> (C<strict_trace_continuation>)
 decide whether a trace of another organization is continued. With a false
 C<trust_sampling> (C<trust_incoming_sampling>), only the trace id and the
-parent span are continued, none of the caller's sampling. Returns undef
-if there is no valid trace to continue; an invalid C<sentry-trace> header
-is logged for debugging.
+parent span are continued, none of the caller's sampling. Returns a
+L<Sentry::Result>: the context, or why there is no trace to
+continue, one of the constants C<NO_HEADER>, C<INVALID_HEADER> and
+C<FOREIGN_ORG>.
 
 =head2 from_headers
 

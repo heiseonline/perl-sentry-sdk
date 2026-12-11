@@ -3319,7 +3319,8 @@ L<Sentry::Tracing::NoopSpan>, L<Sentry::Client>, L<Sentry::Client::NoOp>,
 L<Sentry::Options>, L<Sentry::DataScrubber>, L<Sentry::Attachment>,
 L<Sentry::LogEntry>, L<Sentry::FeatureFlags>, L<Sentry::Logs>,
 L<Sentry::Metrics>, L<Sentry::Severity>, L<Sentry::Unit>, L<Sentry::Env>,
-L<Sentry::DSN>, L<Sentry::Envelope>, L<Sentry::Envelope::Item> and the
+L<Sentry::DSN>, L<Sentry::Result>, L<Sentry::Envelope>,
+L<Sentry::Envelope::Item> and the
 transports L<Sentry::Transport>, L<Sentry::Transport::Http> and
 L<Sentry::Transport::Memory>;
 

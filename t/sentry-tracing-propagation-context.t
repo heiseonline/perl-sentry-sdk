@@ -2,10 +2,14 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture       qw(debug_log_of);
 use Local::IncomingTrace qw(:all);
 use Sentry::Client;
+use Local::Result qw(is_result);
+use Sentry::Result;
 use Sentry::Internal::Tracing::PropagationContext;
+
+use constant PROPAGATION_CONTEXT =>
+  'Sentry::Internal::Tracing::PropagationContext';
 
 # What a head's baggage has at least
 use constant HEAD_BAGGAGE => 'sentry-trace_id='
@@ -13,9 +17,19 @@ use constant HEAD_BAGGAGE => 'sentry-trace_id='
   . ',sentry-public_key='
   . HEAD_PUBLIC_KEY;
 
+# The context of a trace that is continued
 sub incoming (%args) {
-  return Sentry::Internal::Tracing::PropagationContext->from_incoming(%args);
+  return PROPAGATION_CONTEXT->from_incoming(%args)->value;
 }
+
+use constant Result => 'Sentry::Result';
+
+use constant {
+  NO_HEADER      => Sentry::Internal::Tracing::PropagationContext::NO_HEADER,
+  INVALID_HEADER =>
+    Sentry::Internal::Tracing::PropagationContext::INVALID_HEADER,
+  FOREIGN_ORG => Sentry::Internal::Tracing::PropagationContext::FOREIGN_ORG,
+};
 
 # The data of a propagation context that matters for the trace
 sub summary ($context) {
@@ -46,10 +60,8 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
         ];
     };
 
-    it 'ignores malformed headers' => sub {
-      is_deeply [
-        map { incoming(sentry_trace => $_) } undef,
-        '',
+    it 'tells why it ignores missing or malformed headers' => sub {
+      my @invalid = (
         '1',
         '-1',
         TRACE_ID,
@@ -65,26 +77,19 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
         TRACE_ID . '_' . SPAN_ID,
         ('0' x 32) . '-' . SPAN_ID,
         TRACE_ID . '-' . ('0' x 16) . '-1',
+      );
+
+      is_result [
+        map { PROPAGATION_CONTEXT->from_incoming(sentry_trace => $_) } undef,
+        '',
+        @invalid,
+        'x' x 101
         ],
-        [(undef) x 17];
-    };
-
-    it 'logs why it ignores a header, for debugging' => sub {
-      my $log = debug_log_of {
-        incoming(sentry_trace => ('0' x 32) . '-' . SPAN_ID);
-        incoming(sentry_trace => TRACE_ID . '-' . SPAN_ID . '-x');
-        incoming(sentry_trace => $_) for undef, '';
-      };
-
-      is $log,
-          "[Sentry::Tracing::PropagationContext] Invalid sentry-trace header,"
-        . " starting a new trace: "
-        . ('0' x 32) . '-'
-        . SPAN_ID . "\n"
-        . "[Sentry::Tracing::PropagationContext] Invalid sentry-trace header,"
-        . " starting a new trace: "
-        . TRACE_ID . '-'
-        . SPAN_ID . "-x\n";
+        [
+          (Result->fail(NO_HEADER)) x 2,
+          (map { Result->fail(INVALID_HEADER, $_) } @invalid),
+          Result->fail(INVALID_HEADER, ('x' x 97) . '...'),
+        ];
     };
 
     it 'freezes the dynamic sampling context of the head' => sub {
@@ -196,18 +201,30 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
         [undef, 1,     1], [undef, undef, 1],
       );
 
-      is_deeply [
+      is_result [
         map {
           my ($incoming, $own, $strict) = $_->@*;
-          !!incoming(
+          my $result = PROPAGATION_CONTEXT->from_incoming(
             sentry_trace => TRACE_ID . '-' . SPAN_ID,
             baggage      => defined $incoming ? "sentry-org_id=$incoming" : '',
             org_id       => $own,
             strict       => $strict
-          )
+          );
+          $result->is_ok ? 'continued' : $result;
         } @cases
         ],
-        [!!1, !!0, !!1, !!1, !!1, !!1, !!0, !!0, !!0, !!1];
+        [
+          'continued',
+          Result->fail(FOREIGN_ORG, 'org_id 1, own 2'),
+          'continued',
+          'continued',
+          'continued',
+          'continued',
+          Result->fail(FOREIGN_ORG, 'org_id 1, own 2'),
+          Result->fail(FOREIGN_ORG, 'org_id 1, own unknown'),
+          Result->fail(FOREIGN_ORG, 'org_id unknown, own 1'),
+          'continued',
+        ];
     };
   };
 
