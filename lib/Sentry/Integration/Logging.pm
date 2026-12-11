@@ -178,7 +178,8 @@ sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
     ? $client->event_from_exception($exception,
       { mechanism => { type => $self->origin, handled => !!1 } })
     : {};
-  Sentry::Internal::Stacktrace::Registry->mark_reported($exception)
+  Sentry::Internal::Stacktrace::Registry->mark_reported($exception,
+    Sentry::Scope->get_isolation_scope)
     if defined $exception;
 
   my $scrubber = $self->instrumentation->scrubber;

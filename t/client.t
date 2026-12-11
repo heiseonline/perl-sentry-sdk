@@ -14,6 +14,7 @@ use URI;
 use POSIX ();
 use Scalar::Util 'looks_like_number';
 use Sentry::Client;
+use Sentry::Internal::Client::ExceptionEvent;
 use Sentry::Transport::Memory;
 use Sentry::Internal::Stacktrace::Registry;
 use Sentry::DataScrubber;
@@ -349,6 +350,23 @@ describe 'Sentry::Client' => sub {
         is_deeply [$innermost->@{qw(abs_path lineno)}],
         [$ABS_FILE, $capture_line];
       };
+
+    it 'leaves it out if an integration says it tells nothing' => sub {
+      $client->capture_event(
+        Sentry::Internal::Client::ExceptionEvent->new(
+          client             => $client,
+          capture_site_stack => 0,
+        )->event(My::Chained->new(message => 'oops'))
+      );
+
+      is_deeply sent_exceptions($transport),
+        [{
+          type      => 'My::Chained',
+          module    => 'My::Chained',
+          value     => 'oops',
+          mechanism => { type => 'generic', handled => true },
+        }];
+    };
 
     it 'sends no source context without include_source_context' => sub {
       $client = with_options($client, include_source_context => 0);

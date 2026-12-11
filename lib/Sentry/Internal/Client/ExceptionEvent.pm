@@ -1,0 +1,88 @@
+package Sentry::Internal::Client::ExceptionEvent;
+use Sentry::Internal::Base -base;
+
+use Sentry::Internal::Exception  ();
+use Sentry::Internal::JSON       qw(false true);
+use Sentry::Internal::Stacktrace ();
+use Sentry::Severity             ();
+
+# The client whose stack traces and local variables the event gets
+has client => sub { die 'client is required' };
+
+# Whether an exception whose throw is unknown gets the stack of the capture.
+# Code catching whatever fails (e.g. an event loop) has the same stack for
+# every error, by which Sentry would group them all into one issue; without
+# a stack, it groups by type and value.
+has capture_site_stack => 1;
+
+# The exception and its causes become exception values, oldest first. A
+# chain is linked by exception_id/parent_id, the most recent one has id 0.
+sub event ($self, $exception, $hint = undef) {
+  my %mechanism = (type => 'generic', (($hint // {})->{mechanism} // {})->%*);
+  $mechanism{handled} = ($mechanism{handled} // 1) ? true : false;
+
+  my @chain = Sentry::Internal::Exception->new(thrown => $exception)->chain;
+  my @values;
+  for my $id (0 .. $#chain) {
+    my $value = $self->_exception_value($chain[$id], $id == 0);
+
+    $value->{mechanism}
+      = { %mechanism, @chain > 1 ? (exception_id => $id) : () };
+    $value->{mechanism}->@{qw(type source parent_id)}
+      = ('chained', $chain[$id]->source, $id - 1)
+      if $id > 0;
+
+    unshift @values, $value;
+  }
+
+  return {
+    event_id  => $hint && $hint->{event_id},
+    level     => ($hint && $hint->{level}) || Sentry::Severity::ERROR,
+    exception => { values => \@values },
+  };
+}
+
+sub _exception_value ($self, $exception, $is_captured) {
+  my $stacktrace = $self->_stacktrace_of($exception, $is_captured);
+  my $module     = $exception->module;
+  return {
+    type  => $exception->type,
+    value => $exception->value,
+    defined $module                        ? (module     => $module)     : (),
+    $stacktrace && $stacktrace->frames->@* ? (stacktrace => $stacktrace) : (),
+  };
+}
+
+# Without a known stack the best we have is the capturing call site, which
+# an exception of other languages would have in its traceback, too
+sub _stacktrace_of ($self, $exception, $is_captured) {
+  my $client = $self->client;
+  my $frames = $exception->caller_frames
+    or return $is_captured
+    && $self->capture_site_stack ? $client->current_stacktrace : undef;
+
+  my $local_variables = $client->local_variables;
+  return Sentry::Internal::Stacktrace->new(
+    caller_frames   => $frames,
+    local_variables => $local_variables
+      && $local_variables->admit($exception->local_variables),
+    $client->stacktrace_options,
+  );
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Internal::Client::ExceptionEvent - Internal: the event of an exception
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Backs
+L<Sentry::Client/"event_from_exception">, and the events of integrations
+catching whatever fails (e.g. L<Sentry::Integration::MojoIOLoop>), which
+leave out the stack of the capture (C<< capture_site_stack => 0 >>).
+
+=cut

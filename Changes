@@ -294,6 +294,36 @@ Revision history for Sentry-SDK
     longer match, the exception's class and message do. before_send's
     original_exception stays CGI::Application's message.
 
+  - Exceptions Mojo::IOLoop's reactor reports (e.g. "I/O watcher failed:
+    ...") are reported as the exception thrown, with its type and the
+    frames of its throw. Before, they were reported as the reactor's text
+    (for a verbose Mojo::Exception, with its source lines and trace) with
+    the reactor's stack, by which Sentry grouped unrelated failures into
+    one issue. One whose throw is unknown has no stack trace; Sentry groups
+    it by type and value. Their grouping changes: they open new issues
+    once. The SDK's subscriber to the reactor's errors now comes first: an
+    error a subscriber registered with once handles no longer ends the
+    program.
+
+  - The reactor no longer reports an exception reported already in the
+    isolation scope it fails in, e.g. captured by the application, or by
+    MojoLog with event_level error: after `$log->error("failed: $error");
+    die $error` only the log's event remains.
+    Mojolicious::Plugin::SentrySDK's reply.exception does not report one
+    reported in the request's isolation scope, e.g. captured by the
+    application before it renders the exception page; one captured in a
+    nested with_isolation_scope, new_trace or continue_trace is reported
+    again. A long-lived exception object (e.g. a constant) is reported by
+    every request.
+
+  - Under Mojolicious::Plugin::SentrySDK and Mojolicious's own servers
+    (daemon, prefork, hypnotoad, Test::Mojo), an exception page failing
+    the same way as the request (same type, message and place of the
+    throw, e.g. in a layout both use) no longer makes a second event.
+    Another failure of the page is reported in the request's scopes, with
+    the frames of its throw. Under PSGI or CGI, the server gets such a
+    failure.
+
 2.1.3 2026-12-09T08:10:34Z
 
   - Failed requests (HTTPClientError) group by method, server, path with

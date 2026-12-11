@@ -8,6 +8,9 @@ use Sentry::Internal::Exception;
 use Sentry::Integration::DieHandler;
 use Sentry::Integration::TemplateToolkit;
 use Sentry::Internal::Stacktrace::Registry;
+use Sentry::Client;
+use Sentry::Scope;
+use Mock::Sentry::Transport::HTTP;
 
 use Exception::Class ('My::Exception::Class');
 use Local::Mock qw(spy);
@@ -728,6 +731,74 @@ DUMP
       my $mojo = Mojo::Exception->new('not traced');
       Sentry::Internal::Exception->new(thrown => $mojo)->caller_frames;
       is_deeply $mojo->frames, [];
+    };
+  };
+
+  describe 'is_reported()' => sub {
+    my $registry = 'Sentry::Internal::Stacktrace::Registry';
+    my $reported = sub ($thrown) {
+      Sentry::Internal::Exception->new(thrown => $thrown)->is_reported;
+    };
+
+    before each => sub { $registry->clear };
+
+    it 'of an object, by identity' => sub {
+      my $captured = My::Plain->new;
+      $registry->mark_reported($captured);
+
+      is_deeply [map { $reported->($_) } $captured, My::Plain->new],
+        [!!1, !!0];
+    };
+
+    # The die handler records every throw: a new one starts unreported
+    it 'of a string, for its recorded throw only' => sub {
+      $registry->mark_reported("unseen\n");
+      $registry->record("seen\n", [['main', 'x', 1, 'f']]);
+      $registry->mark_reported("seen\n");
+      my @before = map { $reported->($_) } "unseen\n", "seen\n";
+      $registry->record("seen\n", [['main', 'y', 2, 'g']]);
+
+      is_deeply [@before, $reported->("seen\n")], [!!0, !!1, !!0];
+    };
+
+    it 'of the string a Mojo::Exception wraps' => sub {
+      return pass 'needs Mojolicious' unless $Has_mojolicious;
+      $registry->record("wrapped\n", [['main', 'x', 1, 'f']]);
+      $registry->mark_reported("wrapped\n");
+      my $wrapper = Mojo::Exception->new("wrapped\n");
+      $registry->record_wrapping($wrapper, "wrapped\n");
+
+      is_deeply [$reported->($wrapper), $reported->(Mojo::Exception->new)],
+        [!!1, !!0];
+    };
+
+    it 'in the isolation scope the client captured it in' => sub {
+      my $captured = My::Plain->new;
+      my $client
+        = Sentry::Client->new(transport => Mock::Sentry::Transport::HTTP->new);
+      my $scope;
+      Sentry::Scope->with_isolation_scope(sub ($isolation) {
+        $scope = $isolation;
+        $client->capture_exception($captured);
+      });
+      my $exception = Sentry::Internal::Exception->new(thrown => $captured);
+
+      is_deeply [
+        map { $exception->is_reported($_) } $scope,
+        Sentry::Scope->get_isolation_scope
+        ],
+        [!!1, !!0];
+    };
+
+    # E.g. an object kept in a constant, captured once per request
+    it 'in a unit, if one is given' => sub {
+      my $captured = My::Plain->new;
+      my ($unit, $other) = ([], []);
+      $registry->mark_reported($captured, $unit);
+      my $exception = Sentry::Internal::Exception->new(thrown => $captured);
+
+      is_deeply [map { $exception->is_reported($_) } undef, $unit, $other],
+        [!!1, !!1, !!0];
     };
   };
 

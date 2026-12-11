@@ -3,7 +3,7 @@ use Sentry::Internal::Base;
 
 use Hash::Util::FieldHash        qw(fieldhash);
 use List::Util                   qw(all any first);
-use Scalar::Util                 qw(refaddr);
+use Scalar::Util                 qw(refaddr weaken);
 use Sentry::Internal::Stacktrace ();
 
 # Remembers the throws of recent exceptions: the call stack, for exceptions
@@ -142,11 +142,12 @@ sub type_for ($package, $exception) {
 
 # The exception was captured: rethrowing it must not report it again. One
 # captured before it is thrown (`capture_exception($e); die $e`) has no
-# throw yet; its first throw is this one.
-sub mark_reported ($package, $exception) {
+# throw yet; its first throw is this one. $unit is what it was reported in
+# (e.g. the isolation scope of a request), kept as long as it lives.
+sub mark_reported ($package, $exception, $unit = undef) {
   my $entry = _entry_for($exception);
   _store($exception, $entry = {}) if !$entry;
-  $entry->{reported} = 1;
+  _set_reported($entry, $unit);
 
   # What it wraps was reported with it, also if logged on its own: the
   # throws known, a later one is another exception
@@ -154,15 +155,26 @@ sub mark_reported ($package, $exception) {
     $exception = (ref $exception ? $Wrapped{$exception} : $entry->{wrapped})
       // last;
     $entry = _entry_for($exception) or last;
-    $entry->{reported} = 1;
+    _set_reported($entry, $unit);
   }
   return;
 }
 
-# Whether the exception was captured since it was thrown
-sub is_reported ($package, $exception) {
+sub _set_reported ($entry, $unit) {
+  $entry->{reported}    = 1;
+  $entry->{reported_in} = $unit;
+  weaken $entry->{reported_in} if ref $unit;
+  return;
+}
+
+# Whether the exception was captured since it was thrown; with $unit, in
+# that unit
+sub is_reported ($package, $exception, $unit = undef) {
   my $entry = _entry_for($exception);
-  return !!($entry && $entry->{reported});
+  return !!0 if !$entry || !$entry->{reported};
+  return !!1 if !defined $unit;
+  my $reported_in = $entry->{reported_in};
+  return !!($reported_in && refaddr $reported_in == refaddr $unit);
 }
 
 # Whether the exception was thrown or captured recently
