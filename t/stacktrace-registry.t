@@ -236,6 +236,72 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
     };
   };
 
+  describe 'wrappings' => sub {
+    my $exception;
+
+    before each => sub {
+      $exception = bless {}, 'My::Error';
+      $Registry->record("failed: boom\n", $original);
+      $Registry->record_wrapping("failed: boom\n", $exception);
+    };
+
+    it 'tell what an object or a message wraps' => sub {
+      my $object = bless {}, 'My::Wrapper';
+      $Registry->record_wrapping($object, "boom\n");
+
+      is_deeply [
+        map { $Registry->wrapped($_) } $object,
+        "failed: boom\n",
+        bless({}, 'My::Wrapper'),
+        "boom\n", undef
+        ],
+        ["boom\n", $exception, undef, undef, undef];
+    };
+
+    it 'stay with a rethrown message' => sub {
+      $Registry->record("failed: boom\n",
+        [['My', 'My.pm', 9, '__ANON__'], [@In_outer]]);
+      is $Registry->wrapped("failed: boom\n"), $exception;
+    };
+
+    # Those of objects, which an object holds as long as it lives
+    it 'of messages are released on request' => sub {
+      my $object = bless {}, 'My::Wrapper';
+      $Registry->record_wrapping($object, "boom\n");
+      $Registry->release_wrappings;
+      is_deeply [map { $Registry->wrapped($_) } "failed: boom\n", $object],
+        [undef, "boom\n"];
+    };
+
+    it 'are reported with the wrapper, as thrown' => sub {
+      $Registry->record($exception, $original);
+      $Registry->mark_reported("failed: boom\n");
+      is_deeply [
+        map { $Registry->is_reported($_) } "failed: boom\n",
+        $exception, bless({}, 'My::Error')
+        ],
+        [!!1, !!1, !!0];
+    };
+
+    # Without its stack, the wrapper's is the better one
+    it 'of a message count only while its throw is known' => sub {
+      $Registry->record("failed: inner\n",        $original);
+      $Registry->record("outer: failed: inner\n", $original);
+      $Registry->record_wrapping("outer: failed: inner\n", "failed: inner\n");
+      my $known = $Registry->wrapped("outer: failed: inner\n");
+      $Registry->record("message $_\n", [[@Die]]) for 1 .. 19;
+
+      is_deeply [$known, $Registry->wrapped("outer: failed: inner\n")],
+        ["failed: inner\n", undef];
+    };
+
+    it 'are forgotten when the message is thrown again elsewhere' => sub {
+      $Registry->record("failed: boom\n",
+        [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']]);
+      is $Registry->wrapped("failed: boom\n"), undef;
+    };
+  };
+
   it 'knows recent exceptions, thrown or captured' => sub {
     my ($thrown, $captured, $other) = map { bless {}, 'My::Error' } 1 .. 3;
     $Registry->record($thrown, [[@Die]]);

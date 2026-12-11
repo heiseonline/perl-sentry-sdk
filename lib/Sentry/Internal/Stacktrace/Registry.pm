@@ -19,13 +19,16 @@ use Sentry::Internal::Stacktrace ();
 
 use constant _MAX_ENTRIES => 20;
 
+# Wrappers of wrappers, e.g. of nested CGI::Application hooks
+use constant _MAX_WRAPPINGS => 5;
+
 my @Entries;
 
 # A field hash forgets references with the exception
 fieldhash my %By_reference;
 
-# The string exception an object was made of, see record_wrapping
-fieldhash my %Wrapped_message;
+# What an object wraps, see record_wrapping
+fieldhash my %Wrapped;
 
 # The types of objects, see record_type
 fieldhash my %Type_of_object;
@@ -69,16 +72,51 @@ sub restore_throw ($package, $exception, $frames, $variables = undef) {
   return;
 }
 
-# A die handler replaced the string exception $message by $object, which
-# says no more than the string (Mojolicious's Mojo::Exception). Kept apart
-# from the throws, which a rethrow of the object may replace.
-sub record_wrapping ($package, $object, $message) {
-  $Wrapped_message{$object} = $message;
+# $wrapper was made of the exception $wrapped and says no more than it: a
+# die handler replaced a string by an object (Mojolicious's
+# Mojo::Exception), or code caught an exception and died with its text
+# after words of its own (CGI::Application's "Error executing class
+# callback in prerun stage: $@"). For an object, kept apart from its
+# throws, which a rethrow may replace; a message thrown anew elsewhere is
+# another exception. What a message wraps is kept until the message is
+# forgotten, or released (see release_wrappings).
+sub record_wrapping ($package, $wrapper, $wrapped) {
+  return $Wrapped{$wrapper} = $wrapped if ref $wrapper;
+
+  my $entry = _entry_for($wrapper);
+  _store($wrapper, $entry = {}) if !$entry;
+  $entry->{wrapped} = $wrapped;
   return;
 }
 
-sub wrapped_message ($package, $exception) {
-  return ref $exception ? $Wrapped_message{$exception} : undef;
+# A message a message wraps counts only while its throw is known: without
+# its stack, the wrapper's is the better one
+sub wrapped ($package, $exception) {
+  return undef                if !defined $exception;
+  return $Wrapped{$exception} if ref $exception;
+
+  my $entry   = _entry_for_message($exception) or return undef;
+  my $wrapped = $entry->{wrapped} // return undef;
+  return $wrapped if ref $wrapped;
+  my $wrapped_entry = _entry_for_message($wrapped);
+  return $wrapped_entry && $wrapped_entry->{frames} ? $wrapped : undef;
+}
+
+# For an integration at the end of its unit of work (e.g. a request), which
+# captured what failed it: objects messages wrap may hold on to much (e.g.
+# the application), and would live until their messages are forgotten.
+# Drops all links: only for the outermost unit of work.
+sub release_wrappings ($package) {
+  delete $_->{wrapped} for @Entries;
+  return;
+}
+
+# What $exception wraps, as far as known: what an event reports of it
+sub innermost ($package, $exception) {
+  for (1 .. _MAX_WRAPPINGS) {
+    $exception = $package->wrapped($exception) // last;
+  }
+  return $exception;
 }
 
 # What an integration found out about the type of an exception, e.g. the
@@ -109,6 +147,15 @@ sub mark_reported ($package, $exception) {
   my $entry = _entry_for($exception);
   _store($exception, $entry = {}) if !$entry;
   $entry->{reported} = 1;
+
+  # What it wraps was reported with it, also if logged on its own: the
+  # throws known, a later one is another exception
+  for (2 .. _MAX_WRAPPINGS) {
+    $exception = (ref $exception ? $Wrapped{$exception} : $entry->{wrapped})
+      // last;
+    $entry = _entry_for($exception) or last;
+    $entry->{reported} = 1;
+  }
   return;
 }
 
@@ -163,10 +210,10 @@ sub _entry_for_message ($message) {
 }
 
 sub clear ($package) {
-  @Entries         = ();
-  %By_reference    = ();
-  %Wrapped_message = ();
-  %Type_of_object  = ();
+  @Entries        = ();
+  %By_reference   = ();
+  %Wrapped        = ();
+  %Type_of_object = ();
   return;
 }
 
@@ -304,6 +351,6 @@ the call stack of recently thrown exceptions that carry none themselves
 (recorded by L<Sentry::Integration::DieHandler>), the variables of its
 frames, whether an exception was captured since, so that a rethrown
 exception is not reported twice, the types integrations found out (e.g. of
-DBI errors) and the string exceptions a die handler wrapped in objects.
+DBI errors) and the exceptions others were made of.
 
 =cut
