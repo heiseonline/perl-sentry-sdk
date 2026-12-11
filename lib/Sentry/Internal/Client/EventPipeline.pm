@@ -43,13 +43,17 @@ has integrations   => sub { die 'integrations is required' };
 # Of the item types: errors and messages, and feedback, which is neither
 # filtered nor sampled and gets no stack trace or grouping of errors
 my %STEPS_OF = (
-  event => [qw(defaults attach_stacktrace capture_context attachments scope
-    error_processors event_processors integrations global_processors
-    ignore_errors normalize scrub before_send grouping session sample_rate
-    send)],
-  feedback => [qw(defaults capture_context attachments scope
-    event_processors integrations global_processors normalize scrub
-    before_send_feedback validate send)],
+  Sentry::Internal::ItemType::EVENT->value => [
+    qw(defaults attach_stacktrace capture_context attachments scope
+      error_processors event_processors integrations global_processors
+      ignore_errors normalize scrub before_send grouping session sample_rate
+      send)
+  ],
+  Sentry::Internal::ItemType::FEEDBACK->value => [
+    qw(defaults capture_context attachments scope
+      event_processors integrations global_processors normalize scrub
+      before_send_feedback validate send)
+  ],
 );
 
 # The client report reasons of the events a step drops (returns undef for)
@@ -97,7 +101,7 @@ sub steps ($class, $type) {
 # Returns the event as sent, or undef if it was dropped.
 sub run ($self, $event, $capture) {
   $event = $self->_event_of($event) // return undef;
-  for my $step ($PIPELINES{ $event->item_type }->@*) {
+  for my $step ($PIPELINES{ $event->item_type->value }->@*) {
     my ($name, $method) = $step->@{qw(name method)};
     my $given = $event;
     my $failed;
@@ -129,7 +133,8 @@ sub _event_of ($self, $given) {
     sub { Sentry::Internal::Event->from_hash($given) },
     sub ($error) {
       logger->error("Dropping the event: $error");
-      $self->sender->record_lost_event(INVALID, 'error');
+      $self->sender->record_lost_event(INVALID,
+        Sentry::Internal::DataCategory::ERROR);
       return undef;
     }
   );

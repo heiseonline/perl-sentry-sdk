@@ -1,6 +1,7 @@
 package Sentry::Internal::Client::Sender;
 use Sentry::Internal::Base -base;
 
+use Scalar::Util             qw(blessed);
 use Sentry::Envelope         ();
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Try    qw(try_catch);
@@ -60,7 +61,10 @@ sub record_lost_item ($self, $reason, $item) {
   return;
 }
 
+# $category: a Sentry::Internal::DataCategory, or a string of the
+# application's. Transports, which applications may write, get the string.
 sub record_lost_event ($self, $reason, $category, $quantity = 1) {
+  $category = $category->value if blessed $category;
   try_catch(
     sub { $self->transport->record_lost_event($reason, $category, $quantity) },
     sub ($error) { logger->error("Recording a discard failed: $error") }

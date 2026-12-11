@@ -1,13 +1,14 @@
 package Sentry::Internal::Client::Spans;
 use Sentry::Internal::Base -base;
 
-use POSIX                        qw(uname);
-use Sentry::Internal::Attributes qw(request_attributes typed_attributes);
-use Sentry::Internal::Hook       qw(call_hook);
-use Sentry::Internal::JSON       qw(false true);
-use Sentry::Internal::Logger     qw(logger);
-use Sentry::Internal::Normalizer ();
-use Sentry::Internal::SpanStatus ();
+use POSIX                          qw(uname);
+use Sentry::Internal::Attributes   qw(request_attributes typed_attributes);
+use Sentry::Internal::Hook         qw(call_hook);
+use Sentry::Internal::JSON         qw(false true);
+use Sentry::Internal::Logger       qw(logger);
+use Sentry::Internal::Normalizer   ();
+use Sentry::Internal::DataCategory ();
+use Sentry::Internal::SpanStatus   ();
 use Sentry::Internal::Tracing::LegacyInsightsAttributes
   qw(legacy_insights_attributes);
 use Sentry::Internal::Try   qw(try_catch);
@@ -34,7 +35,8 @@ sub capture ($self, $span, $scope, $client) {
   my $options = $self->options;
   my $root    = $span->root_span;
   if (my $reason = $root->drop_reason) {
-    return $self->sender->record_lost_event($reason, span => 1);
+    return $self->sender->record_lost_event($reason,
+      Sentry::Internal::DataCategory::SPAN, 1);
   }
 
   my $payload = $span->to_payload;
@@ -86,7 +88,8 @@ sub capture ($self, $span, $scope, $client) {
 # those sent already are beyond recall
 sub drop_buffered ($self, $root) {
   my $dropped = $self->buffers->get('span')->drop_spans_of($root);
-  $self->sender->record_lost_event($root->drop_reason, span => $dropped)
+  $self->sender->record_lost_event($root->drop_reason,
+    Sentry::Internal::DataCategory::SPAN, $dropped)
     if $dropped;
   return;
 }

@@ -1,9 +1,10 @@
 package Sentry::Instrumentation::HttpClient::FailedRequests;
 use Sentry::Internal::Base -base;
 
-use Hash::Util::FieldHash         qw(fieldhash);
-use Sentry::Internal::HttpStatus  qw(FIRST_SERVER_ERROR TOO_MANY_REQUESTS);
-use Sentry::Internal::StatusCodes ();
+use Hash::Util::FieldHash          qw(fieldhash);
+use Sentry::Internal::HttpStatus   qw(FIRST_SERVER_ERROR TOO_MANY_REQUESTS);
+use Sentry::Internal::StatusCodes  ();
+use Sentry::Internal::DataCategory ();
 use Sentry::Internal::Tracing::PropagationTargets ();
 use Sentry::Internal::Transport::ClientReports    qw(EVENT_PROCESSOR);
 use Sentry::Scope                                 ();
@@ -65,7 +66,8 @@ sub capture_once ($class, $failure, $capture) {
   my $unit      = $isolation->unit_of_work // return $capture->();
   my $key       = join "\0", $failure->@*;
   if (($Captured{$unit} //= {})->{$key}++) {
-    $client->record_lost_event(EVENT_PROCESSOR, 'error');
+    $client->record_lost_event(EVENT_PROCESSOR,
+      Sentry::Internal::DataCategory::ERROR);
     return;
   }
   return $capture->();

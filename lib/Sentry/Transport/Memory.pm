@@ -2,6 +2,7 @@ package Sentry::Transport::Memory;
 use Sentry::Internal::Base 'Sentry::Transport';
 
 use Carp                                       qw(croak);
+use Sentry::Internal::ItemType                 ();
 use Sentry::Internal::Transport::ClientReports ();
 
 # Also for subclasses the application makes of it, as for integrations
@@ -16,39 +17,42 @@ sub send_envelope ($self, $envelope) {
 
 # Errors and messages
 sub events ($self) {
-  return $self->_payloads('event');
+  return $self->_payloads(Sentry::Internal::ItemType::EVENT);
 }
 
 sub feedback ($self) {
-  return $self->_payloads('feedback');
+  return $self->_payloads(Sentry::Internal::ItemType::FEEDBACK);
 }
 
 sub check_ins ($self) {
-  return $self->_payloads('check_in');
+  return $self->_payloads(Sentry::Internal::ItemType::CHECK_IN);
 }
 
 # Sessions of programs, one item each, and the counts of request sessions
 sub sessions ($self) {
-  return $self->_payloads('session');
+  return $self->_payloads(Sentry::Internal::ItemType::SESSION);
 }
 
 sub session_aggregates ($self) {
-  return $self->_payloads('sessions');
+  return $self->_payloads(Sentry::Internal::ItemType::SESSIONS);
 }
 
 # The single logs and metric values of all batches
 sub logs ($self) {
-  return [map { $_->{items}->@* } $self->_payloads('log')->@*];
+  return [map { $_->{items}->@* }
+      $self->_payloads(Sentry::Internal::ItemType::LOG)->@*];
 }
 
 sub metrics ($self) {
-  return [map { $_->{items}->@* } $self->_payloads('trace_metric')->@*];
+  return [map { $_->{items}->@* }
+      $self->_payloads(Sentry::Internal::ItemType::TRACE_METRIC)->@*];
 }
 
 # The single spans of all span items, as sent, and those of them that are
 # root spans
 sub spans ($self) {
-  return [map { $_->{items}->@* } $self->_payloads('span')->@*];
+  return [map { $_->{items}->@* }
+      $self->_payloads(Sentry::Internal::ItemType::SPAN)->@*];
 }
 
 sub root_spans ($self) {
@@ -59,7 +63,7 @@ sub root_spans ($self) {
 sub attachments ($self, $event) {
   my $event_id = $event->{event_id} // return [];
   return [map { +{ $_->headers->%*, bytes => $_->payload } }
-    grep { $_->type eq 'attachment' }
+    grep { $_->has_type(Sentry::Internal::ItemType::ATTACHMENT) }
     map  { $_->items->@* }
     grep { ($_->headers->{event_id} // '') eq $event_id }
       $self->envelopes->@*];
@@ -88,7 +92,7 @@ sub clear ($self) {
 # In the order they were sent
 sub _payloads ($self, $type) {
   return [map { $_->payload }
-    grep { $_->type eq $type } map { $_->items->@* } $self->envelopes->@*];
+    grep { $_->has_type($type) } map { $_->items->@* } $self->envelopes->@*];
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

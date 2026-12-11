@@ -1,13 +1,14 @@
 package Sentry::Attachment;
 use Sentry::Internal::Base -base;
 
-use Carp                     qw(croak);
-use File::Basename           qw(basename);
-use Scalar::Util             qw(blessed);
-use Sentry::Envelope::Item   ();
-use Sentry::Internal::Logger qw(logger);
-use Sentry::Internal::Text   qw(base_name);
-use Sentry::Internal::Try    qw(try_catch);
+use Carp                       qw(croak);
+use File::Basename             qw(basename);
+use Scalar::Util               qw(blessed);
+use Sentry::Envelope::Item     ();
+use Sentry::Internal::ItemType ();
+use Sentry::Internal::Logger   qw(logger);
+use Sentry::Internal::Text     qw(base_name);
+use Sentry::Internal::Try      qw(try_catch);
 
 # https://develop.sentry.dev/sdk/telemetry/attachments/
 
@@ -70,7 +71,7 @@ sub to_envelope_item ($self, $max_size) {
   ) // return undef;
 
   return Sentry::Envelope::Item->new(
-    type    => 'attachment',
+    type    => Sentry::Internal::ItemType::ATTACHMENT,
     payload => $bytes,
     headers => {
       # Spec: telemetry/attachments/#wire-standard-attachment

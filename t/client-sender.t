@@ -6,6 +6,7 @@ use Local::Capture qw(stderr_of);
 use Sentry::Internal::Client::Sender;
 use Sentry::DSN;
 use Sentry::Envelope::Item;
+use Sentry::Internal::DataCategory;
 use Sentry::Transport::Memory;
 
 {
@@ -15,6 +16,15 @@ use Sentry::Transport::Memory;
 
   sub record_lost_item  ($self, @) { die "no item reports\n" }
   sub record_lost_event ($self, @) { die "no event reports\n" }
+
+  # A transport of the application's
+  package Local::RecordingTransport;
+  use parent -norequire, 'Sentry::Transport::Memory';
+
+  sub record_lost_event ($self, @args) {
+    push $self->{lost}->@*, [map { [ref \$_, $_] } @args];
+    return;
+  }
 }
 
 sub log_item ($body) {
@@ -53,6 +63,20 @@ describe 'Sentry::Internal::Client::Sender' => sub {
         { reason => 'before_send', category => 'error',       quantity => 1 },
         { reason => 'sample_rate', category => 'transaction', quantity => 2 },
       ];
+  };
+
+  it 'hands transports the categories as plain strings' => sub {
+    my $transport = Local::RecordingTransport->new;
+    my $sender
+      = Sentry::Internal::Client::Sender->new(transport => $transport);
+    $sender->record_lost_event(
+      sample_rate => Sentry::Internal::DataCategory::SPAN,
+      3
+    );
+    $sender->record_lost_event(sample_rate => 'span', 3);
+
+    is_deeply $transport->{lost},
+      [([[SCALAR => 'sample_rate'], [SCALAR => 'span'], [SCALAR => 3]]) x 2];
   };
 
   it 'logs instead of dying if recording a loss fails' => sub {

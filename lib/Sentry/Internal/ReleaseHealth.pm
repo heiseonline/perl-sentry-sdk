@@ -3,6 +3,7 @@ use Sentry::Internal::Base -base;
 
 use Sentry::Envelope::Item                      ();
 use Sentry::Internal::AtExit                    ();
+use Sentry::Internal::ItemType                  ();
 use Sentry::Internal::Logger                    qw(logger);
 use Sentry::Internal::ReleaseHealth::Aggregates ();
 use Sentry::Internal::ReleaseHealth::Session    qw(APPLICATION CRASHED);
@@ -147,7 +148,10 @@ sub record_event ($self, $scope, $event, %how) {
     return;
   }
   my $update = $session->take_update // return;
-  return Sentry::Envelope::Item->new(type => 'session', payload => $update);
+  return Sentry::Envelope::Item->new(
+    type    => Sentry::Internal::ItemType::SESSION,
+    payload => $update
+  );
 }
 
 # The start of a program waits to be sent with others, at most a minute

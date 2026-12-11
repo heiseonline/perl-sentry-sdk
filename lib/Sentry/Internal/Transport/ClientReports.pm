@@ -3,10 +3,11 @@ use Sentry::Internal::Base -base;
 
 # https://develop.sentry.dev/sdk/telemetry/client-reports/
 
-use Exporter                qw(import);
-use Sentry::Internal::Clock ();
-use Sentry::Envelope::Item  ();
-use Sentry::Internal::JSON  qw(encode_json);
+use Exporter                   qw(import);
+use Sentry::Internal::Clock    ();
+use Sentry::Envelope::Item     ();
+use Sentry::Internal::ItemType ();
+use Sentry::Internal::JSON     qw(encode_json);
 
 # The discard reasons of the protocol the SDK uses
 use constant {
@@ -42,10 +43,9 @@ sub record ($self, $reason, $category, $quantity = 1) {
 
 # Reports about reports would never end
 sub record_item ($self, $reason, $item) {
+  return $self if $item->data_category->is_internal;
   my %quantities = $item->quantities;
-  $self->record($reason, $_, $quantities{$_})
-    for grep { $_ ne Sentry::Envelope::Item::INTERNAL_CATEGORY }
-    sort keys %quantities;
+  $self->record($reason, $_, $quantities{$_}) for sort keys %quantities;
   return $self;
 }
 
@@ -91,7 +91,7 @@ sub take_item ($self) {
   }
   $self->_forget($_) for @discarded;
   return Sentry::Envelope::Item->new(
-    type    => 'client_report',
+    type    => Sentry::Internal::ItemType::CLIENT_REPORT,
     payload => { timestamp => $timestamp, discarded_events => \@discarded },
   );
 }

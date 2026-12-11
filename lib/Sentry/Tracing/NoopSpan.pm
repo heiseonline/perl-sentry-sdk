@@ -2,6 +2,7 @@ package Sentry::Tracing::NoopSpan;
 use Sentry::Internal::Base 'Sentry::Tracing::Span';
 
 use Sentry::Internal::Transport::ClientReports ();
+use Sentry::Internal::DataCategory             ();
 use Sentry::Internal::SpanStatus               ();
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#noop-span
@@ -92,7 +93,8 @@ sub end ($self, @) {
   return if !$self->is_own;
 
   require Sentry::Scope;
-  Sentry::Scope->get_client->record_lost_event($reason, span => 1);
+  Sentry::Scope->get_client->record_lost_event($reason,
+    Sentry::Internal::DataCategory::SPAN, 1);
   return;
 }
 

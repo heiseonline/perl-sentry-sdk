@@ -1,10 +1,11 @@
 package Sentry::Envelope;
 use Sentry::Internal::Base -base;
 
-use List::Util              qw(any);
-use Sentry::Internal::Clock ();
-use Sentry::Internal::JSON  qw(decode_json encode_json);
-use Sentry::Envelope::Item  ();
+use List::Util                 qw(any);
+use Sentry::Internal::Clock    ();
+use Sentry::Internal::JSON     qw(decode_json encode_json);
+use Sentry::Envelope::Item     ();
+use Sentry::Internal::ItemType ();
 
 # https://develop.sentry.dev/sdk/foundations/envelopes/
 
@@ -36,7 +37,8 @@ sub add_item ($self, $item) {
 
 # Errors and messages matter more than spans when time runs out
 sub has_event ($self) {
-  return !!any { $_->type eq 'event' } $self->items->@*;
+  return !!any { $_->has_type(Sentry::Internal::ItemType::EVENT) }
+    $self->items->@*;
 }
 
 # Removes the items $predicate returns true for and returns them
@@ -69,7 +71,9 @@ sub parse ($package, $bytes) {
     $self->add_item(Sentry::Envelope::Item->new(
       type    => $type,
       headers => \%headers,
-      payload => $type eq 'client_report' ? decode_json($payload) : $payload,
+      payload => $type eq Sentry::Internal::ItemType::CLIENT_REPORT->value
+      ? decode_json($payload)
+      : $payload,
     ));
   }
   return $self;

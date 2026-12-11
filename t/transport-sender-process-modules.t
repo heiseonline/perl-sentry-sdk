@@ -28,8 +28,11 @@ use constant SENTRY_MODULES => [
     Envelope/Item
     Internal/Base
     Internal/Clock
+    Internal/DataCategory
     Internal/Deadline
+    Internal/Enum
     Internal/HttpStatus
+    Internal/ItemType
     Internal/JSON
     Internal/Logger
     Internal/Process

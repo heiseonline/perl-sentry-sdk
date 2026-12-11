@@ -4,6 +4,7 @@ use Local::Spec;
 
 use List::Util qw(max);
 use Sentry::Internal::Clock;
+use Sentry::Internal::DataCategory;
 use Sentry::Test::Clock;
 use Sentry::Internal::Transport::RateLimits;
 use Sentry::Internal::Transport::Response;
@@ -22,7 +23,9 @@ sub limits_after ($code, %headers) {
 sub until_of ($limits, @categories) {
   return [
     map {
-      max 0, $limits->limited_until($_) - Sentry::Internal::Clock::monotonic()
+      max 0,
+        $limits->limited_until(Sentry::Internal::DataCategory->parse($_))
+        - Sentry::Internal::Clock::monotonic()
     } @categories
   ];
 }
@@ -150,13 +153,15 @@ describe 'Sentry::Internal::Transport::RateLimits' => sub {
   };
 
   it 'knows whether a category is limited' => sub {
-    my $limits = limits_after(200, 'X-Sentry-Rate-Limits' => '60:error:org');
-    my @limited
-      = ($limits->is_limited('transaction'), $limits->is_limited('error'));
+    my $limits  = limits_after(200, 'X-Sentry-Rate-Limits' => '60:error:org');
+    my @limited = (
+      $limits->is_limited(Sentry::Internal::DataCategory::TRANSACTION),
+      $limits->is_limited(Sentry::Internal::DataCategory::ERROR)
+    );
     $clock->advance(59);
-    push @limited, $limits->is_limited('error');
+    push @limited, $limits->is_limited(Sentry::Internal::DataCategory::ERROR);
     $clock->advance(1);
-    push @limited, $limits->is_limited('error');
+    push @limited, $limits->is_limited(Sentry::Internal::DataCategory::ERROR);
 
     is_deeply \@limited, [!!0, !!1, !!1, !!0];
   };
@@ -165,9 +170,10 @@ describe 'Sentry::Internal::Transport::RateLimits' => sub {
   it 'keeps to a limit by the monotonic clock' => sub {
     my $limits = limits_after(200, 'X-Sentry-Rate-Limits' => '60:error:org');
     $clock->set_wall_clock(1_000_000 + 3600);
-    my @limited = ($limits->is_limited('error'));
+    my @limited
+      = ($limits->is_limited(Sentry::Internal::DataCategory::ERROR));
     $clock->set_wall_clock(1_000_000 - 3600)->advance(60);
-    push @limited, $limits->is_limited('error');
+    push @limited, $limits->is_limited(Sentry::Internal::DataCategory::ERROR);
 
     is_deeply \@limited, [!!1, !!0];
   };

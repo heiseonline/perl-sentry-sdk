@@ -3,6 +3,7 @@ use Sentry::Internal::Base 'Sentry::Internal::Event';
 
 use List::Util                 qw(any);
 use Sentry::Internal::Grouping ();
+use Sentry::Internal::ItemType ();
 use Sentry::Internal::JSON     qw(true);
 
 # An error or a message: an event item
@@ -23,7 +24,7 @@ sub fields ($class) {
 
 has [qw(type message logentry stacktrace exception threads)];
 
-sub item_type ($self) {'event'}
+sub item_type ($self) {Sentry::Internal::ItemType::EVENT}
 
 # The exceptions thrown, oldest first: without the synthetic one that only
 # carries a stack trace (see with_synthetic_exception)
