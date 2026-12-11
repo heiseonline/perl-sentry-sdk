@@ -313,7 +313,7 @@ sub set_level ($package, $level) {
   _configure_isolation_scope(set_level => $level);
 }
 
-sub set_transaction_name ($package, $name, $source = 'custom') {
+sub set_transaction_name ($package, $name, $source = undef) {
   _configure_isolation_scope(set_transaction_name => $name, $source);
 }
 

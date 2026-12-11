@@ -10,6 +10,7 @@ use Sentry::Internal::JSON                     qw(false true);
 use Sentry::Internal::Logger                   qw(logger);
 use Sentry::Internal::Process                  ();
 use Sentry::Internal::SpanStatus               ();
+use Sentry::Internal::TransactionSource        ();
 use Sentry::Internal::Transport::ClientReports ();
 use Sentry::Internal::Value                    qw(described);
 
@@ -195,7 +196,8 @@ sub get_name ($self) { return $self->name }
 # A root span is renamed by the application unless a source says otherwise
 sub set_name ($self, $name, $source = undef) {
   $self->name("$name");
-  $self->name_source($source // 'custom') if $self->is_root_span;
+  $self->name_source(Sentry::Internal::TransactionSource->of($source)->value)
+    if $self->is_root_span;
   return $self;
 }
 
@@ -227,7 +229,12 @@ use constant _NAME_SOURCE => 'sentry.segment.name.source';
 sub get_attributes ($self) {
   return {
     $self->_attributes->%*,
-    $self->is_root_span ? (_NAME_SOURCE, $self->name_source // 'custom') : (),
+    $self->is_root_span
+    ? (
+      _NAME_SOURCE,
+      $self->name_source // Sentry::Internal::TransactionSource::CUSTOM->value
+      )
+    : (),
   };
 }
 
@@ -239,7 +246,8 @@ sub set_attribute ($self, $key, $value) {
 
   # The spec allows it on root spans only
   if ($key eq _NAME_SOURCE) {
-    $self->name_source("$value") if $self->is_root_span;
+    $self->name_source(Sentry::Internal::TransactionSource->of($value)->value)
+      if $self->is_root_span;
     return $self;
   }
   $self->_attributes->{$key} = $value;
@@ -449,7 +457,8 @@ sub dynamic_sampling_context ($self, $client) {
     defined $root->sample_rate
     ? (sample_rate => $root->sample_rate, sampled => 'true')
     : (),
-    ($root->name_source // '') ne 'url'
+    ($root->name_source // '') ne
+      Sentry::Internal::TransactionSource::URL->value
       && length $name ? (transaction => $name) : (),
   );
   return $root->is_ignored

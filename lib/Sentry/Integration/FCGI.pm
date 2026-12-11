@@ -13,6 +13,7 @@ use Sentry::Instrumentation::Web::CGIHeader        ();
 use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
+use Sentry::Internal::TransactionSource            ();
 
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
@@ -314,7 +315,7 @@ sub _begin_request ($state, $environment, $stdout) {
   $state->{request} = Sentry::Instrumentation::Web::Request->begin(
     data            => $data,
     name            => http_transaction_name($data->method, $data->path),
-    source          => 'url',
+    source          => Sentry::Internal::TransactionSource::URL,
     origin          => __PACKAGE__->origin,
     response_header => $state->{header},
   );

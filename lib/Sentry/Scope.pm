@@ -15,6 +15,7 @@ use Sentry::Internal::Tracing::SpanStart          ();
 use Sentry::Internal::Try                         qw(try_catch);
 use Sentry::Scope::Context                        ();
 use Sentry::Severity                              ();
+use Sentry::Internal::TransactionSource           ();
 
 # with_isolation_scope and use_scopes wrap calls of the application: croak
 # and carp report the application's frames, as without the SDK
@@ -190,9 +191,10 @@ sub set_level ($self, $level) {
 # The name is the root span's: renaming only what events of this scope get
 # would leave the span tree, and the source Sentry groups it by, behind.
 # Integrations keep a name with source custom.
-sub set_transaction_name ($self, $name, $source = 'custom') {
-  $self->transaction_name($name)
-    ->transaction_source(defined $name ? $source : undef);
+sub set_transaction_name ($self, $name, $source = undef) {
+  $source
+    = defined $name ? Sentry::Internal::TransactionSource->of($source) : undef;
+  $self->transaction_name($name)->transaction_source($source && $source->value);
   my $root = defined $name && $self->_root_span;
   $root->set_name($name, $source) if $root;
   return $self;

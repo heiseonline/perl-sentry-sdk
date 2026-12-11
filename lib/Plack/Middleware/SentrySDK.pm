@@ -14,6 +14,7 @@ use Sentry::Internal::Stacktrace                   ();
 use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
+use Sentry::Internal::TransactionSource            ();
 
 # What init loads, before preforking servers fork their workers: an
 # application initializing the SDK in each worker would load it once per
@@ -63,7 +64,7 @@ sub call ($self, $env) {
       $request = Sentry::Instrumentation::Web::Request->begin(
         data   => $data,
         name   => http_transaction_name($env->{REQUEST_METHOD}, $data->path),
-        source => 'url',
+        source => Sentry::Internal::TransactionSource::URL,
         origin => __PACKAGE__->origin,
       );
     });

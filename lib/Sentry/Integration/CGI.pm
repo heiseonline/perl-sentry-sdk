@@ -11,6 +11,7 @@ use Sentry::Instrumentation::Web::CGIHeader        ();
 use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
+use Sentry::Internal::TransactionSource            ();
 
 # The request this process serves, from the init on; forked children
 # inherit it, but neither serve nor end it
@@ -74,7 +75,7 @@ sub _begin () {
     request => Sentry::Instrumentation::Web::Request->begin(
       data            => $data,
       name            => http_transaction_name($data->method, $data->path),
-      source          => 'url',
+      source          => Sentry::Internal::TransactionSource::URL,
       origin          => __PACKAGE__->origin,
       response_header => $header,
     ),

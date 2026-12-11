@@ -14,6 +14,7 @@ use Sentry::Internal::Runtime                      qw(PSGI);
 use Sentry::Scope                                  ();
 use Sentry::Internal::Stacktrace                   ();
 use Sentry::Internal::Stacktrace::Registry         ();
+use Sentry::Internal::TransactionSource            ();
 use Sentry::Internal::Try                          qw(try_catch);
 use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
@@ -286,7 +287,10 @@ sub _prerun ($c, $rm) {
       data => $data,
       defined $route
       ? (route => $route)
-      : (name => _transaction_name($c, $state, $rm), source => 'component'),
+      : (
+        name   => _transaction_name($c, $state, $rm),
+        source => Sentry::Internal::TransactionSource::COMPONENT
+      ),
       origin => __PACKAGE__->origin,
     );
     _describe_run_mode($c, $rm, $rm);
@@ -326,7 +330,8 @@ sub _after_prerun ($c, @) {
   my $mode    = $c->prerun_mode;
   $mode = $state->{requested_run_mode} if !length $mode;
   guarded(sub {
-    $request->set_name(_transaction_name($c, $state, $mode), 'component');
+    $request->set_name(_transaction_name($c, $state, $mode),
+      Sentry::Internal::TransactionSource::COMPONENT);
     _describe_run_mode($c, $state->{requested_run_mode}, $mode);
     my $function = _function_name($c, $mode);
     $request->set_function_name($function) if defined $function;

@@ -19,6 +19,7 @@ use Sentry::Internal::Transport::Queue                 ();
 use Sentry::Internal::Try                              qw(try_catch);
 use Sentry::Internal::URL                              ();
 use Sentry::Internal::Parameterize                     qw(parameterize_segment);
+use Sentry::Internal::TransactionSource                ();
 use Sentry::Internal::Text                             qw(trim);
 use Sentry::Internal::Value                            qw(without_empty);
 use Sentry::Instrumentation::Web::Request::Handle      ();
@@ -108,15 +109,18 @@ sub begin ($class, %args) {
   else               { $self->_awaits_client(!!1) }
 
   # Events of a request whose span is not recorded get its name, too
-  my $route  = $args{route};
-  my $source = defined $route ? 'route' : $args{source} // 'custom';
-  my $name   = _parameterize(
+  my $route = $args{route};
+  my $source
+    = defined $route
+    ? Sentry::Internal::TransactionSource::ROUTE
+    : Sentry::Internal::TransactionSource->of($args{source});
+  my $name = _parameterize(
     defined $route
     ? http_transaction_name($self->_method, $route)
     : $args{name} // '<unlabeled request>',
     $source
   );
-  $isolation->transaction_name($name)->transaction_source($source);
+  $isolation->transaction_name($name)->transaction_source($source->value);
 
   # Also without incoming trace: errors outside the span belong to its trace
   $self->span(
@@ -126,7 +130,7 @@ sub begin ($class, %args) {
       $isolation,
       {
         name   => $name,
-        source => $source,
+        source => $source->value,
         route  => $route,
         origin => $args{origin} // 'auto.http',
       }
@@ -388,19 +392,23 @@ sub http_method ($method) {
 # The name is the one of the isolation scope (see set_transaction_name in
 # Sentry::Scope), whose events get it, and of the request's span.
 sub set_name ($self, $name, $source) {
+  $source = Sentry::Internal::TransactionSource->of($source);
   my $span = $self->_rename($name, $source);
-  _ignore_route($span) if $span && $source eq 'route';
+  _ignore_route($span)
+    if $span && $source == Sentry::Internal::TransactionSource::ROUTE;
   return $self;
 }
 
-# The span if renamed
+# The span if renamed. $source: a Sentry::Internal::TransactionSource
 sub _rename ($self, $name, $source) {
   my $isolation = $self->_isolation // Sentry::Scope->get_isolation_scope;
-  return undef if _rank($isolation->transaction_source) > _rank($source);
+  my $current   = Sentry::Internal::TransactionSource->parse(
+    $isolation->transaction_source);
+  return undef if $current && $current->outranks($source);
   $isolation->transaction_name(_parameterize($name, $source))
-    ->transaction_source($source);
+    ->transaction_source($source->value);
   my $span = $self->span or return undef;
-  $span->set_name($isolation->transaction_name, $source);
+  $span->set_name($isolation->transaction_name, $source->value);
   return $span;
 }
 
@@ -422,7 +430,10 @@ sub _ignore_route ($span) {
 # unless it has a more telling one. ignore_spans sees the route also when
 # the application's name stays.
 sub set_route ($self, $route) {
-  $self->_rename(http_transaction_name($self->_method, $route), 'route');
+  $self->_rename(
+    http_transaction_name($self->_method, $route),
+    Sentry::Internal::TransactionSource::ROUTE
+  );
   my $span = $self->span or return $self;
   $span->set_attribute('http.route' => $route);
   _ignore_route($span);
@@ -436,11 +447,6 @@ sub set_function_name ($self, $name) {
   $span->set_attribute('code.function.name' => $name);
   return $self;
 }
-
-use constant _RANK_OF_SOURCE =>
-  { url => 1, task => 2, component => 2, view => 2, route => 3, custom => 4 };
-
-sub _rank ($source) { return _RANK_OF_SOURCE->{ $source // '' } // 0 }
 
 # For requests that turn out not to need one, e.g. static files: the span
 # is neither ended nor sent
@@ -526,7 +532,7 @@ sub _end_session ($self) {
 # segments that look like one become "*", as Sentry's clustering of URL
 # names writes them; a file extension stays (e.g. "*.pdf").
 sub _parameterize ($name, $source) {
-  return $name if ($source // '') ne 'url';
+  return $name if $source != Sentry::Internal::TransactionSource::URL;
   return join '/', map { parameterize_segment($_) } split m{/}, $name, -1;
 }
 
@@ -547,7 +553,7 @@ Sentry::Instrumentation::Web::Request - The request core of the web integrations
     my $request = Sentry::Instrumentation::Web::Request->begin(
       data   => Sentry::Instrumentation::Web::RequestData::Foo->new(req => $req),
       name   => "GET $path",
-      source => 'url',
+      source => Sentry::Internal::TransactionSource::URL,
       origin => 'auto.http.foo',
     );
     my $response = eval { $app->handle($req) };

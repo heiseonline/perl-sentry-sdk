@@ -1,5 +1,6 @@
 package Sentry::Integration::ModPerl;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
+use Sentry::Internal::TransactionSource ();
 
 use List::Util                             qw(any);
 use Sentry::Internal::HttpStatus           qw(FIRST_SERVER_ERROR);
@@ -196,7 +197,7 @@ sub _start ($r) {
     name => http_transaction_name(
       $r->method, (split /\?/, $r->unparsed_uri // '/')[0]
     ),
-    source => 'url',
+    source => Sentry::Internal::TransactionSource::URL,
     origin => __PACKAGE__->origin,
   );
   return;

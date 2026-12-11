@@ -60,6 +60,10 @@ Revision history for Sentry-SDK
 
   Other changes
 
+    - A transaction source Sentry does not know (set_transaction_name,
+      set_name or the attributes of spans) is taken as custom, with a
+      warning.
+
     - A scope with a client of its own (Sentry::Scope->set_client)
       captures with that client, and continue_trace on it follows that
       client's org_id and strict_trace_continuation. Capturing on a scope

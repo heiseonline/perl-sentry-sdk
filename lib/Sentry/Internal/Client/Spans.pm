@@ -4,12 +4,13 @@ use Sentry::Internal::Base -base;
 use POSIX qw(uname);
 use Sentry::Internal::Attributes
   qw(request_attributes typed_attributes user_agent);
-use Sentry::Internal::Hook         qw(call_hook);
-use Sentry::Internal::JSON         qw(false true);
-use Sentry::Internal::Logger       qw(logger);
-use Sentry::Internal::Normalizer   ();
-use Sentry::Internal::DataCategory ();
-use Sentry::Internal::SpanStatus   ();
+use Sentry::Internal::Hook              qw(call_hook);
+use Sentry::Internal::JSON              qw(false true);
+use Sentry::Internal::Logger            qw(logger);
+use Sentry::Internal::Normalizer        ();
+use Sentry::Internal::DataCategory      ();
+use Sentry::Internal::SpanStatus        ();
+use Sentry::Internal::TransactionSource ();
 use Sentry::Internal::Tracing::LegacyInsightsAttributes
   qw(legacy_insights_attributes);
 use Sentry::Internal::Try   qw(try_catch);
@@ -142,9 +143,10 @@ sub _root_attributes ($self, $root, $scope, $request) {
   my $runtime  = $contexts->{runtime}  // _runtime();
   my $response = $contexts->{response} // {};
   return (
-    'sentry.segment.name.source' => $root->name_source // 'custom',
-    'server.address'             => $options->{server_name},
-    'sentry.dist'                => $options->{dist},
+    'sentry.segment.name.source' => $root->name_source
+      // Sentry::Internal::TransactionSource::CUSTOM->value,
+    'server.address'            => $options->{server_name},
+    'sentry.dist'               => $options->{dist},
     'sentry.sdk.integrations'   => [map { ref $_ } $self->integrations->active],
     'os.version'                => _os($scope)->{version},
     'process.runtime.name'      => $runtime->{name},
