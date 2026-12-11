@@ -13,15 +13,13 @@ use Sentry::Integration::DieHandler ();    # called by the templates' code
 ## use perlimports
 use Sentry::Internal::Guard ();
 use Sentry::Internal::Integration::TemplateFrames
-  qw(rendered_template_file template_file);
+  qw(INLINE_TEMPLATE RENDER_OP rendered_template_file template_file);
 use Sentry::Scope                ();
 use Sentry::Internal::Stacktrace ();
 
 sub origin ($self) {'auto.template.mojo_template'}
 
 has fix_stacktrace => 1;
-
-use constant _INLINE => '<inline>';
 
 # Of templates not named by the application
 use constant _DEFAULT_NAME => 'template';
@@ -144,7 +142,7 @@ sub _in_template_span ($self, $mojo_template, $render) {
   return $instrumentation->in_active_child_span(
     $parent,
     {
-      op          => 'template.render',
+      op          => RENDER_OP,
       description => _description($mojo_template->name),
       data        => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
     },
@@ -219,7 +217,8 @@ sub _is_exception ($output) {
 sub _description ($name) {
   my $template = _template_name($name);
   return $template if defined $template;
-  return _INLINE   if $name =~ /\Ainline template "/ || $name eq _DEFAULT_NAME;
+  return INLINE_TEMPLATE
+    if $name =~ /\Ainline template "/ || $name eq _DEFAULT_NAME;
   return File::Spec->file_name_is_absolute($name) ? basename($name) : $name;
 }
 

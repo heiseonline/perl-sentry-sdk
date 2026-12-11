@@ -8,7 +8,16 @@ use Sentry::Internal::Stacktrace::Registry     ();
 use Sentry::Internal::Stacktrace::TemplateFile ();
 
 our @EXPORT_OK = qw(current_frames name_below rendered_template_file
-  restore_throw_in_template template_file);
+  restore_throw_in_template template_file
+  INLINE_TEMPLATE RENDER_OP UNKNOWN_TEMPLATE);
+
+# The span op of rendering, and the names of templates that are no file
+# and of those the SDK cannot tell
+use constant {
+  RENDER_OP        => 'template.render',
+  INLINE_TEMPLATE  => '<inline>',
+  UNKNOWN_TEMPLATE => '<unknown>',
+};
 
 # Without the frames of the SDK, which the innermost ones are
 sub current_frames () {

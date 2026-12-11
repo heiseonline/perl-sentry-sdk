@@ -4,14 +4,20 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
-use Hash::Util            qw(lock_hashref_recurse);
-use List::Util            qw(uniq);
-use Hash::Util::FieldHash qw(fieldhash);
-use Scalar::Util          qw(blessed);
-use File::Spec            ();
-use Sentry::Internal::Integration::TemplateFrames
-  qw(current_frames name_below rendered_template_file restore_throw_in_template
-  template_file);
+use Hash::Util                                    qw(lock_hashref_recurse);
+use List::Util                                    qw(uniq);
+use Hash::Util::FieldHash                         qw(fieldhash);
+use Scalar::Util                                  qw(blessed);
+use File::Spec                                    ();
+use Sentry::Internal::Integration::TemplateFrames qw(
+  current_frames
+  INLINE_TEMPLATE
+  name_below
+  RENDER_OP
+  rendered_template_file
+  restore_throw_in_template
+  template_file
+);
 use Sentry::Internal::Exception                  ();
 use Sentry::Scope                                ();
 use Sentry::Internal::Stacktrace                 ();
@@ -24,8 +30,6 @@ sub origin ($self) {'auto.template.template_toolkit'}
 
 has included_templates => 1;
 has fix_stacktrace     => 1;
-
-use constant _INLINE => '<inline>';
 
 # BLOCKs are anonymous subroutines: named, stack traces can tell them apart
 use constant _BLOCK_PREFIX => 'Template::Document::BLOCK ';
@@ -185,7 +189,7 @@ sub _render ($self, $description, $code) {
   return $code->(undef) if !$self->_is_recording;
 
   return $self->instrumentation->in_active_span(
-    { op => 'template.render', description => $description },
+    { op => RENDER_OP, description => $description },
     $code,
     sub ($span, $error, @) {
 
@@ -229,7 +233,7 @@ sub _resolve ($context, $templates) {
 # to documents without a name
 sub _is_block ($given, $compiled) {
   return ref $compiled eq 'CODE'
-    || (!ref $given && _description($compiled) eq _INLINE);
+    || (!ref $given && _description($compiled) eq INLINE_TEMPLATE);
 }
 
 sub _is_stop ($error) {
@@ -287,7 +291,7 @@ sub _restore_throw ($context, $exception) {
 # A parse error names the template only: its file is the first one of that
 # name in INCLUDE_PATH, as Template::Provider looks it up
 sub _parsed_file ($context, $name) {
-  return template_file(_INLINE) if _is_text($name);
+  return template_file(INLINE_TEMPLATE) if _is_text($name);
   return template_file($name, $name)
     if File::Spec->file_name_is_absolute($name);
 
@@ -392,7 +396,7 @@ sub _is_eval_block ($frame) {
 # is named after the outermost: always the same, whichever rendered last,
 # and tpl/mail/x.tt stays apart from tpl/x.tt.
 sub _template_file ($file) {
-  return template_file(_INLINE) if _is_text($file);
+  return template_file(INLINE_TEMPLATE) if _is_text($file);
   my ($name)
     = sort { length $b <=> length $a || $a cmp $b }
     grep {defined} map { name_below($file, $_) } @Include_dirs;
@@ -425,13 +429,13 @@ sub _description ($templates) {
     if ref $templates eq 'ARRAY';
   return $templates if defined $templates && !ref $templates;
 
-  return _INLINE
+  return INLINE_TEMPLATE
     if !blessed $templates || !$templates->isa('Template::Document');
 
   my $name = $templates->name;
   return
     defined $name
-    && $name !~ /\Ainput (?:text|file handle)\z/ ? $name : _INLINE;
+    && $name !~ /\Ainput (?:text|file handle)\z/ ? $name : INLINE_TEMPLATE;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

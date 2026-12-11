@@ -6,15 +6,14 @@ use Sentry::Instrumentation qw(guarded);
 use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(blessed);
 use Sentry::DataScrubber  ();
+use Sentry::Internal::Integration::TemplateFrames
+  qw(INLINE_TEMPLATE RENDER_OP UNKNOWN_TEMPLATE);
 
 # Its wrappers sit between the application and XML::LibXSLT: croak reports
 # the application's line, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.template.libxslt'}
-
-use constant _INLINE  => '<inline>';
-use constant _UNKNOWN => '<unknown>';
 
 # The name of each stylesheet, which the compiled one does not know. Field
 # hashes forget an entry when its stylesheet is gone, also in threads.
@@ -27,7 +26,8 @@ sub install ($self) {
       'XML::LibXSLT',
       $method,
       sub ($integration, $orig, @args) {
-        my $name = guarded(sub { _name_of_source($args[1]) }) // _UNKNOWN;
+        my $name = guarded(sub { _name_of_source($args[1]) })
+          // UNKNOWN_TEMPLATE;
         my $stylesheet
           = $integration->_in_stylesheet_span('template.parse', $name,
             sub { $orig->(@args) });
@@ -45,8 +45,8 @@ sub install ($self) {
       $method,
       sub ($integration, $orig, @args) {
         return $integration->_in_stylesheet_span(
-          'template.render',
-          (ref $args[0] ? $Name_of{ $args[0] } : undef) // _UNKNOWN,
+          RENDER_OP,
+          (ref $args[0] ? $Name_of{ $args[0] } : undef) // UNKNOWN_TEMPLATE,
           sub { $orig->(@args) }
         );
       }
@@ -72,11 +72,11 @@ sub _in_stylesheet_span ($self, $op, $name, $code) {
 # A file name, or a document, whose URI is its location; libxml2 makes up
 # "unknown-<address>" for documents parsed from text
 sub _name_of_source ($source) {
-  return $source  if defined $source && !ref $source;
-  return _UNKNOWN if !blessed $source || !$source->can('URI');
+  return $source          if defined $source && !ref $source;
+  return UNKNOWN_TEMPLATE if !blessed $source || !$source->can('URI');
 
   my $uri = $source->URI;
-  return _INLINE if !defined $uri || $uri =~ /\Aunknown-[0-9a-f]+\z/;
+  return INLINE_TEMPLATE if !defined $uri || $uri =~ /\Aunknown-[0-9a-f]+\z/;
 
   # A location may be a URL with credentials
   return $uri =~ m{\A[A-Za-z][A-Za-z0-9+.-]*://}
