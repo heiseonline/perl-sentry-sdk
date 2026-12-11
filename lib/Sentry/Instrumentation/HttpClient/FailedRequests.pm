@@ -109,10 +109,11 @@ captured.
   Sentry::Instrumentation::HttpClient::FailedRequests->capture_once(
     $failure, sub { ...capture the event... });
 
-Calls the code unless the failure (a list of strings naming it, e.g. the
-fingerprint of its event) was captured in the unit of work in effect
-before (see L<Sentry::SDK/"capture_failed_requests">). Such repeats count
-as dropped by an event processor in the client reports. Outside of units
-of work, it always calls it; without active client, never.
+For integrations of the SDK; may change. Calls the code unless the failure
+(a list of strings naming it, e.g. the fingerprint of its event) was
+captured in the unit of work in effect before (see
+L<Sentry::SDK/"capture_failed_requests">). Such repeats count as dropped by
+an event processor in the client reports. Outside of units of work, it
+always calls it; without active client, never.
 
 =cut
