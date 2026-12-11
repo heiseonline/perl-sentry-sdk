@@ -816,6 +816,7 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `db_query_source_threshold_ms`, `http_request_source_threshold_ms` | 100 | slower queries and outgoing requests name the line of your code that made them |
 | `enable_logs` | `SENTRY_ENABLE_LOGS` (`Log4perl,MojoLog`), else none | the logging integrations whose messages are sent as Sentry logs, e.g. `['Log4perl']` |
 | `debug` | `SENTRY_DEBUG` | diagnostic output on STDERR |
+| `send_in_tests` | `SENTRY_SEND_IN_TESTS`, else off | send under a test harness, see [testing](#testing-your-application) |
 
 ## Testing your application
 
@@ -833,6 +834,8 @@ is $sentry->last_root_span->{name}, 'GET /fails';
 ```
 
 It captures however the application initializes the SDK (plugin, middleware, `init`), also without DSN; nothing leaves the process. See [testing in the manual](https://metacpan.org/pod/Sentry::SDK::Manual#TESTING).
+
+Tests that don't use `Sentry::Test` send nothing either, whatever DSN the developer's shell or CI has: under a test harness (`prove` and `yath` set `HARNESS_ACTIVE`), the SDK is [disabled](https://develop.sentry.dev/sdk/foundations/client/#concepts) unless the DSN is on `localhost` (as that of [`Sentry::Test::Server`](https://metacpan.org/pod/Sentry::Test::Server)) or the test brings its own `transport`. Tests that should reach a real Sentry, or that mock the HTTP transport under another DSN, set `send_in_tests => 1` or `SENTRY_SEND_IN_TESTS=1`.
 
 ## Dependencies and supply chain
 

@@ -119,36 +119,43 @@ describe 'Sentry::DSN' => sub {
     };
 
   it 'knows hosts of loopback and private networks' => sub {
-    my %private = (
-      'sentry.example.com' => 0,
-      'localhost:9000'     => 1,
-      'LocalHost'          => 1,
-      '127.0.0.1'          => 1,
-      '[::1]'              => 1,
-      '10.1.2.3'           => 1,
-      '172.16.0.1'         => 1,
-      '172.31.255.255'     => 1,
-      '172.32.0.1'         => 0,
-      '192.168.1.1'        => 1,
-      '192.169.1.1'        => 0,
-      '11.0.0.1'           => 0,
-      '[fd12:3456::1]'     => 1,
-      '[fe80::1]:9000'     => 1,
-      '[fe80::1%25eth0]'   => 1,
-      '[::ffff:10.0.0.1]'  => 1,
-      '[::ffff:a00:1]'     => 1,
-      '[::ffff:11.0.0.1]'  => 0,
-      '169.254.169.254'    => 1,
-      '169.255.0.1'        => 0,
-      '[2001:db8::1]'      => 0,
-      '10.example.com'     => 0,
+    # host => [on a private network, on loopback]
+    my %expected = (
+      'sentry.example.com' => [0, 0],
+      'localhost:9000'     => [1, 1],
+      'LocalHost'          => [1, 1],
+      '127.0.0.1'          => [1, 1],
+      '127.1.2.3'          => [1, 1],
+      '[::1]'              => [1, 1],
+      '[::ffff:127.0.0.1]' => [1, 1],
+      '10.1.2.3'           => [1, 0],
+      '172.16.0.1'         => [1, 0],
+      '172.31.255.255'     => [1, 0],
+      '172.32.0.1'         => [0, 0],
+      '192.168.1.1'        => [1, 0],
+      '192.169.1.1'        => [0, 0],
+      '11.0.0.1'           => [0, 0],
+      '[fd12:3456::1]'     => [1, 0],
+      '[fe80::1]:9000'     => [1, 0],
+      '[fe80::1%25eth0]'   => [1, 0],
+      '[::ffff:10.0.0.1]'  => [1, 0],
+      '[::ffff:a00:1]'     => [1, 0],
+      '[::ffff:11.0.0.1]'  => [0, 0],
+      '169.254.169.254'    => [1, 0],
+      '169.255.0.1'        => [0, 0],
+      '[2001:db8::1]'      => [0, 0],
+      '10.example.com'     => [0, 0],
+      '127.example.com'    => [0, 0],
     );
-    my @hosts = sort keys %private;
+    my @hosts = sort keys %expected;
 
     is_deeply [
-      map { Sentry::DSN->parse("http://k\@$_/1")->is_on_private_network }
-        @hosts
-    ], [map { !!$_ } @private{@hosts}];
+      map {
+        my $dsn = Sentry::DSN->parse("http://k\@$_/1");
+        [$dsn->is_on_private_network, $dsn->is_on_loopback]
+      } @hosts
+      ],
+      [map { [map { !!$_ } $_->@*] } @expected{@hosts}];
   };
 };
 

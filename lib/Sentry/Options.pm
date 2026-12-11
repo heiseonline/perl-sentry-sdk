@@ -40,7 +40,8 @@ my %VALIDATORS = (
       group_by_context_line
       include_local_variables
       include_source_context propagate_traceparent record_sql_params
-      send_client_reports send_default_pii strict_trace_continuation
+      send_client_reports send_default_pii send_in_tests
+      strict_trace_continuation
       trace_options_requests trust_incoming_sampling)
   ),
   (
@@ -245,12 +246,13 @@ sub _validated ($name, $value, $given = {}) {
 # deployment sets per host or build. Invalid values die in for_init.
 # Spec: foundations/client/configuration/#environment-variables
 use constant _ENV_OPTIONS => qw(dist dsn enable_logs environment
-  max_breadcrumbs release sample_rate send_default_pii server_name
-  traces_sample_rate);
+  max_breadcrumbs release sample_rate send_default_pii send_in_tests
+  server_name traces_sample_rate);
 
 my %ENV_PARSERS = (
   enable_logs      => \&_env_logging_integrations,
   send_default_pii => \&_env_flag,
+  send_in_tests    => \&_env_flag,
 );
 
 # A copy of the options with values from the environment for missing ones.
@@ -307,6 +309,14 @@ sub _env_logging_integrations ($value, $given) {
 sub is_tracing_enabled ($package, $options) {
   return defined $options->{traces_sample_rate}
     || defined $options->{traces_sampler};
+}
+
+# Under a test harness (prove and yath set HARNESS_ACTIVE) the SDK does not
+# act as deployed, unless the application asks for it with send_in_tests
+sub is_test_run ($package, $options) {
+  return
+    defined Sentry::Env::get('HARNESS_ACTIVE')
+    && !Sentry::Env::flag($options->{send_in_tests});
 }
 
 # For code that runs without an initialized client
@@ -624,6 +634,13 @@ of the variables it applies, e.g. C<Invalid SENTRY_TRACES_SAMPLE_RATE
 
 The C<sdk> of events and envelopes (name, version, packages), C<undef> if
 not set.
+
+=head2 is_test_run
+
+  my $is_test_run = Sentry::Options->is_test_run(\%options);
+
+Whether the process runs under a test harness (C<HARNESS_ACTIVE>) and the
+options do not ask to send all the same (L<Sentry::SDK/"send_in_tests">).
 
 =head2 callback_names, default, with_env
 

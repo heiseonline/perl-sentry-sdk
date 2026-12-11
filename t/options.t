@@ -346,7 +346,8 @@ describe 'Sentry::Options' => sub {
 
   # An application turns logs on or off in its code, whatever the host says
   it 'reads enable_logs from the environment unless it is given' => sub {
-    local $ENV{SENTRY_ENABLE_LOGS} = 'MojoLog, Log4perl';
+    local $ENV{SENTRY_ENABLE_LOGS}   = 'MojoLog, Log4perl';
+    local $ENV{SENTRY_SEND_IN_TESTS} = '';
 
     is_deeply [map { Sentry::Options->for_init($_) } {},
       { enable_logs => [] }],

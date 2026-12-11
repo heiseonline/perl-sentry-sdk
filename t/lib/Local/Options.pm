@@ -20,7 +20,7 @@ sub unset_options () {
     ignore_spans in_app_exclude in_app_include include_source_context
     integrations max_attachment_size max_breadcrumbs max_request_body_size
     max_value_length normalize_depth normalize_max_breadth org_id pii_denylist project_root
-    record_sql_params release sample_rate send_client_reports send_default_pii
+    record_sql_params release sample_rate send_client_reports send_default_pii send_in_tests
     server_name shutdown_timeout source_context_exclude strict_trace_continuation
     trace_propagation_targets traces_sample_rate traces_sampler transport
     transport_compression_level transport_queue_size trust_incoming_sampling);

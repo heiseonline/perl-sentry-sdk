@@ -9,6 +9,7 @@ use Sentry::Internal::CheckIn                ();
 use Sentry::Internal::CheckIn::MonitorConfig ();
 use Sentry::Internal::Client::Integrations   ();
 use Sentry::Internal::Clock                  ();
+use Sentry::DSN                              ();
 use Sentry::Env                              ();
 use Sentry::FeatureFlags                     ();
 use Sentry::LogEntry                         ();
@@ -48,8 +49,8 @@ sub init ($package, $given_options = {}) {
 
   Sentry::Internal::Logger::logger()->set_debug($options->{debug});
 
-  my $client
-    = $options->{dsn} || $options->{transport} ? _new_client($options) : undef;
+  my $client = ($options->{dsn} || $options->{transport})
+    && !_held_back($options) ? _new_client($options) : undef;
   my $global   = Sentry::Scope->get_global_scope;
   my $previous = $global->client;
   $global->set_client($client);
@@ -113,6 +114,31 @@ sub init ($package, $given_options = {}) {
         return undef;
       }
     );
+  }
+}
+
+# Tests must not fill a project with their errors because the environment
+# they run in has a DSN (a developer's shell, CI). A transport of their
+# own (Sentry::Test's) and a Sentry on the test's host
+# (Sentry::Test::Server) are what tests send to: those are left alone.
+# Held back, the SDK is disabled as without DSN
+# (https://develop.sentry.dev/sdk/foundations/client/#concepts).
+{
+  my $logged;
+
+  sub _held_back ($options) {
+    return !!0
+      if $options->{transport}
+      || !Sentry::Options->is_test_run($options)
+      || Sentry::DSN->parse($options->{dsn})->is_on_loopback;
+    my $logger = Sentry::Internal::Logger::logger();
+    if (!$logged && $logger->is_logging) {
+      $logged = 1;
+      $logger->log('Sentry::SDK sends nothing: tests run (HARNESS_ACTIVE)'
+          . ' and the DSN is not on this host; send_in_tests sends all the same'
+      );
+    }
+    return !!1;
   }
 }
 
@@ -1398,7 +1424,8 @@ Options not given are read from C<SENTRY_*> environment variables where
 noted (C<SENTRY_DSN>, C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT>,
 C<SENTRY_DIST>, C<SENTRY_SERVER_NAME>, C<SENTRY_SAMPLE_RATE>,
 C<SENTRY_TRACES_SAMPLE_RATE>, C<SENTRY_MAX_BREADCRUMBS>,
-C<SENTRY_SEND_DEFAULT_PII>, C<SENTRY_ENABLE_LOGS>; C<SENTRY_DEBUG> see
+C<SENTRY_SEND_DEFAULT_PII>, C<SENTRY_SEND_IN_TESTS>, C<SENTRY_ENABLE_LOGS>;
+C<SENTRY_DEBUG> see
 L</debug>), and validated
 like options; empty ones count as unset. Variables missing from C<%ENV>,
 e.g. in a FastCGI request, whose parameters replace C<%ENV>, are taken from
@@ -1435,7 +1462,7 @@ The options by topic:
 =item Basics
 
 L</dsn>, L</release>, L</environment>, L</dist>, L</server_name>,
-L</debug>, L</auto_session_tracking>
+L</debug>, L</auto_session_tracking>, L</send_in_tests>
 
 =item Errors
 
@@ -1496,6 +1523,24 @@ Where to send the events, as shown in the project's settings in Sentry
 (I<Client Keys (DSN)>). Defaults to the C<SENTRY_DSN> environment variable.
 Without a DSN (and without L</transport>) the SDK captures and sends
 nothing; an empty string turns it off on purpose, without a warning.
+
+=head3 send_in_tests
+
+  Sentry::SDK->init({ dsn => ..., send_in_tests => 1 });
+
+While tests run under a test harness (C<prove> and C<yath> set
+C<HARNESS_ACTIVE>), the SDK sends nothing to a DSN on another host, so that
+a DSN in the environment of a developer or of CI does not fill a project
+with the errors of tests: it is disabled, as without DSN
+(L<disabled SDK|https://develop.sentry.dev/sdk/foundations/client/#concepts>),
+and debug output says why. L<Sentry::Test>, a L</transport> of the test's
+own and a DSN on C<localhost> or a loopback address (as of
+L<Sentry::Test::Server>) work as ever; tests that mock the HTTP transport
+(or HTTP::Tiny) under a DSN of another host see nothing sent, and
+C<capture_*> return C<undef>. Set to true, also with the environment
+variable C<SENTRY_SEND_IN_TESTS>, to send all the same, e.g. from
+end-to-end tests to a Sentry of their own or to a mock: the SDK then acts
+as deployed.
 
 =head3 release
 
