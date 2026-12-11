@@ -4,13 +4,14 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
-use List::Util                       qw(any);
-use Scalar::Util                     qw(blessed);
-use Sentry::DataScrubber             ();
-use Sentry::Instrumentation::Patcher ();
-use Sentry::Internal::JSON           qw(encode_json);
-use Sentry::Scope                    ();
-use Sentry::Internal::Text           qw(truncate);
+use List::Util                          qw(any);
+use Scalar::Util                        qw(blessed);
+use Sentry::DataScrubber                ();
+use Sentry::Internal::DataScrubber::Url qw(FILTERED);
+use Sentry::Instrumentation::Patcher    ();
+use Sentry::Internal::JSON              qw(encode_json);
+use Sentry::Scope                       ();
+use Sentry::Internal::Text              qw(truncate);
 
 # Spans for the commands of the official driver, from its command
 # monitoring events
@@ -59,7 +60,7 @@ my %SAFE_STAGES = map { ($_ => 1) } qw($limit $skip);
 
 use constant {
   _MASKED      => '"?"',
-  _FILTERED    => '"[Filtered]"',
+  _FILTERED    => encode_json(FILTERED),
   _MORE        => '"[MaxProperties ~]"',       # as Sentry::Internal::Normalizer
   _MORE_FIELDS => '"...":"[MaxProperties ~]"',
   _MAX_DEPTH   => 10,

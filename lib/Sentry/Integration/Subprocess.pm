@@ -4,11 +4,12 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
-use Exporter                           qw(import);
-use Sentry::DataScrubber               ();
-use Sentry::Scope                      ();
-use Sentry::Internal::Tracing::Baggage qw(with_sentry_entries);
-use Sentry::Internal::SdkIo            qw(is_sdk_io);
+use Exporter                            qw(import);
+use Sentry::DataScrubber                ();
+use Sentry::Internal::DataScrubber::Url qw(FILTERED);
+use Sentry::Scope                       ();
+use Sentry::Internal::Tracing::Baggage  qw(with_sentry_entries);
+use Sentry::Internal::SdkIo             qw(is_sdk_io);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -17,7 +18,6 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 our @EXPORT_OK = qw(command_description);
 
 use constant {
-  _FILTERED        => '[Filtered]',
   _OP              => 'subprocess',
   _ORIGIN_OPEN3    => 'auto.subprocess.ipc_open3',
   _ORIGIN_CMD      => 'auto.subprocess.ipc_cmd',
@@ -316,19 +316,19 @@ sub _unquoted ($word) {
 sub _shown_word ($scrubber, $value, $previous) {
   my ($option) = $previous =~ _OPTION;
   if (defined $option && $value !~ /\A-/) {
-    return _FILTERED
+    return FILTERED
       if $option !~ _SWITCH && $scrubber->is_sensitive($option)
       || _COOKIE->{$option} && $value =~ /=/;
-    return $value =~ s/:.*/:${\ _FILTERED}/sr
+    return $value =~ s/:.*/:${\ FILTERED}/sr
       if _USER->{$option} && $value =~ /:/;
   }
   if (my ($header) = $value =~ _HEADER) {
-    return "$header: " . _FILTERED
+    return "$header: " . FILTERED
       if $scrubber->is_sensitive_http($header) || _PII_HEADERS->{ lc $header };
   }
   if (my ($assigned, $name, $assigned_value) = $value =~ _ASSIGNMENT) {
-    return $assigned . _FILTERED if $scrubber->is_sensitive($name);
-    return $assigned . ($assigned_value =~ s/:.*/:${\ _FILTERED}/sr)
+    return $assigned . FILTERED if $scrubber->is_sensitive($name);
+    return $assigned . ($assigned_value =~ s/:.*/:${\ FILTERED}/sr)
       if _USER->{$name} && $assigned_value =~ /:/;
   }
   return $scrubber->url($value) if $value =~ _URL;

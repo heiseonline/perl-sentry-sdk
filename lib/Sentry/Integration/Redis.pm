@@ -8,12 +8,13 @@ use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
 use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port ttl);
-use Sentry::DataScrubber             ();
-use Sentry::Internal::Clock          ();
-use Sentry::Internal::Guard          ();
-use Sentry::Instrumentation::Patcher ();
-use Sentry::Internal::JSON           qw(false true);
-use Sentry::Internal::Parameterize   qw(parameterize_key);
+use Sentry::DataScrubber                ();
+use Sentry::Internal::DataScrubber::Url qw(FILTERED);
+use Sentry::Internal::Clock             ();
+use Sentry::Internal::Guard             ();
+use Sentry::Instrumentation::Patcher    ();
+use Sentry::Internal::JSON              qw(false true);
+use Sentry::Internal::Parameterize      qw(parameterize_key);
 
 # Its wrappers sit between the application and Redis: croak of the client
 # reports the application's line, as without the SDK
@@ -28,7 +29,7 @@ has cache_prefixes => sub { [] };
 
 # Spans name the command with its key, never the values, which may be
 # anything the application stores
-use constant { _FILTERED => '[Filtered]', _MAX_ARGS => 10, };
+use constant _MAX_ARGS => 10;
 
 # Commands whose first argument is no key, but a credential
 my %SECRET_ARGS = map { $_ => 1 } qw(AUTH);
@@ -317,7 +318,7 @@ sub _safe_command ($name, $args, $shown) {
   return join ' ', $name, map {
     $_ == 0 && !$SECRET_ARGS{$name}
       ? "'" . ($shown->($args->[0]) // '') . "'"
-      : _FILTERED
+      : FILTERED
   } 0 .. $count - 1;
 }
 
