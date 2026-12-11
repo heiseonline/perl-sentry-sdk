@@ -9,7 +9,10 @@ use Sentry::Internal::SourceFileRegistry::ContextLine ();
 # Source context is read from files named in stack traces, and those names
 # come from the code: `#line 1 "/etc/shadow"` or a die message of a
 # template engine could name any file. Only Perl code and templates are
-# read, and only up to a size worth sending.
+# read, and only up to a size worth sending. Templates by their usual
+# extensions, or by any name if an integration knows from the engine's API
+# that it rendered the file (see Sentry::Internal::Stacktrace::TemplateFile),
+# never from a message, which may contain text of the template.
 use constant _MAX_FILE_SIZE => 1_000_000;
 use constant _SOURCE_FILE => qr{
   \.(?:pm|pl|t|cgi|fcgi|psgi|plx  # Perl
@@ -19,23 +22,26 @@ use constant _MAX_SHEBANG_LENGTH => 256;
 
 has _cache => sub { Sentry::Internal::Cache->get_instance };
 
-sub _get_cached_context_line ($self, $file) {
-  if (!$self->_cache->exists($file)) {
+# A template is cached apart: the file may have been refused before by its
+# name
+sub _get_cached_context_line ($self, $file, $is_template) {
+  my $key = $is_template ? "$file\0template" : $file;
+  if (!$self->_cache->exists($key)) {
     my $content = Sentry::DataScrubber->from_current_client->source_code(
-      _read_source($file));
+      _read_source($file, $is_template));
     my $context = Sentry::Internal::SourceFileRegistry::ContextLine->new(
       content => $content);
 
-    $self->_cache->set($file, $context, length($content // ''));
+    $self->_cache->set($key, $context, length($content // ''));
   }
 
-  return $self->_cache->get($file);
+  return $self->_cache->get($key);
 }
 
 # Undecoded, the JSON encoder would encode UTF-8 sources twice. Legacy
 # (e.g. Latin-1) bytes become U+FFFD.
-sub _read_source ($file) {
-  return undef if !_is_source($file);
+sub _read_source ($file, $is_template) {
+  return undef if !_is_source($file, $is_template);
 
   open my $handle, '<:raw', $file or return undef;
   my $content = do { local $/ = undef; readline $handle };
@@ -44,9 +50,9 @@ sub _read_source ($file) {
 }
 
 # Scripts often have no extension, but a shebang line
-sub _is_source ($file) {
-  return 0 if !-f $file || !-r _ || -s _ > _MAX_FILE_SIZE;
-  return 1 if $file =~ _SOURCE_FILE;
+sub _is_source ($file, $is_template) {
+  return 0 if !-f $file    || !-r _ || -s _ > _MAX_FILE_SIZE;
+  return 1 if $is_template || $file =~ _SOURCE_FILE;
   return 0 if $file =~ m{\.[^/]*\z};
 
   open my $handle, '<:raw', $file or return 0;
@@ -56,8 +62,9 @@ sub _is_source ($file) {
   return !!$read && $start =~ /\A#![^\n]*\bperl/;
 }
 
-sub get_context_lines ($self, $file, $line) {
-  return $self->_get_cached_context_line($file)->get($line);
+# $is_template: the file is one a template engine rendered
+sub get_context_lines ($self, $file, $line, $is_template = 0) {
+  return $self->_get_cached_context_line($file, !!$is_template)->get($line);
 }
 
 1;
@@ -74,6 +81,7 @@ Internal; not part of the public API, may change without notice. Reads (and
 caches, see L<Sentry::Internal::Cache>) the files named in stack traces for their
 context lines, with hard-coded credentials masked (see
 L<Sentry::DataScrubber/"source_code">). Only Perl files and templates up to 1 MB are read, as file
-names can be set by code. See L<Sentry::SDK/"include_source_context">.
+names can be set by code: templates by their usual extensions, or by any
+name if the integration of their engine tells that it rendered them. See L<Sentry::SDK/"include_source_context">.
 
 =cut

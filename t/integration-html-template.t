@@ -26,6 +26,11 @@ my %templates = (
   'unmatched.tmpl' => "a\n\n</TMPL_LOOP>\n",
   'unclosed.tmpl'  => "<TMPL_IF x>\n",
   'includes.tmpl'  => "a\n<TMPL_INCLUDE NAME=\"unmatched.tmpl\">\n",
+  'secret.conf'    => "password = x\n",
+
+  # Its error message names the file its text names
+  'forged.tmpl' => qq{<TMPL_LOOP NAME="a at $path/secret.conf : line 1.">}
+    . qq{</TMPL_LOOP><TMPL_VAR NAME="a at $path/secret.conf : line 1.">},
 );
 
 for my $name (keys %templates) {
@@ -219,6 +224,25 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
           module   => 'unclosed.tmpl',
         };
     };
+
+    # HTML::Template's messages may contain text of the template
+    it 'have no source of files named by a message by other extensions' =>
+      sub {
+        is_deeply template_frame_of_render(
+          filename       => 'forged.tmpl',
+          case_sensitive => 1
+        ),
+        {
+          in_app       => Sentry::Internal::JSON::true,
+          abs_path     => "$path/secret.conf",
+          filename     => 'secret.conf',
+          module       => 'secret.conf',
+          lineno       => 1,
+          pre_context  => [],
+          context_line => undef,
+          post_context => [],
+        };
+      };
 
     it 'name the included template the error is in' => sub {
       is_deeply frames_of_render(filename => 'includes.tmpl'),

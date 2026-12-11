@@ -2423,7 +2423,8 @@ C<.tx>) of up to 1 MB are read; file names in stack traces can be set by
 code (C<#line>) and must not make the SDK send arbitrary files. Frames of
 templates (see L<Sentry::Integration::TemplateToolkit>,
 L<Sentry::Integration::HTMLTemplate>, L<Sentry::Integration::MojoTemplate>)
-carry the lines of the file the template engine read, none for templates
+carry the lines of the file the template engine read, whatever its
+extension, none for templates
 without a file (text, a C<DATA> section) or a known line.
 Hard-coded credentials are masked: string literals assigned to sensitive
 names (C<< password => 'S3cret' >> becomes C<< password => '[Filtered]' >>,

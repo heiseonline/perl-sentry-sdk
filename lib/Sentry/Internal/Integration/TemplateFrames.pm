@@ -7,8 +7,8 @@ use Sentry::Internal::Stacktrace               ();
 use Sentry::Internal::Stacktrace::Registry     ();
 use Sentry::Internal::Stacktrace::TemplateFile ();
 
-our @EXPORT_OK
-  = qw(current_frames name_below restore_throw_in_template template_file);
+our @EXPORT_OK = qw(current_frames name_below rendered_template_file
+  restore_throw_in_template template_file);
 
 # Without the frames of the SDK, which the innermost ones are
 sub current_frames () {
@@ -48,12 +48,20 @@ sub restore_throw_in_template ($exception, $frames, $variables, $file, $line) {
 }
 
 # The file the engine read, absolute: the working directory may change
-# until the event is sent
+# until the event is sent. Taken from a message (or code) naming it, which
+# may name any file.
 sub template_file ($name, $path = undef) {
   return Sentry::Internal::Stacktrace::TemplateFile->new(
     name => $name,
     path => defined $path ? File::Spec->rel2abs($path) : undef,
   );
+}
+
+# The file the engine rendered, as its API tells
+sub rendered_template_file ($name, $path) {
+  my $file = template_file($name, $path);
+  $file->rendered(1);
+  return $file;
 }
 
 1;

@@ -454,12 +454,16 @@ sub _location ($self, $module, $filename, $line, $function, $eval_in_app) {
     : defined $eval
     ? _is_eval_in_app($origin, $package, $eval, $function, $eval_in_app)
     : $origin->is_in_app($package, $filename);
+
+  # The engine rendered the file, which is read whatever its name
+  my $rendered = _is_template_file($filename) && $filename->rendered;
   return {
     module                 => _names_code($module) ? $package : undef,
     abs_path               => $abs_path,
     filename               => $name,
     line                   => $line,
     in_app                 => $in_app,
+    is_template            => $rendered,
     include_source_context => !defined $eval
       && !defined $sandbox
       && $self->_includes_source_of($abs_path),

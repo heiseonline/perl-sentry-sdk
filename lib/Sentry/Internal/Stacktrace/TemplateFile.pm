@@ -10,6 +10,11 @@ use overload '""' => sub ($self, @) { $self->name }, fallback => 1;
 # section) or the integration cannot tell: the name is no path to look up.
 has [qw(name path)];
 
+# The engine rendered the file at path, as the integration knows from its
+# API, not from a message or code naming it: it is read whatever its name
+# (see Sentry::Internal::SourceFileRegistry)
+has rendered => 0;
+
 1;
 
 =encoding utf8

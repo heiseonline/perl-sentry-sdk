@@ -9,7 +9,8 @@ use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(blessed);
 use File::Spec            ();
 use Sentry::Internal::Integration::TemplateFrames
-  qw(current_frames name_below restore_throw_in_template template_file);
+  qw(current_frames name_below rendered_template_file restore_throw_in_template
+  template_file);
 use Sentry::Internal::Exception                  ();
 use Sentry::Scope                                ();
 use Sentry::Internal::Stacktrace                 ();
@@ -392,7 +393,10 @@ sub _template_file ($file) {
   my ($name)
     = sort { length $b <=> length $a || $a cmp $b }
     grep {defined} map { name_below($file, $_) } @Include_dirs;
-  return template_file($name, $file) if defined $name;
+
+  # Compiled from that file: only Template Toolkit writes #line directives
+  # naming files below INCLUDE_PATH, unless a template's Perl code does
+  return rendered_template_file($name, $file) if defined $name;
 
   # Not read from INCLUDE_PATH: a provider's own name, unless absolute
   return template_file($file,

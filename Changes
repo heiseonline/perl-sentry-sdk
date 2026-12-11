@@ -3,6 +3,12 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Frames of templates carry the source lines of the file the template
+    engine read also if its name has none of the usual template
+    extensions (e.g. page.tpl or mail.txt for Template Toolkit): only
+    .ep, .mt, .tt, .tt2, .tmpl and .tx were read. Files named by code
+    (#line) or messages are still read by these extensions only.
+
   - Frames of Template Toolkit templates are named after the template
     (module and file name relative to INCLUDE_PATH, function the BLOCK)
     in all stack traces, no longer only in those of the

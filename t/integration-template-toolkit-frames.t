@@ -20,13 +20,15 @@ my %templates    = (
   'account/invoice.tt' => "Invoice\n[% shop.fail('invoice') %]\n",
   'account/orders.tt'  => "Orders\n\n[% shop.fail('orders') %]\n",
   'account/report.tt'  => "Report\n[% shop.report('report') %]\n",
+  'secret.conf'        => "password = x\n",
   'invoice.tt'         => "Invoice\n\n[% shop.fail('invoice') %]\n",
   'macros.tt' => "[% MACRO fail(what) BLOCK %]\n[% shop.fail(what) %]\n"
     . "[% END %]\n",
-  'uses-macro.tt'   => "[% PROCESS macros.tt %]\n[% fail('macro') %]\n",
-  'shop/invoice.tt' => "Invoice\n[% shop.fail('invoice') %]\n",
-  'layout.tt'       => "<body>\n[% INCLUDE \$page %]\n</body>\n",
-  'blocks.tt'       => <<'TT',
+  'uses-macro.tt'    => "[% PROCESS macros.tt %]\n[% fail('macro') %]\n",
+  'mail/welcome.tpl' => "Welcome\n[% shop.fail('welcome') %]\n",
+  'shop/invoice.tt'  => "Invoice\n[% shop.fail('invoice') %]\n",
+  'layout.tt'        => "<body>\n[% INCLUDE \$page %]\n</body>\n",
+  'blocks.tt'        => <<'TT',
 [% BLOCK row %]
 [% shop.fail('row') %]
 [% END %]
@@ -309,6 +311,41 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
           post_context => [],
         };
     };
+
+    # Template Toolkit reads templates by any name
+    it 'have the source of templates of other file extensions' => sub {
+      is_deeply template_frame('mail/welcome.tpl', 'mail/welcome.tpl'),
+        {
+          module       => 'mail/welcome.tpl',
+          filename     => 'mail/welcome.tpl',
+          abs_path     => "$include_path/mail/welcome.tpl",
+          lineno       => 2,
+          in_app       => Sentry::Internal::JSON::true,
+          pre_context  => ['Welcome'],
+          context_line => "[% shop.fail('welcome') %]",
+          post_context => [],
+        };
+    };
+
+    # Templates can throw any exception, also one looking like a parse
+    # error of Template Toolkit: the file it names was not rendered
+    it 'have no source of files named by a message by other extensions' =>
+      sub {
+        my $secret = "$include_path/secret.conf";
+        is_deeply template_frame(
+          \"[% THROW file 'parse error - $secret line 1: x' %]", $secret
+        ),
+        {
+          module       => $secret,
+          filename     => $secret,
+          abs_path     => $secret,
+          lineno       => 1,
+          pre_context  => [],
+          context_line => undef,
+          post_context => [],
+          in_app       => Sentry::Internal::JSON::true,
+        };
+      };
 
     it 'have the source of the template of a parse error' => sub {
       is_deeply template_frame('parse-error.tt', 'parse-error.tt'),

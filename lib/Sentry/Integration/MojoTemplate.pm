@@ -3,15 +3,18 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use File::Basename                                qw(basename);
-use File::Spec                                    ();
-use Hash::Util::FieldHash                         qw(fieldhash);
-use Scalar::Util                                  qw(blessed refaddr);
-use Sentry::Integration::DieHandler               ();
-use Sentry::Internal::Guard                       ();
-use Sentry::Internal::Integration::TemplateFrames qw(template_file);
-use Sentry::Scope                                 ();
-use Sentry::Internal::Stacktrace                  ();
+use File::Basename        qw(basename);
+use File::Spec            ();
+use Hash::Util::FieldHash qw(fieldhash);
+use Scalar::Util          qw(blessed refaddr);
+## no perlimports
+use Sentry::Integration::DieHandler ();    # called by the templates' code
+## use perlimports
+use Sentry::Internal::Guard ();
+use Sentry::Internal::Integration::TemplateFrames
+  qw(rendered_template_file template_file);
+use Sentry::Scope                ();
+use Sentry::Internal::Stacktrace ();
 
 sub origin ($self) {'auto.template.mojo_template'}
 
@@ -270,9 +273,13 @@ sub _rewritten_frame ($templates, $frame) {
   my @rewritten = $frame->@*;
   if ($in_template) {
     my $name = _template_name($file);
-    @rewritten[0, 1]
-      = defined $name
-      ? ($name, template_file($name, $names->{$file}))
+    @rewritten[0, 1] = defined $name
+      ? (
+        $name,
+        defined $names->{$file}
+        ? rendered_template_file($name, $names->{$file})
+        : template_file($name)
+      )
       : ('', $file);
   }
   $rewritten[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE]

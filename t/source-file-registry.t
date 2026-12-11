@@ -71,6 +71,25 @@ describe 'Sentry::Internal::SourceFileRegistry' => sub {
           [undef, undef, undef];
       };
 
+      # Their engines read them by any name: an integration tells the
+      # files they rendered, never a name code or a message made up
+      it 'reads templates their engine rendered by any name' => sub {
+        my $template = write_file("$dir/page.tpl", "line of page.tpl\n");
+        is_deeply [
+          $registry->get_context_lines($template, 1)->{context_line},
+          $registry->get_context_lines($template, 1, 1)->{context_line},
+          $registry->get_context_lines("$dir/missing.tpl", 1, 1)
+            ->{context_line},
+          ],
+          [undef, 'line of page.tpl', undef];
+      };
+
+      it 'reads no templates above 1 MB' => sub {
+        my $template = write_file("$dir/big.tpl", 'x' x 1_000_001);
+        is_deeply $registry->get_context_lines($template, 1, 1),
+          { pre_context => [], context_line => undef, post_context => [] };
+      };
+
       it 'reads no files above 1 MB' => sub {
         is_deeply [
           $context_line->('small.pm', 'x' x 1_000_000),
