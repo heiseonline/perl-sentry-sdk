@@ -2046,8 +2046,12 @@ These options override that, taking a template by its whole name only.
 Called for error and message events immediately before they are sent, so
 it's the final place where you can edit their data. Return the (modified)
 event, or C<undef> to drop it. For exceptions,
-C<< $hint->{original_exception} >> holds the captured exception. The event
-is plain data as Sentry's protocol defines it, stack traces included
+C<< $hint->{original_exception} >> holds the captured exception as it was
+thrown, also where the event reports what it wraps (see
+L</capture_exception>: a L<Mojo::Exception> Mojolicious made of a string,
+CGI::Application's message around a callback's exception);
+L</ignore_errors> goes by what the event reports. The event is plain data
+as Sentry's protocol defines it, stack traces included
 (C<< $event->{exception}{values}[-1]{stacktrace}{frames} >>, each frame a
 hash with C<filename>, C<lineno>, C<function>, C<vars> ...); so it is for
 event processors of scopes.
@@ -2642,8 +2646,10 @@ appends it), on the last line only, C<...propagated>
 lines and appended stack traces (L<Carp>'s C<confess>, L<Devel::StackTrace>).
 An unblessed reference is dumped. A string exception a die handler
 wrapped in an object (Mojolicious, in a L<Mojo::Exception>) is reported as
-the string. Errors DBI raises get a type naming the SQLSTATE or the
-driver's error code (see L<Sentry::Integration::DBI/"Error types">).
+the string, and an exception a framework caught and died with in a message
+of its own (CGI::Application's callbacks) as that exception. Errors DBI
+raises get a type naming the SQLSTATE or the driver's error code (see
+L<Sentry::Integration::DBI/"Error types">).
 
 Exceptions nobody catches, which end the program, are captured
 automatically (see L<Sentry::Integration::DieHandler>).

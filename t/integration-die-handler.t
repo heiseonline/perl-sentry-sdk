@@ -60,6 +60,47 @@ package My::Wrapper {
   sub new ($class, $message) { bless { message => $message }, $class }
 }
 
+# Dies, as CGI::Application's call_hook, with a message made of the
+# exception it caught
+my ($WRAPPING_LINE, $OTHER_TEXT_LINE);
+
+sub wraps ($code) {
+  eval { $code->() };
+  $WRAPPING_LINE = __LINE__ + 1;
+  die "Wrapped: $@" if $@;
+}
+
+sub wraps_unregistered ($code) {
+  eval { $code->() };
+  die "Wrapped: $@" if $@;
+}
+
+# With an exception in $@ that its message is not made of
+sub dies_with_other_text ($code) {
+  eval { $code->() };
+  $OTHER_TEXT_LINE = __LINE__ + 1;
+  die "Wrapped: other\n";
+}
+
+Sentry::Integration::DieHandler->register_rethrowing_sub("main::$_",
+  qr/Wrapped: /)
+  for qw(wraps dies_with_other_text);
+
+package My::Failure {
+  use Sentry::Internal::Base -base;
+  has 'text';    # returns the stringification
+
+  # Stringified only for the text, not when tested for truth
+  use overload
+    '""'     => sub ($self, @) { $self->text->() },
+    bool     => sub {1},
+    fallback => 1;
+}
+
+sub failure ($text) {
+  return My::Failure->new(text => sub {$text});
+}
+
 # Mojolicious is optional
 my $Has_mojolicious = eval { require Mojo::Exception; 1 };
 
@@ -383,6 +424,143 @@ describe 'Sentry::Integration::DieHandler' => sub {
 
       is_deeply [$innermost->@{qw(abs_path lineno function)}],
         [$ABS_FILE, $CAPTURE_LINE, 'main::captured_frames'];
+    };
+  };
+
+  describe 'messages of registered wrappers' => sub {
+    before each => sub { install_handler() };
+
+    # Type, value and the line of the throw of what an event reports
+    my $reported = sub ($exception) {
+      return [
+        map { [$_->type, $_->value, ($_->caller_frames // [[]])->[0][2]] }
+          Sentry::Internal::Exception->new(thrown => $exception)->chain
+      ];
+    };
+
+    it 'are reported as the object they wrap, which stays thrown' => sub {
+      my $line = __LINE__ + 2;
+      eval {
+        wraps(sub { die failure("failed\n") });
+      };
+      is_deeply [$@, $reported->($@)],
+        ["Wrapped: failed\n", [['My::Failure', 'failed', $line]]];
+    };
+
+    # Perl appends the place to a message without newline
+    it 'are reported as the object they wrap, with the place perl appended' =>
+      sub {
+        my $line = __LINE__ + 2;
+        eval {
+          wraps(sub { die failure('failed') });
+        };
+        is_deeply [$@, $reported->($@)],
+        [
+          "Wrapped: failed at ${\ __FILE__ } line $WRAPPING_LINE.\n",
+          [['My::Failure', 'failed', $line]]
+        ];
+      };
+
+    # ", <$fh> line N" after reading from a file handle
+    it 'are reported as the object they wrap, read from a file' => sub {
+      open my $fh, '<', __FILE__ or die $!;
+      readline $fh;
+      my $line = __LINE__ + 2;
+      eval {
+        wraps(sub { die failure('failed') });
+      };
+      close $fh;
+      is_deeply [$@, $reported->($@)],
+        [
+          "Wrapped: failed at ${\ __FILE__ } line $WRAPPING_LINE, <\$fh> line 1.\n",
+          [['My::Failure', 'failed', $line]]
+        ];
+    };
+
+    it 'are reported as the string they wrap' => sub {
+      my $line = __LINE__ + 2;
+      eval {
+        wraps(sub { die "failed\n" });
+      };
+      is_deeply $reported->($@), [['Error', 'failed', $line]];
+    };
+
+    it 'are reported as the innermost of nested wrappers' => sub {
+      my $line = __LINE__ + 3;
+      eval {
+        wraps(sub {
+          wraps(sub { die failure("failed\n") });
+        });
+      };
+      is_deeply $reported->($@), [['My::Failure', 'failed', $line]];
+    };
+
+    # Mojolicious's makes a Mojo::Exception of the message
+    it 'are reported as what they wrap also wrapped by Mojolicious' => sub {
+      return pass 'needs Mojolicious' unless $Has_mojolicious;
+      install_handler(do {
+
+        package Mojolicious;    ## no critic (Modules::ProhibitMultiplePackages)
+        sub ($thrown) {
+          die ref $thrown ? $thrown : Mojo::Exception->new($thrown);
+        };
+      });
+      my $line = __LINE__ + 2;
+      eval {
+        wraps(sub { die failure("failed\n") });
+      };
+      is_deeply [ref $@, $reported->($@)],
+        ['Mojo::Exception', [['My::Failure', 'failed', $line]]];
+    };
+
+    # E.g. an exception an earlier eval left in $@
+    it 'are reported as they are if made of another text' => sub {
+      eval {
+        dies_with_other_text(sub { die failure("failed\n") });
+      };
+      is_deeply $reported->($@),
+        [['Error', 'Wrapped: other', $OTHER_TEXT_LINE]];
+    };
+
+    it 'are reported as they are if the exception was not seen thrown' =>
+      sub {
+        eval {
+          wraps(sub { local $SIG{__DIE__}; die failure("failed\n") });
+        };
+        is_deeply $reported->($@),
+        [['Error', 'Wrapped: failed', $WRAPPING_LINE]];
+      };
+
+    # Its text may tell of the time or count its calls
+    it 'are reported as they are if the text of the object changes' => sub {
+      my $calls = 0;
+      my $changing
+        = My::Failure->new(text => sub { 'call ' . ++$calls . "\n" });
+      eval {
+        wraps(sub { die $changing });
+      };
+      is_deeply $reported->($@),
+        [['Error', 'Wrapped: call 1', $WRAPPING_LINE]];
+    };
+
+    it 'are reported as they are if the text of the object dies' => sub {
+      my $calls   = 0;
+      my $failing = My::Failure->new(
+        text => sub { $calls++ ? die "no text\n" : "failed\n" });
+      eval {
+        wraps(sub { die $failing });
+      };
+      is_deeply [$@, $reported->($@)],
+        ["Wrapped: failed\n", [['Error', 'Wrapped: failed', $WRAPPING_LINE]]];
+    };
+
+    # As the application chose to add its own words
+    it 'of other subroutines are reported as they are' => sub {
+      eval {
+        wraps_unregistered(sub { die failure("failed\n") });
+      };
+      is_deeply [map { [$_->@[0, 1]] } $reported->($@)->@*],
+        [['Error', 'Wrapped: failed']];
     };
   };
 };

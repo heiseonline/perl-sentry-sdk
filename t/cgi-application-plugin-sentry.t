@@ -231,11 +231,57 @@ sub in_process_scopes () {
 
 {
 
+  # Stringified "My::PrerunError=HASH(...)", which names nothing to group by
+  package My::PrerunError;
+  use Sentry::Internal::Base;
+
+  sub new     ($class) { bless {}, $class }
+  sub message ($self)  {'prerun object failed'}
+}
+
+{
+
   package My::ApplicationDyingInPrerunWithObject;
   use Sentry::Internal::Base 'My::Application';
 
+  use constant PRERUN_LINE => __LINE__ + 3;
+
   sub cgiapp_prerun ($self, $rm) {
-    die bless {}, 'My::PrerunError';
+    die My::PrerunError->new;
+  }
+}
+
+{
+
+  package My::ApplicationDyingInNestedHookWithObject;
+  use Sentry::Internal::Base 'My::Application';
+
+  __PACKAGE__->new_hook('nested');
+  use constant NESTED_LINE => __LINE__ + 1;
+  __PACKAGE__->add_callback(nested => sub ($self) { die My::PrerunError->new });
+
+  sub cgiapp_prerun ($self, $rm) {
+    $self->call_hook('nested');
+  }
+}
+
+{
+
+  # Catches the message of call_hook, makes another application and
+  # reports the message
+  package My::ApplicationReportingHookFailureLater;
+  use Sentry::Internal::Base 'My::Application';
+
+  __PACKAGE__->new_hook('failing');
+  __PACKAGE__->add_callback(
+    failing => sub ($self) { die My::PrerunError->new });
+
+  sub mode1 ($self) {
+    eval { $self->call_hook('failing') };
+    my $error = $@;
+    My::Application->new;
+    Sentry::SDK->capture_exception($error);
+    return 'reported';
   }
 }
 
@@ -1026,14 +1072,95 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         "Error executing class callback in prerun stage: unseen prerun failure";
     };
 
-    # The message tells nothing to find the object by
-    it 'in callbacks keep the message of CGI::Application for objects' =>
+    # The message holds only its text, e.g. "My::PrerunError=HASH(...)"
+    it 'in callbacks are reported as the object thrown' => sub {
+      eval { run_app('My::ApplicationDyingInPrerunWithObject'); 1 }
+        and fail 'run must die';
+
+      is_deeply [
+        map { {
+          type  => $_->{type},
+          value => $_->{value},
+          frame => { $_->{stacktrace}{frames}[-1]->%{qw(function lineno)} },
+        } } events->[0]{exception}{values}->@*
+        ],
+        [{
+          type  => 'My::PrerunError',
+          value => 'prerun object failed',
+          frame => {
+            function => 'My::ApplicationDyingInPrerunWithObject::cgiapp_prerun',
+            lineno   => My::ApplicationDyingInPrerunWithObject::PRERUN_LINE
+          }
+        }];
+    };
+
+    # As captured, as a Mojo::Exception Mojolicious made of a string
+    it 'in callbacks are handed to before_send as call_hook threw them' =>
       sub {
         eval { run_app('My::ApplicationDyingInPrerunWithObject'); 1 }
         and fail 'run must die';
 
-        like thrown_exception(events->[0])->{value},
+        like $hints[0]{original_exception},
         qr/\AError executing class callback in prerun stage: My::PrerunError=/;
+      };
+
+    # As the event reports them
+    it 'in callbacks are ignored by their class' => sub {
+      local $My::Application::OPTIONS{ignore_errors} = ['My::PrerunError'];
+      eval { run_app('My::ApplicationDyingInPrerunWithObject'); 1 }
+        and fail 'run must die';
+
+      is_deeply [grep { $_->{type} eq 'event' } events->@*], [];
+    };
+
+    # In a persistent process they may hold on to the application
+    for my $app (
+      'My::ApplicationDyingInPrerunWithObject',
+      'My::ApplicationDyingInNestedHookWithObject'
+    ) {
+      it "in callbacks are not kept after the request ($app)" => sub {
+        my $thrown;
+        my $keeping = stub(
+          'My::PrerunError',
+          'new',
+          sub ($class) {
+            my $exception = bless {}, $class;
+            weaken($thrown = $exception);
+            return $exception;
+          }
+        );
+        eval { run_app($app); 1 } and fail 'run must die';
+        @hints = ();
+
+        is_deeply [thrown_exception(events->[0])->{type}, $thrown],
+          ['My::PrerunError', undef];
+      };
+    }
+
+    # Its new must not release what run still needs
+    it 'in callbacks are reported as the object after another new' => sub {
+      run_app('My::ApplicationReportingHookFailureLater');
+
+      is_deeply [map { $_->{type} } events->[0]{exception}{values}->@*],
+        ['My::PrerunError'];
+    };
+
+    it 'in callbacks of nested hooks are reported as the object thrown' =>
+      sub {
+        eval { run_app('My::ApplicationDyingInNestedHookWithObject'); 1 }
+        and fail 'run must die';
+
+        is_deeply [
+          map { {
+            $_->%{qw(type value)},
+            lineno => $_->{stacktrace}{frames}[-1]{lineno}
+          } } events->[0]{exception}{values}->@*
+        ],
+        [{
+          type   => 'My::PrerunError',
+          value  => 'prerun object failed',
+          lineno => My::ApplicationDyingInNestedHookWithObject::NESTED_LINE
+        }];
       };
   };
 

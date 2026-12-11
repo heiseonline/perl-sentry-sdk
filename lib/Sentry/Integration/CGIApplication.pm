@@ -2,6 +2,7 @@ package Sentry::Integration::CGIApplication;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Scalar::Util                                            qw(blessed weaken);
+use Sentry::Integration::DieHandler                         ();
 use Sentry::Internal::Guard                                 ();
 use Sentry::Internal::Integration::CGIApplication::Dispatch ();
 use Sentry::Instrumentation::Patcher                        ();
@@ -29,6 +30,10 @@ use constant _MECHANISM =>
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
+
+# The calls of new and run on the stack, see _release_wrappings. Package
+# variable for local.
+our $Units = 0;    ## no critic (Variables::ProhibitPackageVars)
 
 # Set by CGI::Application::Plugin::Sentry, which initializes the SDK at the
 # first request: until then there is no client to have this integration
@@ -73,6 +78,13 @@ sub install ($self) {
       state $added
         = CGI::Application->add_callback(init => \&_add_request_callbacks);
 
+      # call_hook dies with "Error executing class callback in prerun
+      # stage: $@", with the stack of call_hook for every callback: the
+      # callback's own exception is reported instead, as for run modes
+      Sentry::Integration::DieHandler->register_rethrowing_sub(
+        'CGI::Application::call_hook',
+        qr/Error executing (?:object|class) callback in \S+ stage: /);
+
       # Class callbacks of CGI::Application run last, after cgiapp_prerun
       # and the callbacks of the application's classes, which may choose
       # another run mode; not after those added to CGI::Application later
@@ -103,25 +115,34 @@ sub _is_active () {
 # Exceptions in cgiapp_init or setup
 sub _new ($orig, @args) {
   return $orig->(@args) if !_is_active();
+  local $Units = $Units + 1;    ## no critic (Variables::ProhibitLocalVars)
   return Sentry::Internal::Guard->capturing(
     sub { $orig->(@args) },
     sub ($failed, $error) {
-      return if !$failed;
       guarded(sub {
         _capture_unhandled($error) if defined $error;
         _fail_outer_request();
-      });
-    }
+      }) if $failed;
+      _release_wrappings();
+    },
+    \&_release_wrappings
   );
 }
 
 sub _run ($orig, $c, @args) {
   return $orig->($c, @args) if !_is_active();
+  local $Units = $Units + 1;    ## no critic (Variables::ProhibitLocalVars)
   $c->{ +__PACKAGE__ } = {};
 
   my $response = Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
-    return Sentry::Internal::Guard->capturing(sub { $orig->($c, @args) },
-      sub ($failed, $error) { _end_failed_request($c, $error) if $failed });
+    return Sentry::Internal::Guard->capturing(
+      sub { $orig->($c, @args) },
+      sub ($failed, $error) {
+        _end_failed_request($c, $error) if $failed;
+        _release_wrappings();
+      },
+      \&_release_wrappings
+    );
   });
 
   # The client gets the response printed so far while the events are sent.
@@ -363,30 +384,22 @@ sub _fail_outer_request () {
   return;
 }
 
-sub _capture_unhandled ($error) {
-  Sentry::Scope->get_current_scope->capture_exception(
-    _callback_exception($error),
-    { mechanism => { _MECHANISM->%* } });
+# The exceptions of callbacks call_hook's messages wrap (see install) are
+# reported by now, or were handled: in a persistent process they may hold
+# on to the application, which must not outlive the request. Releasing
+# drops all of them: only the outermost new or run does, another one inside
+# (e.g. of a second application in a run mode) would drop those of the
+# outer one before it reported them.
+sub _release_wrappings (@) {
+  return if $Units > 1;
+  guarded(sub { Sentry::Internal::Stacktrace::Registry->release_wrappings });
   return;
 }
 
-# CGI::Application's call_hook dies with "Error executing class callback in
-# prerun stage: $@", with the stack of call_hook for every callback: the
-# callback's own throw is reported instead, as for run modes. Objects were
-# stringified into the message and cannot be found by it.
-sub _callback_exception ($error) {
-  return $error if ref $error;
-  my ($thrown) = $error =~ /
-    \A Error \s executing \s (?:object|class) \s callback
-    \s in \s \w+ \s stage: \s (.+) \z
-  /xs or return $error;
-
-  # Without a recorded throw (e.g. without the die handler) the wrapper's
-  # stack is the better one
-  my $callback_exception = _callback_exception($thrown);
-  return Sentry::Internal::Stacktrace::Registry->frames_for($callback_exception)
-    ? $callback_exception
-    : $error;
+sub _capture_unhandled ($error) {
+  Sentry::Scope->get_current_scope->capture_exception($error,
+    { mechanism => { _MECHANISM->%* } });
+  return;
 }
 
 # An exception error_mode answers with a redirect or a client error (e.g.

@@ -78,14 +78,14 @@ has 'thrown';
 # Name of the accessor this exception was found through as cause of another
 has 'source';
 
-# What the event tells of: the thrown value, or the string exception a die
-# handler wrapped in it. Mojolicious wraps strings in Mojo::Exception
-# objects, which would group and title them unlike the same failure
-# elsewhere (e.g. under FastCGI).
+# What the event tells of: the thrown value, or the exception it was made
+# of and says no more than (see Sentry::Internal::Stacktrace::Registry's
+# record_wrapping), which may be wrapped itself. Mojolicious wraps strings in
+# Mojo::Exception objects, which would group and title them unlike the same
+# failure elsewhere (e.g. under FastCGI); CGI::Application's message around
+# a callback's exception has the same stack for every callback.
 has reported => sub ($self) {
-  my $thrown = $self->thrown;
-  return Sentry::Internal::Stacktrace::Registry->wrapped_message($thrown)
-    // $thrown;
+  return Sentry::Internal::Stacktrace::Registry->innermost($self->thrown);
 };
 
 # Value and message of an unblessed reference

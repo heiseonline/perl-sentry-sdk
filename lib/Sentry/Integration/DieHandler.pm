@@ -4,6 +4,7 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation qw(guarded);
 
 use B                                        ();
+use Carp                                     qw(croak);
 use List::Util                               qw(any);
 use Sentry::Internal::Exception              ();
 use Sentry::Internal::Guard                  ();
@@ -13,6 +14,7 @@ use Sentry::Internal::ReleaseHealth::Session qw(CRASHED);
 use Sentry::Internal::Stacktrace             ();
 use Sentry::Internal::Stacktrace::Registry   ();
 use Sentry::Internal::Signal                 qw(signal_handler);
+use Sentry::Internal::Try                    qw(try_catch);
 use Sentry::Instrumentation::Web::Request    ();
 
 has capture_uncaught => 1;
@@ -47,6 +49,10 @@ our $Rethrowing_reported = 0;    ## no critic (Variables::ProhibitPackageVars)
 # The first exception ending the program decides: compiling and END blocks
 # die again with messages of their own ("BEGIN failed--compilation aborted")
 my $Program_ends = 0;
+
+# Subroutines dying with a message made of the exception in $@: name =>
+# what precedes it, see register_rethrowing_sub
+my %Rethrowing_prefixes;
 
 sub setup_once ($self) {
   $Handler = _handler_before($SIG{__DIE__});
@@ -108,6 +114,9 @@ sub _wrapping_by_mojolicious ($code, $exception, @rest) {
 # program with $! or $? as exit status, if set.
 sub _on_die ($exception, $frames) {
   local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
+      # The exception a registered subroutine caught, before code of the SDK
+      # may run an eval
+  my $caught          = $@;
   my $catching_height = _catching_height($frames);
   Sentry::Internal::Guard->thrown($exception, $catching_height);
 
@@ -122,10 +131,46 @@ sub _on_die ($exception, $frames) {
     # Also when the application rethrows it once more
     Sentry::Internal::Stacktrace::Registry->mark_reported($exception)
       if $Rethrowing_reported;
+    _record_wrapping($exception, $caught, $frames) if !ref $exception;
 
     _end_program($exception) if $ends_program;
   });
   return;
+}
+
+# A registered subroutine dies with a message made of the exception it
+# caught, which is in $@ until perl sets it to the message. A message made
+# of another text, e.g. with an exception an earlier eval left, or of one
+# not seen thrown, which has no stack (the message has that of the
+# wrapper), is reported as it is.
+sub _record_wrapping ($message, $caught, $frames) {
+  my $in         = $frames->[1] or return;
+  my $subroutine = $in->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE];
+  my $prefix     = $Rethrowing_prefixes{$subroutine} or return;
+  return
+    if !defined $caught
+    || !Sentry::Internal::Stacktrace::Registry->frames_for($caught);
+  my ($text) = $message =~ /$prefix(.*)\z/s or return;
+  Sentry::Internal::Stacktrace::Registry->record_wrapping($message, $caught)
+    if _is_text_of($text, $caught, $frames->[0]);
+  return;
+}
+
+# The text perl made of the exception, maybe with the place it appends to a
+# message without newline. Stringifying an object runs its code: once more
+# for the same text, unless it changed or died.
+sub _is_text_of ($text, $exception, $die) {
+  my $stringified
+    = ref $exception
+    ? try_catch(sub {"$exception"}, sub ($) {undef})
+    : $exception;
+  return !!0 if !defined $stringified || rindex($text, $stringified, 0) != 0;
+
+  my $place = substr $text, length $stringified;
+  my ($file, $line) = $die->@[1, 2];
+  return $place eq ''
+    || $place
+    =~ /\A at \Q$file\E line $line(?:, <[^\n]*> (?:line|chunk) \d+)?\.\n\z/;
 }
 
 # Code of the SDK around the application (e.g. a framework's request) that
@@ -221,6 +266,18 @@ sub rethrow_reported ($class, $exception) {
   die $exception;
 }
 
+# For integrations: $subroutine (its full name) dies with a message made of
+# $prefix (a regex) and the exception in $@, adding nothing Sentry should
+# group or title by. They release what is linked at the end of their
+# outermost unit of work, see Sentry::Internal::Stacktrace::Registry's
+# release_wrappings, which drops the links of all integrations.
+sub register_rethrowing_sub ($class, $subroutine, $prefix) {
+  croak 'register_rethrowing_sub needs a subroutine name and a regex'
+    if !defined $subroutine || ref $subroutine || ref $prefix ne 'Regexp';
+  $Rethrowing_prefixes{$subroutine} = qr/\A$prefix/;
+  return;
+}
+
 # A handler installed after ours (e.g. by CGI::Carp's fatalsToBrowser)
 # replaces it: puts ours in front again, see Sentry::SDK::Auto
 sub to_front ($class) {
@@ -306,6 +363,17 @@ throws, and objects other handlers make of strings, keep their class.
 
 =item *
 
+CGI::Application dies with "Error executing class callback in prerun
+stage: ..." around the exception of a callback, with the same stack for
+every callback: the message is reported as the callback's exception, with
+its class and stack, if this handler saw it thrown (see
+L</register_rethrowing_sub>). The exception is kept until the outermost
+C<new> or C<run> of an application ends; one of a callback run outside of
+them (e.g. C<call_hook> called directly) until 20 other string exceptions
+have been thrown.
+
+=item *
+
 Compile errors are captured unless an C<eval> loads the code, e.g. a
 missing module of a script loaded with L<Sentry::SDK::Auto> or with C<init>
 in a C<BEGIN> block. Only the first error counts: the messages perl adds
@@ -352,6 +420,22 @@ of the program or request still crashes (see L<Sentry::SDK/"RELEASE HEALTH">).
 For integrations: dies with C<$error>, an exception they captured already
 (or another one standing for it), which is not reported again if it ends
 the program.
+
+=head2 register_rethrowing_sub
+
+  Sentry::Integration::DieHandler->register_rethrowing_sub(
+    'CGI::Application::call_hook',
+    qr/Error executing (?:object|class) callback in \S+ stage: /);
+
+For integrations of the SDK; may change. The subroutine (by its full name)
+catches exceptions and dies with a message made of the prefix (a regex,
+matched at the start) and the text of the exception it caught (C<die "...:
+$@">), adding nothing Sentry should group or title by. Such a message is
+reported as that exception, with its type and stack, if this handler saw it
+thrown. Such an exception is kept until the integration releases them all,
+those of other integrations as well, at the end of its outermost unit of
+work (e.g. a request), or until 20 other string exceptions have been
+thrown.
 
 =head2 to_front
 
