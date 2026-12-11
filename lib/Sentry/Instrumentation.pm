@@ -180,11 +180,11 @@ sub set_attributes ($self, $span, $attributes) {
 # application sets is sent as it set it. Like the extra data of events:
 # normalized first (no cycles, objects as their string or TO_JSON data).
 sub scrubbed_attributes ($self, $attributes) {
-  my $normalizer = Sentry::Internal::Normalizer->for_event(
-    Sentry::Scope->get_client->get_options);
-  my %normalized = $attributes->%*;
-  $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
-  return $self->scrubber->event_data(\%normalized);
+  my $normalized
+    = Sentry::Internal::Normalizer->for_attributes(
+      Sentry::Scope->get_client->get_options)
+    ->normalize_attributes($attributes);
+  return $self->scrubber->event_data($normalized);
 }
 
 # Breadcrumbs belong to the unit of work (e.g. the request), like those of

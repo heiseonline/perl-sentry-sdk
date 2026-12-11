@@ -3,6 +3,15 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Span envelopes hold about 5 MB at most besides 1000 spans, and strings
+    of the attributes of spans, logs and metrics are cut after 100,000
+    characters: Relay rejected all spans of an envelope beyond its size
+    limit (too_large:span), e.g. of a request whose spans carried big
+    values. A span bigger than 5 MB alone goes in an envelope of its own.
+    max_value_length no longer applies to attributes: strings nested in
+    them were cut after it (8192 characters by default), now after
+    100,000 as well; Relay trims spans and logs to their size itself.
+
   - The PSGI applications of CGI::Application's psgi_app and of
     CGI::Application::Dispatch::PSGI's as_psgi are served by
     Plack::Middleware::SentrySDK (with Plack installed and the SDK
