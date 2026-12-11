@@ -78,7 +78,7 @@ sub _pipeline ($type) {
 
 # Called by name: a subclass or a test may replace a step
 sub _step ($name) {
-  my $method = "_step_$name";
+  my $method = "step_$name";
   die "No method for the event step $name\n" if !__PACKAGE__->can($method);
   return {
     name   => $name,
@@ -149,15 +149,14 @@ sub _discard ($self, $reason, $event) {
 }
 
 # The steps, called by name (see _step)
-## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
 
-sub _step_ignore_errors ($self, $event, $capture) {
+sub step_ignore_errors ($self, $event, $capture) {
   return $self->_is_ignored_error($event, $capture->hint) ? undef : $event;
 }
 
 # After the session: errors dropped to save quota count for release health,
 # and a crash is sent without its event (see the step session)
-sub _step_sample_rate ($self, $event, $capture) {
+sub step_sample_rate ($self, $event, $capture) {
   my $rate = $self->options->{sample_rate};
   return $event if $rate >= 1 || random() < $rate;
   my @session_update = $capture->session_update->@*;
@@ -166,7 +165,7 @@ sub _step_sample_rate ($self, $event, $capture) {
 }
 
 # The data of the client: what the event has stays, but the sdk
-sub _step_defaults ($self, $event, $capture) {
+sub step_defaults ($self, $event, $capture) {
   my $options = $self->options;
   return $event->sdk($self->_sdk_metadata)->platform('perl')->fill(
     event_id => $capture->hint->{event_id}
@@ -181,7 +180,7 @@ sub _step_defaults ($self, $event, $capture) {
 
 # A synthetic exception with the stack of the capture for messages, see
 # Sentry::Internal::Event::Error/with_synthetic_exception
-sub _step_attach_stacktrace ($self, $event, $capture) {
+sub step_attach_stacktrace ($self, $event, $capture) {
   return $event
     if !$self->options->{attach_stacktrace} || !$event->lacks_stacktrace;
 
@@ -192,7 +191,7 @@ sub _step_attach_stacktrace ($self, $event, $capture) {
 
 # The capture context (e.g. of capture_exception) applies to this event
 # only: to a copy of the scope
-sub _step_capture_context ($self, $event, $capture) {
+sub step_capture_context ($self, $event, $capture) {
   my $context = $capture->hint->{capture_context} or return $event;
   $capture->scope(
     ($capture->scope // Sentry::Scope->new)->clone->update($context));
@@ -202,7 +201,7 @@ sub _step_capture_context ($self, $event, $capture) {
 # Those given in the hint (e.g. to capture_feedback), then the scope's,
 # into the hint, where before_send sees them. One with
 # wrong arguments must not cost the event.
-sub _step_attachments ($self, $event, $capture) {
+sub step_attachments ($self, $event, $capture) {
   my ($hint, $scope) = ($capture->hint, $capture->scope);
   $hint->{attachments} = [
     grep {defined} map { _attachment($_) } ($hint->{attachments} // [])->@*,
@@ -211,7 +210,7 @@ sub _step_attachments ($self, $event, $capture) {
   return $event;
 }
 
-sub _step_scope ($self, $event, $capture) {
+sub step_scope ($self, $event, $capture) {
   my $scope = $capture->scope or return $event;
   return $event->through(sub ($data) {
     $scope->apply_to_event($data);
@@ -222,14 +221,14 @@ sub _step_scope ($self, $event, $capture) {
 # the global ones: the error processors and event processors of the
 # scope, the integrations, the global event processors. Events captured
 # without scope pass the integrations only.
-sub _step_error_processors ($self, $event, $capture) {
+sub step_error_processors ($self, $event, $capture) {
   my $scope = $capture->scope;
   return $event if !$scope || !$event->thrown_exceptions;
   return _processed($event, $capture->hint,
     map { ['An error processor', $_] } $scope->error_event_processors->@*);
 }
 
-sub _step_integrations ($self, $event, $capture) {
+sub step_integrations ($self, $event, $capture) {
   my $client = $capture->client;
   return _processed($event, $capture->hint,
     map { _integration_processor($_, $client) }
@@ -245,13 +244,13 @@ sub _integration_processor ($integration, $client) {
   ];
 }
 
-sub _step_event_processors ($self, $event, $capture) {
+sub step_event_processors ($self, $event, $capture) {
   my $scope = $capture->scope or return $event;
   return _processed($event, $capture->hint,
     map { ['An event processor', $_] } $scope->event_processors->@*);
 }
 
-sub _step_global_processors ($self, $event, $capture) {
+sub step_global_processors ($self, $event, $capture) {
   return $event if !$capture->scope;
   return _processed($event, $capture->hint,
     map { ['A global event processor', $_] }
@@ -280,12 +279,12 @@ sub _processed ($event, $hint, @processors) {
   });
 }
 
-sub _step_normalize ($self, $event, $capture) {
+sub step_normalize ($self, $event, $capture) {
   return $event->normalize(
     Sentry::Internal::Normalizer->for_event($self->options));
 }
 
-sub _step_scrub ($self, $event, $capture) {
+sub step_scrub ($self, $event, $capture) {
   my $scope = $capture->scope;
   my $scrubber
     = Sentry::DataScrubber->in_effect($self->options,
@@ -296,16 +295,16 @@ sub _step_scrub ($self, $event, $capture) {
   });
 }
 
-sub _step_before_send ($self, $event, $capture) {
+sub step_before_send ($self, $event, $capture) {
   return $self->_hook(before_send => $event, $capture);
 }
 
-sub _step_before_send_feedback ($self, $event, $capture) {
+sub step_before_send_feedback ($self, $event, $capture) {
   return $self->_hook(before_send_feedback => $event, $capture);
 }
 
 # Feedback as it is sent, after the hooks
-sub _step_validate ($self, $event, $capture) {
+sub step_validate ($self, $event, $capture) {
   my ($valid, $problem) = $event->validate;
   logger->warn("Dropping feedback: $problem") if !$valid;
   return $valid;
@@ -320,7 +319,7 @@ sub _hook ($self, $name, $event, $capture) {
 # Until Sentry groups perl by the code of the frames, as it does Python.
 # After before_send: a fingerprint it sets wins, source lines it removes
 # stay out.
-sub _step_grouping ($self, $event, $capture) {
+sub step_grouping ($self, $event, $capture) {
   return $event if !$self->options->{group_by_context_line};
   return $event->group_by_context_lines;
 }
@@ -328,7 +327,7 @@ sub _step_grouping ($self, $event, $capture) {
 # https://develop.sentry.dev/sdk/telemetry/sessions/#session-update-filtering:
 # errors dropped by sampling or rate limits count, those dropped by
 # processors, ignore_errors and before_send don't
-sub _step_session ($self, $event, $capture) {
+sub step_session ($self, $event, $capture) {
   $capture->session_update([
     $self->release_health->record_event(
       $capture->scope, $event, message => $capture->is_message
@@ -341,7 +340,7 @@ sub _step_session ($self, $event, $capture) {
 # added some as hashes, too) and, for an event linked by the scope's trace
 # (see Sentry::Scope/apply_to_event), its dynamic sampling context as
 # header: never a field of the event
-sub _step_send ($self, $event, $capture) {
+sub step_send ($self, $event, $capture) {
   my $max_size = $self->options->{max_attachment_size};
   my @items    = (
     $capture->session_update->@*,
@@ -355,8 +354,6 @@ sub _step_send ($self, $event, $capture) {
   $self->sender->send_event($event, $sampling_context, @items);
   return $event;
 }
-
-## use critic
 
 sub _attachment_item ($given, $max_size) {
   my $attachment = _attachment($given) // return undef;
@@ -551,6 +548,7 @@ L<Sentry::Internal::Event::Feedback> finds invalid, C<invalid>) and C<send>. A s
 of the SDK that dies drops the event with an error in the
 log naming it (C<internal_sdk_error>); drops are logged with debug, naming
 the step. C<< Sentry::Internal::Client::EventPipeline->steps($type) >> returns the
-names of the steps of the item type C<event> or C<feedback>.
+names of the steps of the item type C<event> or C<feedback>. Each step is
+the method C<step_$name>, which a subclass or a test may replace.
 
 =cut

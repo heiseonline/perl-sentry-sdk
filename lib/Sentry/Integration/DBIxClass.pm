@@ -26,10 +26,7 @@ my %SOURCE_INDEX = (_execute => 1, _insert_bulk => 0);
 # (e.g. that of DBD::Pg) set through methods of the driver rather than SQL;
 # and the savepoint a call without a name means
 my %SAVEPOINT_METHODS = (
-  svp_begin => {
-    operation => 'SAVEPOINT',
-    name      => sub ($storage) { $storage->_svp_generate_name },
-  },
+  svp_begin   => { operation => 'SAVEPOINT', name => \&_next_savepoint_name, },
   svp_release => {
     operation => 'RELEASE SAVEPOINT',
     name      => sub ($storage) { $storage->savepoints->[-1] },
@@ -63,7 +60,7 @@ sub install ($self) {
     'DBIx::Class::Storage',
     'txn_do',
     sub ($integration, $orig, $storage, @args) {
-      my $dbh = guarded(sub { $storage->_dbh });
+      my $dbh = guarded(sub { _connected_dbh($storage) });
       return $integration->instrumentation->in_active_span(
         {
           op          => 'db.sql.transaction',
@@ -86,7 +83,7 @@ sub install ($self) {
         # Recorded like the statements, by the DBI integration
         my $dbi = Sentry::Scope->get_client->get_integration(
           'Sentry::Integration::DBI');
-        my $dbh = guarded(sub { $storage->_dbh });
+        my $dbh = guarded(sub { _connected_dbh($storage) });
         return $code->() if !$dbi || !$dbh;
 
         my $operation = $SAVEPOINT_METHODS{$method}{operation};
@@ -102,6 +99,19 @@ sub install ($self) {
     );
   }
   return;
+}
+
+# DBIx::Class has no public API for these two: dbh connects (or pings)
+# when there is no connection, which must stay DBIx::Class's own decision
+# (txn_do retries a lost one), and the savepoint name of svp_begin without
+# name is made inside it. incompatibility checks the latter; _dbh is
+# only guarded: storages other than DBI's may lack it.
+sub _connected_dbh ($storage) {
+  return $storage->_dbh;
+}
+
+sub _next_savepoint_name ($storage) {
+  return $storage->_svp_generate_name;
 }
 
 # Named code (e.g. txn_do(\&save_order)) tells transactions apart

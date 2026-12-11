@@ -54,13 +54,23 @@ use Test::More;
   use Sentry::Internal::Base -base;
 
   has 'name';
-  sub _arguments ($class) { ($class->SUPER::_arguments, 'alias') }
+  sub arguments ($class) { ($class->SUPER::arguments, 'alias') }
 
   package My::Strict;
   use Sentry::Internal::Base -base;
 
   has 'name';
   Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
+
+  package My::Picky;
+  use Sentry::Internal::Base -base;
+
+  has 'name';
+  Sentry::Internal::Base::unknown_arguments(__PACKAGE__,
+    sub ($class, @names) { die "$class takes no @names\n" });
+
+  package My::PickyChild;
+  use Sentry::Internal::Base 'My::Picky';
 
   # Subclasses of the application, without Sentry::Internal::Base
   package My::Free;
@@ -98,7 +108,20 @@ subtest 'unknown arguments' => sub {
 
   ok !
     eval { Sentry::Internal::Base::unknown_arguments('My::Thing', 'ignore'); 1 };
-  like $@, qr/\AUnknown arguments either die or warn, not ignore at /;
+  like $@,
+    qr/\AUnknown arguments either die or warn \(or a code ref decides\), not ignore at /;
+};
+
+subtest 'unknown arguments of classes that reject them their own way' => sub {
+  my @errors = map {
+    eval { $_->new(name => 'a', nmae => 'b', colour => 'c'); 1 } ? '' : $@
+  } qw(My::Picky My::PickyChild);
+
+  is_deeply \@errors,
+    [
+      "My::Picky takes no colour nmae\n",
+      "My::PickyChild takes no colour nmae\n"
+    ];
 };
 
 subtest 'unknown arguments of classes that ignore them' => sub {

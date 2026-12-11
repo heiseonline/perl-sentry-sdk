@@ -31,7 +31,7 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 }
 
 my $Global_scope;
-_reset();
+reset_scopes();
 
 sub get_global_scope ($class) { return $Global_scope }
 
@@ -56,8 +56,8 @@ sub get_client ($class) {
 # A unit of work of its own, which clones (e.g. the scopes of Coro threads)
 # share. The process's isolation scope gets one only for a request served
 # in it (CGI).
-sub _start_unit_of_work ($self) {
-  $self->_unit_of_work(\my $unit);
+sub start_unit_of_work ($self) {
+  $self->unit_of_work(\my $unit);
   return $self;
 }
 
@@ -83,7 +83,7 @@ sub with_scope ($class, $cb) {
 sub with_isolation_scope ($class, $cb) {
   my $context   = Sentry::Scope::Context->active->clone;
   my $isolation = $context->isolation;
-  $isolation->_start_unit_of_work;
+  $isolation->start_unit_of_work;
   return Sentry::Scope::Context->run($context, $cb, $isolation);
 }
 
@@ -99,12 +99,12 @@ sub bind_scopes ($class, $cb) {
 }
 
 # Fresh scopes in place of those in effect, see Sentry::Test
-sub _reset ($class = __PACKAGE__) {
+sub reset_scopes ($class = __PACKAGE__) {
   # Spec: foundations/state-management/scopes/#global-scope
   $Global_scope = Sentry::Scope->new(client => Sentry::Client::NoOp->new);
   Sentry::Scope::Context->replace(Sentry::Scope::Context->new(
     isolation =>
-      Sentry::Scope->new(_trace_owner => Sentry::Internal::Process->id),
+      Sentry::Scope->new(trace_owner => Sentry::Internal::Process->id),
     current => Sentry::Scope->new
   ));
   return;
@@ -112,7 +112,7 @@ sub _reset ($class = __PACKAGE__) {
 
 # For Sentry::Test, which restores the global scope after a case. Returns
 # the one before.
-sub _set_global_scope ($class, $scope) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+sub replace_global_scope ($class, $scope) {
   my $previous = $Global_scope;
   $Global_scope = $scope;
   return $previous;
@@ -271,7 +271,7 @@ sub clear_feature_flags ($self) {
 # Breadcrumbs added later show up again.
 sub clear_breadcrumbs ($self) {
   $self->breadcrumbs([]);
-  $self->_hidden_breadcrumbs(Sentry::Internal::Scope::Breadcrumbs::hidden(
+  $self->hidden_breadcrumbs(Sentry::Internal::Scope::Breadcrumbs::hidden(
     map { $_->breadcrumbs->@* } grep { $_ != $self } $Global_scope,
     Sentry::Scope->get_isolation_scope
   ));
@@ -599,7 +599,11 @@ tells whether the application named the request (C<custom>), also when its
 root span is not recorded.
 
 C<integration_data> holds what integrations keep for the unit of work, by
-package; internal to them.
+package; internal to them. Internal to the SDK: C<unit_of_work>, a token
+of the unit of work of an isolation scope (see L</start_unit_of_work>),
+C<hidden_breadcrumbs>, those of other scopes L</clear_breadcrumbs> hid,
+and C<trace_owner>, the process the trace of the process's isolation
+scope belongs to.
 
 =head1 METHODS
 
@@ -806,6 +810,12 @@ L<Sentry::SDK/"start_span">. An active span is the span of a fork of this
 scope, which is in effect in its place if this scope is the current scope
 in effect; this scope stays as it is.
 
+=head2 start_unit_of_work
+
+Internal. Of an isolation scope: a unit of work of its own begins in it
+(e.g. a request), which its clones share; see C<unit_of_work> under
+L</ATTRIBUTES>.
+
 =head2 apply_to_event
 
   my $event = $scope->apply_to_event(\%event);
@@ -827,6 +837,23 @@ event linked by it carries it as header.
   $scope->update({ tags => { a => 1 }, level => 'warning' });
 
 Applies a capture context (see L<Sentry::SDK/"capture_exception">).
+
+=head1 FOR TESTS
+
+For L<Sentry::Test> and the SDK's own tests; not for applications.
+
+=head2 reset_scopes
+
+  Sentry::Scope->reset_scopes;
+
+Fresh scopes in place of those in effect, the global scope with a client
+that does nothing.
+
+=head2 replace_global_scope
+
+  my $previous = Sentry::Scope->replace_global_scope($scope);
+
+Makes C<$scope> the global scope and returns the one before.
 
 =head1 FUNCTIONS
 

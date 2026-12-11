@@ -35,7 +35,7 @@ sub keep ($self, $session) {
 sub drop ($self, $session) {
   my @kept = grep { $_ != $session } $self->_sessions->@*;
   $self->_sessions(\@kept);
-  $self->_reset if !@kept && $self->_aggregates->is_empty;
+  $self->clear if !@kept && $self->_aggregates->is_empty;
   return;
 }
 

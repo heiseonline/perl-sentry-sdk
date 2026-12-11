@@ -1,7 +1,8 @@
 package Sentry::Integration::HTMLTemplatePro;
 use Sentry::Internal::Base 'Sentry::Integration::HTMLTemplate';
 
-use Scalar::Util qw(reftype);
+use Scalar::Util            qw(reftype);
+use Sentry::Instrumentation qw(guarded);
 
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
@@ -17,9 +18,13 @@ sub install ($self) {
     'HTML::Template::Pro',
     'output',
     sub ($integration, $orig, $template, @args) {
-      return $integration->_in_template_span(
-        'template.render',
-        sub { _name_of_template($template) },
+      return $integration->instrumentation->in_active_span(
+        sub {
+          +{
+            op          => 'template.render',
+            description => guarded(sub { _name_of_template($template) })
+          };
+        },
         sub { $orig->($template, @args) }
       );
     }

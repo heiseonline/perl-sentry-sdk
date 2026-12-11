@@ -74,7 +74,7 @@ sub keep ($self, $item) {
 # Of a root span ignored late (see Sentry::Tracing::Span/ignore): its
 # spans waiting here. Returns how many were dropped.
 sub drop_spans_of ($self, $root) {
-  $self->_forget_parent;
+  $self->forget_parent;
   my $traces   = $self->_traces;
   my $trace_id = "@{[ $root->trace_id ]}";
   my $trace    = $traces->{$trace_id} or return 0;
@@ -87,8 +87,7 @@ sub drop_spans_of ($self, $root) {
   } else {
     delete $traces->{$trace_id};
   }
-  $self->_count($self->_count - $dropped);
-  $self->_oldest(undef) if !$self->_count;
+  $self->set_item_count($self->_spans_left);
   return $dropped;
 }
 
@@ -100,7 +99,7 @@ sub forget ($self) {
 # The traces that are due, or all if the oldest span has waited long
 # enough or $all
 sub take_batches ($self, %args) {
-  $self->_forget_parent;
+  $self->forget_parent;
   my $traces = $self->_traces;
   return ()                                     if !$traces->%*;
   return $self->_batches(sort keys $traces->%*) if $args{all} || $self->is_due;
@@ -127,12 +126,15 @@ sub _batches ($self, @trace_ids) {
         };
     }
   }
-  my $left = 0;
-  $left += $_->{spans}->@* for values $traces->%*;
-  $self->_count($left);
-  $self->_oldest(undef) if !$left;
+  $self->set_item_count($self->_spans_left);
   $self->_due([grep { $traces->{$_} } $self->_due->@*]);
   return @batches;
+}
+
+sub _spans_left ($self) {
+  my $left = 0;
+  $left += $_->{spans}->@* for values $self->_traces->%*;
+  return $left;
 }
 
 # Of at most MAX_SPANS spans and MAX_BYTES, but for a bigger span alone

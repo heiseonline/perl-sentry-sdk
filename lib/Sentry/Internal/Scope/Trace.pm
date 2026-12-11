@@ -16,15 +16,15 @@ use Sentry::Internal::Tracing::PropagationContext ();
 sub propagation_context ($scope, @value) {
   if (@value) {
     $scope->{propagation_context} = $value[0];
-    $scope->_trace_owner(Sentry::Internal::Process->id)
-      if defined $scope->_trace_owner;
+    $scope->trace_owner(Sentry::Internal::Process->id)
+      if defined $scope->trace_owner;
     return $scope;
   }
 
   my $context = $scope->{propagation_context};
-  my $owner   = $scope->_trace_owner;
+  my $owner   = $scope->trace_owner;
   if (defined $owner && !Sentry::Internal::Process->owns($owner)) {
-    $scope->_trace_owner(Sentry::Internal::Process->id);
+    $scope->trace_owner(Sentry::Internal::Process->id);
     undef $context if $context && !$context->is_continued;
   }
   return $scope->{propagation_context} = $context

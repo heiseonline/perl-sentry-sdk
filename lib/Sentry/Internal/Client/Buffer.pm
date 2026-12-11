@@ -25,7 +25,7 @@ has _owner  => sub { Sentry::Internal::Process->id };
 
 # Returns whether the buffer should be sent now
 sub add ($self, $item, $now = Sentry::Internal::Clock::monotonic()) {
-  $self->_forget_parent;
+  $self->forget_parent;
   $self->keep($item);
   $self->_count($self->_count + 1);
   $self->_oldest($now) if !defined $self->_oldest;
@@ -33,7 +33,7 @@ sub add ($self, $item, $now = Sentry::Internal::Clock::monotonic()) {
 }
 
 sub is_due ($self, $now = Sentry::Internal::Clock::monotonic()) {
-  $self->_forget_parent;
+  $self->forget_parent;
   my $oldest = $self->_oldest // return !!0;
   my $max    = $self->max_items;
   return !!((defined $max && $self->_count >= $max)
@@ -44,10 +44,10 @@ sub is_due ($self, $now = Sentry::Internal::Clock::monotonic()) {
 # afterwards, so that what is captured while they are sent goes into the
 # next batch
 sub take_items ($self) {
-  $self->_forget_parent;
+  $self->forget_parent;
   return () if !$self->_count;
   my @items = $self->envelope_items;
-  $self->_reset;
+  $self->clear;
   return @items;
 }
 
@@ -70,17 +70,25 @@ sub keep           ($self, $item) { die ref($self) . " does not keep items\n" }
 sub envelope_items ($self) { die ref($self) . " has no envelope items\n" }
 sub forget         ($self) { die ref($self) . " cannot forget\n" }
 
-# A forked child starts empty: its parent sends what it collected
-sub _forget_parent ($self) {
+# A forked child starts empty: its parent sends what it collected. Before
+# what is kept is read or changed, also by subclasses.
+sub forget_parent ($self) {
   return if Sentry::Internal::Process->owns($self->_owner);
   $self->_owner(Sentry::Internal::Process->id);
-  $self->_reset;
+  $self->clear;
   return;
 }
 
-sub _reset ($self) {
+sub clear ($self) {
   $self->_count(0)->_oldest(undef);
   $self->forget;
+  return;
+}
+
+# Of subclasses that took or dropped items themselves: the number left
+sub set_item_count ($self, $count) {
+  $self->_count($count);
+  $self->_oldest(undef) if !$count;
   return;
 }
 
@@ -101,7 +109,10 @@ sessions (L<Sentry::Internal::Client::Buffer::Sessions>, see
 L<Sentry::SDK/"RELEASE HEALTH">) and spans
 (L<Sentry::Internal::Client::Buffer::Spans>). C<add> returns whether the buffer is
 due, C<take_items> empties it into envelope items, C<take_batches> into
-what goes into one envelope each; subclasses implement C<keep($item)>,
-C<envelope_items> and C<forget>.
+what goes into one envelope each, C<clear> empties it. Subclasses
+implement C<keep($item)>, C<envelope_items> and C<forget>. For their own
+methods: C<forget_parent> empties the buffer of a forked child, which
+starts empty, and C<set_item_count($count)> sets the number of items
+left once they took or dropped some themselves.
 
 =cut

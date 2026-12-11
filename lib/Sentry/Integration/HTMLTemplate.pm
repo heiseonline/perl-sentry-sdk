@@ -40,8 +40,12 @@ sub install ($self) {
           _in_template_frame(sub { $orig->(@args) }, @args[1 .. $#args]);
         }
         : sub { $orig->(@args) };
-      return $integration->_in_template_span('template.parse',
-        sub { _name_of_options(@args[1 .. $#args]) }, $parse);
+      return $integration->instrumentation->in_active_span(
+        _span_context(
+          'template.parse', sub { _name_of_options(@args[1 .. $#args]) }
+        ),
+        $parse
+      );
     }
   );
 
@@ -54,9 +58,10 @@ sub install ($self) {
       local $In_loop = 0;    ## no critic (Variables::ProhibitLocalVars)
       return $orig->($template, @args) if $is_row;
 
-      return $integration->_in_template_span(
-        'template.render',
-        sub { _name_of_template($template) },
+      return $integration->instrumentation->in_active_span(
+        _span_context(
+          'template.render', sub { _name_of_template($template) }
+        ),
         sub { $orig->($template, @args) }
       );
     }
@@ -75,17 +80,11 @@ sub install ($self) {
   return;
 }
 
-# Renders in the template's span, so that spans and errors of the code it
-# calls (e.g. code refs in parameters) belong to it
-sub _in_template_span ($self, $op, $describe, $code) {
-  my $instrumentation = $self->instrumentation;
-  my $parent          = $instrumentation->parent_span or return $code->();
-
-  return $instrumentation->in_active_child_span(
-    $parent,
-    { op => $op, description => guarded($describe), },
-    sub ($) { $code->() },
-  );
+# Of the template's span, active so that spans and errors of the code it
+# calls (e.g. code refs in parameters) belong to it. Described only if
+# recorded.
+sub _span_context ($op, $describe) {
+  return sub { +{ op => $op, description => guarded($describe) } };
 }
 
 # HTML::Template keeps the options with lower case names in the object;

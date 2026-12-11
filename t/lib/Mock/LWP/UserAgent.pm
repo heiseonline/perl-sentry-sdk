@@ -10,7 +10,7 @@ has responses        => sub { [] };
 has die_with         => undef;
 
 # Those of LWP::UserAgent this mock sets
-sub _arguments ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+sub arguments ($class) {
   return (
     Sentry::Internal::Base::attributes($class),
     qw(max_redirect requests_redirectable)

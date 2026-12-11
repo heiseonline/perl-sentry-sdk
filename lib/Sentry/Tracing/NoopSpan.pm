@@ -43,7 +43,7 @@ sub drop_reason ($self) {
 sub start_untraced ($class, %args) {
   my ($isolation, $current) = (delete $args{scopes})->@*;
   Sentry::Scope->get_client->before_start_root_span;
-  return $class->new(%args)->_start_in($isolation, $current, !!1);
+  return $class->new(%args)->start_in($isolation, $current, !!1);
 }
 sub sampled      ($self) { !!0 }
 sub is_recording ($self) { !!0 }
@@ -86,8 +86,7 @@ sub add_links        ($self, @) {$self}
 sub end ($self, @) {
   return if $self->_ended;
   $self->_ended(!!1);
-  $self->_deactivate;
-  $self->_isolation_scope(undef)->_current_scope(undef);
+  $self->release_scopes;
   my $reason = $self->reason // return;
   return if !$self->is_own;
 

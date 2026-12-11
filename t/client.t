@@ -1060,7 +1060,7 @@ describe 'Sentry::Client' => sub {
 
     it 'of the SDK are logged and return undef' => sub {
       stub('Sentry::Internal::Client::EventPipeline',
-        '_step_normalize', sub { die "sdk broken\n" });
+        'step_normalize', sub { die "sdk broken\n" });
 
       my $event_id;
       my $stderr = stderr_of { $event_id = $client->capture_message('x') };
@@ -1113,7 +1113,7 @@ describe 'Sentry::Client' => sub {
       $client = with_options($client, before_send => sub { die "broken\n" });
       stderr_of { $client->capture_message('x') };
       stub('Sentry::Internal::Client::EventPipeline',
-        '_step_normalize', sub { die "sdk broken\n" });
+        'step_normalize', sub { die "sdk broken\n" });
       stderr_of { $client->capture_event({ message => 'y' }) };
 
       is_deeply $transport->discarded_events,

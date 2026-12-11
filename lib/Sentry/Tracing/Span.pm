@@ -56,7 +56,7 @@ has _root => undef;
 # send it: a forked child holds copies of its parent's spans
 has _owner => undef;
 
-# The fork of the current scope it is active in (see _start_in), the span
+# The fork of the current scope it is active in (see start_in), the span
 # active before and the scopes in effect before, restored when it ends; the
 # scopes it started in, whose data it is sent with even if it ends in a
 # callback running in others. Released when it ends. Its fork holds it, so
@@ -320,11 +320,7 @@ sub end ($self, $end_timestamp = undef) {
   $self->end_timestamp($self->_now)    if !defined $self->end_timestamp;
 
   # Held here: the fork of a child may go once it is no longer in effect
-  my $isolation = $self->_isolation_scope;
-  my $current = $self->is_root_span ? $self->_current_scope : $self->_active_in
-    // $self->_current_scope;
-  $self->_isolation_scope(undef)->_current_scope(undef);
-  $self->_deactivate;
+  my ($isolation, $current) = $self->release_scopes;
   return if !$self->is_own;
 
   require Sentry::Scope;
@@ -335,6 +331,17 @@ sub end ($self, $end_timestamp = undef) {
   return;
 }
 
+# Of an ending span: it lets go of the scopes it started in and is no
+# longer active. Returns the scopes it is sent with.
+sub release_scopes ($self) {
+  my $isolation = $self->_isolation_scope;
+  my $current = $self->is_root_span ? $self->_current_scope : $self->_active_in
+    // $self->_current_scope;
+  $self->_isolation_scope(undef)->_current_scope(undef);
+  $self->_deactivate;
+  return ($isolation, $current);
+}
+
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/#current-scope:
 # an active span forks the current scope in effect and is the span of the
 # fork, which is in effect in its place until the span ends: spans started
@@ -342,7 +349,7 @@ sub end ($self, $end_timestamp = undef) {
 # the span's. Callbacks bound meanwhile keep the fork. A scope not in
 # effect is not forked: nothing would put the fork in effect. Remembers the
 # scopes it is sent with.
-sub _start_in ($self, $isolation, $current, $active) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+sub start_in ($self, $isolation, $current, $active) {
   $self->_isolation_scope($isolation)->_current_scope($current);
   return $self if !$active;
 
@@ -675,6 +682,16 @@ a span that is not recorded passes on (see L<Sentry::Tracing::NoopSpan>).
 =head2 to_payload
 
 The span as sent, with attributes as plain values.
+
+=head2 start_in, release_scopes
+
+  $span->start_in($isolation_scope, $current_scope, $active);
+  my ($isolation_scope, $current_scope) = $span->release_scopes;
+
+Of L<Sentry::Internal::Tracing::SpanStart> and of a span ending: the
+scopes the span starts in and is sent with; an active span is the span of
+a fork of the current scope, in effect in its place until it ends.
+C<release_scopes> lets go of them and returns them.
 
 =head2 propagation_context, sample_rate, sampling_method, request
 

@@ -282,7 +282,7 @@ describe 'The default integrations' => sub {
   it 'forget the clients of earlier inits waiting for their module' => sub {
     my $run = run_perl(<<~'PERL');
       init() for 1 .. 20;
-      report(Sentry::Internal::Integration->_waiting_clients('Sentry::Integration::NetFTP'));
+      report(Sentry::Internal::Integration->waiting_clients('Sentry::Integration::NetFTP'));
       PERL
 
     is_deeply $run->{reports}, [1];

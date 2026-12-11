@@ -53,7 +53,7 @@ sub hidden (@breadcrumbs) {
 
 # Those of all scopes, in the order they were added, without those hidden
 sub merged ($scopes, $max) {
-  my %hidden = map { $_->_hidden_breadcrumbs->%* } $scopes->@*;
+  my %hidden = map { $_->hidden_breadcrumbs->%* } $scopes->@*;
   my @breadcrumbs
     = map { $_->[1] }
     sort  { $a->[0] <=> $b->[0] }

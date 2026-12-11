@@ -7,14 +7,10 @@ use Sentry::Internal::Logger         qw(logger);
 use Sentry::Scope                    ();
 use Sentry::Internal::SdkIo          qw(is_sdk_io);
 
-# Its wrappers sit between the application and the code it calls: carp and
-# croak report the application's frames, as without the SDK
+# Its wrappers sit between the application and the code it calls: carp,
+# croak and DBIx::Class report the application's frames, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
-
-# Likewise for DBIx::Class, which reports its exceptions at the first frame
-# outside of its packages and of those such a frame's package names here
-# (see DBIx::Class::Carp)
-sub _skip_namespace_frames ($class) {'^Sentry::'}    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+Sentry::Internal::Base::hide_from_dbix_class_carp(__PACKAGE__);
 
 has breadcrumbs => 1;
 has tracing     => 1;
@@ -25,15 +21,6 @@ sub name ($self) { ref $self || $self }
 # by the application's call of init, so this dies there, not in production
 # traffic. Also for those of the application.
 Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
-
-# Its attributes, not its methods: name or setup are no options
-sub arguments ($class) {
-  return Sentry::Internal::Base::attributes($class);
-}
-
-sub _arguments ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
-  return $class->arguments;
-}
 
 # The origin of the integration's spans, auto.<category>.<name> (e.g.
 # auto.db.dbi). Spec: telemetry/traces/trace-origin/
@@ -196,7 +183,7 @@ sub is_active ($self) {
 }
 
 # For tests
-sub _reset_disabled ($package) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+sub reset_disabled ($package) {
   %Disabled = ();
   return;
 }
@@ -531,5 +518,15 @@ The class of L</instrumentation>: L<Sentry::Instrumentation> by default,
 the one of its family for an integration of HTTP clients
 (L<Sentry::Instrumentation::HttpClient>) or databases
 (L<Sentry::Instrumentation::Db>). L</instrumentation> loads it.
+
+=head1 FOR TESTS
+
+For the SDK's own tests; not for applications.
+
+=head2 reset_disabled
+
+  Sentry::Integration::Base->reset_disabled;
+
+Forgets which integrations were disabled.
 
 =cut
