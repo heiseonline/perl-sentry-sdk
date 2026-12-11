@@ -595,6 +595,32 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
           }];
       };
 
+      # A timeout or a refused connection is no error of the response
+      it 'titles and groups a request without response apart' => sub {
+        $init->(capture_failed_requests => 1);
+        my $gone     = server({});
+        my $gone_url = $gone->url('/graphql');
+        $gone->stop;
+        $unit->(sub { GraphQL::Client->new(url => $url)->execute(QUERY) });
+        $unit->(
+          sub { GraphQL::Client->new(url => $gone_url)->execute(QUERY) });
+
+        is_deeply [
+          map { [$_->{exception}{values}[0]{value}, $_->{fingerprint}] }
+            $transport->events_sent->@*
+          ],
+          [
+            [
+              'GraphQL request failed: query GetUser',
+              ['GetUser', 'query', '200']
+            ],
+            [
+              'GraphQL request failed: query GetUser (no response)',
+              ['GetUser', 'query', 'no response']
+            ],
+          ];
+      };
+
       it
         'gives the failed HTTP request of its unit of work its own request' =>
         sub {

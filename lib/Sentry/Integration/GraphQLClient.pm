@@ -240,6 +240,13 @@ sub _status ($request) {
     ->{data}{'http.response.status_code'};
 }
 
+# Recorded by the HTTP client without status: a timeout, a refused
+# connection. Unknown without an HTTP client integration.
+sub _got_no_response ($request) {
+  my $http = ${ $request->{http_breadcrumb} } or return !!0;
+  return !defined $http->{data}{'http.response.status_code'};
+}
+
 # Only with send_default_pii, scrubbed and limited like the variables: the
 # data may name anyone the request was about
 sub _response_data ($scrubber, $response) {
@@ -259,10 +266,12 @@ sub _capture ($self, $client, $request, $response, $graphql, $data) {
     if !Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
       Sentry::Scope->get_client->get_options)->captures_url($url);
 
-  my $status    = _status($request);
-  my $operation = $request->{operation};
-  my $fingerprint
-    = [map {"$_"} grep {defined} $operation->@{qw(name type)}, $status];
+  my $status      = _status($request);
+  my $operation   = $request->{operation};
+  my $fingerprint = [
+    map {"$_"} grep {defined} $operation->@{qw(name type)},
+    _got_no_response($request) ? 'no response' : $status
+  ];
   # The same operation failing at another GraphQL endpoint is another
   # failure; one endpoint however its URL names it
   my $endpoint = Sentry::Internal::URL->parse("$url");
@@ -282,7 +291,7 @@ sub _capture ($self, $client, $request, $response, $graphql, $data) {
           exception => {
             values => [{
               type       => 'GraphQLClientError',
-              value      => _message($request->{label}, $status),
+              value      => _message($request),
               mechanism  => { type => $self->origin, handled => true },
               stacktrace => $stacktrace,
             }]
@@ -304,11 +313,15 @@ sub _capture ($self, $client, $request, $response, $graphql, $data) {
   return;
 }
 
-# Errors of the response come with a success, a failing transport (e.g. a
-# 502 of a proxy) with another status: they group apart, so titles differ
-sub _message ($label, $status) {
+# Errors of the response come with a success, a failing transport with
+# another status (e.g. a 502 of a proxy) or none: they group apart, so
+# titles differ
+sub _message ($request) {
+  my ($label, $status) = ($request->{label}, _status($request));
   return join '', 'GraphQL request failed', length $label ? ": $label" : (),
-    defined $status && $status !~ /\A2/ ? " (HTTP $status)" : ();
+      defined $status && $status !~ /\A2/ ? " (HTTP $status)"
+    : _got_no_response($request)          ? ' (no response)'
+    :                                       ();
 }
 
 # The URL the request went to, as the application gave it
@@ -441,7 +454,8 @@ Such a request is also an error event of its own (unless
 L<Sentry::SDK/"capture_failed_requests"> is off), whatever its HTTP status, if its URL matches
 L<Sentry::SDK/"failed_request_targets">: the exception
 C<GraphQLClientError> (C<GraphQL request failed: query GetUser>, with
-the HTTP status if it is no success, e.g. C<(HTTP 502)>), as
+the HTTP status if it is no success, e.g. C<(HTTP 502)>, or C<(no
+response)>), as
 C<request> the GraphQL request (C<api_target> C<graphql>, C<method>,
 C<url>, C<query_string> and C<data> as above), the C<response> context
 with the HTTP status
@@ -454,7 +468,8 @@ L<Sentry::SDK/"before_send"> gets the GraphQL
 response in the hint as C<response>, as GraphQL::Client returned it.
 The HTTP client integration captures no C<HTTPClientError> of its own
 for the request. Errors GraphQL::Client makes of a request without
-response (e.g. a refused connection) count, too, without status. With
+response (e.g. a refused connection) count, too, with C<no response> in
+place of the status. With
 C<unpack>, the C<GraphQL::Client::Error> the application lets end its
 request is reported as well, as a second event.
 
