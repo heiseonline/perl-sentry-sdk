@@ -57,6 +57,11 @@ Revision history for Sentry-SDK
       request like the rules of CGI::Application::Dispatch::Regexp, without
       anchors and the flags of qr//. Such transactions get new names once.
 
+    - Mojolicious: a request no route matches (e.g. a scanner's 404) is
+      named after its method alone (e.g. "GET"), no longer after its path,
+      which made a transaction per path asked for. One a bridge (under)
+      stops is named after its route.
+
 2.1.4 2026-12-11T10:54:44Z
 
   Security

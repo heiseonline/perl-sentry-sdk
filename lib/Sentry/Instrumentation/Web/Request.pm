@@ -28,7 +28,7 @@ use Sentry::Instrumentation::Web::RequestData::Adopted ();
 # reports the application's frames, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-our @EXPORT_OK = qw(http_transaction_name);
+our @EXPORT_OK = qw(http_method http_transaction_name);
 
 has data     => undef;    # Sentry::Instrumentation::Web::RequestData
 has span     => undef;    # the root span of the request
@@ -370,10 +370,10 @@ use constant _KNOWN_METHODS => { map { ($_ => 1) }
 # The name of a request: method and route, run mode or path. Public as
 # Sentry::SDK->http_transaction_name.
 sub http_transaction_name ($method, $target) {
-  return _http_method($method) . " $target";
+  return http_method($method) . " $target";
 }
 
-sub _http_method ($method) {
+sub http_method ($method) {
   return 'GET' if !length($method // '');
   my $known = uc $method;
   return _KNOWN_METHODS->{$known} ? $known : '_OTHER';
@@ -595,6 +595,13 @@ effect if a request is being served there already.
 =head2 begin
 
 Starts or adopts the request and returns a handle, see L</SYNOPSIS>.
+
+=head2 http_method
+
+  my $method = http_method($req->method);    # e.g. GET, _OTHER
+
+Exportable. The method as requests are named after it: upper case, one
+not of RFC 9110 (or PATCH) C<_OTHER>, none C<GET>.
 
 =head2 http_transaction_name
 
