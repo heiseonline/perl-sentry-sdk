@@ -22,6 +22,7 @@ use constant _SENSITIVE_SUBSTRINGS => qr/
   | wpnonce|cardnumber|ccnumber
   # Session and login cookies: Shibboleth, oauth2-proxy, Spring and others,
   # ASP.NET, CAS
+  | (?:session|auth|login|sso)cookie|cookiejar
   | shibsession|oauth2proxy|rememberme|aspnetcore(?:identity|cookies)
   | aspxauth|castgc
   # Connection strings, which hold the password
@@ -39,6 +40,12 @@ use constant _SENSITIVE_WORDS => qr/
   # Too generic in other positions: "session_count", "signature_version",
   # "pem_file". A number may follow: "X-Hub-Signature-256".
   | _(?:session|sid|signature|sig|nonce|pem|ticket|tkt)_(?:[0-9]+_)?\z
+  # Cookies hold session ids and login tokens, as the Cookie header does,
+  # whatever follows ("cookie_data", "cookie2"), unless it is a setting
+  # or about consent ("cookie_domain", "cookie_name", "cookies_enabled")
+  | _cookies?[0-9]*_(?!(?:names?|domain|path|lifetime|ttl|expires|expiry
+    |max_age|secure|http_only|httponly|same_site|samesite|consent|enabled
+    |disabled|count|policy|banner|notice|prefix|options|settings|config)_)
   # Only on their own: API keys in URLs ("sort_key" is no credential), the
   # session cookie of Symfony
   | \A_(?:key|symfony)_\z

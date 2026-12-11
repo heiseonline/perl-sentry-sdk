@@ -45,6 +45,11 @@ describe 'Sentry::DataScrubber' => sub {
         rememberMe remember-me wordpress_logged_in_abc123 wordpress_sec_abc123
         .AspNetCore.Identity.Application .AspNetCore.Cookies .ASPXAUTH
         auth_tkt CASTGC ticket cas_ticket
+        cookie cookies Cookie sso_cookie session_cookie authCookie
+        remember_cookie cookie_value cookieValue cookie_string cookie_str
+        cookie_header raw_cookie cookie_jar cookie_key set_cookie
+        cookie_header_value cookie_data cookie_raw cookie_content cookie_hash
+        cookies_raw cookie2 cookie_1 sessioncookie cookiejar accept_cookies
       );
       my @not_sensitive = qw(
         author authority session_count signature_version X-Amz-SignedHeaders
@@ -53,6 +58,10 @@ describe 'Sentry::DataScrubber' => sub {
         nonce_count symfony_version connection_strategy ssh_port card_type
         lesson identity_provider user_identity ticket_id ticket_count
         logged_in is_logged_in loggedInUser
+        cookie_name cookie_domain cookie_path cookie_lifetime cookie_secure
+        cookie_consent CookieConsent cookies_enabled cookie_name_prefix
+        cookie_max_age CookieSameSite cookie_http_only cookie_banner_text
+        cookie2_path
       );
 
       is_deeply [grep { !$scrubber->is_sensitive($_) } @names], [],
@@ -156,12 +165,12 @@ describe 'Sentry::DataScrubber' => sub {
       $global->set_client(
         Sentry::Client->new(_options => { denylist => 'customer_id' }));
 
-      my $scrubber = Sentry::DataScrubber->from_current_client('my_cookie');
+      my $scrubber = Sentry::DataScrubber->from_current_client('mojolicious');
       $global->set_client(undef);
 
       is_deeply $scrubber->params(
-        { customerId => 1, my_cookie => 2, other => 3 }),
-        { customerId => '[Filtered]', my_cookie => '[Filtered]', other => 3 };
+        { customerId => 1, mojolicious => 2, other => 3 }),
+        { customerId => '[Filtered]', mojolicious => '[Filtered]', other => 3 };
     };
   };
 
@@ -351,6 +360,82 @@ describe 'Sentry::DataScrubber' => sub {
     );
 
     is_deeply $scrubber->event({%event}), \%event;
+  };
+
+  # Variables are named with their sigil: "$cookie" is a cookie as well
+  describe 'variables of stack frames' => sub {
+    my $vars_sent = sub ($scrubber, %vars) {
+      my $frame = { function => 'main::login', vars => \%vars };
+      return $scrubber->event({
+        exception => { values => [{ stacktrace => { frames => [$frame] } }] }
+      })->{exception}{values}[0]{stacktrace}{frames}[0]{vars};
+    };
+    my %vars = (
+      '$cookie'          => 'sso=abc',
+      '$sso_cookie'      => 'abc',
+      '%cookies'         => { sso => 'abc' },
+      '@cookie_jar'      => ['abc'],
+      '$HTTP_COOKIE'     => 'sso=abc',
+      '$session'         => 'abc',
+      '$x_forwarded_for' => '192.0.2.1',
+      '$ip_address'      => '192.0.2.1',
+      '$referer'         => 'https://example.com/?token=abc',
+      '$cookie_domain'   => '.example.com',
+      '$user'            => 'jane',
+    );
+    my %credentials = (
+      '$cookie'      => '[Filtered]',
+      '$sso_cookie'  => '[Filtered]',
+      '%cookies'     => '[Filtered]',
+      '@cookie_jar'  => '[Filtered]',
+      '$HTTP_COOKIE' => '[Filtered]',
+      '$session'     => '[Filtered]',
+      '$referer'     => 'https://example.com/?token=[Filtered]',
+    );
+
+    it 'are scrubbed like keys of their name' => sub {
+      is_deeply $vars_sent->($scrubber, %vars),
+        {
+          %vars, %credentials,
+          '$x_forwarded_for' => '[Filtered]',
+          '$ip_address'      => '[Filtered]',
+        };
+    };
+
+    it 'keep personal data with send_default_pii' => sub {
+      is_deeply $vars_sent->($pii_scrubber, %vars), { %vars, %credentials };
+    };
+
+    it 'filter the code of OAuth flows' => sub {
+      is_deeply [
+        $vars_sent->($scrubber, '$code' => 'c',   '$state'   => 's'),
+        $vars_sent->($scrubber, '$code' => 'E42', '$message' => 'm'),
+        ],
+        [
+          { '$code' => '[Filtered]', '$state'   => 's' },
+          { '$code' => 'E42',        '$message' => 'm' },
+        ];
+    };
+
+    it 'are matched by the regexes of the denylist with and without sigil' =>
+      sub {
+        my $denylisting = Sentry::DataScrubber->new(
+          denylist => [qr/\Acustomer\z/, qr/\A\$order\z/]);
+
+        is_deeply $vars_sent->(
+          $denylisting,
+          '%customer'  => { id => 1 },
+          '$customers' => 2,
+          '$order'     => 3,
+          '@order'     => [4],
+        ),
+        {
+          '%customer'  => '[Filtered]',
+          '$customers' => 2,
+          '$order'     => '[Filtered]',
+          '@order'     => [4],
+        };
+      };
   };
 
   it 'breadcrumb() scrubs its data and message' => sub {
@@ -628,6 +713,7 @@ describe 'Sentry::DataScrubber' => sub {
         q{my $url = 'https://jane:pw@example.com/';},
         q{my $secret = 'a\\\\'; my $b = 1;},
         q{$args{password} //= 'pw'; $o->{token} ||= "t"; $pin .= '1';},
+        q{my $sso_cookie = 'abc';},
       );
 
       is_deeply [split /\n/, $scrubber->source_code(join "\n", @lines), -1],
@@ -645,6 +731,7 @@ describe 'Sentry::DataScrubber' => sub {
           q{my $secret = '[Filtered]'; my $b = 1;},
           q{$args{password} //= '[Filtered]'; $o->{token} ||= "[Filtered]"; }
           . q{$pin .= '[Filtered]';},
+          q{my $sso_cookie = '[Filtered]';},
         ];
     };
   };

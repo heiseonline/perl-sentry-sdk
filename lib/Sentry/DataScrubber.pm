@@ -108,7 +108,8 @@ sub _event_value ($self, $name, $value) {
   my $pii = $self->send_default_pii;
   return FILTERED if $kind == _COOKIE_KEY;
   if ($kind == _PII_HEADER_KEY || $kind == _URL_HEADER_KEY) {
-    return $self->_header_value(header_name($name), $value) if !ref $value;
+    return $self->_header_value(header_name(_bare_name($name)), $value)
+      if !ref $value;
     return $pii || $kind == _URL_HEADER_KEY ? () : FILTERED;
   }
   return $pii ? () : FILTERED;
@@ -121,14 +122,24 @@ sub _key_kind ($self, $name) {
   return $known->{$name} //= $self->_kind_of_key($name);
 }
 
-sub _kind_of_key ($self, $name) {
-  return _SENSITIVE_KEY if $self->is_sensitive($name);
+sub _kind_of_key ($self, $key) {
+  my $name = _bare_name($key);
+  return _SENSITIVE_KEY
+    if $self->is_sensitive($name)
+    || ($name ne $key && $self->is_sensitive($key));
   my $header = header_name($name);
   return _COOKIE_KEY     if is_cookie_header($header);
   return _PII_HEADER_KEY if is_pii_header($header);
   return _URL_HEADER_KEY if is_url_header($header);
   return _PERSONAL_KEY   if is_personal_key($name);
   return _PLAIN_KEY;
+}
+
+# Variables of stack frames are named with their sigil: "$cookie" is
+# scrubbed like the key "cookie". Regexes of the denylist may name the
+# sigil, too.
+sub _bare_name ($key) {
+  return $key =~ s/\A[\$\@%]//r;
 }
 
 # Accepts header names in HTTP (Content-Type) and CGI (HTTP_CONTENT_TYPE) form
@@ -294,10 +305,19 @@ sub fragment ($self, $fragment) {
 # $scrubbed_value for the names (keys of the hash) together, which may be
 # those of an OAuth flow
 sub _value_of_names ($scrubbed_value, $names) {
-  return $scrubbed_value if !is_oauth_flow($names);
+  my $code = _oauth_code_name($names) // return $scrubbed_value;
   return sub ($name, $value) {
-    $name eq 'code' ? FILTERED : $scrubbed_value->($name, $value);
+    $name eq $code ? FILTERED : $scrubbed_value->($name, $value);
   };
+}
+
+# Also among variables: "$code" next to "$state"
+sub _oauth_code_name ($names) {
+  return 'code' if is_oauth_flow($names);
+  return '$code'
+    if exists $names->{'$code'}
+    && is_oauth_flow({ map { (_bare_name($_) => 1) } keys $names->%* });
+  return undef;
 }
 
 # The variables of stack trace frames: collected by the SDK. Everything
@@ -495,6 +515,17 @@ C<X-Hub-Signature-256>, C<_wpnonce>, C<ssl_pem>, C<auth_tkt>; on purpose
 also the C<support_ticket> of a help desk: CAS and Kerberos tickets are
 credentials),
 
+=item * it contains C<sessioncookie>, C<authcookie>, C<logincookie>,
+C<ssocookie> or C<cookiejar>, or one of its words is C<cookie> or
+C<cookies>, possibly with a number (C<cookie2>), unless the next word
+names a setting or consent: C<name>, C<names>, C<domain>, C<path>,
+C<lifetime>, C<ttl>, C<expires>, C<expiry>, C<max_age>, C<secure>,
+C<http_only>, C<same_site>, C<consent>, C<enabled>, C<disabled>,
+C<count>, C<policy>, C<banner>, C<notice>, C<prefix>, C<options>,
+C<settings> or C<config>. Cookies hold session ids and login tokens: so
+C<sso_cookie>, C<cookie_data> or C<accept_cookies> are filtered,
+C<cookie_domain> is not,
+
 =item * it is just C<key> (API keys in URLs) or C<symfony> (a session
 cookie), or it starts with C<wordpress_logged_in> or C<wordpress_sec>
 (WordPress' login cookies),
@@ -641,7 +672,9 @@ A copy of the data with the values of sensitive keys filtered,
 recursively, and strings scrubbed by their form (see L</"text">). Keys
 named like headers are scrubbed like them, e.g. C<HTTP_COOKIE> in a copy
 of the environment; without C<send_default_pii>, keys of personal data
-(C<ip_address>, C<remote_addr>) are filtered as well.
+(C<ip_address>, C<remote_addr>) are filtered as well. Variables of stack
+frames are taken by their name without sigil as well: C<$HTTP_COOKIE> like
+C<HTTP_COOKIE>; regexes of the L</"denylist"> are matched against both.
 
 =head2 breadcrumb
 
