@@ -271,7 +271,7 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
   my ($host, $port) = host_and_port($CLIENT{$client}{server}->($redis));
   my $database = $CLIENT{$client}{database}->($redis) // 0;
   $command{db} = {
-    op          => 'db.redis',
+    op          => 'db.query',
     description => $parameterized,
     data        => {
       'db.system.name'    => 'redis',
@@ -390,9 +390,9 @@ Sentry::Integration::Redis - Spans and breadcrumbs for Redis commands
 =head1 DESCRIPTION
 
 Enabled by default. Records every command sent by L<Redis> or
-L<Redis::Fast> as span (op C<db.redis>) and breadcrumb (category C<redis>).
-The span is named after the command with its first argument, usually the
-key; further arguments, i.e. values, are replaced by C<[Filtered]>, as are
+L<Redis::Fast> as span (op C<db.query>, C<db.system.name> C<redis>) and
+breadcrumb (category C<redis>). The span is named after the command with
+its first argument, usually the key; further arguments, i.e. values, are replaced by C<[Filtered]>, as are
 the arguments of C<AUTH>. In the name, the parts of the key that look like
 ids or tokens (e.g. session ids) are replaced by C<*>, as span names are
 not scrubbed on the server (see
@@ -428,7 +428,7 @@ See also L<Sentry::Integration::Base/"ATTRIBUTES">.
   Sentry::Integration::Redis->new(cache_prefixes => ['cache:', 'session:']);
 
 Redis used as cache: commands on keys starting with one of these prefixes
-get a span for Sentry's Caches insight as well, around their C<db.redis>
+get a span for Sentry's Caches insight as well, around their C<db.query>
 span: C<cache.get> for C<GET> and C<MGET> (with C<cache.hit> and
 C<cache.item_size>), C<cache.put> for C<SET>, C<SETEX> and C<PSETEX> (with
 C<cache.write>, C<cache.item_size> and, if they set an expiry,

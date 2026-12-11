@@ -16,16 +16,18 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 our @EXPORT_OK = qw(command_description);
 
 use constant {
-  _FILTERED    => '[Filtered]',
-  _OP          => 'subprocess',
-  _ORIGIN      => 'auto.subprocess',
-  _EXIT_SHIFT  => 8,
-  _SIGNAL_MASK => 127,
-  _NOT_STARTED => -1,
-  _OPTION      => qr/\A-{1,2}([A-Za-z][\w.-]*)\z/,
-  _ASSIGNMENT  => qr/\A(-{0,2}([A-Za-z_][\w.-]*)=)(.*)\z/s,
-  _URL         => qr{\A[A-Za-z][A-Za-z0-9+.-]*://\S+\z},
-  _HEADER      => qr/\A([A-Za-z][\w-]*):\s/,
+  _FILTERED        => '[Filtered]',
+  _OP              => 'subprocess',
+  _ORIGIN_OPEN3    => 'auto.subprocess.ipc_open3',
+  _ORIGIN_CMD      => 'auto.subprocess.ipc_cmd',
+  _ORIGIN_READPIPE => 'auto.subprocess.readpipe',
+  _EXIT_SHIFT      => 8,
+  _SIGNAL_MASK     => 127,
+  _NOT_STARTED     => -1,
+  _OPTION          => qr/\A-{1,2}([A-Za-z][\w.-]*)\z/,
+  _ASSIGNMENT      => qr/\A(-{0,2}([A-Za-z_][\w.-]*)=)(.*)\z/s,
+  _URL             => qr{\A[A-Za-z][A-Za-z0-9+.-]*://\S+\z},
+  _HEADER          => qr/\A([A-Za-z][\w-]*):\s/,
 
   # A word of a command line: unquoted, escaped and quoted characters up to
   # unquoted white space
@@ -53,7 +55,8 @@ use constant {
   _CALLER_HINT_HASH => 10,
 };
 
-sub origin ($self) { _ORIGIN . '.ipc_open3' }
+sub origin  ($self) {_ORIGIN_OPEN3}
+sub origins ($self) { (_ORIGIN_OPEN3, _ORIGIN_CMD, _ORIGIN_READPIPE) }
 
 # Set while a command runs that is recorded as a whole (IPC::Cmd): the
 # process it starts through IPC::Open3 gets no second span
@@ -109,9 +112,8 @@ sub install ($self) {
       return $open->()
         if $In_command || !@command || ($command[0] // '') eq _OPEN3_FORKED;
 
-      return $integration->_record(
-        _ORIGIN . '.ipc_open3',
-        \@command, $open, sub ($pid = undef) { (pid => $pid) },
+      return $integration->_record(_ORIGIN_OPEN3, \@command, $open,
+        sub ($pid = undef) { (pid => $pid) },
       );
     }
   );
@@ -125,7 +127,7 @@ sub install ($self) {
       sub ($integration, $orig, @args) {
         my (undef, $command) = @args;
         return $integration->_record(
-          _ORIGIN . '.ipc_cmd',
+          _ORIGIN_CMD,
           ref $command eq 'ARRAY' ? $command : [$command],
           sub { $orig->(@args) },
           sub (@) { (status => $?) },
@@ -186,8 +188,7 @@ sub _readpipe : prototype(_) {    ## no critic (Subroutines::RequireArgUnpacking
   my $integration = _current() or return $run->(@_);
   my $command     = shift;
   return $integration->_record(
-    _ORIGIN . '.readpipe',
-    [$command],
+    _ORIGIN_READPIPE, [$command],
     sub { $run->($command) },
     sub (@) { (status => $?) },
   );

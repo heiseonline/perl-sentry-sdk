@@ -41,6 +41,11 @@ sub origin ($self) {
   return 'auto';
 }
 
+# All of them, for integrations with an origin per API or module
+sub origins ($self) {
+  return ($self->origin);
+}
+
 # Called at every init for the client that uses the integration, after
 # setup_once: for what belongs to a client rather than to the process
 sub setup ($self, $client) {
@@ -378,7 +383,7 @@ processing hook as described in L<the
 spec|https://develop.sentry.dev/sdk/telemetry/spans/#replacing-event-processors>.
 C<$span> is the span as it will be sent, a hash of C<name>, C<trace_id>,
 C<span_id>, C<parent_span_id>, C<status>, C<is_segment> (true for the root
-span, which carries the request, tags and contexts), C<start_timestamp>,
+span, which carries the request and contexts), C<start_timestamp>,
 C<end_timestamp>, C<attributes> (plain values) and C<links>; change it in
 place, the return value is ignored. Called for every span that ended, after
 the attributes of the client and the scopes are set and before the span is
@@ -430,6 +435,15 @@ The origin of the integration's spans (see
 L<trace origin|https://develop.sentry.dev/sdk/telemetry/traces/trace-origin/>):
 C<auto.E<lt>categoryE<gt>.E<lt>nameE<gt>>. L<Sentry::Instrumentation/"in_span"> sets it. Default:
 C<auto>.
+
+=head2 origins
+
+  sub origins ($self) { ('auto.db.foo', 'auto.db.foo_xs') }
+
+All origins of the integration's spans, for one that has several (e.g. one
+per module it instruments), which passes the origin of each span to
+L<Sentry::Instrumentation/"in_span">: its L</origin> is then only the
+default. Default: L</origin>.
 
 =head2 name
 

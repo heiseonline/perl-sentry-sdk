@@ -571,11 +571,13 @@ describe 'Plack::Middleware::SentrySDK' => sub {
   it 'runs a delayed response in the scopes of its request' => sub {
     local $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
       Sentry::SDK->set_tag(request => $env->{PATH_INFO});
+      Sentry::SDK->set_attributes({ request => $env->{PATH_INFO} });
       return sub ($responder) {
         Sentry::SDK->start_span(
           { name => 'wait', attributes => { 'sentry.op' => 'function' } })
           ->end;
         Sentry::SDK->set_tag(answered => 1);
+        Sentry::SDK->set_attributes({ answered => 1 });
         Sentry::SDK->capture_message('waited');
         $responder->([200, [], ['ok']]);
       };

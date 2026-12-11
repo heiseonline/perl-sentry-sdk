@@ -635,7 +635,7 @@ describe 'Spans' => sub {
 
     it 'sends the root span with the data of its fork' => sub {
       my $root = Sentry::SDK->start_span({ name => 'job' });
-      current->set_tag(in => 'root');
+      current->set_attributes({ in => 'root' });
       $clock->advance(1);
       $root->end;
 
@@ -1101,8 +1101,11 @@ describe 'Spans' => sub {
         ];
     };
 
-    it 'tags and known contexts of the scopes on the root span only' => sub {
-      Sentry::SDK->set_tag(shop => 'books');
+    # Tags are no attributes: those of streamed spans use Sentry's
+    # conventions (Spec: telemetry/spans/#attribute-conventions); a tag
+    # named like one would replace the SDK's value
+    it 'known contexts of the scopes on the root span only, no tags' => sub {
+      Sentry::SDK->set_tags({ shop => 'books', 'server.address' => 'spoof' });
       Sentry::SDK->set_context(response  => { status_code => 201 });
       Sentry::SDK->set_context(character => { name => 'Mighty Fighter' });
       my $root  = Sentry::SDK->start_span({ name => 'job' });
@@ -1118,7 +1121,6 @@ describe 'Spans' => sub {
           ),
           root(
             attributes => {
-              shop                        => 'books',
               'http.response.status_code' => 201,
               'sentry.status_code'        => '201',
             }

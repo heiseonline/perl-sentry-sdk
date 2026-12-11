@@ -60,12 +60,15 @@ sub in_scopes ($class, $cb) {
 }
 
 # Starts a request in the isolation scope in effect, which belongs to it, or
-# adopts the one already started there. %args: data, name, source, origin
-# (of the span), response_header and hold (hold sending until
-# release, default 1). Returns the adapter's Sentry::Instrumentation::Web::Request::Handle.
+# adopts the one already started there. %args: data, name, source, route
+# (names the request instead of name and source, see set_route), origin
+# (of the span), response_header and hold (hold sending until release,
+# default 1). Returns the adapter's
+# Sentry::Instrumentation::Web::Request::Handle.
 sub begin ($class, %args) {
   if (my $outer = $class->current) {
-    $outer->set_name($args{name}, $args{source}) if defined $args{name};
+    if    (defined $args{route}) { $outer->set_route($args{route}) }
+    elsif (defined $args{name}) { $outer->set_name($args{name}, $args{source}) }
 
     # The framework handles the request: its origin, not the server's
     $outer->span->set_attribute('sentry.origin' => $args{origin})
@@ -104,15 +107,29 @@ sub begin ($class, %args) {
   else               { $self->_awaits_client(!!1) }
 
   # Events of a request whose span is not recorded get its name, too
-  my $source = $args{source} // 'custom';
-  my $name   = _parameterize($args{name} // '<unlabeled request>', $source);
+  my $route  = $args{route};
+  my $source = defined $route ? 'route' : $args{source} // 'custom';
+  my $name   = _parameterize(
+    defined $route
+    ? http_transaction_name($self->_method, $route)
+    : $args{name} // '<unlabeled request>',
+    $source
+  );
   $isolation->transaction_name($name)->transaction_source($source);
 
   # Also without incoming trace: errors outside the span belong to its trace
   $self->span(
     $has_client
-    ? $self->_start_span($current, $isolation, $name, $source,
-      $args{origin} // 'auto.http')
+    ? $self->_start_span(
+      $current,
+      $isolation,
+      {
+        name   => $name,
+        source => $source,
+        route  => $route,
+        origin => $args{origin} // 'auto.http',
+      }
+      )
     : _start_untraced($current, $isolation, $name)
   );
 
@@ -167,19 +184,20 @@ sub _start_untraced ($current, $isolation, $name) {
 # request as known at its start, which ignore_spans and traces_sampler
 # see. OPTIONS requests (CORS preflights) get none unless asked for:
 # https://develop.sentry.dev/sdk/telemetry/traces/#traceoptionsrequests
-sub _start_span ($self, $current, $isolation, $name, $source, $origin) {
+sub _start_span ($self, $current, $isolation, $start) {
   my $options = Sentry::Scope->get_client->get_options;
-  return _start_untraced($current, $isolation, $name)
+  return _start_untraced($current, $isolation, $start->{name})
     if !$options->{trace_options_requests} && $self->_method eq 'OPTIONS';
 
   return $current->start_span({
-    name        => $name,
+    name        => $start->{name},
     parent_span => undef,
     attributes  => {
       $self->_start_attributes($options)->%*,
       'sentry.op'                  => 'http.server',
-      'sentry.origin'              => $origin,
-      'sentry.segment.name.source' => $source,
+      'sentry.origin'              => $start->{origin},
+      'sentry.segment.name.source' => $start->{source},
+      defined $start->{route} ? ('http.route' => $start->{route}) : (),
     },
     propagation_context => $isolation->propagation_context,
     sampling_context    => _sampling_context($self->data),
@@ -367,14 +385,20 @@ sub _http_method ($method) {
 # The name is the one of the isolation scope (see set_transaction_name in
 # Sentry::Scope), whose events get it, and of the request's span.
 sub set_name ($self, $name, $source) {
+  my $span = $self->_rename($name, $source);
+  _ignore_route($span) if $span && $source eq 'route';
+  return $self;
+}
+
+# The span if renamed
+sub _rename ($self, $name, $source) {
   my $isolation = $self->_isolation // Sentry::Scope->get_isolation_scope;
-  return $self if _rank($isolation->transaction_source) > _rank($source);
+  return undef if _rank($isolation->transaction_source) > _rank($source);
   $isolation->transaction_name(_parameterize($name, $source))
     ->transaction_source($source);
-  my $span = $self->span or return $self;
+  my $span = $self->span or return undef;
   $span->set_name($isolation->transaction_name, $source);
-  _ignore_route($span) if $source eq 'route';
-  return $self;
+  return $span;
 }
 
 # ignore_spans decides when a span starts, but a server integration starts
@@ -388,6 +412,26 @@ sub _ignore_route ($span) {
     && Sentry::Internal::Tracing::IgnoreSpans->of($patterns)
     ->matches($span->get_name, $span->get_attributes);
   return;
+}
+
+# The route the framework matched, as its path template (e.g. /users/:id):
+# the span's http.route, and the name of the request after method and route
+# unless it has a more telling one. ignore_spans sees the route also when
+# the application's name stays.
+sub set_route ($self, $route) {
+  $self->_rename(http_transaction_name($self->_method, $route), 'route');
+  my $span = $self->span or return $self;
+  $span->set_attribute('http.route' => $route);
+  _ignore_route($span);
+  return $self;
+}
+
+# The function that handled the request (e.g. My::App::show), as the
+# framework called it: http.server spans carry it as code.function.name
+sub set_function_name ($self, $name) {
+  my $span = $self->span or return $self;
+  $span->set_attribute('code.function.name' => $name);
+  return $self;
 }
 
 use constant _RANK_OF_SOURCE =>
@@ -563,6 +607,22 @@ Names the request (its span, and the events of its isolation scope),
 unless it has a name of a more telling source:
 C<custom> (the application's, see L<Sentry::Scope/"set_transaction_name">)
 over C<route> over C<component>, C<view> and C<task> over C<url>.
+
+=head2 set_route
+
+  $request->set_route('/users/:id');
+
+Sets the route the framework matched, as its path template, as
+C<http.route> of the span and names the request after method and route
+(source C<route>, see L</set_name>). C<begin> takes it as C<route>
+instead of C<name> and C<source>.
+
+=head2 set_function_name
+
+  $request->set_function_name('My::App::show');
+
+Sets the function that handled the request, fully qualified, as
+C<code.function.name> of the span.
 
 =head2 drop_span
 

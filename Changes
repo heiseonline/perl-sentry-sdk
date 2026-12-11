@@ -3,6 +3,27 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  Incompatible changes
+
+    - Redis: the spans of commands have the op db.query (with
+      db.system.name redis) instead of db.redis, which Sentry's
+      conventions deprecate. Sentry tells Redis spans by db.system.name;
+      searches, alerts and dashboards filtering on span.op:db.redis no
+      longer match them.
+
+    - Tags are no longer copied to the root span of a request or job as
+      attributes. Streamed spans carry attributes whose keys follow
+      Sentry's conventions, and a tag named like one (e.g. server.address)
+      replaced the SDK's value. Errors keep their tags; to search spans by
+      a value of the application, set it with set_attributes. Among the
+      tags the root span no longer has are request_id (the
+      http.request.header.x-request-id attribute stays) and the run mode
+      tags of CGI::Application (runmode, cgiapp.class,
+      runmode.requested). Instead, the root span names the code that
+      handled the request in code.function.name: the subroutine the run
+      mode of CGI::Application ran (also one prerun_mode switched to),
+      the controller method or named callback of Mojolicious.
+
   Fixes
 
     - Sending to Sentry left the application's $@ empty or set to the
@@ -20,6 +41,13 @@ Revision history for Sentry-SDK
       other than the current one (e.g. $scope->capture_message on a scope
       kept for later) used the client in effect where it was called.
       Captures through Sentry::SDK are unchanged.
+
+    - The root span of a request has the route that matched as
+      http.route, as the span spec asks of servers: the route of
+      Mojolicious, the rule of CGI::Application::Dispatch or the route
+      of a route resolver given to Sentry::Integration::CGIApplication.
+      Web integrations name requests after a route with set_route of
+      Sentry::Instrumentation::Web::Request, or begin's route.
 
 2.1.4 2026-12-11T10:54:44Z
 

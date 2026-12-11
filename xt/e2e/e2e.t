@@ -1075,9 +1075,10 @@ subtest 'origin of root spans and spans' => sub {
     modperl   => 'auto.http.cgi_application',    # adopted from mod_perl
     cgi       => 'auto.http.cgi',
   );
+  # By op, or by op and database system where ops are shared (db.query)
   my %span = (
     'db'              => qr/\Aauto\.db\.(?:dbi|dbix_class|mongodb|elasticsearch)\z/,
-    'db.redis'        => qr/\Aauto\.db\.redis\z/,
+    'db.query redis'  => qr/\Aauto\.db\.redis\z/,
     'cache.get'       => qr/\Aauto\.cache\.memcached\z/,
     'cache.put'       => qr/\Aauto\.cache\.memcached\z/,
     'http.client'     => qr/\Aauto\.http\.(?:lwp_useragent|mojo_useragent|http_tiny|anyevent_http)\z/,
@@ -1100,8 +1101,10 @@ subtest 'origin of root spans and spans' => sub {
     push @wrong, "$name: $origin" if $origin ne $expected;
     for my $span ((entry($event{$name}, 'spans') // [])->@*) {
       my $origin = $span->{origin} // '';
+      my $system = $span->{data}{'db.system.name'} // '';
       push @wrong, "$name: $span->{op} $origin"
-        if $origin !~ ($span{ $span->{op} } // qr/\Aauto\./);
+        if $origin
+        !~ ($span{"$span->{op} $system"} // $span{ $span->{op} } // qr/\Aauto\./);
     }
   }
   is_deeply \@wrong, [], 'origin of each integration';
@@ -1146,20 +1149,20 @@ subtest 'frontend request' => sub {
 subtest 'caches and templates' => sub {
   my %cases = (
     'frontend transaction /orders/' => [
-      "cache.get receipt:*", "cache.put receipt:*", "db.redis INCR 'order:views:*'",
+      "cache.get receipt:*", "cache.put receipt:*", "db.query INCR 'order:views:*'",
       "template.render receipt.html.tt",
     ],
     'frontend transaction /recommendations/' => [
       "cache.get recommendations:*", "cache.put recommendations:*",
-      "db.redis INCR 'recommendations:requests:*'",
+      "db.query INCR 'recommendations:requests:*'",
     ],
     'account transaction #customer' => [
-      "cache.get customer:*", "cache.put customer:*", "db.redis INCR 'customer:views:*'",
+      "cache.get customer:*", "cache.put customer:*", "db.query INCR 'customer:views:*'",
       "template.render customer.tt",
     ],
     'account transaction #profile' => [
       "cache.get recommendations:*", "cache.put recommendations:*",
-      "db.redis INCR 'profile:views:*'", "template.render profile.tt",
+      "db.query INCR 'profile:views:*'", "template.render profile.tt",
     ],
   );
   for my $case (sort keys %cases) {
@@ -1415,7 +1418,7 @@ subtest 'mod_perl application' => sub {
   is $callee->{contexts}{trace}{parent_span_id}, $discounts && $discounts->{span_id},
     'its call continues in the backend';
   is_deeply [cache_spans($report)], [
-    "cache.get report:*", "cache.put report:*", "db.redis INCR 'report:views:*'",
+    "cache.get report:*", "cache.put report:*", "db.query INCR 'report:views:*'",
   ], 'spans of Memcached and Redis';
   is((entry($report, 'request') // {})->{url},
     'http://modperl:8080/registry/report.pl', 'URL of the request');

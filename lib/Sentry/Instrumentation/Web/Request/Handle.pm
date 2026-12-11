@@ -17,6 +17,16 @@ sub set_name ($self, @args) {
   return $self;
 }
 
+sub set_route ($self, $route) {
+  $self->request->set_route($route);
+  return $self;
+}
+
+sub set_function_name ($self, $name) {
+  $self->request->set_function_name($name);
+  return $self;
+}
+
 sub drop_span ($self) {
   $self->request->drop_span;
   return $self;
@@ -94,6 +104,18 @@ Those of the request.
 =head2 set_name
 
   $handle->set_name('GET /users/:id', 'route');
+
+=head2 set_route
+
+  $handle->set_route('/users/:id');
+
+See L<Sentry::Instrumentation::Web::Request/set_route>.
+
+=head2 set_function_name
+
+  $handle->set_function_name('My::App::show');
+
+See L<Sentry::Instrumentation::Web::Request/set_function_name>.
 
 =head2 drop_span
 

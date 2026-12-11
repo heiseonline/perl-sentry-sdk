@@ -2818,7 +2818,8 @@ See L</SCOPES> and L<Sentry::Scope>.
   Sentry::SDK->set_tags({ page_locale => 'de-at', tenant => 'acme' });
 
 Sets tags on the isolation scope. Tags are indexed by Sentry and can be
-searched and filtered by.
+searched and filtered by. They go with events only; spans, logs and
+metrics get the scope's attributes instead (L</set_attributes>).
 
 =head2 set_extra, set_extras
 

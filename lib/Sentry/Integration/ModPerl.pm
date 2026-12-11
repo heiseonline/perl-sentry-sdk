@@ -18,7 +18,6 @@ use constant _AMBIGUOUS_INTERPRETER =>
   . ' interpreter serves, as virtual hosts have PerlOptions +Parent: add'
   . ' "PerlPostReadRequestHandler Sentry::Integration::ModPerl" to them, or'
   . ' initialize the SDK in a <Perl> section';
-use constant _MECHANISM => { type => 'auto.http.mod_perl', handled => 0 };
 # The handlers of SetHandler running Perl code as response handler
 use constant _PERL_HANDLERS => { 'perl-script' => 1, modperl => 1 };
 # The modules of mod_perl's API the integration calls; part of mod_perl,
@@ -36,6 +35,9 @@ sub missing_dsn_hint ($self) {
   return 'mod_perl hides the environment from Perl, pass SENTRY_DSN with'
     . ' "PerlPassEnv SENTRY_DSN"';
 }
+
+# Of its root spans and the exceptions it captures
+sub origin ($self) {'auto.http.mod_perl'}
 
 # Every request of the server gets its own scopes and root span, whatever
 # handles it (ModPerl::Registry or PerlRun scripts, handlers of any kind),
@@ -195,7 +197,7 @@ sub _start ($r) {
       $r->method, (split /\?/, $r->unparsed_uri // '/')[0]
     ),
     source => 'url',
-    origin => 'auto.http.mod_perl',
+    origin => __PACKAGE__->origin,
   );
   return;
 }
@@ -244,7 +246,7 @@ sub _finish ($r, $request) {
 sub _capture_handler_error ($last, $r, $request) {
   my $error = _unreported_error($last) // _unreported_error($r) // return;
   Sentry::Scope->get_current_scope->capture_exception($error,
-    { mechanism => { _MECHANISM->%* } });
+    { mechanism => { type => __PACKAGE__->origin, handled => 0 } });
   $request->fail;
   return;
 }

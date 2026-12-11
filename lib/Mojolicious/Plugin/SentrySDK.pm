@@ -34,6 +34,9 @@ Sentry::Internal::Stacktrace->register_frame_filter(
   layer => [qw(around_dispatch around_action)]
 );
 
+# Of its root spans and the exceptions it captures
+sub origin ($self) {'auto.http.mojolicious'}
+
 sub register ($self, $app, $conf) {
   # The release health of the application is that of its requests:
   # commands serving none (hypnotoad hot deploys and stops, routes, eval,
@@ -102,7 +105,7 @@ sub register ($self, $app, $conf) {
   $app->hook(
     around_action => set_subname(
       __PACKAGE__ . '::around_action' => sub ($next, $c, $action, $last) {
-        guarded(sub { _name_transaction($c) }) if $last;
+        guarded(sub { _describe_endpoint($c, $action) }) if $last;
         guarded(sub { _name_callbacks($c->app->routes, $action) });
         return $next->();
       }
@@ -132,12 +135,8 @@ sub register ($self, $app, $conf) {
             return
               if Sentry::Internal::Exception->new(thrown => $exception)
               ->is_reported(Sentry::Scope->get_isolation_scope);
-            Sentry::Scope->get_current_scope->capture_exception(
-              $exception,
-              {
-                mechanism => { type => 'auto.http.mojolicious', handled => 0 }
-              }
-            );
+            Sentry::Scope->get_current_scope->capture_exception($exception,
+              { mechanism => { type => __PACKAGE__->origin, handled => 0 } });
           }) if defined $exception;
 
           # Rendering the page may fail, too: the exception leaves the
@@ -266,7 +265,7 @@ sub _start_request ($c, $isolation) {
     name =>
       http_transaction_name($req->method, $req->url->path->to_abs_string),
     source => 'url',
-    origin => 'auto.http.mojolicious',
+    origin => __PACKAGE__->origin,
     hold   => 0,
   );
   $c->stash->{'sentry.request'} = $request;
@@ -343,10 +342,13 @@ sub _note_closed_connection ($isolation) {
   return;
 }
 
-sub _name_transaction ($c) {
+# The route and the action (controller method or named callback) that
+# answers
+sub _describe_endpoint ($c, $action) {
   my $request = $c->stash->{'sentry.request'} or return;
-  my $route   = $c->match->endpoint->to_string || '/';
-  $request->set_name(http_transaction_name($c->req->method, $route), 'route');
+  $request->set_route($c->match->endpoint->to_string || '/');
+  my $function = Sentry::Internal::Stacktrace->declared_name($action);
+  $request->set_function_name($function) if defined $function;
   return;
 }
 
@@ -422,7 +424,9 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 Captures exceptions and records a root span per request (op
 C<http.server>, origin C<auto.http.mojolicious>), named after method and
-route (e.g. C<GET /users/:id>, source C<route>), or after method and path
+route (e.g. C<GET /users/:id>, source C<route>, the route as
+C<http.route>, the controller method or named callback that ran as
+C<code.function.name>), or after method and path
 (e.g. C<GET /not-found>, ids and tokens replaced by C<*>) for requests
 that reach no action, with the attribute C<sentry.module.Mojolicious> (the
 version of Mojolicious). Static files get no span. The span ends with the
@@ -570,6 +574,11 @@ effect and passes the isolation scope. Returns the callback's result.
   my $config = $plugin->register(Mojolicious->new, \%options);
 
 Register Sentry in L<Mojolicious> application.
+
+=head2 origin
+
+C<auto.http.mojolicious>: the origin of its root spans and the mechanism
+of the exceptions it captures.
 
 =head1 SEE ALSO
 

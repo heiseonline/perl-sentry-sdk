@@ -103,12 +103,12 @@ for my $client (@clients) {
         [
           [
             [
-              'db.redis',
+              'db.query',
               q{SET 'user:*' [Filtered]},
               $db->(q{SET 'user:*' [Filtered]}),
               'ok', []
             ],
-            ['db.redis', q{GET 'user:*'}, $db->(q{GET 'user:*'}), 'ok', []],
+            ['db.query', q{GET 'user:*'}, $db->(q{GET 'user:*'}), 'ok', []],
           ],
           [
             $breadcrumb->(q{SET 'user:*' [Filtered]}),
@@ -128,7 +128,7 @@ for my $client (@clients) {
       is_deeply [tree($span), breadcrumbs()],
         [
           [
-            ['db.redis', q{GET 'user:*'}, $db->(q{GET 'user:4711'}), 'ok', []],
+            ['db.query', q{GET 'user:*'}, $db->(q{GET 'user:4711'}), 'ok', []],
             [
               'cache.get',
               'session:*',
@@ -139,7 +139,7 @@ for my $client (@clients) {
                 %$peer
               },
               'ok',
-              [['db.redis', q{GET 'session:*'}, $db->($session), 'ok', []]]
+              [['db.query', q{GET 'session:*'}, $db->($session), 'ok', []]]
             ],
           ],
           [$breadcrumb->(q{GET 'user:4711'}), $breadcrumb->($session)]
@@ -337,7 +337,7 @@ for my $client (@clients) {
                 'cache.item_size' => 5
               )->@*,
               [[
-                'db.redis',
+                'db.query',
                 q{SET 'cache:a' [Filtered]},
                 $db->(q{SET 'cache:a' [Filtered]}),
                 'ok', []
@@ -352,7 +352,7 @@ for my $client (@clients) {
                 'cache.ttl'       => 60
               )->@*,
               [[
-                'db.redis',
+                'db.query',
                 q{SETEX 'cache:b' [Filtered] [Filtered]},
                 $db->(q{SETEX 'cache:b' [Filtered] [Filtered]}),
                 'ok', []
@@ -365,7 +365,7 @@ for my $client (@clients) {
                 'cache.item_size' => 5
               )->@*,
               [[
-                'db.redis', q{GET 'cache:a'}, $db->(q{GET 'cache:a'}), 'ok', []
+                'db.query', q{GET 'cache:a'}, $db->(q{GET 'cache:a'}), 'ok', []
               ]]
             ],
             [
@@ -374,7 +374,7 @@ for my $client (@clients) {
                 q{GET 'cache:c'}, 'cache.hit' => false
               )->@*,
               [[
-                'db.redis', q{GET 'cache:c'}, $db->(q{GET 'cache:c'}), 'ok', []
+                'db.query', q{GET 'cache:c'}, $db->(q{GET 'cache:c'}), 'ok', []
               ]]
             ],
             [
@@ -385,7 +385,7 @@ for my $client (@clients) {
                 'cache.item_size' => 5
               )->@*,
               [[
-                'db.redis',
+                'db.query',
                 q{MGET 'cache:a' [Filtered]},
                 $db->(q{MGET 'cache:a' [Filtered]}),
                 'ok', []
@@ -399,7 +399,7 @@ for my $client (@clients) {
                 'cache.write' => true
               )->@*,
               [[
-                'db.redis',
+                'db.query',
                 q{DEL 'cache:a' [Filtered]},
                 $db->(q{DEL 'cache:a' [Filtered]}),
                 'ok', []
@@ -411,10 +411,10 @@ for my $client (@clients) {
                 q{DEL 'cache:c'}, 'cache.write' => false
               )->@*,
               [[
-                'db.redis', q{DEL 'cache:c'}, $db->(q{DEL 'cache:c'}), 'ok', []
+                'db.query', q{DEL 'cache:c'}, $db->(q{DEL 'cache:c'}), 'ok', []
               ]]
             ],
-            ['db.redis', q{GET 'other'}, $db->(q{GET 'other'}), 'ok', []],
+            ['db.query', q{GET 'other'}, $db->(q{GET 'other'}), 'ok', []],
           ];
       };
 
@@ -492,8 +492,8 @@ for my $client (@clients) {
           } children($span, $spans)
           ],
           [
-            ['cache.put', undef, 'db.redis', ('auto.db.redis') x 2],
-            ['cache.get', true,  'db.redis', ('auto.db.redis') x 2]
+            ['cache.put', undef, 'db.query', ('auto.db.redis') x 2],
+            ['cache.get', true,  'db.query', ('auto.db.redis') x 2]
           ];
       };
     };

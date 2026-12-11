@@ -24,9 +24,6 @@ use constant {
   _HTTP_INTERNAL_SERVER_ERROR => 500,
 };
 
-use constant _MECHANISM =>
-  { type => 'auto.http.cgi_application', handled => 0 };
-
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
@@ -61,6 +58,9 @@ sub new ($class, @args) {
     if defined $self->route && ref $self->route ne 'CODE';
   return $self;
 }
+
+# Of its root spans and the exceptions it captures
+sub origin ($self) {'auto.http.cgi_application'}
 
 # Every CGI::Application subclass of the process is instrumented, whether it
 # loads the plugin or not: applications that cannot be changed get the
@@ -290,9 +290,9 @@ sub _prerun ($c, $rm) {
     $state->{request} = Sentry::Instrumentation::Web::Request->begin(
       data => $data,
       defined $route
-      ? (name => _with_method($state, $route), source => 'route')
+      ? (route => $route)
       : (name => _transaction_name($c, $state, $rm), source => 'component'),
-      origin => 'auto.http.cgi_application',
+      origin => __PACKAGE__->origin,
     );
     _describe_run_mode($c, $rm, $rm);
 
@@ -333,6 +333,8 @@ sub _after_prerun ($c, @) {
   guarded(sub {
     $request->set_name(_transaction_name($c, $state, $mode), 'component');
     _describe_run_mode($c, $state->{requested_run_mode}, $mode);
+    my $function = _function_name($c, $mode);
+    $request->set_function_name($function) if defined $function;
   });
   return;
 }
@@ -356,6 +358,19 @@ use constant _UNKNOWN_RUN_MODE => '<unknown>';
 sub _run_mode ($modes, $rm) {
   return $rm if exists $modes->{$rm};
   return exists $modes->{AUTOLOAD} ? 'AUTOLOAD' : _UNKNOWN_RUN_MODE;
+}
+
+# The subroutine the run mode runs, as CGI::Application looks it up; an
+# anonymous one by the run mode. Undef if nothing serves it.
+sub _function_name ($c, $rm) {
+  my %modes = $c->run_modes;
+  my $mode  = _run_mode(\%modes, $rm);
+  return undef if $mode eq _UNKNOWN_RUN_MODE;
+  my $target = $modes{$mode};
+  my $code   = ref $target eq 'CODE' ? $target : $c->can($target);
+  return ref($c) . '::' . (ref $target ? $mode : $target) if !$code;
+  return Sentry::Internal::Stacktrace->declared_name($code)
+    // ref($c) . "::$mode";
 }
 
 # All of them, in order: a subroutine of several run modes is named after
@@ -519,7 +534,7 @@ sub _release_wrappings (@) {
 
 sub _capture_unhandled ($error) {
   Sentry::Scope->get_current_scope->capture_exception($error,
-    { mechanism => { _MECHANISM->%* } });
+    { mechanism => { type => __PACKAGE__->origin, handled => 0 } });
   return;
 }
 

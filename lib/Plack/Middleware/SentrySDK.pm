@@ -30,7 +30,9 @@ Sentry::Internal::Stacktrace->register_frame_filter(
 );
 
 use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
-use constant _MECHANISM => { type => 'auto.http.plack', handled => 0 };
+
+# Of its root spans and the exceptions it captures
+sub origin ($self) {'auto.http.plack'}
 
 # Options given to `enable` initialize the SDK, once, when the application
 # is built: in the parent process of preforking servers
@@ -63,7 +65,7 @@ sub call ($self, $env) {
         data   => $data,
         name   => http_transaction_name($env->{REQUEST_METHOD}, $data->path),
         source => 'url',
-        origin => 'auto.http.plack',
+        origin => __PACKAGE__->origin,
       );
     });
     return $self->app->($env) if !$request;
@@ -99,7 +101,7 @@ sub call ($self, $env) {
 # lost with the process.
 sub _fail ($env, $request, $error) {
   Sentry::Scope->get_current_scope->capture_exception($error,
-    { mechanism => { _MECHANISM->%* } })
+    { mechanism => { type => __PACKAGE__->origin, handled => 0 } })
     if defined $error && !$request->failed;
   $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR);
   return _release_after_response($env, $request)
@@ -231,5 +233,10 @@ adopted the request.
 =head2 call, prepare_app
 
 See L<Plack::Middleware>.
+
+=head2 origin
+
+C<auto.http.plack>: the origin of its root spans and the mechanism of the
+exceptions it captures.
 
 =cut
