@@ -101,7 +101,7 @@ my $slow_started;
 
     # Requests to the application itself; Mojolicious 9 does this already
     Scalar::Util::weaken($self->ua->server->app($self)->{app});
-    $self->routes->get('/ping')
+    $self->routes->get('/pong')
       ->to(cb => sub ($c) { $c->render(text => 'pong') });
     $self->routes->get('/named-callback')->to(cb => \&MyApp::status);
     $self->routes->get('/last-event-id')->to(
@@ -179,7 +179,7 @@ my $slow_started;
         Sentry::SDK->set_tag(step => "timer $id");
         Sentry::SDK->add_breadcrumb({ message => "timer $id" });
 
-        $self->ua->get_p('/ping')->then(sub (@) {
+        $self->ua->get_p('/pong')->then(sub (@) {
           Sentry::SDK->add_breadcrumb({ message => "promise $id" });
 
           # Mojo::Promise->timer is missing in Mojolicious 8.0
@@ -188,7 +188,7 @@ my $slow_started;
           return $timer;
         })->then(sub (@) {
           $self->ua->get(
-            '/ping' => sub (@) {
+            '/pong' => sub (@) {
               Sentry::SDK->set_context(request => { id => $id });
               Sentry::SDK->capture_message("done $id");
               $self->render(text => $id);
@@ -534,7 +534,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   # them after their route for their frames
   it 'gives the root span the action that ran' => sub {
     $t->get_ok($_)
-      for qw(/dies/nested/1 /bridged /named-callback /ping /ping);
+      for qw(/dies/nested/1 /bridged /named-callback /pong /pong);
     Mojo::IOLoop->one_tick while root_spans($http->requests)->@* < 5;
 
     is_deeply [map { [$_->{name}, $_->{attributes}{'code.function.name'}] }
@@ -543,8 +543,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         ['GET /dies/nested/:foo', 'MyApp::Controller::Foo::dies'],
         ['GET /bridged',          'MyApp::Controller::Foo::adds_breadcrumb'],
         ['GET /named-callback',   'MyApp::status'],
-        ['GET /ping',             undef],
-        ['GET /ping',             undef],
+        ['GET /pong',             undef],
+        ['GET /pong',             undef],
       ];
   };
 
@@ -1219,11 +1219,11 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
   it 'records no span for static files' => sub {
     $t->get_ok('/favicon.ico')->status_is(HTTP_OK);
-    $t->get_ok('/ping')->status_is(HTTP_OK);
+    $t->get_ok('/pong')->status_is(HTTP_OK);
     Mojo::IOLoop->one_tick while $http->requests->@* < 1;
 
     is_deeply [map { $_->{name} } root_spans($http->requests)->@*],
-      ['GET /ping'];
+      ['GET /pong'];
   };
 
   # The client gives up once the application has begun, not after a fixed
@@ -1292,7 +1292,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   # has the bytes the Content-Length announced. Before Mojolicious 9.52 every
   # response, since then only a streamed one, takes the daemon another write
   # cycle to finish, after which the connection is gone.
-  for my $path ('/ping', '/streamed') {
+  for my $path ('/pong', '/streamed') {
     it
       "ends the root span of $path closed after its last byte with its status"
       => sub {
@@ -1354,7 +1354,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       { address => $url->host, port => $url->port },
       sub ($loop, $error, $stream) {
         $stream->on(read => sub ($stream, $bytes) { $response .= $bytes });
-        $stream->write("GET /ping HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a"
+        $stream->write("GET /pong HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a"
             . "Connection: close\x0d\x0a\x0d\x0a");
       }
     );
@@ -1399,7 +1399,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       category => 'http',
       level    => 'info',
       data     => {
-        url                         => '/ping',
+        url                         => '/pong',
         'http.request.method'       => 'GET',
         'http.response.status_code' => HTTP_OK,
         'http.response.body.size'   => 4,

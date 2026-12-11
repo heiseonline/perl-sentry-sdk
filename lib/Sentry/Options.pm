@@ -43,7 +43,7 @@ my %VALIDATORS = (
       include_source_context propagate_traceparent record_sql_params
       send_client_reports send_default_pii send_in_tests
       strict_trace_continuation
-      trace_options_requests trust_incoming_sampling)
+      trace_health_checks trace_options_requests trust_incoming_sampling)
   ),
   (map { ($_ => \&_string) } qw(dist environment project_root server_name)),
   (map { ($_ => \&_strings) } qw(context_tags in_app_include in_app_exclude)),
@@ -136,6 +136,7 @@ my %DEFAULTS = (
   send_client_reports         => sub {1},
   shutdown_timeout            => \&_DEFAULT_SHUTDOWN_TIMEOUT,
   server_name                 => \&_hostname,
+  trace_health_checks         => sub {0},
   trace_ignore_status_codes   => sub { [] },
   trace_options_requests      => sub {0},
   transport_compression_level => \&_DEFAULT_COMPRESSION_LEVEL,

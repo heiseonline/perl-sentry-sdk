@@ -5,6 +5,11 @@ Revision history for Sentry-SDK
 
   Incompatible changes
 
+    - Health checks (e.g. GET /health, /healthz, /ping, /ready) are no
+      longer traced, matched by the patterns of Sentry's health check
+      filter; dashboards and alerts on them go empty. The new option
+      trace_health_checks traces them again.
+
     - Redis: the spans of commands have the op db.query (with
       db.system.name redis) instead of db.redis, which Sentry's
       conventions deprecate. Sentry tells Redis spans by db.system.name;

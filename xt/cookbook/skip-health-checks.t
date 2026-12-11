@@ -17,11 +17,12 @@ describe "Recipe: don't trace health checks, bots and static files" => sub {
     my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
     my $app    = mojo_app();
     $app->routes->any($_ => sub ($c) { $c->render(text => 'ok') })
-      for '/health', '/orders', '/app.css';
+      for '/health', '/status.txt', '/orders', '/app.css';
     $app->routes->get('/old' => sub ($c) { $c->redirect_to('/orders') });
     my $t = Test::Mojo->new($app);
 
     $t->get_ok('/health')->status_is(200);
+    $t->get_ok('/status.txt')->status_is(200);
     $t->get_ok('/app.css')->status_is(200);
     $t->get_ok('/orders' => { 'User-Agent' => 'Googlebot/2.1' })
       ->status_is(200);
