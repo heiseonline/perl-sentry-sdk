@@ -2,14 +2,17 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Recorded qw(breadcrumbs sent_spans start_root_span);
-use Local::Match    qw(is_matching anything);
-use Sentry::Instrumentation::HttpClient ();
-use Sentry::Internal::JSON              qw(true);
-use Sentry::Options                     ();
-use Sentry::SDK                         ();
-use Sentry::Test                        ();
-use Sentry::Test::Clock                 ();
+use Local::Recorded      qw(breadcrumbs sent_spans start_root_span);
+use Local::Match         qw(is_matching anything);
+use Sentry::Client::NoOp ();
+use Sentry::Instrumentation::HttpClient   ();
+use Sentry::Instrumentation::Web::Request ();
+use Sentry::Internal::JSON                qw(true);
+use Sentry::Options                       ();
+use Sentry::Scope                         ();
+use Sentry::SDK                           ();
+use Sentry::Test                          ();
+use Sentry::Test::Clock                   ();
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -452,6 +455,150 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
             stacktrace => { frames => anything(),       snapshot => true },
           }]
         };
+    };
+
+    # Retries and requests fanning out to a failing backend: the first
+    # failure of the request served is its event, the others are in its
+    # breadcrumbs
+    it 'captures a failure once per unit of work' => sub {
+      $sentry = start();
+
+      Sentry::SDK->with_isolation_scope(sub ($) {
+        respond(502, 'https://api.example.com/v1/items/1');
+        respond(502, 'https://api.example.com/v1/items/2');
+        respond(503, 'https://api.example.com/v1/items/1');
+        respond(502, 'https://other.example.com/');
+      });
+      Sentry::SDK->with_isolation_scope(sub ($) {
+        respond(502, 'https://api.example.com/v1/items/3');
+      });
+
+      is_deeply [
+        [
+          map { [$_->{request}{url}, $_->{contexts}{response}{status_code}] }
+            $sentry->events->@*
+        ],
+        $sentry->discarded_events
+        ],
+        [
+          [
+            ['https://api.example.com/v1/items/1', 502],
+            ['https://api.example.com/v1/items/1', 503],
+            ['https://other.example.com/',         502],
+            ['https://api.example.com/v1/items/3', 502],
+          ],
+          [{ reason => 'event_processor', category => 'error', quantity => 1 }]
+        ];
+    };
+
+    # Each starts a unit of work, as with_isolation_scope does
+    it_each 'captures a failure once per block of {name}' => [
+      {
+        name => 'continue_trace',
+        run  => sub ($code) {
+          Sentry::SDK->continue_trace({}, $code);
+        }
+      },
+      {
+        name => 'new_trace',
+        run  => sub ($code) {
+          Sentry::SDK->new_trace($code);
+        }
+      },
+    ] => sub ($row) {
+      $sentry = start();
+
+      $row->{run}->(sub ($) {
+        respond(502, 'https://api.example.com/v1/items/1');
+        respond(502, 'https://api.example.com/v1/items/2');
+      });
+      $row->{run}->(sub ($) {
+        respond(502, 'https://api.example.com/v1/items/3');
+      });
+
+      is_deeply [map { $_->{request}{url} } $sentry->events->@*],
+        [
+          'https://api.example.com/v1/items/1',
+          'https://api.example.com/v1/items/3'
+        ];
+    };
+
+    # What runs after the response (e.g. a cleanup) is the request's still
+    it 'captures a failure once per request, also after its end' => sub {
+      $sentry = start();
+
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+        my $request = Sentry::Instrumentation::Web::Request->begin(
+          name   => 'GET /items',
+          source => 'route'
+        );
+        respond(502, 'https://api.example.com/v1/items/1');
+        $request->finish(502);
+        respond(502, 'https://api.example.com/v1/items/2');
+      });
+
+      is_deeply [
+        [map { $_->{request}{url} } $sentry->events->@*],
+        $sentry->discarded_events
+        ],
+        [
+          ['https://api.example.com/v1/items/1'],
+          [{ reason => 'event_processor', category => 'error', quantity => 1 }]
+        ];
+    };
+
+    # Without client nothing is captured: nothing to count either
+    it 'counts nothing without client' => sub {
+      $sentry = start();
+      my $client = Sentry::Scope->get_client;
+
+      Sentry::SDK->with_isolation_scope(sub ($scope) {
+        $scope->set_client(Sentry::Client::NoOp->new);
+        respond(502);
+        $scope->set_client($client);
+        respond(502);
+      });
+
+      is_deeply [
+        [map { $_->{contexts}{response}{status_code} } $sentry->events->@*],
+        $sentry->discarded_events
+        ],
+        [[502], []];
+    };
+
+    # The first decides for the unit of work, as sampling would: dropped,
+    # the unit of work reports no failure of that server and status
+    it 'lets before_send decide on the first alone' => sub {
+      $sentry = start({ before_send => sub ($, $) {undef} });
+
+      Sentry::SDK->with_isolation_scope(sub ($) {
+        respond(502, 'https://api.example.com/v1/health');
+        respond(502, 'https://api.example.com/v1/items');
+      });
+
+      is_deeply [$sentry->events, $sentry->discarded_events],
+        [
+          [],
+          [
+            { reason => 'before_send',     category => 'error', quantity => 1 },
+            { reason => 'event_processor', category => 'error', quantity => 1 },
+          ]
+        ];
+    };
+
+    # A script or daemon without units of work would report a failure once
+    # for good
+    it 'captures every failure outside of units of work' => sub {
+      $sentry = start();
+
+      respond(502);
+      respond(502);
+
+      is_deeply [
+        [map { $_->{contexts}{response}{status_code} } $sentry->events->@*],
+        $sentry->discarded_events
+        ],
+        [[502, 502], []];
     };
 
     it 'lets before_send replace the fingerprint' => sub {

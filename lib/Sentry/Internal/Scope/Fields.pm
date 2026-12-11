@@ -128,9 +128,15 @@ my %FIELDS = (
     clear   => 0,            # by clear_breadcrumbs
   },
 
+  # Of isolation scopes: the unit of work they belong to, a token that
+  # with_isolation_scope and the start of a request give them. Shared by
+  # clones, e.g. the threads of Coro working for one request; the
+  # process's isolation scope has none, unless it serves a request (CGI).
+  _unit_of_work => { clone => 'share', merge => 'none', clear => 0 },
+
   # Set on the isolation scope of the process (outside of units of work):
   # the process its trace belongs to (see Sentry::Internal::Process->id).
-  # Clones are units of work of their own.
+  # Clones have traces of their own.
   _trace_owner => { clone => 'none', merge => 'none', clear => 0 },
 );
 

@@ -1769,6 +1769,27 @@ https://api.example.com`, `... 404 for GET
 https://api.example.com/items/*`. The spec leaves grouping open; a
 fingerprint set in ["before\_send"](#before_send) wins.
 
+A unit of work captures each such failure once, by the fingerprint the
+SDK gives it (not one ["before\_send"](#before_send) sets): retries and
+further calls to the failing backend make no more events. They are
+breadcrumbs of its later events, and count as `event_processor` in the
+client reports. Units of work are each request a web integration serves
+(CGI too) and the blocks of
+["with\_isolation\_scope"](#with_isolation_scope),
+["continue\_trace"](#continue_trace) and ["new\_trace"](#new_trace);
+threads of Coro belong to the one they were created in, so do timers and
+watchers set up in a request (e.g. a recurring one of a long poll), for
+as long as they run. A block of
+["with\_isolation\_scope"](#with_isolation_scope) in a request is a unit
+of work of its own. ["before\_send"](#before_send) and
+["sample\_rate"](#sample_rate) decide on the first alone: dropped, the
+unit of work reports none of that failure, for a server error none of
+that server and status. A unit of work that lasts (e.g.
+["with\_isolation\_scope"](#with_isolation_scope) around the loop of a
+daemon) captures a failure once for as long. Outside of units of work (a
+script, a daemon, a thread of Coro created outside of them), every
+failure is captured.
+
 Only responses of a server count: a request that got none (connection,
 TLS, timeout) is a span with status `error`, not an event, even if its
 client makes up a status for it (LWP::UserAgent's 500 with

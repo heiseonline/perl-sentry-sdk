@@ -9,6 +9,8 @@ BEGIN {
 use Coro;
 use Local::Event qw(message_event);
 use Local::Match qw(hex_id is_matching of_type timestamp);
+use Sentry::Instrumentation::HttpClient;
+use Sentry::Instrumentation::Web::Request;
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
@@ -29,6 +31,13 @@ sub in_unit ($name, $code) {
     $scope->set_tag(unit => $name);
     return $code->();
   });
+}
+
+# A response with status 502 to a request to $url
+sub fail_at ($url) {
+  my $http = Sentry::Instrumentation::HttpClient->new(origin => 'auto.test');
+  $http->record_response(undef, $http->request(GET => $url), status => 502);
+  return;
 }
 
 describe 'Sentry::Integration::Coro' => sub {
@@ -236,6 +245,71 @@ describe 'Sentry::Integration::Coro' => sub {
         ['first ended', undef,   undef],
         ['second',      undef,   undef],
         ['main',        undef,   undef],
+      ];
+  };
+
+  # Its coros are each their own isolation scope, the request is one:
+  # fanning out to a failing backend makes one event
+  it 'captures a failed request once per request across its coros' => sub {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+      my $request = Sentry::Instrumentation::Web::Request->begin(
+        name   => 'GET /items',
+        source => 'route'
+      );
+      my ($first, $second) = (
+        async { fail_at('https://api.example.com/items/1') },
+        async { fail_at('https://api.example.com/items/2') }
+      );
+      $first->join;
+      $second->join;
+      $request->finish(200);
+    });
+
+    is_deeply [
+      [map { $_->{request}{url} } $sentry->events->@*],
+      $sentry->discarded_events
+      ],
+      [
+        ['https://api.example.com/items/1'],
+        [{ reason => 'event_processor', category => 'error', quantity => 1 }]
+      ];
+  };
+
+  # A worker coro of a daemon, outside of any unit of work, lives long: a
+  # failure once for its whole life would hide the next outage
+  it 'captures every failed request of a coro outside of units of work' =>
+    sub {
+      my $worker = async {
+        fail_at('https://api.example.com/poll');
+        fail_at('https://api.example.com/poll');
+      };
+      $worker->join;
+
+      is_deeply [
+        [map { $_->{request}{url} } $sentry->events->@*],
+        $sentry->discarded_events
+      ],
+      [[('https://api.example.com/poll') x 2], []];
+    };
+
+  # Coros of a job share its unit of work, as those of a request do
+  it 'captures a failed request once per job across its coros' => sub {
+    Sentry::Scope->with_isolation_scope(sub ($) {
+      my ($first, $second) = (
+        async { fail_at('https://api.example.com/items/1') },
+        async { fail_at('https://api.example.com/items/2') }
+      );
+      $first->join;
+      $second->join;
+    });
+
+    is_deeply [
+      [map { $_->{request}{url} } $sentry->events->@*],
+      $sentry->discarded_events
+      ],
+      [
+        ['https://api.example.com/items/1'],
+        [{ reason => 'event_processor', category => 'error', quantity => 1 }]
       ];
   };
 };

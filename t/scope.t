@@ -369,6 +369,7 @@ describe 'Sentry::Scope' => sub {
         user                => { id => 1 },
         _hidden_breadcrumbs => { 1  => { message => 'hidden' } },
         _trace_owner        => Sentry::Internal::Process->id,
+        _unit_of_work       => \my $unit,
       );
     };
 
@@ -422,6 +423,7 @@ describe 'Sentry::Scope' => sub {
           user                   => 'copy',
           _hidden_breadcrumbs    => 'copy',
           _trace_owner           => 'none',
+          _unit_of_work          => 'same',
         };
     };
 
@@ -453,6 +455,7 @@ describe 'Sentry::Scope' => sub {
           user                   => 'none',
           _hidden_breadcrumbs    => 'other',
           _trace_owner           => 'same',
+          _unit_of_work          => 'same',
         };
     };
 

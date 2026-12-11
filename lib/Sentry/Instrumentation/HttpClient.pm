@@ -192,50 +192,56 @@ sub _without_trace_headers ($headers) {
 # headers and the values of the query come only with send_default_pii.
 sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
   my ($grouped_by, $fingerprint) = _failure($request, $status);
-  my %details    = $for_event ? $for_event->() : ();
-  my $scrubber   = $self->scrubber;
-  my $stacktrace = Sentry::Scope->get_client->current_stacktrace;
-  $stacktrace->snapshot(!!1);
-  # Headers name the user (cookies, IPs, user headers of proxies): personal
-  # data, as in the request data of web frameworks
-  my ($request_headers, $response_headers)
-    = $scrubber->send_default_pii
-    ? map { $_ && $_->%* ? $scrubber->headers($_) : undef }
-    _without_trace_headers($details{request_headers}),
-    $details{response_headers}
-    : ();
-  my $query = $scrubber->event_query($request->url->query);
+  Sentry::Instrumentation::HttpClient::FailedRequests->capture_once(
+    $fingerprint,
+    sub {
+      my %details    = $for_event ? $for_event->() : ();
+      my $scrubber   = $self->scrubber;
+      my $stacktrace = Sentry::Scope->get_client->current_stacktrace;
+      $stacktrace->snapshot(!!1);
+      # Headers name the user (cookies, IPs, user headers of proxies):
+      # personal data, as in the request data of web frameworks
+      my ($request_headers, $response_headers)
+        = $scrubber->send_default_pii
+        ? map { $_ && $_->%* ? $scrubber->headers($_) : undef }
+        _without_trace_headers($details{request_headers}),
+        $details{response_headers}
+        : ();
+      my $query = $scrubber->event_query($request->url->query);
 
-  Sentry::Scope->get_current_scope->capture_event(
-    {
-      level     => 'error',
-      exception => {
-        values => [{
-          type => 'HTTPClientError',
-          # The spec's message names no server: issues of different
-          # backends would look the same. It gets what the issue groups.
-          value => "HTTP Client Error with status code: $status $grouped_by",
-          mechanism  => { type => $self->origin, handled => true },
-          stacktrace => $stacktrace,
-        }]
-      },
-      request => {
-        method => $request->method,
-        url    => $request->bare_url,
-        defined $query && length $query ? (query_string => $query)      : (),
-        $request_headers                ? (headers => $request_headers) : (),
-      },
-      contexts => {
-        response => {
-          type        => 'response',
-          status_code => 0+ $status,
-          defined $body_size ? (body_size => $body_size)        : (),
-          $response_headers  ? (headers   => $response_headers) : (),
-        }
-      },
-      fingerprint => $fingerprint,
-    },
-    $details{hint} // {}
+      Sentry::Scope->get_current_scope->capture_event(
+        {
+          level     => 'error',
+          exception => {
+            values => [{
+              type => 'HTTPClientError',
+              # The spec's message names no server: issues of different
+              # backends would look the same. It gets what the issue groups.
+              value =>
+                "HTTP Client Error with status code: $status $grouped_by",
+              mechanism  => { type => $self->origin, handled => true },
+              stacktrace => $stacktrace,
+            }]
+          },
+          request => {
+            method => $request->method,
+            url    => $request->bare_url,
+            defined $query && length $query ? (query_string => $query) : (),
+            $request_headers ? (headers => $request_headers)           : (),
+          },
+          contexts => {
+            response => {
+              type        => 'response',
+              status_code => 0+ $status,
+              defined $body_size ? (body_size => $body_size)        : (),
+              $response_headers  ? (headers   => $response_headers) : (),
+            }
+          },
+          fingerprint => $fingerprint,
+        },
+        $details{hint} // {}
+      );
+    }
   );
   return;
 }
