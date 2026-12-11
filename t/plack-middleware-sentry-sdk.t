@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception);
 use Local::Spec;
 
 BEGIN {
@@ -60,15 +61,13 @@ sub summaries () {
       +{
         type   => $_->{type} // 'event',
         name   => $root ? $_->{name} : $_->{transaction},
-        source => $root ? $_->{attributes}{'sentry.segment.name.source'}
+        source => $root
+        ? $_->{attributes}{'sentry.segment.name.source'}
         : undef,
-        status  => $root ? $_->{status} : undef,
-        message => $_->{message}
-          // ($_->{exception} ? $_->{exception}{values}[-1]{value} : undef),
-        mechanism => $_->{exception}
-        ? $_->{exception}{values}[-1]{mechanism}{type}
-        : undef,
-        user => $root ? $_->{attributes}{'user.id'} : $_->{user},
+        status    => $root ? $_->{status} : undef,
+        message   => $_->{message} // thrown_exception($_)->{value},
+        mechanism => thrown_exception($_)->{mechanism}{type},
+        user      => $root ? $_->{attributes}{'user.id'} : $_->{user},
       }
     } sent_roots()->@*
   ];
@@ -398,7 +397,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
     is_deeply [
       map { [
         $_->{type} // 'event',
-        $_->{exception} && $_->{exception}{values}[-1]{mechanism}{type},
+        thrown_exception($_)->{mechanism}{type},
         _is_root($_)
         ? ($_->{status}, $_->{attributes}{'http.response.status_code'})
         : (undef, undef),

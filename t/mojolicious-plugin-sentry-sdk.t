@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception throw_frames);
 use Local::Spec;
 
 use Local::Options qw(with_options);
@@ -368,7 +369,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         $http->requests->@*], ['event', 'span'];
 
     is_deeply [
-      $http->requests->[0]{body}{exception}{values}[-1]{mechanism},
+      thrown_exception($http->requests->[0]{body})->{mechanism},
       $http->requests->[0]{body}{level}
       ],
       [
@@ -380,9 +381,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'sends the variables of the frames of an action' => sub {
     $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
 
-    my ($innermost)
-      = reverse $http->requests->[0]{body}{exception}{values}[-1]{stacktrace}
-      {frames}->@*;
+    my ($innermost) = reverse throw_frames($http->requests->[0]{body})->@*;
     my %vars = ($innermost->{vars} // {})->%*;
     $vars{'$self'} =~ s/\(0x\w+\)\z//;
     is_deeply [$innermost->{function}, \%vars],
@@ -521,7 +520,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       for '/dies', '/hook-dies', '/throws';
 
     my @exceptions
-      = map { $_->{body}{exception}{values}[-1] }
+      = map { thrown_exception($_->{body}) }
       grep  { $_->{envelope}{items}[0]{header}{type} eq 'event' }
       $http->requests->@*;
     my @innermost = map { $_->{stacktrace}{frames}[-1] } @exceptions[0, 1];

@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception);
 use Local::Spec;
 
 BEGIN {
@@ -73,7 +74,7 @@ sub exception_of_render ($name, %vars) {
   $transport->clear;
   eval { My::Shop::View::render($name, %vars); 1 }
     or Sentry::SDK->capture_exception($@);
-  return $transport->events->[0]{exception}{values}[-1];
+  return thrown_exception($transport->events->[0]);
 }
 
 # What Sentry groups by: the in-app frames, each by module (or file name

@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib", "$FindBin::RealBin/lib/fake-mod_perl";
+use Local::Event qw(thrown_exception);
 use Local::Spec;
 
 use Apache2::MPM;
@@ -68,16 +69,13 @@ sub summaries () {
       my $span       = $_->{type};
       my $attributes = $_->{attributes} // {};
       +{
-        type    => $_->{type} // 'event',
-        name    => $span ? $_->{name} : $_->{transaction},
-        source  => $attributes->{'sentry.segment.name.source'},
-        status  => $_->{status},
-        message => $_->{message}
-          // ($_->{exception} ? $_->{exception}{values}[-1]{value} : undef),
-        mechanism => $_->{exception}
-        ? $_->{exception}{values}[-1]{mechanism}{type}
-        : undef,
-        user => $span
+        type      => $_->{type} // 'event',
+        name      => $span ? $_->{name} : $_->{transaction},
+        source    => $attributes->{'sentry.segment.name.source'},
+        status    => $_->{status},
+        message   => $_->{message} // thrown_exception($_)->{value},
+        mechanism => thrown_exception($_)->{mechanism}{type},
+        user      => $span
         ? (
           defined $attributes->{'user.id'}
           ? { id => $attributes->{'user.id'} }

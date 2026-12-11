@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception);
 use Local::Spec;
 use Local::NeedsMojolicious;
 
@@ -308,7 +309,7 @@ sub describe_record ($record) {
   return ['root_span', request_name($record)] if $item eq 'span';
   return [$item,
     $payload->{message}
-      // ($payload->{exception}{values}[-1]{value} // '') =~ s/\n\z//r];
+      // (thrown_exception($payload)->{value} // '') =~ s/\n\z//r];
 }
 
 sub of_requests ($received) {

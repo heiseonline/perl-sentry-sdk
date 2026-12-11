@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception);
 use Local::Spec;
 
 use Local::Capture qw(capture);
@@ -225,7 +226,7 @@ PERL
         (
           $_ => [
             root_spans($run)->[0]->@{qw(status http_status)},
-            map { $_->{exception}{values}[-1]{value} } $run->{events}->@*
+            map { thrown_exception($_)->{value} } $run->{events}->@*
           ]
         )
       } keys %runs

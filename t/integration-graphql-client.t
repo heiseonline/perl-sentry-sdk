@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception);
 use Local::Spec;
 
 BEGIN {
@@ -95,7 +96,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
   my $events = sub () {
     return [
       map {
-        my $exception = $_->{exception}{values}[-1];
+        my $exception = thrown_exception($_);
         +{
           exception => { $exception->%{qw(type value mechanism)} },
           request   => $_->{request},

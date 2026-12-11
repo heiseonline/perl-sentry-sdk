@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(throw_frames throw_frame);
 use Local::Spec;
 
 BEGIN {
@@ -52,8 +53,7 @@ package My::View {
 sub frames_of_render (@options) {
   $sentry->clear;
   eval { My::View::render(@options); 1 } or Sentry::SDK->capture_exception($@);
-  my @frames = grep { $_->{in_app} }
-    $sentry->last_event->{exception}{values}[-1]{stacktrace}{frames}->@*;
+  my @frames = grep { $_->{in_app} } throw_frames($sentry->last_event)->@*;
   shift @frames
     while @frames && ($frames[0]{function} // '') ne 'My::View::render';
   return [
@@ -69,7 +69,7 @@ sub frames_of_render (@options) {
 sub template_frame_of_render (@options) {
   $sentry->clear;
   eval { My::View::render(@options); 1 } or Sentry::SDK->capture_exception($@);
-  return $sentry->last_event->{exception}{values}[-1]{stacktrace}{frames}[-1];
+  return throw_frame($sentry->last_event);
 }
 
 use constant RENDER => ['My::View', 'My::View::render'];

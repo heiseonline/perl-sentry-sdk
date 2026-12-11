@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(throw_frames throw_frame);
 use Local::Spec;
 
 use Local::Grouping::App;
@@ -32,8 +33,7 @@ sub fingerprints () {
 
 # The function of the innermost frame of each error
 sub functions () {
-  return [map { $_->{exception}{values}[-1]{stacktrace}{frames}[-1]{function} }
-      $sentry->events->@*];
+  return [map { throw_frame($_)->{function} } $sentry->events->@*];
 }
 
 *My::Controller::hello = sub ($c) { $c->render(text => 'hi') };
@@ -167,8 +167,7 @@ describe 'Grouping' => sub {
   it 'takes the source lines before_send leaves' => sub {
     start(
       before_send => sub ($event, $) {
-        delete $_->{context_line}
-          for $event->{exception}{values}[-1]{stacktrace}{frames}->@*;
+        delete $_->{context_line} for throw_frames($event)->@*;
         return $event;
       }
     );
@@ -225,10 +224,7 @@ describe 'Grouping' => sub {
       $t->get_ok("/$_/coupon")->status_is(500) for qw(account shop);
       is_deeply [
         fingerprints(),
-        [
-          map { $_->{exception}{values}[-1]{stacktrace}{frames}[-1]{module} }
-            $sentry->events->@*
-        ]
+        [map { throw_frame($_)->{module} } $sentry->events->@*]
         ],
         [
           [

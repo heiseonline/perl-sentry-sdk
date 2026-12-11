@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception);
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
@@ -761,7 +762,7 @@ describe 'Sentry::Client' => sub {
         'My::Error[40001]');
       $client->capture_exception($_) for $deadlock, $other;
 
-      is_deeply [map { $_->{exception}{values}[-1]{type} }
+      is_deeply [map { thrown_exception($_)->{type} }
           $transport->events_sent->@*], ['My::Error'];
     };
 
@@ -770,7 +771,7 @@ describe 'Sentry::Client' => sub {
       my $scope = Sentry::Scope->new;
       $scope->add_event_processor(
         sub ($event, $) {
-          $event->{exception}{values}[-1]{value} =~ s/keep/ignore/;
+          thrown_exception($event)->{value} =~ s/keep/ignore/;
           return $event;
         }
       );
