@@ -1,8 +1,9 @@
 package Sentry::Instrumentation::HttpClient::FailedRequests;
 use Sentry::Internal::Base -base;
 
-use Hash::Util::FieldHash                         qw(fieldhash);
-use Sentry::Internal::StatusCodes                 ();
+use Hash::Util::FieldHash         qw(fieldhash);
+use Sentry::Internal::HttpStatus  qw(FIRST_SERVER_ERROR TOO_MANY_REQUESTS);
+use Sentry::Internal::StatusCodes ();
 use Sentry::Internal::Tracing::PropagationTargets ();
 use Sentry::Internal::Transport::ClientReports    qw(EVENT_PROCESSOR);
 use Sentry::Scope                                 ();
@@ -30,12 +31,10 @@ sub of_options ($class, $options) {
   );
 }
 
-use constant { _FIRST_SERVER_ERROR => 500, _TOO_MANY_REQUESTS => 429 };
-
 # Server errors and throttling are the backend's, the same on each of its
 # endpoints and for each operation
 sub is_backend_failure ($class, $status) {
-  return $status >= _FIRST_SERVER_ERROR || $status == _TOO_MANY_REQUESTS;
+  return $status >= FIRST_SERVER_ERROR || $status == TOO_MANY_REQUESTS;
 }
 
 sub captures_status ($self, $status) {

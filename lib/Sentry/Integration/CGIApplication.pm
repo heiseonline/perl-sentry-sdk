@@ -4,6 +4,8 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Scalar::Util                    qw(blessed refaddr weaken);
 use Sentry::Integration::DieHandler ();
 use Sentry::Internal::Guard         ();
+use Sentry::Internal::HttpStatus
+  qw(FIRST_REDIRECTION FIRST_SERVER_ERROR FOUND INTERNAL_SERVER_ERROR NOT_FOUND OK);
 use Sentry::Internal::Integration::CGIApplication::Dispatch ();
 use Sentry::Instrumentation::Patcher                        ();
 use Sentry::Internal::Logger                                qw(logger);
@@ -16,14 +18,6 @@ use Sentry::Internal::Try                          qw(try_catch);
 use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::CGI ();
-
-use constant {
-  _HTTP_OK                    => 200,
-  _HTTP_MULTIPLE_CHOICES      => 300,
-  _HTTP_FOUND                 => 302,
-  _HTTP_NOT_FOUND             => 404,
-  _HTTP_INTERNAL_SERVER_ERROR => 500,
-};
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -487,7 +481,7 @@ sub _end_failed_request ($c, $state, $error) {
       _flush_response();
       return $request->release;
     }
-    $request->finish(_HTTP_INTERNAL_SERVER_ERROR)->release_before_response;
+    $request->finish(INTERNAL_SERVER_ERROR)->release_before_response;
   });
   return;
 }
@@ -509,7 +503,7 @@ sub _lacks_run_mode ($c, $state, $error) {
 }
 
 sub _end_not_found ($request) {
-  $request->finish(_HTTP_NOT_FOUND)->release_before_response if $request;
+  $request->finish(NOT_FOUND)->release_before_response if $request;
   return;
 }
 
@@ -558,8 +552,8 @@ sub _teardown ($c) {
 sub _is_answer ($http_status) {
   return
        defined $http_status
-    && $http_status >= _HTTP_MULTIPLE_CHOICES
-    && $http_status < _HTTP_INTERNAL_SERVER_ERROR;
+    && $http_status >= FIRST_REDIRECTION
+    && $http_status < FIRST_SERVER_ERROR;
 }
 
 # Nothing if the application prints its headers itself
@@ -570,7 +564,7 @@ sub _http_status ($c) {
   my %props    = $c->header_props;
   my ($status) = map { $props{$_} } grep {/\A-?status\z/i} keys %props;
   my ($code)   = ($status // '') =~ /\A\s*(\d{3})/;
-  return $code // ($type eq 'redirect' ? _HTTP_FOUND : _HTTP_OK);
+  return $code // ($type eq 'redirect' ? FOUND : OK);
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

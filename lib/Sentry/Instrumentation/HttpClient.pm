@@ -3,12 +3,14 @@ use Sentry::Internal::Base 'Sentry::Instrumentation';
 
 use Sentry::Instrumentation::HttpClient::FailedRequests ();
 use Sentry::Instrumentation::HttpClient::Request        ();
-use Sentry::Internal::JSON                              qw(true);
-use Sentry::Internal::Parameterize                      qw(parameterize_key);
-use Sentry::Internal::Tracing::SpanStart                ();
-use Sentry::Scope                                       ();
-use Sentry::Internal::Stacktrace                        ();
-use Sentry::Internal::Tracing::Baggage                  qw(with_sentry_entries);
+use Sentry::Internal::HttpStatus
+  qw(FIRST_CLIENT_ERROR FIRST_SERVER_ERROR FIRST_SUCCESS);
+use Sentry::Internal::JSON               qw(true);
+use Sentry::Internal::Parameterize       qw(parameterize_key);
+use Sentry::Internal::Tracing::SpanStart ();
+use Sentry::Scope                        ();
+use Sentry::Internal::Stacktrace         ();
+use Sentry::Internal::Tracing::Baggage   qw(with_sentry_entries);
 
 # Its frames sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -97,13 +99,6 @@ sub _w3c_traceparent ($sentry_trace) {
     ($sampled // '') eq '1' ? '01' : '00';
 }
 
-# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#spec-http-breadcrumbs
-use constant {
-  _FIRST_INFO_STATUS    => 200,
-  _FIRST_WARNING_STATUS => 400,
-  _FIRST_ERROR_STATUS   => 500,
-};
-
 # The response to $request (a Sentry::Instrumentation::HttpClient::Request):
 # the HTTP status and body size of its span, if any, the breadcrumb, and
 # the error of a failed request (see capture_failed_requests).
@@ -174,10 +169,11 @@ sub _add_request_source ($self, $span, $request) {
   return;
 }
 
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#spec-http-breadcrumbs
 sub _level ($status) {
-  return 'error'   if $status >= _FIRST_ERROR_STATUS;
-  return 'warning' if $status >= _FIRST_WARNING_STATUS;
-  return 'info'    if $status >= _FIRST_INFO_STATUS;
+  return 'error'   if $status >= FIRST_SERVER_ERROR;
+  return 'warning' if $status >= FIRST_CLIENT_ERROR;
+  return 'info'    if $status >= FIRST_SUCCESS;
   return undef;
 }
 

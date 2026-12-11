@@ -3,6 +3,7 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Errno                                          qw(ENOTCONN);
 use Sentry::Internal::AtExit                       ();
+use Sentry::Internal::HttpStatus                   qw(INTERNAL_SERVER_ERROR);
 use Sentry::Internal::Integration::CGI::Output     ();
 use Sentry::Internal::Process                      ();
 use Sentry::Internal::Runtime                      ();
@@ -10,8 +11,6 @@ use Sentry::Instrumentation::Web::CGIHeader        ();
 use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
-
-use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
 
 # The request this process serves, from the init on; forked children
 # inherit it, but neither serve nor end it
@@ -114,7 +113,7 @@ Sentry::Internal::AtExit->register(Sentry::Internal::AtExit::END_REQUESTS,
 # with syswrite)
 sub _http_status ($header, $failed) {
   return $header->http_status if $header->ended;
-  return $failed ? _HTTP_INTERNAL_SERVER_ERROR : undef;
+  return $failed ? INTERNAL_SERVER_ERROR : undef;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

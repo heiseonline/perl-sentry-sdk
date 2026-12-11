@@ -1,6 +1,8 @@
 package Sentry::Instrumentation::Web::CGIHeader;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::HttpStatus qw(FOUND OK);
+
 # Servers running CGI or FastCGI applications do not tell them the HTTP
 # status of their response: it is in the CGI header the application prints,
 # e.g. a Status header of its own
@@ -13,8 +15,6 @@ has _complete => !!0;
 
 # Beyond that, the output is no CGI header this understands
 use constant _MAX_HEADER => 8_192;
-
-use constant { _HTTP_OK => 200, _HTTP_FOUND => 302 };
 
 # Of non-parsed headers, and the Status header
 use constant _STATUS_LINES =>
@@ -43,8 +43,8 @@ sub _http_status ($header) {
     my ($status) = $header =~ $status_line;
     return $status if defined $status;
   }
-  return _HTTP_FOUND if $header =~ m{^Location:[ \t]*[a-z][a-z0-9+.-]*://}mi;
-  return $header =~ /^Location:/mi ? undef : _HTTP_OK;
+  return FOUND if $header =~ m{^Location:[ \t]*[a-z][a-z0-9+.-]*://}mi;
+  return $header =~ /^Location:/mi ? undef : OK;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

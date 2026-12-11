@@ -4,6 +4,7 @@ use Sentry::Internal::Base 'Plack::Middleware';
 use Sentry::Internal::Plack::Body                  ();
 use Plack::Util                                    ();
 use Sentry::Internal::Guard                        ();
+use Sentry::Internal::HttpStatus                   qw(INTERNAL_SERVER_ERROR);
 use Sentry::Integration::DieHandler                ();
 use Sentry::Internal::Runtime                      qw(PSGI);
 use Sentry::Scope                                  ();
@@ -28,8 +29,6 @@ Sentry::Internal::Stacktrace->register_frame_filter(
   kind  => Sentry::Internal::Stacktrace::SDK_CODE,
   layer => ['call']
 );
-
-use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
 
 # Of its root spans and the exceptions it captures
 sub origin ($self) {'auto.http.plack'}
@@ -103,7 +102,7 @@ sub _fail ($env, $request, $error) {
   Sentry::Scope->get_current_scope->capture_exception($error,
     { mechanism => { type => __PACKAGE__->origin, handled => 0 } })
     if defined $error && !$request->failed;
-  $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR);
+  $request->fail->finish(INTERNAL_SERVER_ERROR);
   return _release_after_response($env, $request)
     // $request->release_before_response;
 }

@@ -2,6 +2,7 @@ package Sentry::Integration::ModPerl;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use List::Util                             qw(any);
+use Sentry::Internal::HttpStatus           qw(FIRST_SERVER_ERROR);
 use Sentry::Internal::Logger               qw(logger);
 use Sentry::Internal::Runtime              qw(MOD_PERL);
 use Sentry::Scope                          ();
@@ -12,7 +13,6 @@ use Sentry::Instrumentation                qw(guarded);
 use Sentry::Instrumentation::Web::Request  qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::ModPerl ();
 
-use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
 use constant _AMBIGUOUS_INTERPRETER =>
   'Sentry::Integration::ModPerl does not know which servers this Perl'
   . ' interpreter serves, as virtual hosts have PerlOptions +Parent: add'
@@ -232,7 +232,7 @@ sub _finish ($r, $request) {
       level    => 'info',
       message  => 'The client closed the connection',
     });
-  } elsif ($status >= _HTTP_INTERNAL_SERVER_ERROR && !$request->failed) {
+  } elsif ($status >= FIRST_SERVER_ERROR && !$request->failed) {
     _capture_handler_error($last, $r, $request);
   }
 

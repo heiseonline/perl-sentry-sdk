@@ -1,12 +1,8 @@
 package Sentry::Internal::Transport::Response;
 use Sentry::Internal::Base -base;
 
-use constant {
-  _HTTP_OK                => 200,
-  _HTTP_MULTIPLE_CHOICES  => 300,
-  _HTTP_CONTENT_TOO_LARGE => 413,
-  _HTTP_TOO_MANY_REQUESTS => 429,
-};
+use Sentry::Internal::HttpStatus
+  qw(CONTENT_TOO_LARGE FIRST_REDIRECTION FIRST_SUCCESS TOO_MANY_REQUESTS);
 
 # What the transport needs to know of a response to an envelope, whatever
 # HTTP client sent it. Without status the request failed: error says why,
@@ -41,7 +37,7 @@ sub _scrub ($error) {
 
 sub is_success ($self) {
   my $status = $self->status // return 0;
-  return $status >= _HTTP_OK && $status < _HTTP_MULTIPLE_CHOICES;
+  return $status >= FIRST_SUCCESS && $status < FIRST_REDIRECTION;
 }
 
 sub is_network_error ($self) {
@@ -58,11 +54,11 @@ sub is_transient ($self) {
 }
 
 sub is_too_large ($self) {
-  return ($self->status // 0) == _HTTP_CONTENT_TOO_LARGE;
+  return ($self->status // 0) == CONTENT_TOO_LARGE;
 }
 
 sub is_rate_limited ($self) {
-  return ($self->status // 0) == _HTTP_TOO_MANY_REQUESTS;
+  return ($self->status // 0) == TOO_MANY_REQUESTS;
 }
 
 # For log messages

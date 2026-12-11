@@ -27,7 +27,7 @@ use constant _STATUSES => { ok => 1, error => 1 };
 
 # 4xx and 5xx responses are errors
 # Spec: foundations/client/integrations/http-client/#performance-spans
-use constant _FIRST_ERROR_STATUS => 400;
+use Sentry::Internal::HttpStatus qw(FIRST_CLIENT_ERROR);
 
 has name            => '';
 has trace_id        => sub { Sentry::Internal::Id::Trace->generate };
@@ -219,7 +219,7 @@ sub has_status ($self) { return defined $self->_status }
 
 sub set_http_status ($self, $status) {
   $self->set_attribute('http.response.status_code' => 0+ $status);
-  return $self->set_status($status >= _FIRST_ERROR_STATUS ? 'error' : 'ok');
+  return $self->set_status($status >= FIRST_CLIENT_ERROR ? 'error' : 'ok');
 }
 
 # The source of the name of a root span is its name_source

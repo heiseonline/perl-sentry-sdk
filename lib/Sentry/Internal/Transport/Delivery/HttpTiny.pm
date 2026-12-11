@@ -6,6 +6,7 @@ use Sentry::Internal::Base 'Sentry::Internal::Transport::Delivery';
 # not matter: verify_SSL is always passed.
 use HTTP::Tiny 0.076                      ();
 use Sentry::Internal::Clock               ();
+use Sentry::Internal::HttpStatus          qw(CLIENT_FAILED);
 use Sentry::Internal::Logger              qw(logger);
 use Sentry::Internal::Process             ();
 use Sentry::Internal::Transport::Response ();
@@ -155,10 +156,7 @@ sub _pause ($self, $seconds) {
 
 # HTTP::Tiny reports failures without response (connection, TLS, timeout)
 # like this, with the error as content
-use constant {
-  _INTERNAL_ERROR_STATUS => 599,
-  _INTERNAL_ERROR_REASON => 'Internal Exception',
-};
+use constant _INTERNAL_ERROR_REASON => 'Internal Exception';
 
 # The errors of HTTP::Tiny that may be gone a moment later: connecting (see
 # Sentry::Internal::Transport::Retry), the connection reset or closed without
@@ -206,7 +204,7 @@ sub _is_transient ($error) {
 }
 
 sub _response ($response) {
-  if ( $response->{status} == _INTERNAL_ERROR_STATUS
+  if ( $response->{status} == CLIENT_FAILED
     && $response->{reason} eq _INTERNAL_ERROR_REASON) {
     my $error = $response->{content};
     return Sentry::Internal::Transport::Response->new(
