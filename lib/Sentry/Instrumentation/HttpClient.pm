@@ -155,15 +155,14 @@ sub _records_spans () {
     ->is_recording;
 }
 
-use constant _MS_PER_SECOND => 1000;
-
 # https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource:
 # only where the response took longer than the threshold
 sub _add_request_source ($self, $span, $request) {
   my $frames = $request->caller_frames or return;
   return
-    if $span->elapsed * _MS_PER_SECOND <= Sentry::Scope->get_client->get_options
-    ->{http_request_source_threshold_ms} // 0;
+    if !$span->took_longer_than(
+      Sentry::Scope->get_client->get_options->{http_request_source_threshold_ms}
+    );
   $self->add_code_source($span, $frames);
   return;
 }

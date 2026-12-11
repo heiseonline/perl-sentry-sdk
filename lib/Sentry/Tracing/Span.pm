@@ -142,6 +142,10 @@ sub elapsed ($self) {
     : Sentry::Internal::Clock::now() - $self->start_timestamp;
 }
 
+sub took_longer_than ($self, $milliseconds) {
+  return Sentry::Internal::Clock::milliseconds($self->elapsed) > $milliseconds;
+}
+
 # Recorded spans are sampled; see Sentry::Tracing::NoopSpan for the others
 sub sampled      ($self) { !!1 }
 sub is_recording ($self) { !!1 }
@@ -639,6 +643,12 @@ Spans are started with L<Sentry::SDK/"start_span">.
 =head2 elapsed
 
 The seconds since the span started, by the monotonic clock.
+
+=head2 took_longer_than
+
+  $span->took_longer_than(100);
+
+Whether more milliseconds than given passed since the span started.
 
 =head2 root_span, is_root_span
 

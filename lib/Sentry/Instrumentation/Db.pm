@@ -8,19 +8,15 @@ use Sentry::Internal::Stacktrace ();
 # croak report the application's frames, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-use constant _MS_PER_SECOND => 1000;
-
 # A slow query names the code of the application that ran it, which
 # Sentry's Queries insight shows (Spec: telemetry/traces/#enabledbquerysource).
 # Called before the span finishes, inside the call of the application.
 sub add_query_source ($self, $span) {
   return if !$span || !$span->is_recording;
-  my $client  = Sentry::Scope->get_client;
-  my $options = $client->get_options;
+  my $options = Sentry::Scope->get_client->get_options;
   return
     if !$options->{enable_db_query_source}
-    || $span->elapsed * _MS_PER_SECOND
-    <= ($options->{db_query_source_threshold_ms} // 0);
+    || !$span->took_longer_than($options->{db_query_source_threshold_ms});
 
   $self->add_code_source($span,
     Sentry::Internal::Stacktrace->frames_from_caller);
