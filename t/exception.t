@@ -13,8 +13,9 @@ use Sentry::Scope;
 use Mock::Sentry::Transport::HTTP;
 
 use Exception::Class ('My::Exception::Class');
-use Local::Mock qw(spy);
-use POSIX       ();
+use Local::Capture qw(stderr_of);
+use Local::Mock    qw(spy);
+use POSIX          ();
 
 # Mojolicious is optional
 my $Has_mojolicious = eval { require Mojo::Exception; 1 };
@@ -122,6 +123,10 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
     $Frames_asked++;
     return [['main', 'x', 3, 'f']];
   }
+
+  package My::Unprintable;
+  use overload '""' => sub { die "no string\n" };
+  sub new { bless {}, shift }
 
   package My::Broken;
   sub new     { bless {}, shift }
@@ -870,8 +875,14 @@ DUMP
 
     # The SDK asks the object as it would without adapter
     it 'that die count as knowing nothing' => sub {
-      is_deeply described(
-        Sentry::Internal::Exception->new(thrown => My::Adapted::Broken->new)),
+      my $described;
+      stderr_of {
+        $described = described(Sentry::Internal::Exception->new(
+          thrown => My::Adapted::Broken->new
+        ));
+      };
+
+      is_deeply $described,
         {
           type    => 'My::Adapted::Broken',
           module  => 'My::Adapted::Broken',
@@ -889,6 +900,56 @@ DUMP
             cause   => undef,
           },
         };
+    };
+
+    it 'that die are logged' => sub {
+      Sentry::Internal::Exception->register_adapter('My::Adapted::Failing',
+        type => sub ($) { die "broken type\n" });
+      my $type;
+      my $stderr = stderr_of {
+        $type = Sentry::Internal::Exception->new(
+          thrown => bless {},
+          'My::Adapted::Failing'
+        )->type;
+      };
+
+      is_deeply [$type, $stderr],
+        [
+          'My::Adapted::Failing',
+          '[Sentry::Exception] ERROR: The type hook of the exception '
+          . "adapter of My::Adapted::Failing failed: broken type\n"
+        ];
+    };
+
+    it 'that die with what cannot be printed are logged as well' => sub {
+      Sentry::Internal::Exception->register_adapter(
+        'My::Adapted::Unprintable',
+        type => sub ($) { die My::Unprintable->new });
+      my $type;
+      my $stderr = stderr_of {
+        $type = Sentry::Internal::Exception->new(
+          thrown => bless {},
+          'My::Adapted::Unprintable'
+        )->type;
+      };
+
+      is_deeply [$type, $stderr =~ /failed: My::Unprintable=HASH\(0x\w+\)$/],
+        ['My::Adapted::Unprintable', 1];
+    };
+
+    # Its answer is one reference: a hook answering a list in list context
+    # must not have its first frame taken for all
+    it 'are asked for frames in scalar context' => sub {
+      my @frames = (['A', 'a.pl', 1, 'A::a'], ['B', 'b.pl', 2, 'B::b']);
+      Sentry::Internal::Exception->register_adapter('My::Adapted::Contextual',
+        frames => sub ($) { wantarray ? @frames : [@frames] });
+
+      my $exception = Sentry::Internal::Exception->new(
+        thrown => bless {},
+        'My::Adapted::Contextual'
+      );
+
+      is_deeply $exception->caller_frames, \@frames;
     };
 
     it 'registered again keep the hooks not given' => sub {
