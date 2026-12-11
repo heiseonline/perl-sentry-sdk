@@ -1566,13 +1566,22 @@ loaded when a deploy switches the directory. Debug output says where the
 release came from, or why a source was passed over. Under a test harness
 none is detected (see L</send_in_tests>): events of tests stay the same in
 a checkout and in CI. With a release, L</"RELEASE HEALTH"> sessions are
-sent; an empty C<release> sets none and detects none.
+sent; an empty C<release> sets none and detects none. Sentry strips
+releases with control characters (e.g. newlines, tabs), slashes or
+backslashes, longer than 200 bytes of UTF-8, or named C<.>, C<..> or
+C<latest> from events (see
+L<sentry-release-parser|https://github.com/getsentry/sentry-release-parser>):
+init dies on such a C<release> or C<SENTRY_RELEASE>.
 
 =head3 environment
 
-A free-form name such as C<production> or C<staging>, to tell events of
-the same release in different deployments apart. Defaults to the
-C<SENTRY_ENVIRONMENT> environment variable, else C<production>.
+A name such as C<production> or C<staging>, to tell events of the same
+release in different deployments apart. Defaults to the
+C<SENTRY_ENVIRONMENT> environment variable, else C<production>. Sentry
+strips environments with control characters, slashes or backslashes,
+longer than 64 bytes of UTF-8, or named C<.>, C<..> or C<None> (in any
+case) from events: init dies on such an C<environment> or
+C<SENTRY_ENVIRONMENT>.
 
 =head3 dist
 

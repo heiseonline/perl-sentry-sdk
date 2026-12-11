@@ -1,17 +1,18 @@
 package Sentry::Options;
 use Sentry::Internal::Base;
 
-use Carp                          ();
-use Cwd                           ();
-use Hash::Util                    qw(lock_hashref);
-use Hash::Util::FieldHash         qw(fieldhash);
-use List::Util                    qw(any uniq);
-use Scalar::Util                  qw(blessed looks_like_number refaddr);
-use Sentry::Env                   ();
-use Sentry::DSN                   ();
-use Sentry::Internal::Logger      qw(logger);
-use Sentry::Internal::Release     ();
-use Sentry::Internal::StatusCodes ();
+use Carp                           ();
+use Cwd                            ();
+use Hash::Util                     qw(lock_hashref);
+use Hash::Util::FieldHash          qw(fieldhash);
+use List::Util                     qw(any uniq);
+use Scalar::Util                   qw(blessed looks_like_number refaddr);
+use Sentry::Env                    ();
+use Sentry::DSN                    ();
+use Sentry::Internal::ApiAttribute qw(parse_environment parse_release);
+use Sentry::Internal::Logger       qw(logger);
+use Sentry::Internal::Release      ();
+use Sentry::Internal::StatusCodes  ();
 use Sentry::Internal::Tracing::IgnoreSpans ();
 use Sys::Hostname                          ();
 use Sentry::Internal::Try                  qw(try_catch);
@@ -46,12 +47,13 @@ my %VALIDATORS = (
       strict_trace_continuation
       trace_health_checks trace_options_requests trust_incoming_sampling)
   ),
-  (map { ($_ => \&_string) } qw(dist environment project_root server_name)),
+  (map { ($_ => \&_string) } qw(dist project_root server_name)),
   (map { ($_ => \&_strings) } qw(context_tags in_app_include in_app_exclude)),
   (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
   batch_flush_interval        => \&_batch_flush_interval,
   ca_certs                    => \&_readable_file,
   release                     => \&_release,
+  environment                 => \&_environment,
   http_timeout                => \&_positive_number,
   denylist                    => \&_patterns,
   disabled_integrations       => \&_integration_classes,
@@ -457,7 +459,20 @@ sub _string ($value) {
 # Empty: none, and none detected either (see for_init)
 sub _release ($value) {
   my $release = _string($value);
-  return length $release ? $release : undef;
+  return undef if !length $release;
+  return parse_release($release)->value_or(
+    sub ($reason, $) {
+      die "not a release Sentry takes: $reason\n";
+    }
+  );
+}
+
+sub _environment ($value) {
+  return parse_environment(_string($value))->value_or(
+    sub ($reason, $) {
+      die "not an environment Sentry takes: $reason\n";
+    }
+  );
 }
 
 # Copied as a whole by new, which a cycle would never end

@@ -527,6 +527,34 @@ describe 'Sentry::Options' => sub {
       ];
   };
 
+  # Sentry strips what it does not take from every event
+  it 'dies on a release or environment Sentry does not take' => sub {
+    local $ENV{SENTRY_RELEASE}     = '..';
+    local $ENV{SENTRY_ENVIRONMENT} = 'None';
+    my $for_init = dies { Sentry::Options->for_init({}) };
+
+    is_deeply [
+      error_of({ release => 'deploy/2', environment => 'x' x 65 }),
+      $for_init =~ s/ at \S+ line \d+\.\n\z//r,
+      error_of({ release => '', environment => 'my env' }),
+      ],
+      [
+        join("\n",
+            q{Invalid option environment, '}
+          . ('x' x 65)
+          . q{': not an}
+          . ' environment Sentry takes: too long',
+          q{Invalid option release, 'deploy/2': not a release Sentry takes:}
+          . ' contains a control character, slash or backslash'),
+        join("\n",
+            q{Invalid SENTRY_ENVIRONMENT 'None': not an environment Sentry}
+          . ' takes: a name Sentry reserves',
+          q{Invalid SENTRY_RELEASE '..': not a release Sentry takes:}
+          . ' a name Sentry reserves'),
+        undef,
+      ];
+  };
+
   # https://develop.sentry.dev/sdk/foundations/processing/batch-processor/:
   # at most 30 seconds, as the backend's span buffer groups spans within 60
   it 'limits batch_flush_interval to 30 seconds' => sub {

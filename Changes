@@ -29,6 +29,10 @@ Revision history for Sentry-SDK
       mode of CGI::Application ran (also one prerun_mode switched to),
       the controller method or named callback of Mojolicious.
 
+    - init dies on a release or environment (also from SENTRY_RELEASE,
+      SENTRY_ENVIRONMENT) that Sentry strips from events, e.g. a release
+      with a slash or an environment named None.
+
     - Sentry::DSN->parse validates the DSN and returns a Sentry::Result:
       ->value is the Sentry::DSN (and dies for an invalid one), ->reason
       says what is wrong; used as boolean it dies. An invalid dsn option
