@@ -187,6 +187,17 @@ jobs:
       - uses: ./.github/actions/develop-deps
       - run: .github/ci/prove-quietly -l xt/author/imports.t
 
+  private-subs:
+    name: Private subroutines
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/develop-deps
+      - run: .github/ci/prove-quietly -l xt/author/private-subs.t
+
   spec-compliance:
     name: Spec compliance manifest
     runs-on: ubuntu-latest

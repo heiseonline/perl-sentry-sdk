@@ -701,7 +701,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
       stderr_of { Sentry::Integration::MojoIOLoop->disable('test') };
       my $warnings = $warnings_of_failing_timer->();
-      Sentry::Integration::Base->_reset_disabled;
+      Sentry::Integration::Base->reset_disabled;
 
       is_deeply [scalar $warnings->@*, $transport->events_sent], [1, []];
     };

@@ -22,9 +22,15 @@ sub to_uuid ($self) {
 }
 
 # With or without dashes
-sub _hex_of ($class, $string) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
-  return undef
-    if $string
+sub parse ($class, $string) {
+  return $class->SUPER::parse(_without_dashes($string));
+}
+
+sub _without_dashes ($string) {
+  return $string
+    if !defined $string
+    || ref $string
+    || $string
     !~ /\A[[:xdigit:]]{8}(?:-?[[:xdigit:]]{4}){3}-?[[:xdigit:]]{12}\z/;
   return $string =~ tr/-//dr;
 }
@@ -53,6 +59,10 @@ Those of L<Sentry::Internal::Id>, and:
 
 As L<Sentry::Internal::Id/from_bytes>, with the bits of a random UUID (version 4)
 set.
+
+=head2 parse
+
+As L<Sentry::Internal::Id/parse>, also of UUIDs with dashes.
 
 =head2 to_uuid
 

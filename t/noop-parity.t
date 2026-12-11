@@ -20,28 +20,31 @@ use Sentry::Transport::Memory;
 # symbol table (subs defined in the package) and the POD (sections of
 # methods and functions): a new one fails here until it is added.
 
-# The =head2 names of the sections of functions and methods
-sub documented ($class) {
+# The =head2 names of the sections $sections matches, by default those of
+# functions and methods
+sub documented ($class, $sections = qr/\A(?:CLASS )?(?:METHODS|FUNCTIONS)\z/) {
   my $file = $INC{ ($class =~ s{::}{/}gr) . '.pm' };
   open my $pod, '<', $file or die "$file: $!";
   my ($section, @names);
   while (my $line = <$pod>) {
     $section = $1 if $line =~ /\A=head1 (.+)/;
-    next if ($section // '') !~ /\A(?:CLASS )?(?:METHODS|FUNCTIONS)\z/;
+    next if ($section // '') !~ $sections;
     push @names, split /,\s*/, $1 if $line =~ /\A=head2 (.+?)\s*\z/;
   }
   return grep {/\A[a-z][a-z0-9_]*\z/} @names;    # not "Options" etc.
 }
 
 # The subs of $class, not those it imported or generated for attributes,
-# nor the keyword `has` of Sentry::Internal::Base
+# nor the keyword `has` of Sentry::Internal::Base, nor those it documents
+# as for tests (not for applications)
 sub defined_subs ($class) {
   no strict 'refs';
-  my %attribute = map { ($_ => 1) } Sentry::Internal::Base::attributes($class);
+  my %excluded = map { ($_ => 1) } Sentry::Internal::Base::attributes($class),
+    documented($class, qr/\AFOR TESTS\z/);
   return grep {
          !/\A_/
       && $_ ne 'has'
-      && !$attribute{$_}
+      && !$excluded{$_}
       && defined &{"${class}::$_"}
       && B::svref_2object(\&{"${class}::$_"})->GV->STASH->NAME eq $class
   } keys %{"${class}::"};
@@ -204,8 +207,10 @@ my %API = (
         [update                      => { tags => { a => 1 } }],
       )
     ),
-    session_cookie      => [sub { $scope->()->session_cookie }, []],
-    get_span            => [sub { $scope->()->get_span },       [undef]],
+    session_cookie     => [sub { $scope->()->session_cookie }, []],
+    start_unit_of_work =>
+      [sub { $scope->()->start_unit_of_work }, ['Sentry::Scope']],
+    get_span            => [sub { $scope->()->get_span }, [undef]],
     propagation_context => [
       sub { $scope->()->propagation_context },
       ['Sentry::Internal::Tracing::PropagationContext']

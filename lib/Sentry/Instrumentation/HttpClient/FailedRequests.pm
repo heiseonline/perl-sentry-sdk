@@ -55,7 +55,7 @@ sub capture_once ($class, $failure, $capture) {
   my $client = Sentry::Scope->get_client;
   return if !$client->is_active;
   my $isolation = Sentry::Scope->get_isolation_scope;
-  my $unit      = $isolation->_unit_of_work // return $capture->();
+  my $unit      = $isolation->unit_of_work // return $capture->();
   my $key       = join "\0", $failure->@*;
   if (($Captured{$unit} //= {})->{$key}++) {
     $client->record_lost_event(EVENT_PROCESSOR, 'error');

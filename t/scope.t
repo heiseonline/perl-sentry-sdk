@@ -359,17 +359,17 @@ describe 'Sentry::Scope' => sub {
         level                  => 'fatal',
         propagation_context    =>
           Sentry::Internal::Tracing::PropagationContext->new,
-        request             => bless({}, 'My::Request'),
-        integration_data    => { 'My::Plugin' => { a => 1 } },
-        session             => bless({}, 'My::Session'),
-        span                => $span,
-        tags                => { tenant => 'acme' },
-        transaction_name    => 'import',
-        transaction_source  => 'task',
-        user                => { id => 1 },
-        _hidden_breadcrumbs => { 1  => { message => 'hidden' } },
-        _trace_owner        => Sentry::Internal::Process->id,
-        _unit_of_work       => \my $unit,
+        request            => bless({}, 'My::Request'),
+        integration_data   => { 'My::Plugin' => { a => 1 } },
+        session            => bless({}, 'My::Session'),
+        span               => $span,
+        tags               => { tenant => 'acme' },
+        transaction_name   => 'import',
+        transaction_source => 'task',
+        user               => { id => 1 },
+        hidden_breadcrumbs => { 1  => { message => 'hidden' } },
+        trace_owner        => Sentry::Internal::Process->id,
+        unit_of_work       => \my $unit,
       );
     };
 
@@ -421,9 +421,9 @@ describe 'Sentry::Scope' => sub {
           transaction_name       => 'same',
           transaction_source     => 'same',
           user                   => 'copy',
-          _hidden_breadcrumbs    => 'copy',
-          _trace_owner           => 'none',
-          _unit_of_work          => 'same',
+          hidden_breadcrumbs     => 'copy',
+          trace_owner            => 'none',
+          unit_of_work           => 'same',
         };
     };
 
@@ -453,9 +453,9 @@ describe 'Sentry::Scope' => sub {
           transaction_name       => 'none',
           transaction_source     => 'none',
           user                   => 'none',
-          _hidden_breadcrumbs    => 'other',
-          _trace_owner           => 'same',
-          _unit_of_work          => 'same',
+          hidden_breadcrumbs     => 'other',
+          trace_owner            => 'same',
+          unit_of_work           => 'same',
         };
     };
 

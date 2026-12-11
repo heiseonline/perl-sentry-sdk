@@ -19,6 +19,7 @@ use Sentry::Options                          ();
 use Sentry::Internal::Runtime                ();
 use Sentry::Internal::Guard                  ();
 use Sentry::Internal::Id::CheckIn            ();
+use Sentry::Internal::Init                   ();
 use Sentry::Scope                            ();
 use Sentry::Internal::Tracing::Baggage       ();
 use Sentry::Internal::Try                    ();
@@ -53,11 +54,11 @@ sub init ($package, $given_options = {}) {
   my $previous = $global->client;
   $global->set_client($client);
 
-  # E.g. by CGI::Application::Plugin::Sentry in a request a server
-  # integration began without client. Before SENTRY_TRACE, as when the
-  # request began with a client: SENTRY_TRACE then replaces the trace of
-  # its scope, not of its span.
-  Sentry::Instrumentation::Web::Request->_client_initialized if $client;    ## no critic (Subroutines::ProtectPrivateSubs)
+  # What waits for a client, e.g. a request a server integration began
+  # without (CGI::Application::Plugin::Sentry initializes in it). Before
+  # SENTRY_TRACE, as when the request began with a client: SENTRY_TRACE
+  # then replaces the trace of its scope, not of its span.
+  Sentry::Internal::Init->client_made($client) if $client;
 
   # A process started by a traced one, e.g. a job runner, continues its
   # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/).

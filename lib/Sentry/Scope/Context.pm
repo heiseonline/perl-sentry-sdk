@@ -65,7 +65,7 @@ sub enter ($class, $context) {
   return $token;
 }
 
-# Internal (Sentry::Scope->_reset, FastCGI): puts $context in effect in
+# Internal (Sentry::Scope->reset_scopes, FastCGI): puts $context in effect in
 # place of the active one. The tokens entered before still restore what
 # was in effect before them.
 sub replace ($class, $context) {

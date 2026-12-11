@@ -13,14 +13,10 @@ use Sentry::Internal::Tracing::SpanStart       ();
 use Sentry::Internal::Transport::ClientReports qw(NO_PARENT_SPAN);
 use Sentry::Internal::Try                      qw(try_catch);
 
-# Its frames sit between the application and the code it calls: carp and
-# croak report the application's frames, as without the SDK
+# Its frames sit between the application and the code it calls: carp,
+# croak and DBIx::Class report the application's frames, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
-
-# Likewise for DBIx::Class, which reports its exceptions at the first frame
-# outside of its packages and of those such a frame's package names here
-# (see DBIx::Class::Carp)
-sub _skip_namespace_frames ($class) {'^Sentry::'}    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+Sentry::Internal::Base::hide_from_dbix_class_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(guarded run_in_span);
 

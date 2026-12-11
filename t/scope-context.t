@@ -34,7 +34,7 @@ describe 'Sentry::Scope::Context' => sub {
   };
 
   after all => sub {
-    Sentry::Scope->_reset;
+    Sentry::Scope->reset_scopes;
   };
 
   describe 'new()' => sub {

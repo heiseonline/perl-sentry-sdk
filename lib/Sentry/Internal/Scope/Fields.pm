@@ -121,7 +121,7 @@ my %FIELDS = (
   # Breadcrumbs of the global and isolation scope that clear_breadcrumbs
   # hid from the events of this scope, by address. Holding them keeps the
   # address from being reused by a new breadcrumb.
-  _hidden_breadcrumbs => {
+  hidden_breadcrumbs => {
     default => sub { {} },
     clone   => 'hash',
     merge   => 'none',
@@ -132,12 +132,12 @@ my %FIELDS = (
   # with_isolation_scope and the start of a request give them. Shared by
   # clones, e.g. the threads of Coro working for one request; the
   # process's isolation scope has none, unless it serves a request (CGI).
-  _unit_of_work => { clone => 'share', merge => 'none', clear => 0 },
+  unit_of_work => { clone => 'share', merge => 'none', clear => 0 },
 
   # Set on the isolation scope of the process (outside of units of work):
   # the process its trace belongs to (see Sentry::Internal::Process->id).
   # Clones have traces of their own.
-  _trace_owner => { clone => 'none', merge => 'none', clear => 0 },
+  trace_owner => { clone => 'none', merge => 'none', clear => 0 },
 );
 
 my %CLONE = (

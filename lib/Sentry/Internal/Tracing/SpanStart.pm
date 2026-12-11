@@ -41,7 +41,7 @@ sub start ($scope, $options) {
     ? _child_span($client, $parent, $name, $attributes)
     : _root_span($client, $name, $attributes, %internal);
   $span->set_attributes($attributes)->add_links($links) if $span->is_recording;
-  return $span->_start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
+  return $span->start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
 }
 
 # A span ignored stands in for its parent
@@ -56,7 +56,7 @@ sub standing_parent ($parent) {
 # passes the trace on, as any span of the tree.
 sub start_unrecorded ($scope, $parent, $active) {
   return _unrecorded_child($parent)
-    ->_start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
+    ->start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
 }
 
 sub _unrecorded_child ($parent) {

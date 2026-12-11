@@ -72,7 +72,7 @@ sub run ($class, $options, $cb) {
     Sentry::Scope::Context->swap($before);
     # stop closes the client of the global scope: the case's, not the one
     # before, which start closed
-    $global->set_client(Sentry::Scope->_set_global_scope($global)->client);    ## no critic (Subroutines::ProtectPrivateSubs)
+    $global->set_client(Sentry::Scope->replace_global_scope($global)->client);
     $class->stop;
     1;
   };
@@ -94,7 +94,7 @@ sub reset ($self) {
 # next init closes it.
 sub _fresh_scopes () {
   my $client = Sentry::Scope->get_global_scope->client;
-  Sentry::Scope->_reset;    ## no critic (Subroutines::ProtectPrivateSubs)
+  Sentry::Scope->reset_scopes;
   Sentry::Scope->get_global_scope->set_client($client);
   return;
 }

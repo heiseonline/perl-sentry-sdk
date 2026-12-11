@@ -5,6 +5,7 @@ use Exporter                                           qw(import);
 use Sentry::Internal::StatusCodes                      ();
 use Scalar::Util                                       qw(weaken);
 use Sentry::Instrumentation                            qw(guarded);
+use Sentry::Internal::Init                             ();
 use Sentry::Internal::Logger                           qw(logger);
 use Sentry::Options                                    ();
 use Sentry::Internal::Runtime                          ();
@@ -88,7 +89,7 @@ sub begin ($class, %args) {
   # Without a client nothing of the request is sent, and most such
   # processes never get one: what needs the request read (its trace and
   # id) waits until init gives it one during the request, see
-  # _client_initialized. Until then it shares the trace of the process,
+  # _adopt_client. Until then it shares the trace of the process,
   # which costs no ids per request.
   my $has_client = Sentry::Scope->get_client->is_active;
 
@@ -99,7 +100,7 @@ sub begin ($class, %args) {
   my $current   = Sentry::Scope->get_current_scope;
   $_->set_span(undef)->set_transaction_name(undef) for $isolation, $current;
   $isolation->clear_breadcrumbs->last_event_id(undef);
-  $isolation->request($self)->_start_unit_of_work;
+  $isolation->request($self)->start_unit_of_work;
   weaken($self->_isolation($isolation)->{_isolation});
   $self->session(_start_session($isolation));
 
@@ -145,11 +146,13 @@ sub begin ($class, %args) {
   );
 }
 
-# Called by Sentry::SDK->init: the request in effect began without client,
+# Sentry::SDK->init made a client: the request in effect began without,
 # and gets what needed one, as if it had had it from its start. Its span
 # stays one that records nothing: the client came after the request began.
-sub _client_initialized ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
-  my $self = $class->current or return;
+Sentry::Internal::Init->on_client(sub ($) { _adopt_client() });
+
+sub _adopt_client () {
+  my $self = __PACKAGE__->current or return;
   return if !$self->_awaits_client;
   $self->_awaits_client(!!0);
   my $isolation = $self->_isolation or return;

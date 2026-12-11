@@ -58,7 +58,7 @@ describe 'An integration whose preconditions fail' => sub {
   before each => sub {
     Sentry::Instrumentation::Patcher::restore_all();
     Sentry::Internal::Integration->reset_installed;
-    Sentry::Integration::Base->_reset_disabled;
+    Sentry::Integration::Base->reset_disabled;
   };
 
   it 'is disabled with one warning and leaves the code alone' => sub {
@@ -154,7 +154,7 @@ describe "The SDK's own I/O" => sub {
   before each => sub {
     Sentry::Instrumentation::Patcher::restore_all();
     Sentry::Internal::Integration->reset_installed;
-    Sentry::Integration::Base->_reset_disabled;
+    Sentry::Integration::Base->reset_disabled;
   };
 
   it 'is left alone by patched methods' => sub {

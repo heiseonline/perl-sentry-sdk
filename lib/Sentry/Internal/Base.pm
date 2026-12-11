@@ -19,9 +19,9 @@ use constant _FEATURES => qw(signatures state unicode_strings);
 # Attributes are hash entries, so moving to perl's `class` feature later
 # only changes the declarations.
 
-my %Declared;             # classes made by import, i.e. of the SDK
-my %Unknown_arguments;    # package => die or warn, for it and its subclasses
-my %Check;                # class => { policy, known arguments }; new is hot
+my %Declared;          # classes made by import, i.e. of the SDK
+my %Unknown_arguments; # package => die, warn or code, for it and its subclasses
+my %Check;             # class => { policy, known arguments }; new is hot
 
 sub import ($class, $base = undef) {
 
@@ -88,6 +88,18 @@ sub hide_from_carp ($package) {
   return;
 }
 
+# DBIx::Class::Carp skips frames by a class method of their package, its
+# only interface for it: those of the SDK, from the package's frames on.
+# A sub of the package's own (a closure: a new one for each), which
+# clean_namespace keeps.
+sub hide_from_dbix_class_carp ($package) {
+  my $name    = "${package}::_skip_namespace_frames";
+  my $pattern = '^Sentry::';
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  *{$name} = set_subname($name, sub ($) {$pattern});
+  return;
+}
+
 # Unknown arguments are mistakes, e.g. a misspelt name that would silently
 # do nothing: see unknown_arguments
 sub new ($class, @args) {
@@ -96,23 +108,25 @@ sub new ($class, @args) {
   return $self if !$check->{policy};
 
   my @unknown = grep { !$check->{known}{$_} } keys $self->%*;
-  $self->_reject_unknown_arguments(sort @unknown) if @unknown;
+  _reject_unknown($self, $check->{policy}, sort @unknown) if @unknown;
   return $self;
 }
 
-# The names the constructor takes: the attributes. Classes taking others
-# override it.
-sub _arguments ($class) {
+# The names the constructor takes: the attributes, not the methods (e.g.
+# setup of an integration is no option). Classes taking others override it.
+sub arguments ($class) {
   return attributes($class);
 }
 
 # What the constructors of a package and its subclasses do with unknown
-# arguments: die, or warn (once per class and names) and leave them out.
+# arguments: die, or warn (once per class and names) and leave them out,
+# or call a code ref with the class and the names, which dies its own way.
 # Classes of the SDK die by default; subclasses the application makes (e.g.
 # of Sentry::Transport, with `use parent`) take what they like.
 sub unknown_arguments ($package, $policy) {
-  croak "Unknown arguments either die or warn, not $policy"
-    if $policy ne 'die' && $policy ne 'warn';
+  croak
+    "Unknown arguments either die or warn (or a code ref decides), not $policy"
+    if ref $policy ne 'CODE' && $policy ne 'die' && $policy ne 'warn';
   $Unknown_arguments{$package} = $policy;
   %Check = ();
   return;
@@ -126,10 +140,9 @@ sub _check ($class) {
       $policy = $Unknown_arguments{$ancestor};
       last;
     }
-    +{
-      policy => $policy,
-      known  => { map { ($_ => !!1) } $class->_arguments }
-    };
+    # Not asked of classes taking anything: theirs may mean another thing
+    my %known = $policy ? map { ($_ => !!1) } $class->arguments : ();
+    +{ policy => $policy, known => \%known };
   };
 }
 
@@ -138,10 +151,10 @@ sub _check ($class) {
   my %warned;
   use constant _MAX_WARNINGS => 100;
 
-  sub _reject_unknown_arguments ($self, @unknown) {
+  sub _reject_unknown ($self, $policy, @unknown) {
     my $class = ref $self;
-    croak "$class: unknown arguments @unknown"
-      if $Check{$class}{policy} eq 'die';
+    $policy->($class, @unknown)                if ref $policy eq 'CODE';
+    croak "$class: unknown arguments @unknown" if $policy ne 'warn';
 
     delete $self->@{@unknown};
     my $key = "$class @unknown";
@@ -247,16 +260,19 @@ warning instead (once per class and names), for classes the application
 creates from data of its own (spans); C<unknown_arguments($package, 'die')>
 extends the check to subclasses made without C<Sentry::Internal::Base> (integrations
 of the application). Other subclasses made without it take any argument.
-Classes taking arguments other than their attributes override
-C<_arguments>, classes rejecting them their own way
-C<_reject_unknown_arguments($self, @names)>.
+C<unknown_arguments($package, sub ($class, @names) { ... })> rejects
+them with an error of the class's own: the code dies. Classes taking
+arguments other than their attributes override the class method
+C<arguments>, which returns the names the constructor takes.
 
 C<clean_namespace($package)> removes the functions a public package
 imported, and C<has>, once it is compiled: they would be callable as its
 methods. Calls compiled before keep working.
 
 C<hide_from_carp($package)> makes L<Carp> skip the frames of a package
-whose subroutines wrap calls of the application.
+whose subroutines wrap calls of the application;
+C<hide_from_dbix_class_carp($package)> makes L<DBIx::Class::Carp> skip
+those of the SDK from the package's frames on.
 
 C<has> creates accessors: without argument they return the value, with one
 they set it and return the object. For a method the class defines itself,

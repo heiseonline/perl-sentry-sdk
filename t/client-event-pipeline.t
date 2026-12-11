@@ -179,7 +179,7 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
 
   it 'counts a step that dies as failure of the SDK, naming it' => sub {
     stub('Sentry::Internal::Client::EventPipeline',
-      '_step_grouping', sub { die "broken\n" });
+      'step_grouping', sub { die "broken\n" });
 
     is_deeply $outcome->(sub { $client->capture_message('x') }),
       [
@@ -192,7 +192,7 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
   it 'counts a step dropping what it never should as failure of the SDK' =>
     sub {
       stub('Sentry::Internal::Client::EventPipeline',
-        '_step_grouping', sub {undef});
+        'step_grouping', sub {undef});
 
       is_deeply $outcome->(sub { $client->capture_message('x') }),
       [

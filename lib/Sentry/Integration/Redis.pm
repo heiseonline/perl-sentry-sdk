@@ -81,7 +81,9 @@ my %CLIENT = (
     },
   },
   'Redis::Fast' => {
-    server   => sub ($redis) { $Fast_server{$redis} },
+    server => sub ($redis) { $Fast_server{$redis} },
+
+    # Kept in C; __get_data is the only way to it (see incompatibility)
     database => sub ($redis) { $redis->__get_data->{current_database} },
     reply    => sub ($command, $want, @result) { @result[0, 1] },
   },

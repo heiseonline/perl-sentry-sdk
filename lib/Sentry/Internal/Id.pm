@@ -21,7 +21,7 @@ use overload
 # own
 
 # All zeros is invalid in the W3C trace context: "no trace"
-use constant _ZERO_IS_VALID => !!0;
+use constant ZERO_IS_VALID => !!0;
 
 # Where ids come from: random bytes, unless a test made them reproducible
 # with use_source. Held weakly, like the source of Sentry::Internal::Clock.
@@ -54,11 +54,10 @@ sub from_bytes ($class, $bytes) {
 sub parse ($class, $string) {
   return $string if blessed $string && ref $string eq $class;
   return undef   if !defined $string || ref $string;
-  my $hex    = $class->_hex_of($string) // return undef;
   my $digits = 2 * $class->BYTES;
-  return undef if $hex                            !~ /\A[0-9a-fA-F]{$digits}\z/;
-  return undef if !$class->_ZERO_IS_VALID && $hex !~ /[^0]/;
-  return $class->_new(lc $hex);
+  return undef if $string !~ /\A[0-9a-fA-F]{$digits}\z/;
+  return undef if !$class->ZERO_IS_VALID && $string !~ /[^0]/;
+  return $class->_new(lc $string);
 }
 
 sub to_string ($self) {
@@ -67,11 +66,6 @@ sub to_string ($self) {
 
 sub TO_JSON ($self) {
   return $self->to_string;
-}
-
-# The hex digits of a string as written
-sub _hex_of ($class, $string) {
-  return $string;
 }
 
 sub _new ($class, $value) {
@@ -133,6 +127,10 @@ The length of the id in bytes, defined by each subclass.
 =head2 KIND
 
 What the id identifies, e.g. C<trace_id>, defined by each subclass.
+
+=head2 ZERO_IS_VALID
+
+Whether an id of all zeros is valid: false, unless a subclass says so.
 
 =head1 FUNCTIONS
 

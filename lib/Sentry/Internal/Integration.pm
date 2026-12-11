@@ -185,7 +185,7 @@ sub reset_installed ($package) {
 }
 
 # For tests
-sub _waiting_clients ($package, $class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+sub waiting_clients ($package, $class) {
   return scalar keys(($Waiting{$class} // {})->%*);
 }
 

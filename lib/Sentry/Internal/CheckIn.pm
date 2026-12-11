@@ -28,9 +28,12 @@ has duration       => undef;    # seconds
 has monitor_config => undef;    # a Sentry::Internal::CheckIn::MonitorConfig
 has trace_id       => undef;
 
+Sentry::Internal::Base::unknown_arguments(__PACKAGE__,
+  sub ($, @unknown) { _invalid "Unknown check-in arguments: @unknown" });
+
 # Dies with the reason if the arguments do not make a check-in Sentry
 # accepts: Sentry::SDK warns, so mistakes show up at the first run, not as
-# missing check-ins. Unknown ones first, see _reject_unknown_arguments.
+# missing check-ins. Unknown ones first.
 # %args: monitor_slug, status, check_in_id (default: a new one), duration,
 # monitor_config, trace_id.
 sub new ($class, %args) {
@@ -62,10 +65,6 @@ sub new ($class, %args) {
     && !(blessed $config
       && $config->isa('Sentry::Internal::CheckIn::MonitorConfig'));
   return $self;
-}
-
-sub _reject_unknown_arguments ($self, @unknown) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
-  _invalid "Unknown check-in arguments: @unknown";
 }
 
 sub _is_non_negative ($value) {
