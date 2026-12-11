@@ -575,17 +575,24 @@ sub _names_code ($package) {
     && $package !~ _PATH_PACKAGE;
 }
 
-# Packages numbered in the order they are made, which differs between
-# processes: Eval::Closure's sandboxes, Class::MOP's anonymous classes and
-# roles (METACLASS::__ANON__::SERIAL::N, e.g. of roles applied to objects)
-use constant _NUMBERED_SANDBOX => qr/\A(Eval::Closure::Sandbox)_[0-9]+\z/;
-use constant _NUMBERED_ANON =>
-  qr/\A(\w+(?:::\w+)*::__ANON__::SERIAL)::[0-9]+\z/;
+# Packages whose names differ between processes, each with the part that
+# stays: Eval::Closure's sandboxes and Class::MOP's anonymous classes and
+# roles (METACLASS::__ANON__::SERIAL::N, e.g. of roles applied to objects),
+# numbered in the order they are made; Mojolicious's proxy classes of helper
+# namespaces (the methods of $c->helpers, of "reply" in
+# $c->reply->exception), named after the MD5 of the namespace and the
+# renderer's address. The namespace is lost; the helper itself is the next
+# frame.
+use constant _UNSTABLE_PACKAGES => (
+  qr/\A(Eval::Closure::Sandbox)_[0-9]+\z/,
+  qr/\A(\w+(?:::\w+)*::__ANON__::SERIAL)::[0-9]+\z/,
+  qr/\A(Mojolicious::Renderer::Helpers)::[0-9a-f]{32}\z/,
+);
 
 sub _stable_package ($package) {
   return undef if !defined $package;
-  return $package =~ s/${\_PATH_PACKAGE}/$1/r =~ s/${\_NUMBERED_SANDBOX}/$1/r
-    =~ s/${\_NUMBERED_ANON}/$1/r;
+  $package =~ s/$_/$1/ for _PATH_PACKAGE, _UNSTABLE_PACKAGES;
+  return $package;
 }
 
 # Moose's method modifiers are all named Class::MOP::Class:::around (or

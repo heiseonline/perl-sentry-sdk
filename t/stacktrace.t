@@ -251,6 +251,47 @@ describe 'Sentry::Internal::Stacktrace' => sub {
       }
     }
 
+    # Mojolicious names the proxy class of a helper namespace after the
+    # address of the renderer, which differs per start
+    it 'names the methods of Mojolicious helper namespaces stably' => sub {
+      my $proxy = 'Mojolicious::Renderer::Helpers::'
+        . '0123456789abcdef0123456789abcdef';
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          [
+            'Mojolicious::Renderer', '/lib/Mojolicious/Renderer.pm',
+            76,                      'My::Helpers::__ANON__'
+          ],
+          ['My::App', '/app/lib/My/App.pm', 7, "${proxy}::exception"],
+          ['main',    '/app/script',        9, 'My::App::run'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [
+          [undef,     9, undef],
+          ['My::App', 7, 'My::App::run'],
+          [
+            'Mojolicious::Renderer', 76,
+            'Mojolicious::Renderer::Helpers::exception'
+          ],
+        ];
+    };
+
+    it 'names the methods of helper namespaces as Mojolicious makes them' =>
+      sub {
+        return pass 'needs Mojolicious' unless eval { require Mojolicious; 1 };
+        my $renderer = Mojolicious->new->renderer;
+        $renderer->add_helper(
+          'my.trace' => sub ($) { Sentry::Internal::Stacktrace->from_caller });
+        my $stacktrace = $renderer->get_helper('my')->(undef)->trace;
+
+        is_deeply [grep {/::Helpers::/}
+        map { $_->function // () } $stacktrace->frames->@*],
+        ['Mojolicious::Renderer::Helpers::trace'];
+      };
+
     it 'leaves out frames of the SDK and of helpers' => sub {
       my $stacktrace = Sentry::Internal::Stacktrace->new(
         origin        => $origin,

@@ -3,6 +3,14 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Frames of Mojolicious's helper namespaces (e.g. reply in
+    $c->reply->exception) name their function
+    Mojolicious::Renderer::Helpers::exception: the proxy class's name
+    holds the MD5 of the renderer's address, which differs with every
+    start of the application and between hosts. Errors without frames of
+    application code, which Sentry groups by all frames, got a new issue
+    per start. Those issues group anew once.
+
   - A Mojo::Exception thrown with throw under Mojolicious up to 8.18
     gets the frame of its throw as innermost frame: that throw traced
     from the caller of the throwing subroutine on, so the stack trace
