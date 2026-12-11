@@ -12,7 +12,7 @@ use Sentry::Internal::Runtime                          ();
 use Sentry::Internal::Attributes                       qw(header_attributes);
 use Sentry::Scope                                      ();
 use Sentry::Internal::ReleaseHealth::Session           qw(REQUEST);
-use Sentry::Internal::Tracing::IgnoreSpans             ();
+use Sentry::Internal::Tracing::SpanStart               ();
 use Sentry::Tracing::NoopSpan                          ();
 use Sentry::Internal::Transport::ClientReports         qw(EVENT_PROCESSOR);
 use Sentry::Internal::Transport::Queue                 ();
@@ -404,16 +404,16 @@ sub _rename ($self, $name, $source) {
   return $span;
 }
 
-# ignore_spans decides when a span starts, but a server integration starts
-# the request's before the framework knows its route: matched once it does,
-# the span is dropped with its children (counted as ignored)
+# ignore_spans and health checks are decided when a span starts, but a
+# server integration starts the request's before the framework knows its
+# route: matched once it does, the span is dropped with its children
+# (counted as ignored)
 sub _ignore_route ($span) {
   return if !$span->is_recording;
-  my $patterns = Sentry::Scope->get_client->get_options->{ignore_spans};
   $span->ignore
-    if $patterns->@*
-    && Sentry::Internal::Tracing::IgnoreSpans->of($patterns)
-    ->matches($span->get_name, $span->get_attributes);
+    if Sentry::Internal::Tracing::SpanStart::ignores_root_span(
+      Sentry::Scope->get_client->get_options,
+      $span->get_name, $span->get_attributes);
   return;
 }
 

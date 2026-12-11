@@ -374,14 +374,14 @@ More: [`release`](https://metacpan.org/pod/Sentry::SDK#release) · [Releases in 
 <details>
 <summary><a id="recipe-skip-health-checks"></a><b>Don't trace health checks, bots and static files</b></summary>
 
-Monitoring probes and crawlers fill the performance views and use up the span quota. The root span of a request starts with what describes the request (`url.path`, `user_agent.original`, `http.request.method` …), so `ignore_spans` drops these requests before anything of them is recorded. `trace_ignore_status_codes` drops those answered with a redirect or "not found", which scanners cause in masses:
+Monitoring probes and crawlers fill the performance views and use up the span quota. Health checks are not traced by default: requests named like the patterns of Sentry's health check filter (`*/health`, `*/healthz`, `*/ping`, `*/ready`, `*healthcheck*` …) are dropped as if `ignore_spans` matched them, unless `trace_health_checks` is set. For anything else, the root span of a request starts with what describes the request (`url.path`, `user_agent.original`, `http.request.method` …), so `ignore_spans` drops these requests before anything of them is recorded. `trace_ignore_status_codes` drops those answered with a redirect or "not found", which scanners cause in masses:
 
 <!-- recipe: skip-health-checks -->
 ```perl
 Sentry::SDK->init({
   traces_sample_rate => 0.2,
   ignore_spans       => [
-    { attributes => { 'url.path' => qr{/health\z|\.(?:css|js|png|svg|ico)\z} } },
+    { attributes => { 'url.path' => qr{/status\.txt\z|\.(?:css|js|png|svg|ico)\z} } },
     { attributes => { 'user_agent.original' => qr/bot|crawler|spider/i } },
   ],
   trace_ignore_status_codes => [[301, 303], [305, 399], [401, 404]],
@@ -390,7 +390,7 @@ Sentry::SDK->init({
 
 These requests no longer appear in Sentry's traces; errors in them are still reported. Requests of method `OPTIONS` (CORS preflights) are not traced anyway, unless `trace_options_requests` is set. To drop requests by headers their root span does not carry, `traces_sampler` gets the request unscrubbed, with all its headers.
 
-More: [`ignore_spans`](https://metacpan.org/pod/Sentry::SDK#ignore_spans) · [`trace_ignore_status_codes`](https://metacpan.org/pod/Sentry::SDK#trace_ignore_status_codes) · [`traces_sampler`](https://metacpan.org/pod/Sentry::SDK#traces_sampler)
+More: [`ignore_spans`](https://metacpan.org/pod/Sentry::SDK#ignore_spans) · [`trace_health_checks`](https://metacpan.org/pod/Sentry::SDK#trace_health_checks) · [`trace_ignore_status_codes`](https://metacpan.org/pod/Sentry::SDK#trace_ignore_status_codes) · [`traces_sampler`](https://metacpan.org/pod/Sentry::SDK#traces_sampler)
 
 </details>
 
@@ -819,6 +819,7 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `before_send` | | change or drop events |
 | `before_send_span` | | change spans |
 | `ignore_errors`, `ignore_spans` | | drop errors by class or message, spans by name or attributes |
+| `trace_health_checks` | off | trace requests named like health checks (`GET /health`, `GET /ping` …), by the patterns of Sentry's health check filter |
 | `trace_propagation_targets` | all URLs | where outgoing requests carry the trace headers |
 | `capture_failed_requests` | on (the spec: off) | responses with a status of `failed_request_status_codes` (500–599) become errors; headers and query values only with `send_default_pii` |
 | `in_app_include` | | modules that are your application's code |

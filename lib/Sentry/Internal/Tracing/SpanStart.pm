@@ -2,6 +2,7 @@ package Sentry::Internal::Tracing::SpanStart;
 use Sentry::Internal::Base;
 
 use Sentry::Internal::Logger                      qw(logger);
+use Sentry::Internal::Tracing::HealthChecks       qw(is_health_check);
 use Sentry::Internal::Tracing::IgnoreSpans        ();
 use Sentry::Internal::Tracing::PropagationContext ();
 use Sentry::Internal::Tracing::Sampling           qw(decide_sampling);
@@ -16,7 +17,8 @@ use Sentry::Tracing::Span                         ();
 # its isolation scope continues (e.g. of an incoming request), or the one
 # given by an integration; others start a trace of their own: a process
 # starting one per job must not put all into one trace. Spans matching
-# ignore_spans and those of traces not sampled are not recorded.
+# ignore_spans, root spans of health checks (unless trace_health_checks)
+# and those of traces not sampled are not recorded.
 #
 # Sentry::Scope is loaded already: it calls this.
 sub start ($scope, $options) {
@@ -71,7 +73,9 @@ sub _child_span ($client, $parent, $name, $attributes) {
   return Sentry::Tracing::NoopSpan->new(
     parent => $parent,
     reason => Sentry::Internal::Transport::ClientReports::IGNORED
-  ) if $root->is_ignored || _is_ignored($client, $name, $attributes);
+    )
+    if $root->is_ignored
+    || _is_ignored($client->get_options, $name, $attributes);
   return Sentry::Tracing::Span->new(
     trace_id       => $parent->trace_id,
     parent_span_id => $parent->span_id,
@@ -92,7 +96,7 @@ sub _root_span ($client, $name, $attributes, %internal) {
   $attributes->{'sentry.segment.name.source'} //= 'custom';
 
   my $options = $client->get_options;
-  if (_is_ignored($client, $name, $attributes)) {
+  if (ignores_root_span($options, $name, $attributes)) {
 
     # Its trace is not recorded here: callees should not record it either
     return Sentry::Tracing::NoopSpan->new(
@@ -138,8 +142,17 @@ sub _root_span ($client, $name, $attributes, %internal) {
   );
 }
 
-sub _is_ignored ($client, $name, $attributes) {
-  my $patterns = $client->get_options->{ignore_spans};
+# Also of a root span renamed once started (e.g. a request to its route).
+# A request is matched by its path as it starts, so that the services it
+# calls get the negative decision; one a route names otherwise (GET
+# /users/up for GET /users/:name) is dropped as well.
+sub ignores_root_span ($options, $name, $attributes) {
+  return _is_ignored($options, $name, $attributes)
+    || (!$options->{trace_health_checks} && is_health_check($name));
+}
+
+sub _is_ignored ($options, $name, $attributes) {
+  my $patterns = $options->{ignore_spans};
   return
        $patterns
     && $patterns->@*
@@ -167,5 +180,13 @@ spans.
 =head2 start
 
   my $span = Sentry::Internal::Tracing::SpanStart::start($scope, \%options);
+
+=head2 ignores_root_span
+
+  my $ignored = Sentry::Internal::Tracing::SpanStart::ignores_root_span(
+    $options, $name, $attributes);
+
+Whether a root span of that name and attributes is not recorded: by
+C<ignore_spans>, or as a health check unless C<trace_health_checks>.
 
 =cut

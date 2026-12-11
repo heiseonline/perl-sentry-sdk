@@ -713,7 +713,8 @@ L<attributes at span start|https://develop.sentry.dev/sdk/telemetry/spans/#attri
 L</ignore_spans> drops spans by name and these attributes;
 L</traces_sampler> gets them, too, and the request unscrubbed with all its
 headers, and can return 0. Requests of method C<OPTIONS> get no root span
-(see L</trace_options_requests>), and L</trace_ignore_status_codes> drops
+(see L</trace_options_requests>), health checks are ignored (see
+L</trace_health_checks>), and L</trace_ignore_status_codes> drops
 those answered with a status of no interest. A decision taken
 later, e.g. once the run mode of a request is known, ignores the request's
 spans with L</ignore_current_request>.
@@ -1481,7 +1482,7 @@ L</failed_request_status_codes>, L</failed_request_targets>
 =item Tracing
 
 L</traces_sample_rate>, L</traces_sampler>, L</before_send_span>,
-L</ignore_spans>, L</trace_ignore_status_codes>,
+L</ignore_spans>, L</trace_health_checks>, L</trace_ignore_status_codes>,
 L</trace_options_requests>, L</functions_to_trace>,
 L</"enable_db_query_source, db_query_source_threshold_ms">,
 L</"enable_http_request_source, http_request_source_threshold_ms">,
@@ -2254,6 +2255,30 @@ called are beyond recall. Empty by default, as the spec requires for an
 option introduced in a minor release; the spec recommends
 C<[[301, 303], [305, 399], [401, 404]]> for most frameworks, which scanning
 bots fill with requests of no use for debugging.
+
+=head3 trace_health_checks
+
+  Sentry::SDK->init({ trace_health_checks => 1 });
+
+Whether root spans named like health checks are recorded; off by
+default. The names are those Sentry's inbound filter for health checks
+matches (where a project enables it), which dynamic sampling
+deprioritizes as well (see
+L<Deprioritize Health Checks|https://develop.sentry.dev/application-architecture/dynamic-sampling/biases/#deprioritize-health-checks>):
+matched as a whole and ignoring case by the patterns C<*healthcheck*>,
+C<*health-check*>, C<*heartbeat*>, C<*/health>, C<*/healthy>,
+C<*/healthz>, C<*/health_check>, C<*/_health>, C<*/[_health]>,
+C<*/live>, C<*/livez>, C<*/ready>, C<*/readyz>, C<*/ping>, C<*/up>
+(each also with a trailing C</>), C<*/actuator/health> and
+C<*/manage/health> (also with a path after them), e.g. C<GET /healthz> or
+C<GET /api/ping/>. Such root spans are ignored like those of
+L</ignore_spans>, as they start and when a request is renamed to its
+route: nothing in them is recorded, they pass on a negative sampling
+decision and count as C<ignored> in the client reports. Errors are
+captured as in any other request. A request is matched by its path as
+it starts, so that the services it calls are told: one a route names
+otherwise is dropped as well (C<GET /sign/up>, even as C<GET
+/sign/:step>).
 
 =head3 trace_options_requests
 

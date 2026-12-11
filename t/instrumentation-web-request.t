@@ -798,6 +798,96 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
     };
   };
 
+  # Named like Sentry's inbound filter for health checks drops: when it
+  # starts, or once renamed to its route
+  describe 'of a health check' => sub {
+    my $serve = sub ($name, $route = undef) {
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+        my $request = begin(name => $name);
+        Sentry::SDK->start_span({ name => 'step' })->end;
+        $request->set_route($route) if defined $route;
+        $request->finish(200);
+      });
+      Sentry::SDK->flush;
+      return [
+        [map { $_->{name} } $transport->spans->@*],
+        $transport->discarded_events
+      ];
+    };
+
+    it 'is not recorded, counted as ignored' => sub {
+      is_deeply [$serve->('POST /healthz'), $serve->('POST /app', '/ping')],
+        [
+          [[], [{ reason => 'ignored', category => 'span', quantity => 2 }]],
+          [[], [{ reason => 'ignored', category => 'span', quantity => 4 }]],
+        ];
+    };
+
+    # By the path it starts with, as a route may come too late for the
+    # requests it makes. Sentry's filter would keep GET /users/:name.
+    it 'is told by its path at its start, also if a route follows' => sub {
+      is_deeply $serve->('POST /users/up', '/users/:name'),
+        [[], [{ reason => 'ignored', category => 'span', quantity => 2 }]];
+    };
+
+    # Spec: foundations/trace-propagation/#spec-default-propagation
+    it 'passes on a negative decision, whatever its name source' => sub {
+      my %propagated;
+      for my $start (
+        [name  => 'GET /health', source => 'url'],
+        [route => '/health'],
+        [name  => 'GET /health', source => 'custom']
+      ) {
+        Sentry::Instrumentation::Web::Request->in_scopes(sub ($scope) {
+          my $request = begin(@$start);
+          my ($traceparent) = Sentry::Scope->trace_propagation;
+          $propagated{"@$start"}
+            = [$traceparent =~ /-([01])\z/, $request->span->is_recording];
+          $request->finish(200);
+        });
+      }
+      Sentry::SDK->flush;
+
+      is_deeply [\%propagated, $transport->discarded_events],
+        [
+          {
+            map { ($_ => ['0', !!0]) } 'name GET /health source url',
+            'route /health',
+            'name GET /health source custom'
+          },
+          [{ reason => 'ignored', category => 'span', quantity => 3 }]
+        ];
+    };
+
+    it 'sends its errors with its trace' => sub {
+      my $trace;
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($scope) {
+        my $request = begin(name => 'GET /health');
+        Sentry::SDK->capture_message('unhealthy');
+        $trace = $scope->propagation_context;
+        $request->finish(503);
+      });
+      Sentry::SDK->flush;
+      my ($event) = sent->@*;
+
+      is_deeply [
+        $event->{message} // $event->{logentry}{formatted},
+        $event->{contexts}{trace}{trace_id}
+        ],
+        ['unhealthy', "@{[ $trace->trace_id ]}"];
+    };
+
+    it 'is traced with trace_health_checks' => sub {
+      Sentry::SDK->init({
+        transport           => $transport,
+        traces_sample_rate  => 1,
+        trace_health_checks => 1,
+      });
+
+      is_deeply $serve->('POST /healthz'), [['step', 'POST /healthz'], []];
+    };
+  };
+
   # Spec: telemetry/traces/#traceignorestatuscodes
   describe 'answered with a status of trace_ignore_status_codes' => sub {
     my $serve = sub (@statuses) {

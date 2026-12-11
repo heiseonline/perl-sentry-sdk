@@ -55,6 +55,7 @@ sub default_options () {
     send_client_reports         => 1,
     shutdown_timeout            => 2,
     server_name                 => hostname(),
+    trace_health_checks         => 0,
     trace_ignore_status_codes   => [],
     trace_options_requests      => 0,
     transport_compression_level => 6,
