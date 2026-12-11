@@ -9,6 +9,7 @@ use Sentry::Internal::Id::Trace                ();
 use Sentry::Internal::JSON                     qw(false true);
 use Sentry::Internal::Logger                   qw(logger);
 use Sentry::Internal::Process                  ();
+use Sentry::Internal::SpanStatus               ();
 use Sentry::Internal::Transport::ClientReports ();
 use Sentry::Internal::Value                    qw(described);
 
@@ -22,12 +23,6 @@ Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'warn');
 # A span records the first flags evaluated in it
 # Spec: foundations/client/integrations/feature-flags/#tracking-feature-flag-evaluations
 use constant MAX_FLAGS => 10;
-
-use constant _STATUSES => { ok => 1, error => 1 };
-
-# 4xx and 5xx responses are errors
-# Spec: foundations/client/integrations/http-client/#performance-spans
-use Sentry::Internal::HttpStatus qw(FIRST_CLIENT_ERROR);
 
 has name            => '';
 has trace_id        => sub { Sentry::Internal::Id::Trace->generate };
@@ -204,10 +199,14 @@ sub set_name ($self, $name, $source = undef) {
   return $self;
 }
 
-sub get_status ($self) { return $self->_status // 'ok' }
+sub get_status ($self) {
+  return $self->_status // Sentry::Internal::SpanStatus::OK->value;
+}
 
+# A string of the application's, or one of Sentry::Internal::SpanStatus
 sub set_status ($self, $status) {
-  return $self->_status($status) if _STATUSES->{ $status // '' };
+  my $known = Sentry::Internal::SpanStatus->parse($status);
+  return $self->_status($known->value) if $known;
   logger->warn(
     "Ignoring the span status '@{[ $status // 'undef' ]}': ok or error");
   return $self;
@@ -219,7 +218,7 @@ sub has_status ($self) { return defined $self->_status }
 
 sub set_http_status ($self, $status) {
   $self->set_attribute('http.response.status_code' => 0+ $status);
-  return $self->set_status($status >= FIRST_CLIENT_ERROR ? 'error' : 'ok');
+  return $self->set_status(Sentry::Internal::SpanStatus->from_http($status));
 }
 
 # The source of the name of a root span is its name_source

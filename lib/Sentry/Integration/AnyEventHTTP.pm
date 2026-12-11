@@ -5,9 +5,10 @@ use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(weaken);
 use Sentry::Internal::HttpStatus
   qw(CLIENT_CANCELLED CLIENT_FAILED CLIENT_STATUS);
-use Sentry::Internal::Guard ();
-use Sentry::Instrumentation qw(guarded);
-use Sentry::Scope::Context  ();
+use Sentry::Internal::Guard      ();
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Scope::Context       ();
+use Sentry::Internal::SpanStatus ();
 
 sub origin ($self) {'auto.http.anyevent_http'}
 
@@ -195,7 +196,8 @@ sub _real_headers ($headers) {
 # The span status of a request without response: one the application
 # cancelled did not fail
 sub _failure ($headers) {
-  return !$headers || $headers->{Status} == CLIENT_CANCELLED ? 'ok' : 'error';
+  return Sentry::Internal::SpanStatus->from_failed($headers
+      && $headers->{Status} != CLIENT_CANCELLED);
 }
 
 # AnyEvent::HTTP's own statuses come without a response (no HTTPVersion),

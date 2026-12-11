@@ -7,6 +7,7 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 use Sentry::Instrumentation      ();
 use Sentry::Internal::HttpStatus qw(CLIENT_FAILED);
+use Sentry::Internal::SpanStatus ();
 
 sub origin ($self) {'auto.http.http_tiny'}
 
@@ -129,7 +130,7 @@ sub _record ($self, $span, $request, $response, $hint_request) {
   my $status = ref $response eq 'HASH'
     && !_is_internal_error($response) ? $response->{status} : undef;
 
-  $span->set_status('error') if $span && !$status;
+  $span->set_status(Sentry::Internal::SpanStatus::ERROR) if $span && !$status;
   $self->instrumentation->record_response(
     $span, $request,
     status    => $status,

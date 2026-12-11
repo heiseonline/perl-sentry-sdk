@@ -2,6 +2,7 @@ package Sentry::Tracing::NoopSpan;
 use Sentry::Internal::Base 'Sentry::Tracing::Span';
 
 use Sentry::Internal::Transport::ClientReports ();
+use Sentry::Internal::SpanStatus               ();
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#noop-span
 # A span that is not recorded: its trace is not sampled (or tracing is
@@ -64,7 +65,7 @@ sub trace_id ($self, @) { return $self->_trace->trace_id }
 sub span_id  ($self, @) { return $self->_trace->span_id }
 
 sub get_name       ($self)    {''}
-sub get_status     ($self)    {'ok'}
+sub get_status     ($self)    { Sentry::Internal::SpanStatus::OK->value }
 sub has_status     ($self)    { !!0 }
 sub get_attributes ($self)    { {} }
 sub get_attribute  ($self, $) {undef}

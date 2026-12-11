@@ -1,6 +1,8 @@
 package Sentry::Integration::ArchiveZip;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
+use Sentry::Internal::SpanStatus ();
+
 sub origin ($self) {'auto.file.archive_zip'}
 
 # Archive::Zip's status codes: methods return them instead of dying
@@ -75,8 +77,9 @@ sub _in_operation ($self, $op, $file, $code) {
     { op => $op, defined $name ? (description => $name) : () },
     $code,
     sub ($span, $error, $status = undef) {
-      return                     if !$span;
-      $span->set_status('error') if defined $status && $status != _AZ_OK;
+      return if !$span;
+      $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+        if defined $status && $status != _AZ_OK;
       $self->instrumentation->set_attributes($span, $self->_data($file));
     }
   );

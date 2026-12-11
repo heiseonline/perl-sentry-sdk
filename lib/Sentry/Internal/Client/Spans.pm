@@ -7,6 +7,7 @@ use Sentry::Internal::Hook       qw(call_hook);
 use Sentry::Internal::JSON       qw(false true);
 use Sentry::Internal::Logger     qw(logger);
 use Sentry::Internal::Normalizer ();
+use Sentry::Internal::SpanStatus ();
 use Sentry::Internal::Tracing::LegacyInsightsAttributes
   qw(legacy_insights_attributes);
 use Sentry::Internal::Try   qw(try_catch);
@@ -226,9 +227,8 @@ sub _before_send_span ($options, $payload) {
     if defined $result->{name} && !ref $result->{name};
   $changed{attributes} = { $result->{attributes}->%* }
     if ref $result->{attributes} eq 'HASH';
-  $changed{status} = $result->{status}
-    if defined $result->{status}
-    && ($result->{status} eq 'ok' || $result->{status} eq 'error');
+  my $status = Sentry::Internal::SpanStatus->parse($result->{status});
+  $changed{status} = $status->value if $status;
   return \%changed;
 }
 

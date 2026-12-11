@@ -1,9 +1,10 @@
 package Sentry::Integration::NetApnsSimple;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Hash::Util::FieldHash   qw(fieldhash);
-use Sentry::Instrumentation qw(guarded);
-use Sentry::Internal::JSON  qw(decode_json);
+use Hash::Util::FieldHash        qw(fieldhash);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::JSON       qw(decode_json);
+use Sentry::Internal::SpanStatus ();
 
 sub origin ($self) {'auto.http.net_apns_simple'}
 
@@ -67,7 +68,8 @@ sub _notify ($integration, $orig, $apns, @args) {
       for my $notification ($notifications->@*) {
         delete $notification->@{qw(parent next)};
         my $span = delete $notification->{span} or next;
-        $span->set_status('error') if !$span->has_status;
+        $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+          if !$span->has_status;
         $span->end;
       }
     }

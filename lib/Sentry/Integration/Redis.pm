@@ -1,7 +1,8 @@
 package Sentry::Integration::Redis;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
 use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
@@ -205,7 +206,8 @@ sub _send ($self, $command, $call, $reply_of) {
 
   my $on_db_finish = sub ($span, $error, @result) {
     my (undef, $reply_error) = $reply_of->($name, $want, @result);
-    $span->set_status('error') if $span && defined $reply_error;
+    $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+      if $span && defined $reply_error;
   };
   return $self->instrumentation->in_span($command->{db}, $send, $on_db_finish)
     if !$cache;
@@ -221,7 +223,8 @@ sub _send ($self, $command, $call, $reply_of) {
       my ($reply, $reply_error) = $reply_of->($name, $want, @result);
       _set_cache_data($span, $name, $args,
         defined $error || defined $reply_error, $reply);
-      $span->set_status('error') if defined $reply_error;
+      $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+        if defined $reply_error;
     }
   );
 }
@@ -239,7 +242,7 @@ sub _start ($self, $command, $parent, $cb) {
       $reply)
       if $cache_span;
     for my $span (grep {defined} $db_span, $cache_span) {
-      $span->set_status('error') if $failed;
+      $span->set_status(Sentry::Internal::SpanStatus::ERROR) if $failed;
       $span->end;
     }
   };

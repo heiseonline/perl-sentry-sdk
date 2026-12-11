@@ -1,7 +1,8 @@
 package Sentry::Integration::TemplateToolkit;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
 use Hash::Util            qw(lock_hashref_recurse);
 use List::Util            qw(uniq);
@@ -95,7 +96,8 @@ sub install ($self) {
           # Returns the output, or undef and sets error instead of dying.
           # A scalar in any context.
           my $rendered = $orig->($service, $template, @args);
-          guarded(sub { $span->set_status('error') })
+          guarded(
+            sub { $span->set_status(Sentry::Internal::SpanStatus::ERROR) })
             if $span && !defined $rendered;
           return $rendered;
         },
@@ -188,7 +190,8 @@ sub _render ($self, $description, $code) {
     sub ($span, $error, @) {
 
       # [% STOP %] ends rendering by an exception, successfully
-      $span->set_status('ok') if $span && _is_stop($error);
+      $span->set_status(Sentry::Internal::SpanStatus::OK)
+        if $span && _is_stop($error);
     },
   );
 }

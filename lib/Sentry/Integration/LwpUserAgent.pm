@@ -1,6 +1,8 @@
 package Sentry::Integration::LwpUserAgent;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
+use Sentry::Internal::SpanStatus ();
+
 sub origin ($self) {'auto.http.lwp_useragent'}
 
 sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
@@ -43,7 +45,8 @@ sub install ($self) {
         sub ($span, $error, $response = undef) {
           my $status
             = $response && !_is_internal($response) ? $response->code : undef;
-          $span->set_status('error') if $span && !$status;
+          $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+            if $span && !$status;
           $http->record_response(
             $span,
             $recorded,

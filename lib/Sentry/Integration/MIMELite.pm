@@ -5,6 +5,8 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 # the application's line, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
+use Sentry::Internal::SpanStatus ();
+
 sub origin ($self) {'auto.mail.mime_lite'}
 
 # What send() dispatches to, by the name of the transport
@@ -32,7 +34,8 @@ sub _send ($self, $transport, $send) {
     sub ($) { $send->() },
     sub ($span, $error, $sent = undef, @) {
       my $ok = !defined $error && $sent;
-      $span->set_status($ok ? 'ok' : 'error') if $span;
+      $span->set_status(Sentry::Internal::SpanStatus->from_failed(!$ok))
+        if $span;
       $self->instrumentation->add_breadcrumb({
         category => 'mail',
         message  => "sent by $transport",

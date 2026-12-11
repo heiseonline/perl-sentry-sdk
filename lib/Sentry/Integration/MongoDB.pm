@@ -1,7 +1,8 @@
 package Sentry::Integration::MongoDB;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
 use List::Util                       qw(any);
 use Scalar::Util                     qw(blessed);
@@ -117,7 +118,8 @@ sub _on_event ($self, $spans, $event) {
     $self->_started($spans, $event);
   } elsif ($type eq 'command_succeeded' || $type eq 'command_failed') {
     my $span = delete $spans->{ $event->{requestId} // '' } or return;
-    $span->set_status($type eq 'command_failed' ? 'error' : 'ok');
+    $span->set_status(
+      Sentry::Internal::SpanStatus->from_failed($type eq 'command_failed'));
     $self->instrumentation->add_query_source($span);
     $span->end;
   }

@@ -1,7 +1,8 @@
 package Sentry::Integration::Subprocess;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
 use Exporter                           qw(import);
 use Sentry::DataScrubber               ();
@@ -222,7 +223,8 @@ sub _record ($self, $origin, $command, $start, $outcome) {
       my %outcome = defined $error ? () : $outcome->(@result);
       my $data    = _data(%outcome);
       $self->instrumentation->set_attributes($span, _attributes($data));
-      $span->set_status(_failed(%outcome) ? 'error' : 'ok')
+      $span->set_status(
+        Sentry::Internal::SpanStatus->from_failed(_failed(%outcome)))
         if $span && exists $outcome{status};
 
       $self->instrumentation->add_breadcrumb({

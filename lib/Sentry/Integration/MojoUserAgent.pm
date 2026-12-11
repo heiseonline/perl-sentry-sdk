@@ -1,9 +1,10 @@
 package Sentry::Integration::MojoUserAgent;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Internal::Guard ();
-use Sentry::Instrumentation qw(guarded);
-use Sentry::Scope           ();
+use Sentry::Internal::Guard      ();
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Scope                ();
+use Sentry::Internal::SpanStatus ();
 
 sub origin ($self) {'auto.http.mojo_useragent'}
 
@@ -82,7 +83,7 @@ sub _start ($self, $tx, $asynchronous) {
 
   return sub ($tx, $died = !!0) {
     my $status = $tx->res->code;
-    $span->set_status('error')
+    $span->set_status(Sentry::Internal::SpanStatus::ERROR)
       if $span && ($died || (!$status && $tx->error));
     Sentry::Scope->use_scopes(
       @scopes,

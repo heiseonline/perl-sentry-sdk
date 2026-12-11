@@ -1,7 +1,8 @@
 package Sentry::Integration::MojoIOLoop;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
 use List::Util                               qw(any);
 use Scalar::Util                             qw(blessed refaddr);
@@ -382,7 +383,7 @@ sub _subprocess_span ($self, $parent) {
       # No pid when it could not fork
       $span->set_attribute('process.pid' => $subprocess->pid)
         if $subprocess->pid;
-      $span->set_status($error ? 'error' : 'ok');
+      $span->set_status(Sentry::Internal::SpanStatus->from_failed($error));
       $span->end;
     });
     return $subprocess->$parent($error, @results);

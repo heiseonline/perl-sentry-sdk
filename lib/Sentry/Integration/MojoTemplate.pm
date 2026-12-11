@@ -1,7 +1,8 @@
 package Sentry::Integration::MojoTemplate;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
 use File::Basename        qw(basename);
 use File::Spec            ();
@@ -151,7 +152,7 @@ sub _in_template_span ($self, $mojo_template, $render) {
       my $output = $self->_fix_exception($mojo_template, $render->());
 
       # A failed template returns its exception instead of dying
-      guarded(sub { $span->set_status('error') })
+      guarded(sub { $span->set_status(Sentry::Internal::SpanStatus::ERROR) })
         if $span && _is_exception($output);
       return $output;
     },
