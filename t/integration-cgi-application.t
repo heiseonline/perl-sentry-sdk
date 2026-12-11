@@ -494,31 +494,33 @@ sub named () {
   ];
 }
 
-# How each event and root span names the run mode. The tags are attributes
-# of the root span; contexts it does not get.
+# How each event and root span names the run mode. Tags and contexts are
+# the events' only.
 sub run_modes () {
   return [map { _run_mode_of($_) } sent()->@*];
 }
 
 sub _run_mode_of ($sent) {
-  my $tags = _is_root($sent) ? $sent->{attributes} : $sent->{tags};
+  my $root = _is_root($sent);
+  my $tags = $sent->{tags};
   return {
     type        => $sent->{type} // 'event',
-    transaction => _is_root($sent) ? $sent->{name} : $sent->{transaction},
+    transaction => $root ? $sent->{name} : $sent->{transaction},
     source      => _source($sent),
-    tags        => {
+    tags        => $root ? undef : {
       map { exists $tags->{$_} ? ($_ => $tags->{$_}) : () }
         qw(runmode runmode.requested cgiapp.class)
     },
-    cgiapp => _is_root($sent) ? undef : $sent->{contexts}{cgiapp},
+    cgiapp => $root ? undef : $sent->{contexts}{cgiapp},
   };
 }
 
-# Only root spans carry the source of their name, only events the context
+# Only root spans carry the source of their name, only events tags and the
+# context
 sub event_and_root (%named) {
   return [
     { %named, source => undef, type => 'event' },
-    { %named, cgiapp => undef, type => 'root' }
+    { %named, tags   => undef, cgiapp => undef, type => 'root' }
   ];
 }
 
@@ -648,8 +650,8 @@ describe 'Sentry::Integration::CGIApplication' => sub {
             type        => 'root',
             transaction => 'GET My::LateRunModes#late',
             source      => 'component',
-            tags => { runmode => 'late', 'cgiapp.class' => 'My::LateRunModes' },
-            cgiapp => undef,
+            tags        => undef,
+            cgiapp      => undef,
           },
         ];
     };
@@ -667,9 +669,8 @@ describe 'Sentry::Integration::CGIApplication' => sub {
             type        => 'root',
             transaction => 'GET My::Autoloading#AUTOLOAD',
             source      => 'component',
-            tags        =>
-            { runmode => 'AUTOLOAD', 'cgiapp.class' => 'My::Autoloading' },
-            cgiapp => undef,
+            tags        => undef,
+            cgiapp      => undef,
           },
           event_and_root(
             transaction => 'GET My::Autoloading#hello',
@@ -1010,8 +1011,8 @@ describe 'Sentry::Integration::CGIApplication' => sub {
               type        => 'root',
               transaction => 'GET My::Embedding#page',
               source      => 'component',
-              tags => { runmode => 'page', 'cgiapp.class' => 'My::Embedding' },
-              cgiapp => undef,
+              tags        => undef,
+              cgiapp      => undef,
             },
           ],
           [

@@ -812,8 +812,7 @@ describe 'Sentry::Integration::FCGI' => sub {
     fastcgi_request($port, %request);
     waitpid $pid, 0;
 
-    # before_send is for events: the root span carries the tags of the
-    # scopes as attributes
+    # before_send is for events, as are tags
     my ($root) = root_spans->@*;
     is_deeply [
       (map { $_->{body}{tags} } grep { $_->{type} eq 'event' } sent->@*),
@@ -830,8 +829,8 @@ describe 'Sentry::Integration::FCGI' => sub {
           'cgiapp.class' => 'My::App',
         },
         {
-          runmode                     => 'hello',
-          'cgiapp.class'              => 'My::App',
+          runmode                     => undef,
+          'cgiapp.class'              => undef,
           'http.response.status_code' => 200,
           user                        => undef,
           hint                        => undef,

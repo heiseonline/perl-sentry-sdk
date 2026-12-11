@@ -518,12 +518,14 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       $request->finish(200);
     });
 
+    # The root span has it as header: its attributes are those of Sentry's
+    # conventions, tags are none
     is_deeply [
       (map { $_->{tags}{request_id} } sent->@*),
-      map { attribute($_, 'request_id') }
+      map { attribute($_, 'http.request.header.x-request-id') }
         summaries() && $transport->root_spans->@*
       ],
-      ['abc-123', 'abc-123'];
+      ['abc-123', ['abc-123']];
   };
 
   # Hash order differs between hashes: it must not pick the id
@@ -537,17 +539,16 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       }
     );
     for (1 .. 20) {
-      Sentry::Instrumentation::Web::Request->in_scopes(
-        sub ($) { begin()->finish(200) });
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+        my $request = begin();
+        Sentry::SDK->capture_message('oops');
+        $request->finish(200);
+      });
     }
 
     is_deeply [
-      sort keys {
-        map { (attribute($_, 'request_id') => 1) }
-          summaries() && $transport->root_spans->@*
-      }->%*
-      ],
-      ['first'];
+      sort keys { map { ($_->{tags}{request_id} => 1) } sent->@* }->%*
+    ], ['first'];
   };
 
   it 'starts a trace of its own without the breadcrumbs of the process' =>

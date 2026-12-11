@@ -422,7 +422,7 @@ sub _telemetry_scope ($self, $client) {
 # Sentry::Internal::Client::Spans
 sub _span_scope ($self, $client) {
   return $self->_merged_attributes($client,
-    qw(attributes client contexts request tags user));
+    qw(attributes client contexts request user));
 }
 
 # The name of the session cookie of the request being served, if its

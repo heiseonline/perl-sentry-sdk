@@ -378,7 +378,7 @@ processing hook as described in L<the
 spec|https://develop.sentry.dev/sdk/telemetry/spans/#replacing-event-processors>.
 C<$span> is the span as it will be sent, a hash of C<name>, C<trace_id>,
 C<span_id>, C<parent_span_id>, C<status>, C<is_segment> (true for the root
-span, which carries the request, tags and contexts), C<start_timestamp>,
+span, which carries the request and contexts), C<start_timestamp>,
 C<end_timestamp>, C<attributes> (plain values) and C<links>; change it in
 place, the return value is ignored. Called for every span that ended, after
 the attributes of the client and the scopes are set and before the span is

@@ -265,8 +265,7 @@ and the run mode (e.g. C<GET My::Article#show>, source C<component>): the
 key of the run mode in C<run_modes>, not the method or code it runs. It is
 the one C<prerun_mode> chose if any, also one registered in
 C<cgiapp_prerun> (as by L<CGI::Application::Plugin::AutoRunmode>); events
-get the tags C<runmode> and C<cgiapp.class> (the application's class), the
-span them as attributes. A
+get the tags C<runmode> and C<cgiapp.class> (the application's class). A
 run mode the application lacks counts as C<AUTOLOAD>, which runs it, or as
 C<E<lt>unknownE<gt>> without one, so that no value of the run mode
 parameter makes names and tags of its own (Sentry groups performance data

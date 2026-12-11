@@ -1081,11 +1081,11 @@ describe 'Sentry::Scope' => sub {
 
     it 'sends it in the scopes it was started in' => sub {
       my $root = Sentry::Scope->with_isolation_scope(sub ($isolation) {
-        $isolation->set_tag(unit => 'isolation');
+        $isolation->set_attributes({ unit => 'isolation' });
         Sentry::Scope->get_current_scope->set_user({ id => 'current' });
         return start(name => 'started');
       });
-      Sentry::Scope->get_current_scope->set_tag(unit => 'ending');
+      Sentry::Scope->get_current_scope->set_attributes({ unit => 'ending' });
       $root->end;
 
       my ($sent) = $sent_root_spans->()->@*;

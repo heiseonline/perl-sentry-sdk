@@ -11,6 +11,16 @@ Revision history for Sentry-SDK
       searches, alerts and dashboards filtering on span.op:db.redis no
       longer match them.
 
+    - Tags are no longer copied to the root span of a request or job as
+      attributes. Streamed spans carry attributes whose keys follow
+      Sentry's conventions, and a tag named like one (e.g. server.address)
+      replaced the SDK's value. Errors keep their tags; to search spans by
+      a value of the application, set it with set_attributes. Among the
+      tags the root span no longer has are request_id (the
+      http.request.header.x-request-id attribute stays) and the run mode
+      tags of CGI::Application (runmode, cgiapp.class,
+      runmode.requested).
+
   Fixes
 
     - Sending to Sentry left the application's $@ empty or set to the

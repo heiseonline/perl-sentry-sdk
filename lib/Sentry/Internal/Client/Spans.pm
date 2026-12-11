@@ -15,7 +15,7 @@ use Sentry::Internal::Value qw(deep_copy);
 # https://develop.sentry.dev/sdk/telemetry/spans/#single-span-processing-pipeline
 # What a client does with a span that ended (captureSpan): the attributes
 # every span gets (of the client and the scopes), the data of the scopes
-# the root span gets (contexts, request, tags), the integrations'
+# the root span gets (contexts, request), the integrations'
 # process_span, before_send_span (which cannot drop a span), the
 # attributes Sentry's Insights pages need (see
 # Sentry::Internal::Tracing::LegacyInsightsAttributes), and into the buffer. What is not to be sent was never recorded (see
@@ -28,7 +28,7 @@ has [qw(sender buffers)];
 has integrations => sub { die 'integrations is required' };
 
 # $scope: the scopes in effect merged (attributes, client, contexts,
-# request, tags, user). $client goes to process_span.
+# request, user). $client goes to process_span.
 sub capture ($self, $span, $scope, $client) {
   my $options = $self->options;
   my $root    = $span->root_span;
@@ -128,13 +128,14 @@ sub _is_localhost ($scope) {
 
 # What transactions carried, on the root span (as Relay maps them): the
 # source of the name, the server, the contexts known to Sentry's
-# conventions, the request, the tags
+# conventions, the request. Not the tags: attributes of streamed spans use
+# the keys of Sentry's conventions
+# (https://develop.sentry.dev/sdk/telemetry/spans/#attribute-conventions).
 sub _root_attributes ($self, $root, $scope, $request) {
   my $options  = $self->options;
   my $contexts = $scope->contexts      // {};
   my $runtime  = $contexts->{runtime}  // _runtime();
   my $response = $contexts->{response} // {};
-  my $tags     = $scope->tags          // {};
   return (
     'sentry.segment.name.source' => $root->name_source // 'custom',
     'server.address'             => $options->{server_name},
@@ -145,7 +146,6 @@ sub _root_attributes ($self, $root, $scope, $request) {
     'process.runtime.version'   => $runtime->{version},
     'http.response.status_code' => $response->{status_code},
     request_attributes($request)->%*,
-    (map { ($_ => $tags->{$_}) } keys $tags->%*),
   );
 }
 
