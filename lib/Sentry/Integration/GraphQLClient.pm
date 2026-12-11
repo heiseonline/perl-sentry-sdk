@@ -12,6 +12,7 @@ use Sentry::Internal::URL                               ();
 use Sentry::Internal::Value                             qw(deep_copy);
 use Sentry::Scope                                       ();
 use Sentry::Scope::Context                              ();
+use Sentry::Severity                                    ();
 
 # Its wrapper sits between the application and GraphQL::Client: croak
 # reports the application's line, as without the SDK
@@ -191,7 +192,7 @@ sub _is_client_error ($error) {
 sub _add_breadcrumb ($self, $request, $errors = undef) {
   my $http      = ${ $request->{http_breadcrumb} } // {};
   my $operation = $request->{operation};
-  my $level     = $errors ? 'error' : $http->{level};
+  my $level     = $errors ? Sentry::Severity::ERROR : $http->{level};
   my $pii       = $self->instrumentation->scrubber->send_default_pii;
   $self->instrumentation->add_breadcrumb({
     type     => 'graphql',
@@ -274,7 +275,7 @@ sub _capture ($self, $client, $request, $response, $graphql, $data) {
       $stacktrace->snapshot(!!1);
       Sentry::Scope->get_current_scope->capture_event(
         {
-          level     => 'error',
+          level     => Sentry::Severity::ERROR,
           exception => {
             values => [{
               type       => 'GraphQLClientError',

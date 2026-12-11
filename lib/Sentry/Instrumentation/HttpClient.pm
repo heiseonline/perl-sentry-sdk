@@ -222,7 +222,7 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
 
       Sentry::Scope->get_current_scope->capture_event(
         {
-          level     => 'error',
+          level     => Sentry::Severity::ERROR,
           exception => {
             values => [{
               type => _EXCEPTION_TYPE,

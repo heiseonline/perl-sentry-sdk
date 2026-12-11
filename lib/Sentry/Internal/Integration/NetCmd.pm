@@ -3,6 +3,7 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
+use Sentry::Severity             ();
 
 use Scalar::Util qw(blessed);
 
@@ -86,7 +87,7 @@ sub _in_command_span ($self, %command) {
         category => $self->protocol,
         message  => $description,
         data     => $server,
-        $ok ? () : (level => 'error'),
+        $ok ? () : (level => Sentry::Severity::ERROR),
       })
         if $command{breadcrumb} && $self->breadcrumbs;
     }

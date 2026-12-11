@@ -4,6 +4,7 @@ use Sentry::Internal::Base;
 use List::Util              qw(any);
 use Sentry::Internal::Clock ();
 use Sentry::Scope           ();
+use Sentry::Severity        ();
 
 use constant {
   MESSAGE => 'Ich bin der Uwe, und ich bin auch dabei.',
@@ -21,8 +22,8 @@ sub join_in ($class, $options) {
 
   my $global = Sentry::Scope->get_global_scope;
   return if any { ($_->{category} // '') eq 'uwe' } $global->breadcrumbs->@*;
-  $global->add_breadcrumb(
-    { category => 'uwe', level => 'info', message => MESSAGE });
+  $global->add_breadcrumb({
+    category => 'uwe', level => Sentry::Severity::INFO, message => MESSAGE });
   return;
 }
 

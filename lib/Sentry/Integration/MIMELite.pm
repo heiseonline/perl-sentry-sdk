@@ -6,6 +6,7 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 use Sentry::Internal::SpanStatus ();
+use Sentry::Severity             ();
 
 sub origin ($self) {'auto.mail.mime_lite'}
 
@@ -39,7 +40,7 @@ sub _send ($self, $transport, $send) {
       $self->instrumentation->add_breadcrumb({
         category => 'mail',
         message  => "sent by $transport",
-        $ok ? () : (level => 'error'),
+        $ok ? () : (level => Sentry::Severity::ERROR),
       })
         if $self->breadcrumbs;
     }
