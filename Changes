@@ -69,6 +69,12 @@ Revision history for Sentry-SDK
       Web integrations name requests after a route with set_route of
       Sentry::Instrumentation::Web::Request, or begin's route.
 
+    - Without the option release or SENTRY_RELEASE, the release is read
+      from what the deployment tells: REVISION or the commit of .git in a
+      project_root given, else CI_COMMIT_SHA, GITHUB_SHA, SOURCE_VERSION
+      or HEROKU_SLUG_COMMIT. Not under a test harness. With a release,
+      release health sessions are sent; release => '' turns both off.
+
     - While tests run under a test harness (HARNESS_ACTIVE), the SDK sends
       nothing to a DSN on another host, so that a DSN in the environment
       does not fill a project with test errors. Sentry::Test and DSNs on

@@ -348,7 +348,16 @@ More: [Scopes](https://metacpan.org/pod/Sentry::SDK::Manual#SCOPES) · [Event da
 <details>
 <summary><a id="recipe-release"></a><b>Tag every error with the deployed version</b></summary>
 
-Without a release, Sentry cannot tell whether an error is new in this deployment or was fixed in an older one. The deploy script sets the release from the commit it deploys, and the SDK reads it from the environment:
+Without a release, Sentry cannot tell whether an error is new in this deployment or was fixed in an older one. Tell the SDK where the application is deployed, and it takes the release from what the deployment left there:
+
+<!-- recipe: release-from-git/project-root -->
+```perl
+Sentry::SDK->init({ project_root => '/srv/shop' });
+```
+
+The release is the first line of a `REVISION` file in it (as Capistrano writes one), else the commit checked out in its `.git`, read from git's files without starting git. Without either, it is the commit CI systems and platforms set in `CI_COMMIT_SHA`, `GITHUB_SHA`, `SOURCE_VERSION` or `HEROKU_SLUG_COMMIT`. Mojolicious applications have their home as `project_root` already. A `release` option or `SENTRY_RELEASE` wins, and `release => ''` sets none; [the spec](https://develop.sentry.dev/sdk/foundations/client/configuration/#environment-variables) defines no default beyond that variable, so the SDK only reads what a deployment states, never a module's `$VERSION`. Tests under a test harness get no release detected, so their events are the same in a checkout and in CI.
+
+Where the deployed files have neither, the deploy script sets the release from the commit it deploys:
 
 <!-- recipe: release-from-git -->
 ```sh
@@ -356,7 +365,7 @@ Without a release, Sentry cannot tell whether an error is new in this deployment
 export SENTRY_RELEASE="shop@$(git rev-parse --short=12 HEAD)"
 ```
 
-Sentry shows in which release an issue first appeared, marks regressions, and gives the crash-free rate per release. Setting it at deploy time works where the deployed files have no `.git`.
+Sentry shows in which release an issue first appeared, marks regressions, and gives the crash-free rate per release.
 
 More: [`release`](https://metacpan.org/pod/Sentry::SDK#release) · [Releases in Sentry](https://docs.sentry.io/product/releases/)
 
@@ -801,7 +810,7 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | Option | Default | Purpose |
 |---|---|---|
 | `dsn` | `SENTRY_DSN` | where to send events; without one the SDK is off |
-| `release` | `SENTRY_RELEASE` | version of your application |
+| `release` | `SENTRY_RELEASE`, else detected ([recipe](#recipe-release)) | version of your application |
 | `environment` | `SENTRY_ENVIRONMENT`, else `production` | |
 | `traces_sample_rate` | `SENTRY_TRACES_SAMPLE_RATE`, else off | share of root spans (requests, jobs) to send, 0 to 1 |
 | `traces_sampler` | | decides per root span, also by the request's URL, method and headers |

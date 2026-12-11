@@ -34,7 +34,14 @@ our $VERSION = version->declare('2.1.4');
 # therefore uses Sentry::Scope, never Sentry::SDK.
 
 sub init ($package, $given_options = {}) {
-  my %given   = Sentry::Options->for_init($given_options // {})->%*;
+  $given_options //= {};
+
+  # Before the options are read: reading them has things to tell, too. An
+  # invalid value dies below.
+  Sentry::Internal::Logger::logger()
+    ->set_debug(Sentry::Env::flag($given_options->{debug}));
+
+  my %given   = Sentry::Options->for_init($given_options)->%*;
   my $options = Sentry::Options->new({
     %given,
     _metadata => {
@@ -46,8 +53,6 @@ sub init ($package, $given_options = {}) {
       },
     },
   });
-
-  Sentry::Internal::Logger::logger()->set_debug($options->{debug});
 
   my $client = ($options->{dsn} || $options->{transport})
     && !_held_back($options) ? _new_client($options) : undef;
@@ -1540,13 +1545,25 @@ L<Sentry::Test::Server>) work as ever; tests that mock the HTTP transport
 C<capture_*> return C<undef>. Set to true, also with the environment
 variable C<SENTRY_SEND_IN_TESTS>, to send all the same, e.g. from
 end-to-end tests to a Sentry of their own or to a mock: the SDK then acts
-as deployed.
+as deployed, and also detects the L</release>.
 
 =head3 release
 
 The version of the application, e.g. a version number or a commit id, so
 that Sentry can tell in which release an error appeared and when it was
-fixed. Defaults to the C<SENTRY_RELEASE> environment variable.
+fixed. Defaults to the C<SENTRY_RELEASE> environment variable, else to
+what the deployment tells: with L</project_root> given (as by
+L<Mojolicious::Plugin::SentrySDK>), the first line of its F<REVISION> file
+(as Capistrano writes it), else the commit checked out in its F<.git>
+(read from git's files, without running git); else the commit CI systems
+and platforms set in C<CI_COMMIT_SHA>, C<GITHUB_SHA>, C<SOURCE_VERSION> or
+C<HEROKU_SLUG_COMMIT> (commit ids only). The files are read once per
+process and C<project_root>: a worker keeps the release of the code it
+loaded when a deploy switches the directory. Debug output says where the
+release came from, or why a source was passed over. Under a test harness
+none is detected (see L</send_in_tests>): events of tests stay the same in
+a checkout and in CI. With a release, L</"RELEASE HEALTH"> sessions are
+sent; an empty C<release> sets none and detects none.
 
 =head3 environment
 
@@ -1930,7 +1947,8 @@ counts as below it also if only their real paths say so (symbolic links
 resolved, once per directory). Defaults to the working directory at
 C<init>; when L<Mojolicious::Plugin::SentrySDK> initializes the SDK, to
 the application's home. Below the root directory F</>, the working
-directory of many daemons, every file is, and names stay absolute.
+directory of many daemons, every file is, and names stay absolute. Given,
+it is also where the L</release> is detected.
 
 =head3 http_proxy, https_proxy
 

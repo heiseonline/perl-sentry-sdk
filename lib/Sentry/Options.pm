@@ -9,6 +9,7 @@ use Scalar::Util                  qw(blessed looks_like_number refaddr);
 use Sentry::Env                   ();
 use Sentry::DSN                   ();
 use Sentry::Internal::Logger      qw(logger);
+use Sentry::Internal::Release     ();
 use Sentry::Internal::StatusCodes ();
 use Sentry::Internal::Tracing::IgnoreSpans ();
 use Sys::Hostname                          ();
@@ -44,14 +45,12 @@ my %VALIDATORS = (
       strict_trace_continuation
       trace_options_requests trust_incoming_sampling)
   ),
-  (
-    map { ($_ => \&_string) }
-      qw(dist environment project_root release server_name)
-  ),
+  (map { ($_ => \&_string) } qw(dist environment project_root server_name)),
   (map { ($_ => \&_strings) } qw(context_tags in_app_include in_app_exclude)),
   (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
   batch_flush_interval        => \&_batch_flush_interval,
   ca_certs                    => \&_readable_file,
+  release                     => \&_release,
   http_timeout                => \&_positive_number,
   denylist                    => \&_patterns,
   disabled_integrations       => \&_integration_classes,
@@ -272,7 +271,10 @@ sub with_env ($package, $options) {
   return \%options;
 }
 
-# The options of an init: those given, and those from the environment.
+# The options of an init: those given, those from the environment, and the
+# release the deployment tells of (see Sentry::Internal::Release), in a
+# project_root given only: the working directory may be any checkout. Not
+# in tests, whose events would differ between a checkout and CI.
 # The spec says nothing of invalid values of environment variables
 # (https://develop.sentry.dev/sdk/foundations/client/configuration/#environment-variables):
 # they die like invalid options, unless an option given takes precedence.
@@ -289,7 +291,11 @@ sub for_init ($package, $given) {
     push @invalid, "Invalid $variable '$value': $error" if defined $error;
   }
   Carp::croak(join "\n", @invalid) if @invalid;
-  return $package->with_env($given);
+  my $options = $package->with_env($given);
+  $options->{release}
+    //= Sentry::Internal::Release->detect($given->{project_root})
+    if !$package->is_test_run($options);
+  return $options;
 }
 
 # Words other than the flag words are no flag: whether personal data or
@@ -435,6 +441,12 @@ sub _count ($value) {
 sub _string ($value) {
   die "not a string\n" if ref $value;
   return $value;
+}
+
+# Empty: none, and none detected either (see for_init)
+sub _release ($value) {
+  my $release = _string($value);
+  return length $release ? $release : undef;
 }
 
 # Copied as a whole by new, which a cycle would never end
