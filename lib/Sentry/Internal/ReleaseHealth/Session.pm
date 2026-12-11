@@ -29,7 +29,6 @@ use constant {
 our @EXPORT_OK = qw(APPLICATION REQUEST OK EXITED UNHANDLED CRASHED ABNORMAL);
 
 use constant _SECONDS_PER_MINUTE => 60;
-use constant _MS_PER_SECOND      => 1000;
 
 has mode        => APPLICATION;
 has release     => undef;
@@ -200,7 +199,8 @@ sub take_update ($self) {
 
 # Ordered also within a millisecond, and if the system's time goes back
 sub _next_seq ($self) {
-  my $now = int(Sentry::Internal::Clock::now() * _MS_PER_SECOND);
+  my $now
+    = int Sentry::Internal::Clock::milliseconds(Sentry::Internal::Clock::now());
   my $seq = $now > $self->_last_seq ? $now : $self->_last_seq + 1;
   $self->_last_seq($seq);
   return $seq;

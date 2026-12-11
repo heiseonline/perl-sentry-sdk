@@ -48,6 +48,10 @@ use constant _MILLISECONDS_PER_SECOND => 1000;
 
 sub milliseconds ($seconds) { $seconds * _MILLISECONDS_PER_SECOND }
 
+sub seconds_of_milliseconds ($milliseconds) {
+  return $milliseconds / _MILLISECONDS_PER_SECOND;
+}
+
 # The time of an epoch as Sentry's timestamps write it, in UTC with
 # milliseconds
 sub rfc3339 ($epoch) {
@@ -136,6 +140,12 @@ frozen clock must not make it wait for good.
   my $milliseconds = Sentry::Internal::Clock::milliseconds($seconds);
 
 Seconds as milliseconds.
+
+=head2 seconds_of_milliseconds
+
+  my $seconds = Sentry::Internal::Clock::seconds_of_milliseconds($milliseconds);
+
+Milliseconds as seconds.
 
 =head2 rfc3339
 

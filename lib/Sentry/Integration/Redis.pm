@@ -9,6 +9,7 @@ use List::Util            qw(any min);
 use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port ttl);
 use Sentry::DataScrubber             ();
+use Sentry::Internal::Clock          ();
 use Sentry::Internal::Guard          ();
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::JSON           qw(false true);
@@ -55,15 +56,15 @@ my %CACHE_OP = (
 # key milliseconds value
 my %VALUE_INDEX = (SET => 1, SETEX => 2, PSETEX => 2);
 
-use constant _MS_PER_SECOND => 1000;
-
 # The expiry options of SET, as ttl() of Sentry::Instrumentation::Cache
 # takes them
 my %SET_EXPIRY = (
-  EX   => sub ($n) { (in => $n) },
-  PX   => sub ($n) { (in => $n / _MS_PER_SECOND) },
+  EX => sub ($n) { (in => $n) },
+  PX =>
+    sub ($n) { (in => Sentry::Internal::Clock::seconds_of_milliseconds($n)) },
   EXAT => sub ($n) { (at => $n) },
-  PXAT => sub ($n) { (at => $n / _MS_PER_SECOND) },
+  PXAT =>
+    sub ($n) { (at => Sentry::Internal::Clock::seconds_of_milliseconds($n)) },
 );
 
 # Redis::Fast keeps the server in C; it is recorded when the client sets it
@@ -359,7 +360,9 @@ sub _ttl ($name, $args) {
   }
   my $n = $args->[1];    # SETEX and PSETEX: key, time, value
   return undef if !defined $n || $n !~ $number;
-  return ttl(in => $name eq 'PSETEX' ? $n / _MS_PER_SECOND : $n);
+  return ttl(in => $name eq 'PSETEX'
+    ? Sentry::Internal::Clock::seconds_of_milliseconds($n)
+    : $n);
 }
 
 # SET with NX or XX replies nil if it did not write; with GET, it replies the
