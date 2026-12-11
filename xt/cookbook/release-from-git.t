@@ -4,11 +4,16 @@ use Local::Spec;
 
 use File::Temp      ();
 use Local::Cookbook qw(error_event);
+use Local::Git      qw(environment_without_git);
 use Local::Match    qw(is_matching);
 use Local::Recipe   qw(recipe);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::SDK;
 use Sentry::Test;
+
+# The git commands below must not reach the repository of a GIT_DIR the
+# test runs under
+local %ENV = environment_without_git();
 
 # A fresh repository with a commit, and the git command for it
 sub repository () {
