@@ -26,12 +26,32 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Failed requests of non-blocking Mojo::UserAgent and AnyEvent::HTTP
+      were captured with the event loop's stack, which showed no code of
+      the application. They now have the stack where the request was sent.
+
+    - Outgoing HTTP requests: without send_default_pii, spans and
+      breadcrumbs no longer carry the values of the query (url.full,
+      http.query), only the names, as the events of failed requests.
+      Parts without name (e.g. "?3f9a...") count as values there, too.
+
     - Sending to Sentry left the application's $@ empty or set to the
       error of the request, e.g. after Sentry::SDK->flush or close in
       its error handling. $@ now stays as it was.
 
     - DBI: db.response.returned_rows of selectcol_arrayref with Columns
       was sent as a double; the conventions of Sentry make it an integer.
+
+  Grouping
+
+    - GraphQL::Client: a request that got no response (a timeout, a
+      refused connection) is titled and grouped apart from errors of a
+      response, with "(no response)" like "(HTTP 502)".
+
+    - GraphQL::Client: failures of the server (5xx, 429, no response) group
+      by server and status, titled "GraphQL request failed from <server>
+      (HTTP 502)", as failed HTTP requests: one outage made an issue per
+      operation. Such errors start new issues once.
 
   Other changes
 
@@ -52,6 +72,15 @@ Revision history for Sentry-SDK
     - Sentry::Scope and Sentry::Integration::Base list the methods
       Sentry::Test and the SDK's tests use under FOR TESTS: not for
       applications.
+
+    - CGI::Application: a regex the route resolver returns names the
+      request like the rules of CGI::Application::Dispatch::Regexp, without
+      anchors and the flags of qr//. Such transactions get new names once.
+
+    - Mojolicious: a request no route matches (e.g. a scanner's 404) is
+      named after its method alone (e.g. "GET"), no longer after its path,
+      which made a transaction per path asked for. One a bridge (under)
+      stops is named after its route.
 
 2.1.4 2026-12-11T10:54:44Z
 

@@ -96,7 +96,7 @@ sub _http_request ($integration, $orig, @args) {
 # trace headers, by which the request is found
 sub _start ($self, $method, $url, $headers) {
   my $http     = $self->instrumentation;
-  my $recorded = $http->request(uc $method, $url);
+  my $recorded = $http->request(uc $method, $url, asynchronous => 1);
   my $parent   = $http->parent_span;
   my $span     = $parent
     && $http->start_child_span($parent, sub { $recorded->span_context });

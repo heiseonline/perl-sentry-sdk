@@ -18,6 +18,7 @@ BEGIN {
 # Imported before the integration is installed: the copies must be wrapped
 use AnyEvent;
 use AnyEvent::HTTP;
+use Local::Event qw(throw_frames);
 use Local::HttpServer;
 use Local::Options qw(with_options);
 use Local::Recorded
@@ -103,6 +104,13 @@ sub in_unit ($name, $code) {
   });
 }
 
+# The line of this file the event's stack is innermost at
+sub sent_at ($event) {
+  my ($frame)
+    = grep { $_->{filename} eq __FILE__ } reverse throw_frames($event)->@*;
+  return $frame && $frame->{lineno};
+}
+
 describe 'Sentry::Integration::AnyEventHTTP' => sub {
   my $clock;
   my $integration;
@@ -144,7 +152,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
 
     my $data = {
       url                         => $server->url('/a'),
-      'http.query'                => '?token=[Filtered]&page=2',
+      'http.query'                => '?token=[Filtered]&page=[Filtered]',
       'http.request.method'       => 'GET',
       'http.response.status_code' => 404,
       'http.response.body.size'   => 9,
@@ -156,7 +164,9 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           'http.client',
           'GET ' . $server->url('/a'),
           http_attributes(
-            $data, 'url.full' => $server->url('/a?token=[Filtered]&page=2#frag')
+            $data,
+            'url.full' =>
+            $server->url('/a?token=[Filtered]&page=[Filtered]#frag')
           ),
           'error',
           'auto.http.anyevent_http'
@@ -254,6 +264,21 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         },
         'no', 500
       ];
+  };
+
+  # The response arrives in the event loop, whose stack says nothing of the
+  # request: its event has the stack of the code that sent it
+  it 'captures a failed request with the stack that sent it' => sub {
+    my $server = Local::HttpServer->start("HTTP/1.1 500 Oops\r\n"
+        . "Content-Length: 0\r\nConnection: close\r\n\r\n");
+    my $done = AE::cv;
+    my $line = __LINE__ + 1;
+    http_get $server->url('/a'), sub (@) { $done->send };
+    wait_for($done);
+    $server->requests;
+
+    my ($event) = Sentry::Scope->get_client->transport->events->@*;
+    is sent_at($event), $line;
   };
 
   it 'records a request that got no response as internal error' => sub {

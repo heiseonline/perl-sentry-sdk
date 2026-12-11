@@ -115,6 +115,12 @@ my $slow_started;
         return 1;
       }
     )->get('/')->to('foo#adds_breadcrumb');
+    $self->routes->under(
+      '/members' => sub ($c) {
+        $c->render(text => 'log in first', status => 401);
+        return undef;
+      }
+    )->get('/:id')->to('foo#adds_breadcrumb');
     $self->routes->get('/adds-breadcrumb')->to('foo#adds_breadcrumb');
     my $route = $self->routes->get('/dies')->to(controller => 'foo');
     $route->get('')->to(action => 'dies');
@@ -1173,24 +1179,42 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     }
   };
 
-  it 'names the root spans of unrouted requests after their path' => sub {
-    $t->get_ok('/not-found')->status_is(404);
+  # Scanners and typos would make a name per path: the span spec's
+  # low-cardinality name of a server span without route is the method
+  it 'names the root spans of unrouted requests after their method' => sub {
+    $t->get_ok('/not-found/1')->status_is(404);
+    $t->post_ok('/wp-login.php')->status_is(404);
+    Mojo::IOLoop->one_tick while root_spans($http->requests)->@* < 2;
+
+    is_deeply [
+      map { [
+        $_->{name},
+        $_->{attributes}->@{qw(sentry.segment.name.source http.route)},
+        $_->{status},
+      ] } root_spans($http->requests)->@*
+      ],
+      [['GET', 'route', undef, 'error'], ['POST', 'route', undef, 'error']];
+  };
+
+  # The route matched, though its bridge let no action run (e.g. a login
+  # check)
+  it 'names requests a bridge stops after their route' => sub {
+    $t->get_ok('/members/42')->status_is(401);
     Mojo::IOLoop->one_tick while !$http->requests->@*;
 
     my ($root) = root_spans($http->requests)->@*;
     is_deeply [
       $root->{name},
       $root->{attributes}->@{qw(sentry.segment.name.source http.route)},
-      $root->{status},
       ],
-      ['GET /not-found', 'url', undef, 'error'];
+      ['GET /members/:id', 'route', '/members/:id'];
   };
 
   it 'names requests of methods it does not know _OTHER' => sub {
     $t->request_ok($t->ua->build_tx(FOO => '/not-found'))->status_is(404);
     Mojo::IOLoop->one_tick while !$http->requests->@*;
 
-    is root_spans($http->requests)->[0]{name}, '_OTHER /not-found';
+    is root_spans($http->requests)->[0]{name}, '_OTHER';
   };
 
   it 'records no span for static files' => sub {

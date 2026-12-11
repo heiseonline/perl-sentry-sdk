@@ -5,14 +5,16 @@ use Local::Spec;
 use Local::Recorded      qw(breadcrumbs sent_spans start_root_span);
 use Local::Match         qw(is_matching anything);
 use Sentry::Client::NoOp ();
-use Sentry::Instrumentation::HttpClient   ();
-use Sentry::Instrumentation::Web::Request ();
-use Sentry::Internal::JSON                qw(true);
-use Sentry::Options                       ();
-use Sentry::Scope                         ();
-use Sentry::SDK                           ();
-use Sentry::Test                          ();
-use Sentry::Test::Clock                   ();
+use Sentry::Instrumentation::HttpClient          ();
+use Sentry::Instrumentation::HttpClient::Request ();
+use Sentry::Internal::URL                        ();
+use Sentry::Instrumentation::Web::Request        ();
+use Sentry::Internal::JSON                       qw(true);
+use Sentry::Options                              ();
+use Sentry::Scope                                ();
+use Sentry::SDK                                  ();
+use Sentry::Test                                 ();
+use Sentry::Test::Clock                          ();
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -45,6 +47,8 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
   };
 
   describe 'request()' => sub {
+    # Values of the query only with send_default_pii, as in the events of
+    # failed requests: search terms, mail addresses and ids name people
     it 'records the URL in the attributes of the span as the spec shows it' =>
       sub {
         start({ traces_sample_rate => 1 });
@@ -58,9 +62,9 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
             description => 'GET https://api.example.com:8443/v1/reset/*/items',
             data        => {
                 'url.full' => 'https://api.example.com:8443/v1/reset/*/items'
-              . '?token=[Filtered]&page=2'
-              . '#access_token=[Filtered]&state=1',
-              'http.query'          => '?token=[Filtered]&page=2',
+              . '?token=[Filtered]&page=[Filtered]'
+              . '#access_token=[Filtered]&state=[Filtered]',
+              'http.query'          => '?token=[Filtered]&page=[Filtered]',
               'http.request.method' => 'GET',
               'server.address'      => 'api.example.com',
               'server.port'         => 8443,
@@ -68,13 +72,13 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
           },
           {
             url          => 'https://api.example.com:8443/v1/reset/*/items',
-            'http.query' => '?token=[Filtered]&page=2',
+            'http.query' => '?token=[Filtered]&page=[Filtered]',
             'http.request.method' => 'GET',
           }
         ];
       };
 
-    it 'keeps ids and tokens of the path with send_default_pii' => sub {
+    it 'keeps ids, tokens and query values with send_default_pii' => sub {
       start({ send_default_pii => 1 });
 
       my $request = http()->request(GET => URL);
@@ -111,7 +115,7 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
     };
 
     it 'filters pairs of a hash route after its "?"' => sub {
-      start();
+      start({ send_default_pii => 1 });
 
       my $data
         = http()
@@ -183,13 +187,14 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
     # The code.* attributes of the span of a request whose response took
     # $seconds, and the line the request started at
     my $source = sub ($seconds, %options) {
+      my $how = delete $options{how} // {};
       start({ traces_sample_rate => 1, %options });
       start_root_span();
       my $span
         = Sentry::SDK->start_span({ name => 'GET https://example.com/a' });
       my $http    = http();
       my $line    = __LINE__ + 1;
-      my $request = $http->request(GET => 'https://example.com/a');
+      my $request = $http->request(GET => 'https://example.com/a', $how->%*);
       $clock->advance($seconds);
       $http->record_response($span, $request, status => 200);
       $span->end;
@@ -226,6 +231,17 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
 
     it 'can be disabled' => sub {
       my ($attributes) = $source->(0.2, enable_http_request_source => 0);
+
+      is_deeply $attributes, {};
+    };
+
+    # Their frames are taken for the events of failures all the same
+    it 'can be disabled for asynchronous requests' => sub {
+      my ($attributes) = $source->(
+        0.2,
+        enable_http_request_source => 0,
+        how                        => { asynchronous => 1 }
+      );
 
       is_deeply $attributes, {};
     };
@@ -456,6 +472,30 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
           }]
         };
     };
+
+    # The event loop's stack would not show the code that sent it
+    it 'captures an asynchronous one without its frames without stack' =>
+      sub {
+        $sentry = start();
+        my $request = Sentry::Instrumentation::HttpClient::Request->new(
+          method        => 'GET',
+          url           => Sentry::Internal::URL->parse('https://example.com/'),
+          requested_url => 'https://example.com/',
+          asynchronous  => !!1,
+        );
+
+        http()->record_response(undef, $request, status => 502);
+
+        is_deeply $sentry->last_event->{exception},
+        {
+          values => [{
+            type  => 'HTTPClientError',
+            value =>
+            'HTTP Client Error with status code: 502 from https://example.com',
+            mechanism => { type => 'auto.http.test', handled => true },
+          }]
+        };
+      };
 
     # Retries and requests fanning out to a failing backend: the first
     # failure of the request served is its event, the others are in its

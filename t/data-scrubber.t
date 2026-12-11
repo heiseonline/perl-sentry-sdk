@@ -835,15 +835,11 @@ describe 'Sentry::DataScrubber' => sub {
       my $pii = Sentry::DataScrubber->new(send_default_pii => 1);
 
       is_deeply [
-        $scrubber->url($url),
-        $scrubber->outgoing_url($url)->to_string,
-        $scrubber->query_params($params),
-        $pii->url($url),
-        $pii->query_params($params),
+        $scrubber->url($url), $scrubber->query_params($params),
+        $pii->url($url),      $pii->query_params($params),
       ],
       [
         $filtered,
-        "$filtered#x=[Filtered]",
         {
           to   => '[Filtered]',
           cc   => ['[Filtered]', 'x'],
@@ -887,10 +883,25 @@ describe 'Sentry::DataScrubber' => sub {
       = 'https://jane:pw@example.com/reset/3f9a8b7c6d5e4f3a2b1c/42/7.json'
       . '?token=abc&page=2#access_token=xyz&state=1';
 
-    it 'filters query and fragment, masks tokens of the path' => sub {
-      is $scrubber->outgoing_url($url)->to_string,
-        'https://example.com/reset/*/42/7.json'
-        . '?token=[Filtered]&page=2#access_token=[Filtered]&state=1';
+    # Values may name people (search terms, mail addresses, ids of users)
+    it 'filters the values of query and fragment, masks tokens of the path' =>
+      sub {
+        is $scrubber->outgoing_url($url)->to_string,
+          'https://example.com/reset/*/42/7.json'
+        . '?token=[Filtered]&page=[Filtered]'
+        . '#access_token=[Filtered]&state=[Filtered]';
+      };
+
+    # A part without name is a value, often a token or a signature
+    it 'filters parts of the query without name like values' => sub {
+      my $url = 'https://example.com/dl?3f9a8b7c6d5e&&page=2#top';
+      is_deeply [
+        $scrubber->outgoing_url($url)->to_string,
+        Sentry::DataScrubber->new(send_default_pii => 1)
+          ->outgoing_url($url)
+          ->to_string
+        ],
+        ['https://example.com/dl?[Filtered]&&page=[Filtered]#top', $url];
     };
 
     it 'masks tokens in the parts of a segment, numbers stay' => sub {
@@ -905,15 +916,16 @@ describe 'Sentry::DataScrubber' => sub {
         ];
     };
 
-    it 'keeps the path with send_default_pii' => sub {
-      is(
-        Sentry::DataScrubber->new(send_default_pii => 1)
+    it 'keeps the path and values but sensitive ones with send_default_pii' =>
+      sub {
+        is(
+          Sentry::DataScrubber->new(send_default_pii => 1)
           ->outgoing_url($url)
           ->to_string,
-        'https://example.com/reset/3f9a8b7c6d5e4f3a2b1c/42/7.json'
+          'https://example.com/reset/3f9a8b7c6d5e4f3a2b1c/42/7.json'
           . '?token=[Filtered]&page=2#access_token=[Filtered]&state=1'
-      );
-    };
+        );
+      };
   };
 
   describe 'event_query()' => sub {
@@ -925,8 +937,8 @@ describe 'Sentry::DataScrubber' => sub {
         $scrubber->event_query(undef),
         ],
         [
-          'a=[Filtered];b=[Filtered]&flag&c=[Filtered]', 'a=1;b=2&flag&c=',
-          undef
+          'a=[Filtered];b=[Filtered]&[Filtered]&c=[Filtered]',
+          'a=1;b=2&flag&c=', undef
         ];
     };
   };
@@ -947,7 +959,9 @@ describe 'Sentry::DataScrubber' => sub {
   it 'filters query parameters separated by semicolons' => sub {
     is_deeply [
       $scrubber->url('https://example.com/cb?a=1;token=abc&b=2;;c'),
-      $scrubber->outgoing_url('https://example.com/x?a=1;api_key=abc')->query,
+      Sentry::DataScrubber->new(send_default_pii => 1)
+        ->outgoing_url('https://example.com/x?a=1;api_key=abc')
+        ->query,
       $scrubber->headers(
         { HTTP_REFERER => 'https://example.com/?view=1;password=abc' }
       ),

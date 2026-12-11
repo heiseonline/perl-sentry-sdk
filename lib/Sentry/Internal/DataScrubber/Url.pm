@@ -34,14 +34,16 @@ sub url ($scrubber, $url) {
 # segments that look like tokens or mail addresses become "*", like the
 # parts of keys: a password reset link carries its token in the path.
 # Numbers stay, they are rather versions of APIs (/v3/, /3/) or ids of
-# records.
+# records. The values of query and fragment come only with
+# send_default_pii, as in the events of failed requests (see event_query).
 sub outgoing_url ($scrubber, $url) {
   my $parsed = Sentry::Internal::URL->parse($url);
+  my $query  = $scrubber->send_default_pii ? \&query : \&_names_of_query;
   return $parsed->clone(
     userinfo => undef,
     path     => _path($scrubber, $parsed->path, \&_token_masked),
-    query    => query($scrubber, $parsed),
-    fragment => fragment($scrubber, $parsed->fragment),
+    query    => $query->($scrubber, $parsed),
+    fragment => _fragment($scrubber, $parsed->fragment, $query),
   );
 }
 
@@ -61,9 +63,18 @@ sub _token_masked ($segment) {
 # alone say what the request was about
 sub event_query ($scrubber, $query) {
   return $query if !defined $query || $scrubber->send_default_pii;
-  return Sentry::Internal::URL->new(query => $query)->map_query_pairs(
+  return _names_of_query($scrubber,
+    Sentry::Internal::URL->new(query => $query));
+}
+
+# The query of a parsed URL with every value filtered. A part without
+# name ("?3f9a...") is a value, often a token or a signature.
+sub _names_of_query ($, $parsed) {
+  return $parsed->map_query_pairs(
     sub ($pair, $) {
-      index($pair, '=') < 0 ? $pair : ($pair =~ s/=.*//sr) . '=' . FILTERED;
+         !length $pair          ? $pair
+        : index($pair, '=') < 0 ? FILTERED
+        :                         ($pair =~ s/=.*//sr) . '=' . FILTERED;
     }
   );
 }
@@ -73,11 +84,17 @@ sub event_query ($scrubber, $query) {
 # first "?" if it has one (a hash route, e.g. "#/callback?token=..."); an
 # anchor or route stays
 sub fragment ($scrubber, $fragment) {
+  return _fragment($scrubber, $fragment, \&query);
+}
+
+# $query: the filter of the pairs, as of a query
+sub _fragment ($scrubber, $fragment, $query) {
   return undef if !defined $fragment;
   my ($route, $pairs) = $fragment =~ /\A([^?]*\?)(.*)\z/s;
   ($route, $pairs) = ('', $fragment) if !defined $route;
   return $fragment if index($pairs, '=') < 0;
-  return $route . query($scrubber, Sentry::Internal::URL->new(query => $pairs));
+  return $route
+    . $query->($scrubber, Sentry::Internal::URL->new(query => $pairs));
 }
 
 # The query of a parsed URL, sensitive parameters filtered

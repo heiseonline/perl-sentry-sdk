@@ -2,18 +2,18 @@ package Mojolicious::Plugin::SentrySDK;
 use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
-use Hash::Util::FieldHash                           qw(fieldhash);
-use List::Util                                      qw(any min);
-use Mojo::IOLoop                                    ();
-use Scalar::Util                                    qw(weaken);
-use Sentry::Integration::DieHandler                 ();
-use Sentry::Integration::MojoIOLoop                 ();
-use Sentry::Internal::Runtime                       qw(MOJO PSGI);
-use Sentry::Scope                                   ();
-use Sentry::SDK                                     ();
-use Sentry::Internal::Transport::Delivery::Mojo     ();
-use Sentry::Instrumentation                         qw(guarded);
-use Sentry::Instrumentation::Web::Request           qw(http_transaction_name);
+use Hash::Util::FieldHash                       qw(fieldhash);
+use List::Util                                  qw(any min);
+use Mojo::IOLoop                                ();
+use Scalar::Util                                qw(weaken);
+use Sentry::Integration::DieHandler             ();
+use Sentry::Integration::MojoIOLoop             ();
+use Sentry::Internal::Runtime                   qw(MOJO PSGI);
+use Sentry::Scope                               ();
+use Sentry::SDK                                 ();
+use Sentry::Internal::Transport::Delivery::Mojo ();
+use Sentry::Instrumentation                     qw(guarded);
+use Sentry::Instrumentation::Web::Request qw(http_method http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Mojo ();
 use Sentry::Internal::Exception                     ();
 use Sentry::Internal::Guard                         ();
@@ -318,6 +318,8 @@ sub _after_dispatch ($c, $request) {
   # Static files would outnumber the requests of the application
   return $request->drop_span if $c->stash->{'mojo.static'};
 
+  _name_without_action($c, $request) if !$c->stash->{'sentry.routed'};
+
   # The request ends with the handshake; the WebSocket may stay open for
   # hours
   $request->finish($c->res->code) if $c->tx->is_websocket;
@@ -342,11 +344,27 @@ sub _note_closed_connection ($isolation) {
   return;
 }
 
+# A request no action answered: after its route if a bridge stopped it
+# (e.g. a login check). Named after their path, those no route matches
+# (scanners, mistyped links) would make a transaction each: a server span
+# without route is named after its method, as Sentry's conventions name it.
+sub _name_without_action ($c, $request) {
+  my $endpoint = $c->match->endpoint;
+  return $endpoint
+    ? _set_route($c, $request, $endpoint)
+    : $request->set_name(http_method($c->req->method), 'route');
+}
+
+sub _set_route ($c, $request, $endpoint) {
+  $c->stash->{'sentry.routed'} = !!1;
+  return $request->set_route($endpoint->to_string || '/');
+}
+
 # The route and the action (controller method or named callback) that
 # answers
 sub _describe_endpoint ($c, $action) {
   my $request = $c->stash->{'sentry.request'} or return;
-  $request->set_route($c->match->endpoint->to_string || '/');
+  _set_route($c, $request, $c->match->endpoint);
   my $function = Sentry::Internal::Stacktrace->declared_name($action);
   $request->set_function_name($function) if defined $function;
   return;
@@ -426,9 +444,7 @@ Captures exceptions and records a root span per request (op
 C<http.server>, origin C<auto.http.mojolicious>), named after method and
 route (e.g. C<GET /users/:id>, source C<route>, the route as
 C<http.route>, the controller method or named callback that ran as
-C<code.function.name>), or after method and path
-(e.g. C<GET /not-found>, ids and tokens replaced by C<*>) for requests
-that reach no action, with the attribute C<sentry.module.Mojolicious> (the
+C<code.function.name>), with the attribute C<sentry.module.Mojolicious> (the
 version of Mojolicious). Static files get no span. The span ends with the
 HTTP status once the response has been written (attribute
 C<http.response.status_code>, status C<error> from 400 on), that of a
@@ -438,6 +454,17 @@ completely (with the daemon, prefork or hypnotoad servers), e.g. because
 the client went away, it ends with status C<ok>, whatever the HTTP status,
 with a breadcrumb in the request's scope. A proxy closing the connection
 right after the last byte is no client going away.
+
+A request a bridge (C<under>) stops is named after its route as well. A
+request no route matches (e.g. a scanner's, answered with 404) is named
+after its method alone (e.g. C<GET>, source C<route>), the low-cardinality
+name the
+L<span spec|https://develop.sentry.dev/sdk/telemetry/spans/> asks for:
+after its path, every path asked for would be a transaction of its own.
+L<Sentry::SDK/"traces_sampler"> and L<Sentry::SDK/"ignore_spans"> see
+method and path (e.g. C<GET /not-found>, ids and tokens replaced by
+C<*>, source C<url>), as the route is not known yet when the request
+begins.
 
 It initializes the SDK with the given options when it is registered, so
 commands and job queue workers of the application report as well, with

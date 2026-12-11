@@ -37,25 +37,31 @@ sub is_to_sentry ($self, $url) {
 
 # An outgoing request as recorded: its URL scrubbed (see
 # Sentry::DataScrubber->outgoing_url), with the details of
-# with_request_details and, with enable_http_request_source, the frames of
-# the code sending it: the response of an asynchronous client arrives in
-# the event loop, without them. Resolving them costs, so record_response
-# does it only for slow requests.
-sub request ($self, $method, $url) {
+# with_request_details and the frames of the code sending it where they
+# are needed: the response of an asynchronous client arrives in the event
+# loop, without them. Taking them costs some microseconds, so only for
+# enable_http_request_source (record_response resolves them only for slow
+# requests) and for the failure an asynchronous request may become.
+sub request ($self, $method, $url, %how) {
   my $details = $Request_details // {};
+  my $records_failure
+    = !exists $details->{records_failure} || !!$details->{records_failure};
+  my $records_source
+    = Sentry::Scope->get_client->get_options->{enable_http_request_source}
+    && _records_spans();
   return Sentry::Instrumentation::HttpClient::Request->new(
-    Sentry::Scope->get_client->get_options->{enable_http_request_source}
-      && _records_spans()
+    ($how{asynchronous} && $records_failure)
+      || $records_source
     ? (caller_frames => Sentry::Internal::Stacktrace->frames_from_caller)
     : (),
-    method => $method,
+    asynchronous    => !!$how{asynchronous},
+    records_failure => $records_failure,
+    records_source  => !!$records_source,
+    method          => $method,
     url => $self->scrubber(($details->{sensitive_query_parameters} // [])->@*)
       ->outgoing_url($url),
     requested_url => "$url",
     attributes    => $details->{attributes} // {},
-    exists $details->{records_failure}
-    ? (records_failure => !!$details->{records_failure})
-    : (),
     defined $details->{operation} ? (operation => $details->{operation}) : (),
     $details->{take_breadcrumb}
     ? (take_breadcrumb => $details->{take_breadcrumb})
@@ -158,6 +164,7 @@ sub _records_spans () {
 # https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource:
 # only where the response took longer than the threshold
 sub _add_request_source ($self, $span, $request) {
+  return if !$request->records_source;
   my $frames = $request->caller_frames or return;
   return
     if !$span->took_longer_than(
@@ -196,8 +203,8 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
     sub {
       my %details    = $for_event ? $for_event->() : ();
       my $scrubber   = $self->scrubber;
-      my $stacktrace = Sentry::Scope->get_client->current_stacktrace;
-      $stacktrace->snapshot(!!1);
+      my $stacktrace = _stacktrace_of($request);
+      $stacktrace->snapshot(!!1) if $stacktrace;
       # Headers name the user (cookies, IPs, user headers of proxies):
       # personal data, as in the request data of web frameworks
       my ($request_headers, $response_headers)
@@ -206,7 +213,7 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
         _without_trace_headers($details{request_headers}),
         $details{response_headers}
         : ();
-      my $query = $scrubber->event_query($request->url->query);
+      my $query = $request->url->query;
 
       Sentry::Scope->get_current_scope->capture_event(
         {
@@ -218,8 +225,8 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
               # backends would look the same. It gets what the issue groups.
               value =>
                 "HTTP Client Error with status code: $status $grouped_by",
-              mechanism  => { type => $self->origin, handled => true },
-              stacktrace => $stacktrace,
+              mechanism => { type => $self->origin, handled => true },
+              $stacktrace ? (stacktrace => $stacktrace) : (),
             }]
           },
           request => {
@@ -245,8 +252,18 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
   return;
 }
 
-# Throttling is the server's, like its errors
-use constant _TOO_MANY_REQUESTS => 429;
+# Where the request was sent from. The response of an asynchronous one
+# arrives in the event loop: its stack would show the loop alone, so none
+# rather than that. A blocking one's stack is the sender's, with variables.
+sub _stacktrace_of ($request) {
+  my $client = Sentry::Scope->get_client;
+  return $client->current_stacktrace if !$request->asynchronous;
+  my $frames = $request->caller_frames or return undef;
+  return Sentry::Internal::Stacktrace->new(
+    caller_frames => $frames,
+    $client->stacktrace_options
+  );
+}
 
 # The spec leaves grouping open. By the stack, a failing backend would make
 # an issue per place calling it and per retry. Server errors and
@@ -258,7 +275,8 @@ use constant _TOO_MANY_REQUESTS => 429;
 sub _failure ($request, $status) {
   my $server = $request->server;
   return ("from $server", ['HTTPClientError', $server, "$status"])
-    if $status >= _FIRST_ERROR_STATUS || $status == _TOO_MANY_REQUESTS;
+    if Sentry::Instrumentation::HttpClient::FailedRequests->is_backend_failure(
+      $status);
 
   my $path   = $request->url->path;
   my $method = uc $request->method;
@@ -322,11 +340,14 @@ asks.
 
 =head2 request
 
-  my $request = $http->request($method, $url);
+  my $request = $http->request($method, $url, %how);
 
 The request as recorded, a L<Sentry::Instrumentation::HttpClient::Request>:
 its URL scrubbed (see L<Sentry::DataScrubber/"outgoing_url">), with the
-details of L</with_request_details>.
+details of L</with_request_details>. C<< asynchronous => 1 >> in C<%how>
+tells a request whose response arrives in an event loop: the error event
+of a failed one (see L</record_response>) gets the stack of the code that
+sent it, as the loop's would not show it.
 
 =head2 propagate_trace
 
