@@ -83,8 +83,7 @@ sub filename ($self, $filename) {
   return $file->{name}
     //= defined $file->{library_dir}
     ? File::Spec->abs2rel(_abs($filename), $file->{library_dir})
-    : $file->{below_root} ? File::Spec->abs2rel($filename, $self->_root)
-    :                       $filename;
+    : $file->{name_in_root} // $filename;
 }
 
 sub _file ($self, $filename) {
@@ -102,18 +101,58 @@ sub _file ($self, $filename) {
 sub _facts_of ($self, $filename) {
   my $library_dir = $self->_library_dir_of($filename);
   my $absolute    = File::Spec->file_name_is_absolute($filename);
-  my $below_root  = $absolute && _is_below(_path($filename), $self->_root);
+  my $name_in_root;
+  $name_in_root = $self->_name_in_root(_path($filename))
+    if $absolute && !defined $library_dir;
   return {
-    library_dir => $library_dir,
-    below_root  => $below_root,
+    library_dir  => $library_dir,
+    name_in_root => $name_in_root,
 
     # Relative names are either relative to an application lib directory
     # or no file at all (string eval, templates)
     in_app => $filename eq '-e' ? $self->program eq '-e'
     : defined $library_dir ? 0
     : !$absolute           ? 1
-    :                        $below_root,
+    :                        defined $name_in_root,
   };
+}
+
+# Perl names files by the path they were loaded by ($0, @INC entries,
+# FindBin's real paths), which may lead through a symbolic link the
+# project root does not, or the other way round (the working directory is
+# a real path). Below the root directory, names stay absolute.
+sub _name_in_root ($self, $path) {
+  my $root = $self->_root // return undef;
+  my ($below, $dir) = $self->_below($path, $root)->@* or return undef;
+  return $root eq File::Spec->rootdir
+    ? $path
+    : File::Spec->abs2rel($below, $dir);
+}
+
+# [path, directory] as given, else as real paths, if the path is the
+# directory or lies below it, else an empty one
+sub _below ($self, $path, $dir) {
+  return [$path, $dir] if _is_below($path, $dir);
+  my ($real, $real_dir) = ($self->_real_file($path), $self->_real($dir));
+  return
+       defined $real
+    && defined $real_dir
+    && _is_below($real, $real_dir) ? [$real, $real_dir] : [];
+}
+
+sub _real_file ($self, $path) {
+  my ($volume, $dir, $name) = File::Spec->splitpath($path);
+  my $real_dir = $self->_real(File::Spec->catpath($volume, $dir, ''));
+  return defined $real_dir ? File::Spec->catfile($real_dir, $name) : undef;
+}
+
+# Resolved once per directory, unlike the facts of files, which are
+# forgotten now and then: after a deploy switched a symbolic link, the
+# files of a process keep the place they were loaded from
+sub _real ($self, $path) {
+  my $real = $self->{_real} //= {};
+  return $real->{$path} if exists $real->{$path};
+  return $real->{$path} = Cwd::realpath($path);
 }
 
 sub _existing_abs ($filename) {
@@ -122,14 +161,17 @@ sub _existing_abs ($filename) {
 }
 
 # A path of the options: the file itself or any below the directory.
-# Relative ones are relative to the project root. Symbolic links are not
-# resolved, neither are they in the names of files perl reports.
+# Relative ones are relative to the project root. Compared as given, else
+# by real paths, as files are to the project root.
 sub is_at_or_below ($self, $filename, $path) {
-  my $dir
-    = File::Spec->file_name_is_absolute($path)
-    ? _path($path)
-    : _path(File::Spec->catdir($self->_root, $path));
-  return _is_below(_path(_abs($filename)), $dir);
+  my $dir;
+  if (File::Spec->file_name_is_absolute($path)) {
+    $dir = _path($path);
+  } else {
+    my $root = $self->_root // return !!0;
+    $dir = _path(File::Spec->catdir($root, $path));
+  }
+  return !!$self->_below(_path(_abs($filename)), $dir)->@*;
 }
 
 sub _library_dir_of ($self, $filename) {
@@ -167,7 +209,7 @@ sub _is_below ($path, $dir) {
 # Unknown if the working directory is gone: then nothing is below it
 sub _root ($self) {
   my $root = $self->project_root;
-  return defined $root ? _path(_abs($root)) : "\0";
+  return defined $root ? _path(_abs($root)) : undef;
 }
 
 sub _abs ($file) {

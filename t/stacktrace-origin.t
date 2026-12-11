@@ -3,9 +3,16 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Config     qw(%Config);
-use Cwd        qw(getcwd);
+use Cwd        qw(getcwd realpath);
+use File::Path qw(make_path);
 use File::Spec ();
+use File::Temp qw(tempdir);
 use Sentry::Internal::Stacktrace::Origin;
+
+sub touch ($file) {
+  open my $fh, '>', $file or die "$file: $!";
+  return;
+}
 
 describe 'Sentry::Internal::Stacktrace::Origin' => sub {
   my $origin;
@@ -96,10 +103,97 @@ describe 'Sentry::Internal::Stacktrace::Origin' => sub {
         ];
       };
 
-    it 'handles the root directory as project root' => sub {
-      my $origin
-        = Sentry::Internal::Stacktrace::Origin->new(project_root => '/');
-      is_deeply [map { $origin->filename($_) } '/srv/app.pl'], ['srv/app.pl'];
+  };
+
+  # The working directory of many daemons; as in sentry-python, every file
+  # outside the library directories is application code
+  describe 'with the root directory as project root' => sub {
+    it 'keeps absolute names' => sub {
+      my $origin = Sentry::Internal::Stacktrace::Origin->new(
+        project_root => '/',
+        library_dirs => ['/perl/lib/5.40'],
+      );
+
+      is_deeply [
+        map { [$origin->filename($_), !!$origin->is_in_app('Any', $_)] }
+          '/srv/app.pl',
+        '/perl/lib/5.40/Carp.pm',
+        'lib/My/App.pm'
+        ],
+        [['/srv/app.pl', !!1], ['Carp.pm', !!0], ['lib/My/App.pm', !!1],];
+    };
+  };
+
+  # Perl names files by the path they were loaded by, the working
+  # directory (the default project root) is a real path
+  describe 'with a symbolic link to the application' => sub {
+    my ($real, $link);
+
+    before all => sub {
+      my $dir = realpath(tempdir(CLEANUP => 1));
+      ($real, $link) = ("$dir/releases/1", "$dir/current");
+      make_path("$real/lib/My");
+      make_path("$dir/releases/2", "$real/conf");
+      touch("$real/app.pl");
+      touch("$real/lib/My/App.pm");
+      touch("$real/conf/Db.pm");
+      symlink $real, $link or die "symlink: $!";
+    };
+
+    it 'names its files relative to the real project root' => sub {
+      my $origin = Sentry::Internal::Stacktrace::Origin->new(
+        project_root => $real,
+        library_dirs => [],
+      );
+
+      is_deeply [
+        map { [$origin->filename($_), !!$origin->is_in_app('Any', $_)] }
+          "$link/app.pl",
+        "$real/lib/My/App.pm"
+        ],
+        [['app.pl', !!1], ['lib/My/App.pm', !!1]];
+    };
+
+    it 'names its files relative to the project root through it' => sub {
+      my $origin = Sentry::Internal::Stacktrace::Origin->new(
+        project_root => $link,
+        library_dirs => [],
+      );
+
+      is_deeply [
+        map { [$origin->filename($_), !!$origin->is_in_app('Any', $_)] }
+          "$link/app.pl",
+        "$real/lib/My/App.pm"
+        ],
+        [['app.pl', !!1], ['lib/My/App.pm', !!1]];
+    };
+
+    it 'leaves out the source of files of source_context_exclude' => sub {
+      my $origin = Sentry::Internal::Stacktrace::Origin->new(
+        project_root => $real,
+        library_dirs => [],
+      );
+
+      is_deeply [
+        map { !!$origin->is_at_or_below($_, 'conf') } "$link/conf/Db.pm",
+        "$link/app.pl"
+        ],
+        [!!1, !!0];
+    };
+
+    # Deploys switch the link while processes run on (the last example: it
+    # switches it)
+    it 'resolves its directories once' => sub {
+      my $origin = Sentry::Internal::Stacktrace::Origin->new(
+        project_root => $real,
+        library_dirs => [],
+      );
+      my $seen = [$origin->filename("$link/app.pl")];
+      unlink $link or die "unlink: $!";
+      symlink "$real/../2", $link or die "symlink: $!";
+      push @$seen, $origin->filename("$link/other.pl");
+
+      is_deeply $seen, ['app.pl', 'other.pl'];
     };
   };
 
