@@ -8,6 +8,7 @@ use Sentry::Internal::Logger              qw(logger);
 use Sentry::Internal::Process             ();
 use Sentry::Internal::Transport::Response ();
 use Sentry::Internal::Transport::Retry    ();
+use Sentry::Internal::Try                 qw(try_catch);
 
 # Posts requests (Sentry::Internal::Transport::Request) in the background of a running
 # Mojo::IOLoop, so that a worker serving many requests on one loop does not
@@ -113,7 +114,6 @@ sub _drop_body ($tx, @) {
 # process or of a loop since reset: a forked child starts afresh, leaving
 # the parent's requests to the parent.
 my $Requests = Sentry::Internal::Process->per_process(sub { {} });
-my $Last_id  = 0;
 
 # A child forked inside a running loop inherits its "running" state, but must
 # not rely on it: it usually exits without returning to the loop, and an EV
@@ -122,6 +122,12 @@ my $Last_id  = 0;
 my $Loop = Sentry::Internal::Process->per_process(
   sub { { iterates => !!0, probing => !!0, stopping => !!0 } });
 
+# Not per process, unlike the above: a forked child runs the same
+# Mojolicious, so what the parent found missing or broken is so in the
+# child, and the ids only need to be unique among $Requests. Process-wide
+# like the loop: one disabled delivery disables those of all clients, which
+# then send with the blocking delivery, losing nothing.
+my $Last_id = 0;
 my ($Loop_api_checked, $Client_api_checked);
 my $Unusable;    # why the blocking delivery sends everything
 
@@ -178,29 +184,29 @@ sub reset_process_state ($package) {
 # Whether requests sent now go out in the background. A failure to tell
 # disables it.
 sub is_usable ($self) {
-  my $usable = eval { _is_usable() };
-  return !!$usable if defined $usable;
-  __PACKAGE__->disable("Checking the loop failed: $@");
-  return !!0;
+  return try_catch(
+    \&_is_usable,
+    sub ($error) {
+      __PACKAGE__->disable("Checking the loop failed: $error");
+      return !!0;
+    }
+  );
 }
 
 sub _is_usable () {
-  return 0 if defined $Unusable;
+  return !!0 if defined $Unusable;
 
   # Loaded by the application, e.g. by Mojolicious; never by the SDK
-  return 0 if !$INC{'Mojo/IOLoop.pm'};
-  return 0 if !_check_api(\$Loop_api_checked, _LOOP_API);
-  return 0 if !_takes_requests();
+  return !!0 if !$INC{'Mojo/IOLoop.pm'};
+  return !!0 if !_check_api(\$Loop_api_checked, _LOOP_API);
+  return !!0 if !_takes_requests();
 
   # Part of Mojolicious, so installed with the running loop; an application
   # that did not load it would otherwise wait for every event
-  if (!$INC{'Mojo/UserAgent.pm'} && !eval { require Mojo::UserAgent; 1 }) {
-    __PACKAGE__->disable("Loading Mojo::UserAgent failed: $@");
-    return 0;
-  }
-  return 0 if !_check_api(\$Client_api_checked, _CLIENT_API);
+  return !!0 if !$INC{'Mojo/UserAgent.pm'} && !_load_user_agent();
+  return !!0 if !_check_api(\$Client_api_checked, _CLIENT_API);
   my $loop = $Loop->get;
-  return 1 if $loop->{iterates};
+  return !!1 if $loop->{iterates};
 
   # Until then, the blocking delivery sends. A tick run in a forked child
   # tells the child's loop, not this one.
@@ -208,7 +214,17 @@ sub _is_usable () {
     $loop->{probing} = !!1;
     Mojo::IOLoop->next_tick(sub { $Loop->get->{iterates} = !!1 });
   }
-  return 0;
+  return !!0;
+}
+
+sub _load_user_agent () {
+  return try_catch(
+    sub { require Mojo::UserAgent; !!1 },
+    sub ($error) {
+      __PACKAGE__->disable("Loading Mojo::UserAgent failed: $error");
+      return !!0;
+    }
+  );
 }
 
 # Whether the loop runs and will go on. At exit it never does, also if the
@@ -248,18 +264,22 @@ sub loop_stops_gracefully ($package) {
 }
 
 sub _check_api ($checked, @api) {
-  return 1 if $$checked++;
+  return !!1 if $$checked++;
 
-  my $fits = eval {
-    for my $api (@api) {
-      my ($class, @methods) = $api->@*;
-      my @missing = grep { !$class->can($_) } @methods;
-      die "$class lacks @missing\n" if @missing;
+  return try_catch(
+    sub {
+      for my $api (@api) {
+        my ($class, @methods) = $api->@*;
+        my @missing = grep { !$class->can($_) } @methods;
+        die "$class lacks @missing\n" if @missing;
+      }
+      return !!1;
+    },
+    sub ($error) {
+      __PACKAGE__->disable($error);
+      return !!0;
     }
-    1;
-  };
-  __PACKAGE__->disable($@) if !$fits;
-  return !!$fits;
+  );
 }
 
 # After a failure the blocking delivery takes over for good
@@ -293,22 +313,24 @@ sub send ($self, $request) {
 
   my $pending = $Requests->get;
   my $id      = ++$Last_id;
-  my $sent    = eval {
-    die "Mojo::IOLoop::TLS cannot do TLS: IO::Socket::SSL 2.009+ required\n"
-      if $self->connection->is_https && !Mojo::IOLoop::TLS->can_tls;
-    _watch_reset();
-    $pending->{$id} = {
-      request        => $request,
-      called_back_by => Sentry::Internal::Deadline->after(_GIVE_UP_AFTER),
-    };
-    $self->_post($request, _headers($request), $pending, $id);
-    1;
-  };
-  return !!1 if $sent;
-
-  __PACKAGE__->disable($@);
-  delete $pending->{$id};
-  return !!0;
+  return try_catch(
+    sub {
+      die "Mojo::IOLoop::TLS cannot do TLS: IO::Socket::SSL 2.009+ required\n"
+        if $self->connection->is_https && !Mojo::IOLoop::TLS->can_tls;
+      _watch_reset();
+      $pending->{$id} = {
+        request        => $request,
+        called_back_by => Sentry::Internal::Deadline->after(_GIVE_UP_AFTER),
+      };
+      $self->_post($request, _headers($request), $pending, $id);
+      return !!1;
+    },
+    sub ($error) {
+      __PACKAGE__->disable($error);
+      delete $pending->{$id};
+      return !!0;
+    }
+  );
 }
 
 # Taken when the request is sent: its retries keep them, also after
@@ -346,30 +368,36 @@ sub _post ($self, $request, $headers, $pending, $id) {
 # Whether the request is to be posted again. In a callback of the loop,
 # which a failure must not reach: the request then ends.
 sub _retry_later ($self, $request, $headers, $pending, $id, $response) {
-  my $scheduled = eval {
-    my $pause = $request->retry_pause($response, $self->waited)
-      // return undef;
-    logger->log(
-      sprintf(
-        'Sending %s failed: %s, retrying in %.1fs',
-        $request->description, $response->description, $pause
-      ),
-      __PACKAGE__
-    );
-    $pending->{$id} = {
-      request        => $request,
-      called_back_by =>
-        Sentry::Internal::Deadline->after($pause + _GIVE_UP_AFTER),
-      retry_at => Sentry::Internal::Deadline->after($pause),
-      failed   => $response,
-    };
-    $self->_later($pause,
-      sub { $self->_retry($request, $headers, $pending, $id, $response) });
-    $pause;
+  return try_catch(
+    sub {
+      $self->_schedule_retry($request, $headers, $pending, $id, $response);
+    },
+    sub ($error) {
+      logger->error("Retrying failed: $error", __PACKAGE__);
+      return !!0;
+    }
+  );
+}
+
+sub _schedule_retry ($self, $request, $headers, $pending, $id, $response) {
+  my $pause = $request->retry_pause($response, $self->waited) // return !!0;
+  logger->log(
+    sprintf(
+      'Sending %s failed: %s, retrying in %.1fs',
+      $request->description, $response->description, $pause
+    ),
+    __PACKAGE__
+  );
+  $pending->{$id} = {
+    request        => $request,
+    called_back_by =>
+      Sentry::Internal::Deadline->after($pause + _GIVE_UP_AFTER),
+    retry_at => Sentry::Internal::Deadline->after($pause),
+    failed   => $response,
   };
-  logger->error("Retrying failed: $@", __PACKAGE__)
-    if !defined $scheduled && $@;
-  return defined $scheduled;
+  $self->_later($pause,
+    sub { $self->_retry($request, $headers, $pending, $id, $response) });
+  return !!1;
 }
 
 # On a timer, where dying would reach the loop: a failure ends the request
@@ -377,14 +405,16 @@ sub _retry_later ($self, $request, $headers, $pending, $id, $response) {
 sub _retry ($self, $request, $headers, $pending, $id, $failed) {
   return unless _is_pending($pending, $id);
   delete $pending->{$id}->@{qw(retry_at failed)};
-  if (!eval { $request->may_retry }) {
-    delete $pending->{$id};
-    $request->respond($failed);
-    return;
-  }
-  return if eval { $self->_post($request, $headers, $pending, $id); 1 };
+  my $posted
+    = try_catch(sub { $request->may_retry }, sub ($) { !!0 }) && try_catch(
+      sub { $self->_post($request, $headers, $pending, $id); !!1 },
+      sub ($error) {
+        __PACKAGE__->disable("Sending again failed: $error");
+        return !!0;
+      }
+    );
+  return if $posted;
 
-  __PACKAGE__->disable("Sending again failed: $@");
   delete $pending->{$id};
   $request->respond($failed);
   return;
@@ -404,13 +434,15 @@ sub _later ($self, $seconds, $cb) {
 
 # A response it cannot read counts as failure of the SDK: its API drifted
 sub _response ($tx) {
-  my $response = eval { _read_response($tx) };
-  return $response if $response;
-
-  __PACKAGE__->disable("Reading the response failed: $@");
-  return Sentry::Internal::Transport::Response->new(
-    error     => 'unreadable response',
-    sdk_error => !!1
+  return try_catch(
+    sub { _read_response($tx) },
+    sub ($error) {
+      __PACKAGE__->disable("Reading the response failed: $error");
+      return Sentry::Internal::Transport::Response->new(
+        error     => 'unreadable response',
+        sdk_error => !!1
+      );
+    }
   );
 }
 

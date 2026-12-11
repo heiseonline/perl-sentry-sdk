@@ -7,6 +7,7 @@ use List::Util                             qw(any min);
 use mro                                    ();
 use Scalar::Util                           qw(blessed refaddr);
 use Sentry::DataScrubber                   ();
+use Sentry::Internal::Logger               qw(logger);
 use Sentry::Internal::Normalizer           ();
 use Sentry::Internal::Stacktrace           ();
 use Sentry::Internal::Stacktrace::Registry ();
@@ -52,25 +53,38 @@ sub register_adapter ($package, $class, %hooks) {
   return;
 }
 
-# The hook of the most specific class in the thrown object's inheritance
-# that has one: an adapter of a subclass may refine only some aspects
+# The class and code of the hook of the most specific class in the thrown
+# object's inheritance that has one: an adapter of a subclass may refine
+# only some aspects. Empty if none has.
 sub _adapter_hook ($self, $hook) {
-  my $class = blessed $self->reported // return undef;
+  my $class = blessed $self->reported // return;
   for my $ancestor (mro::get_linear_isa($class)->@*) {
-    my $adapter = $Adapters{$ancestor} or next;
-    return $adapter->{$hook} if $adapter->{$hook};
+    my $code = ($Adapters{$ancestor} // next)->{$hook} // next;
+    return ($ancestor, $code);
   }
-  return undef;
+  return;
 }
 
-# Hooks are foreign code, too
-sub _call_hook ($self, $hook) {
-  return try_catch(sub { $hook->($self) }, sub ($) { () });
+# What the hook answers, empty if there is none or it dies. Hooks are
+# foreign code; the logger keeps one failing for every exception of its
+# class from flooding the log.
+sub _call_adapter ($self, $hook) {
+  my ($class, $code) = $self->_adapter_hook($hook) or return;
+  return try_catch(
+    sub { $code->($self) },
+    sub ($error) {
+      my $described = ref $error ? _message($error) : $error;
+      logger->error(
+        "The $hook hook of the exception adapter of $class failed: $described",
+        __PACKAGE__
+      );
+      return;
+    }
+  );
 }
 
 sub _adapted ($self, $hook) {
-  my $adapted = $self->_adapter_hook($hook) // return undef;
-  my ($answer) = $self->_call_hook($adapted);
+  my ($answer) = $self->_call_adapter($hook);
   return defined $answer && !ref $answer ? $answer : undef;
 }
 
@@ -130,11 +144,9 @@ sub _found_caller_frames ($self) {
   my $thrown = $self->reported;
   return $self->_recorded_frames if !blessed $thrown;
 
-  if (my $adapted = $self->_adapter_hook('frames')) {
-    my $frames   = $self->_call_hook($adapted);
-    my $complete = ref $frames eq 'ARRAY' && _complete_frames($frames->@*);
-    return $complete if $complete;
-  }
+  my $frames  = $self->_call_adapter('frames');
+  my $adapted = ref $frames eq 'ARRAY' && _complete_frames($frames->@*);
+  return $adapted if $adapted;
 
   # Mojo::Exception keeps frames in caller() layout, with the lines of
   # templates. Asked first: its trace() would overwrite them; one made
@@ -244,11 +256,9 @@ sub cause ($self) {
   my $thrown = $self->reported;
   return undef if !blessed $thrown;
 
-  if (my $adapted = $self->_adapter_hook('cause')) {
-    my ($cause, $source) = $self->_call_hook($adapted);
-    return __PACKAGE__->new(thrown => $cause, source => $source)
-      if _has_cause($cause);
-  }
+  my ($adapted, $source) = $self->_call_adapter('cause');
+  return __PACKAGE__->new(thrown => $adapted, source => $source)
+    if _has_cause($adapted);
 
   for my $accessor (_CAUSE_ACCESSORS) {
     next if !$thrown->can($accessor);

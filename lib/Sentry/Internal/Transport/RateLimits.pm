@@ -6,6 +6,7 @@ use Sentry::Internal::Base -base;
 use List::Util              qw(max min);
 use Sentry::Internal::Clock ();
 use Sentry::Internal::Text  qw(trim);
+use Sentry::Internal::Try   qw(try_catch);
 use Time::Local             qw(timegm);
 
 use constant _ALL_CATEGORIES      => '';
@@ -87,7 +88,10 @@ sub _http_date ($value) {
     or return undef;
   my $index = _MONTH_INDEX->{ lc $month } // return undef;
 
-  return eval { timegm($second, $minute, $hour, $day, $index, $year) };
+  return
+    scalar try_catch(
+      sub { timegm($second, $minute, $hour, $day, $index, $year) },
+      sub ($) {undef});
 }
 
 1;

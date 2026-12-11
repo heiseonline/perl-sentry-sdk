@@ -68,7 +68,7 @@ my %SELECTED_ROWS = (
     my $values  = ref $result[0] eq 'ARRAY' ? scalar $result[0]->@* : 0;
     return
       ref $columns eq 'ARRAY'
-      && $columns->@* ? $values / $columns->@* : $values;
+      && $columns->@* ? int($values / $columns->@*) : $values;
   },
   selectall_hashref => sub ($dbh, $args, $want, @result) {
     return _rows_of_hash($result[0], $args->[1]);

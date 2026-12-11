@@ -12,6 +12,7 @@ use Sentry::Internal::Transport::Response ();
 use Sentry::Internal::Transport::Retry    ();
 use Sentry::Internal::Transport::Timeout  ();
 use Sentry::Internal::SdkIo               qw(as_sdk_io);
+use Sentry::Internal::Try                 qw(try_catch);
 use Time::HiRes                           ();
 
 # Posts requests (Sentry::Internal::Transport::Request) right away and waits for the
@@ -104,11 +105,14 @@ sub send ($self, $request) {
       ),
       __PACKAGE__
     );
-    my $until = eval { $self->_pause($pause) };
-    if ($@) {
-      logger->error("Pausing before a retry failed: $@", __PACKAGE__);
-      last;
-    }
+    my ($paused, $until) = try_catch(
+      sub { (!!1, scalar $self->_pause($pause)) },
+      sub ($error) {
+        logger->error("Pausing before a retry failed: $error", __PACKAGE__);
+        return !!0;
+      }
+    );
+    last if !$paused;
     $request->shorten_to($until);
     last if $request->is_cut_short || !$request->may_retry;
     $response = $self->_post($request);

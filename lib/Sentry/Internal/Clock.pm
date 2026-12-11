@@ -46,6 +46,8 @@ sub system_monotonic : prototype() () {
 
 use constant _MILLISECONDS_PER_SECOND => 1000;
 
+sub milliseconds ($seconds) { $seconds * _MILLISECONDS_PER_SECOND }
+
 # The time of an epoch as Sentry's timestamps write it, in UTC with
 # milliseconds
 sub rfc3339 ($epoch) {
@@ -128,6 +130,12 @@ limits, backoff). The wall clock on systems without C<CLOCK_MONOTONIC>.
 The system's monotonic clock, also while a test replaced the others: for
 L<Sentry::Internal::Deadline>, which bounds how long the SDK waits for Sentry. A
 frozen clock must not make it wait for good.
+
+=head2 milliseconds
+
+  my $milliseconds = Sentry::Internal::Clock::milliseconds($seconds);
+
+Seconds as milliseconds.
 
 =head2 rfc3339
 

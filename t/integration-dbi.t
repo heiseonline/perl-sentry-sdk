@@ -472,6 +472,27 @@ describe 'Sentry::Integration::DBI' => sub {
       is_deeply $returned->(), [2, 2, 2, 2, 2, 1, 0, 1, undef, undef, undef];
     };
 
+    # https://conventions.sentry.dev/attributes/db/#db-response-returned-rows
+    it 'are integers' => sub {
+      my $sql     = 'SELECT name, password FROM users';
+      my @results = (
+        scalar $dbh->selectcol_arrayref($sql, { Columns => [1, 2] }),
+        scalar $dbh->selectall_arrayref($sql),
+        scalar $dbh->selectall_hashref($sql, 'name'),
+        scalar $dbh->selectrow_arrayref($sql),
+        [$dbh->selectrow_array($sql)],
+      );
+
+      my $client = Sentry::Scope->get_client;
+      $client->send_buffered('span');
+      is_deeply [map { $_->{attributes}{'db.response.returned_rows'} }
+        grep { !$_->{is_segment} } $client->transport->spans->@*],
+        [
+          ({ type => 'integer', value => 2 }) x 3,
+          ({ type => 'integer', value => 1 }) x 2
+        ];
+    };
+
     # Fetched after the span of execute was sent
     it 'are not recorded for statement handles' => sub {
       my $sth = $dbh->prepare('SELECT name FROM users');

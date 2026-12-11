@@ -1419,6 +1419,26 @@ describe 'Sentry::Client' => sub {
 
       is_deeply [$flushed, $transport->flushes], [1, [3]];
     };
+
+    # E.g. in the application's error handling. A transport may catch its
+    # failures with eval, as do HTTP::Tiny and Mojo::IOLoop.
+    it "leaves the application's \$@ alone" => sub {
+      stub(
+        ref $transport,
+        'flush',
+        sub (@) {
+          eval {1}
+        }
+      );
+      my @errsv;
+      for my $method (qw(flush close)) {
+        local $@ = "the application's error\n";
+        $client->$method(1);
+        push @errsv, $@;
+      }
+
+      is_deeply \@errsv, [("the application's error\n") x 2];
+    };
   };
 
   describe 'buffers' => sub {

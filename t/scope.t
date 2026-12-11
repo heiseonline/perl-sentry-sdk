@@ -1003,6 +1003,35 @@ describe 'Sentry::Scope' => sub {
       is ref $global->client, 'Sentry::Client::NoOp';
     };
 
+    # Its own client, else the one in effect, as in sentry-javascript
+    it 'capture with a client of their own, not the one in effect' => sub {
+      my $own   = Mock::Sentry::Transport::HTTP->new;
+      my $scope = Sentry::Scope->get_current_scope->clone->set_client(
+        Sentry::Client->new(transport => $own));
+      $scope->capture_message('own');
+      Sentry::Scope->get_current_scope->capture_message('in effect');
+
+      is_deeply [map { [map { $_->{message} } $_->events_sent->@*] } $own,
+        $transport],
+        [['own'], ['in effect']];
+    };
+
+    # Spec: foundations/trace-propagation/#strict-trace-continuation
+    it 'continue traces as a client of their own allows' => sub {
+      my $trace_id = '771a43a4192642f0b136d5159a501700';
+      my $scope    = Sentry::Scope->get_current_scope->clone->set_client(
+        Sentry::Client->new(
+          _options => { org_id => '7', strict_trace_continuation => 1 }
+        )
+      );
+      $scope->continue_trace({
+        'sentry-trace' => "$trace_id-b7ad6b7169203331-1",
+        baggage        => "sentry-trace_id=$trace_id,sentry-org_id=42",
+      });
+
+      isnt $scope->propagation_context->trace_id->to_string, $trace_id;
+    };
+
     it 'resolve the client from the current scope downwards' => sub {
       my $global         = Sentry::Scope->get_client;
       my $own            = Sentry::Client->new;

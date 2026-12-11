@@ -341,6 +341,13 @@ describe 'Spans' => sub {
         [[EPOCH, EPOCH + 2], [EPOCH, EPOCH + 2]];
       };
 
+    it 'took longer than a number of milliseconds once more passed' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      my @took
+        = map { $clock->advance($_); $root->took_longer_than(100) } 0.05, 0.1;
+      is_deeply \@took, [!!0, !!1];
+    };
+
     it 'ends by the wall clock once its start was set' => sub {
       my $root = Sentry::SDK->start_span({ name => 'job' });
       $root->start_timestamp(EPOCH - 5);

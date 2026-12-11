@@ -2,7 +2,6 @@ package Sentry::Internal::Transport::State;
 use Sentry::Internal::Base -base;
 
 use List::Util                                 qw(max);
-use Sentry::Internal::Clock                    ();
 use Sentry::Internal::Process                  ();
 use Sentry::Internal::Transport::Backoff       ();
 use Sentry::Internal::Transport::ClientReports ();

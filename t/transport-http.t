@@ -629,6 +629,22 @@ describe 'Sentry::Transport::Http' => sub {
           [2, 1, [], 0];
         };
 
+      # Sent in the application's process, e.g. by a flush in its error
+      # handling
+      it "leaves the application's \$@ alone" => sub {
+        my $server    = Local::HttpServer->start('', '');
+        my $transport = $transport_for->($server);
+
+        my $errsv;
+        stderr_of {
+          local $@ = "the application's error\n";
+          send_event($transport, {});
+          $errsv = $@;
+        };
+
+        is $errsv, "the application's error\n";
+      };
+
       # Where the application waits, once only
       it 'counts an envelope lost once all attempts failed, as one failure' =>
         sub {
