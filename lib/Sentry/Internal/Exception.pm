@@ -3,7 +3,7 @@ use Sentry::Internal::Base -base;
 
 use Carp                                   qw(croak);
 use Data::Dumper                           ();
-use List::Util                             qw(min);
+use List::Util                             qw(any min);
 use mro                                    ();
 use Scalar::Util                           qw(blessed refaddr);
 use Sentry::DataScrubber                   ();
@@ -107,7 +107,8 @@ sub module ($self) {
 sub value ($self) {
   my $thrown = $self->reported;
   return $self->_dump if ref $thrown && !blessed $thrown;
-  return $self->_adapted('value') // without_place($self->message);
+  return $self->_adapted('value')
+    // without_place($self->message, frames => $self->caller_frames);
 }
 
 # The value with the place perl appended, as the application sees it
@@ -117,8 +118,14 @@ sub message ($self) {
   return _strip_stack_trace(ref $thrown ? _message($thrown) : $thrown // q{});
 }
 
-# Frames in caller() layout, innermost first; undef if unknown
-sub caller_frames ($self) {
+# Frames in caller() layout, innermost first; undef if unknown. Found once:
+# the value needs them, too, and finding them runs foreign code (adapters,
+# stack trace and frames methods).
+sub caller_frames ($self) { return $self->_caller_frames }
+
+has _caller_frames => sub ($self) { $self->_found_caller_frames };
+
+sub _found_caller_frames ($self) {
   my $thrown = $self->reported;
   return $self->_recorded_frames if !blessed $thrown;
 
@@ -274,23 +281,36 @@ sub _strip_stack_trace ($message) {
 # Sentry::Instrumentation::Patcher's location_pattern). It is in the frames,
 # and would make the value differ per line, as the values of other
 # languages never do. A message ending like that by itself cannot be told
-# apart; one without the dot is the application's, unless the class is known
-# to name the place without it (dot_optional, see autodie's adapter). A
-# file name containing " at " is cut there. Matched on the reversed last
-# line: anchored at its start, the lazy file name ends at the last " at ",
-# in linear time.
+# apart. Without the dot it may be the application's text (e.g. "at
+# config.ini line 12"): it is a place only if the class is known to name it
+# so (dot_optional, see autodie's adapter), or if it is that of one of the
+# frames the exception was thrown with, as classes naming the place of
+# their throw themselves do (e.g. DBIx::Class::Exception via
+# DBIx::Class::Carp). A file name containing " at " is cut there.
+# Matched on the reversed last line: anchored at its start, the lazy file
+# name ends at the last " at ", in linear time.
 use constant _REVERSED_PLACE =>
-  qr/\A(?:\d+ (?:enil|knuhc) >[^<\n]*< ,)?\d+ enil .+? ta /;
+  qr/\A(?:\d+ (?:enil|knuhc) >[^<\n]*< ,)?(\d+) enil (.+?) ta /;
 
 sub without_place ($message, %options) {
   my $reversed = reverse substr($message, rindex($message, "\n") + 1);
   my $dot      = length(($reversed =~ /\A(\.?)/)[0]);
+  my ($line, $file)
+    = map { scalar reverse } substr($reversed, $dot) =~ _REVERSED_PLACE
+    or return $message;
+  my $length = $+[0];
   return $message
-    if !($dot || $options{dot_optional})
-    || substr($reversed, $dot) !~ _REVERSED_PLACE;
+    if !$dot
+    && !$options{dot_optional}
+    && !_is_place_of_frames($file, $line, $options{frames});
 
-  my $kept = substr($message, 0, length($message) - $dot - $+[0]) =~ s/\s+\z//r;
+  my $kept
+    = substr($message, 0, length($message) - $dot - $length) =~ s/\s+\z//r;
   return length $kept ? $kept : $message;
+}
+
+sub _is_place_of_frames ($file, $line, $frames) {
+  return any { $_->[1] eq $file && $_->[2] eq $line } ($frames // [])->@*;
 }
 
 # "Trace begun at FILE line N" of Devel::StackTrace
@@ -419,8 +439,13 @@ through (the C<source> of the chained exception).
 =head2 without_place
 
   Sentry::Internal::Exception::without_place($message, dot_optional => 1);
+  Sentry::Internal::Exception::without_place($message,
+    frames => $exception->caller_frames);
 
 The message without the place perl appends (C< at FILE line N.>). With
-C<dot_optional>, also without the final dot, as L<autodie> names it.
+C<dot_optional>, also without the final dot, as L<autodie> names it. With
+C<frames> (in C<caller()> layout), also without the final dot if file and
+line are those of one of the frames, as classes naming the place of their
+throw do.
 
 =cut

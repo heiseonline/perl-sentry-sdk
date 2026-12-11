@@ -3,6 +3,13 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Exceptions naming the place of their throw themselves, without the
+    final dot (e.g. DBIx::Class::Exception via DBIx::Class::Carp), are
+    titled without it if file and line are those of a frame of their
+    stack: the title differed per line, as "Forbidden at lib/X.pm line
+    151". Text that only looks like a place (e.g. "at config.ini line 12") is
+    kept. Grouping is unchanged; titles of such issues change once.
+
   - Requests of CGI::Application::Dispatch::Regexp are named after their
     rule without anchors and without the flags perl writes around qr//
     interpolated into it, e.g. "GET /articles/" instead of "GET
