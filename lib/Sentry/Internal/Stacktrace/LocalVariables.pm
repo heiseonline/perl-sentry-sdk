@@ -42,8 +42,6 @@ use constant {
   _MAX_NESTED_VALUES     => 50,
   _MAX_BREADTH           => 10,
   _MAX_VALUE_LENGTH      => 1024,
-  _MAX_SORTED_KEYS       => 256,
-  _MORE                  => '[MaxProperties ~]',
   _MAX_REMEMBERED_CODE   => 1000,
 };
 
@@ -236,7 +234,7 @@ sub _variables ($level, $subroutine, $hidden, $text) {
   my %values;
   if (@names > _MAX_BREADTH) {
     splice @names, _MAX_BREADTH - 1;
-    $values{'...'} = _MORE;
+    $values{'...'} = Sentry::Internal::Normalizer::CUT;
   }
 
   # Each variable gets its share of what is left, so that a big one does
@@ -244,7 +242,7 @@ sub _variables ($level, $subroutine, $hidden, $text) {
   my ($left, $sharing) = (_MAX_NESTED_VALUES, scalar @names);
   for my $name (@names) {
     if ($$text <= 0) {
-      $values{'...'} = _MORE;
+      $values{'...'} = Sentry::Internal::Normalizer::CUT;
       last;
     }
     my $reference = $variables->{$name};
@@ -254,7 +252,7 @@ sub _variables ($level, $subroutine, $hidden, $text) {
     # hashes (e.g. ours) over as scalar references.
     $values{$name}
       = substr($name, 0, 1) ne '$' ? _unrolled($reference, \$budget, $text, 1)
-      : tied $$reference           ? '[Object]'
+      : tied $$reference           ? Sentry::Internal::Normalizer::LEFT_OUT_HASH
       :                              _unrolled($$reference, \$budget, $text, 1);
     $left -= $share - $budget;
   }
@@ -303,7 +301,7 @@ sub _unrolled ($value, $budget, $text, $depth) {
 # The values of containers are mostly plain and short: they are copied
 # without a call per value, see _leaf
 sub _array ($array, $budget, $text, $depth) {
-  return '[Array]' if tied @$array;
+  return Sentry::Internal::Normalizer::LEFT_OUT_ARRAY if tied @$array;
   my $last    = min($#$array, _MAX_BREADTH - 1);
   my $descend = $depth < _MAX_DEPTH;
   $$budget -= 1 + ($last + 1) if $depth > 1;
@@ -319,29 +317,20 @@ sub _array ($array, $budget, $text, $depth) {
       : length $_ <= _MAX_VALUE_LENGTH ? do { $$text -= length;         $_ }
       : _leaf($_, $text)
   } @$array[0 .. $last];
-  push @values, _MORE if @values < @$array;
+  push @values, Sentry::Internal::Normalizer::CUT if @values < @$array;
   return \@values;
 }
 
 # Neither a hash being iterated (listing its keys would restart the loop),
-# nor a tied one (whose methods may do I/O). The first keys in order, so
-# that the same data shows the same keys; of a huge hash, any.
+# nor a tied one (whose methods may do I/O). The first keys, see
+# Sentry::Internal::Normalizer::first_keys.
 sub _hash ($hash, $budget, $text, $depth) {
-  return '[Object]'
+  return Sentry::Internal::Normalizer::LEFT_OUT_HASH
     if tied %$hash || Sentry::Internal::Normalizer::is_iterated($hash);
 
-  my @keys;
-  my $more = keys %$hash > _MAX_BREADTH;
-  if (keys %$hash <= _MAX_SORTED_KEYS) {
-    @keys = sort keys %$hash;
-    splice @keys, _MAX_BREADTH;
-  } else {
-    while (@keys < _MAX_BREADTH && defined(my $key = each %$hash)) {
-      push @keys, $key;
-    }
-    keys %$hash;    # resets the iterator
-    @keys = sort @keys;
-  }
+  my ($first, $more)
+    = Sentry::Internal::Normalizer::first_keys($hash, _MAX_BREADTH);
+  my @keys    = $first->@*;
   my $descend = $depth < _MAX_DEPTH;
   $$budget -= 1 + @keys if $depth > 1;
 
@@ -369,7 +358,7 @@ sub _hash ($hash, $budget, $text, $depth) {
       ? do { $$text -= length $value; $value }
       : _leaf($value, $text);
   }
-  $values{'...'} = _MORE if $more;
+  $values{'...'} = Sentry::Internal::Normalizer::CUT if $more;
   return \%values;
 }
 
@@ -406,8 +395,8 @@ sub _leaf ($value, $text) {
     $$text -= length $string;
     return $string;
   }
-  return '[Array]'  if $type eq 'ARRAY';
-  return '[Object]' if $type eq 'HASH';
+  return Sentry::Internal::Normalizer::LEFT_OUT_ARRAY if $type eq 'ARRAY';
+  return Sentry::Internal::Normalizer::LEFT_OUT_HASH  if $type eq 'HASH';
   return $$value ? \1 : \0
     if $type eq 'SCALAR' && Sentry::Internal::Normalizer::is_boolean($$value);
   return "$value";

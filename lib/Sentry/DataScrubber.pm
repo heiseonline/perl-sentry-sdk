@@ -19,9 +19,6 @@ use Sentry::Internal::Text               qw(base_name);
 use Sentry::Internal::Try                qw(try_catch);
 use Sentry::Scope                        ();
 
-# How Sentry::Internal::Normalizer and the local variables end a cut list
-use constant _CUT => '[MaxProperties ~]';
-
 has denylist              => sub { [] };
 has pii_denylist          => sub { [] };
 has send_default_pii      => 0;
@@ -427,7 +424,10 @@ use constant _NAME => qr/\A-{0,2}[[:alpha:]_][\w.-]{0,63}\z/;
 sub _scrubbed_list ($self, $list, $scrubbed_value, $ancestors) {
   my $last = $list->[-1];
   my $length
-    = $list->@* - (defined $last && !ref $last && $last eq _CUT ? 1 : 0);
+    = $list->@*
+    - (  defined $last
+      && !ref $last
+      && $last eq Sentry::Internal::Normalizer::CUT ? 1 : 0);
   my @names = $length % 2 ? () : $list->@[map { 2 * $_ } 0 .. $length / 2 - 1];
   my %name_at;
   %name_at = map { (2 * $_ + 1 => $names[$_]) } 0 .. $#names

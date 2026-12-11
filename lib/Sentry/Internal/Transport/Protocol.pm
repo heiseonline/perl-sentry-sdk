@@ -5,8 +5,8 @@ use List::Util                                 qw(any sum0);
 use Sentry::Internal::Clock                    ();
 use Sentry::DSN                                ();
 use Sentry::Envelope                           ();
-use Sentry::Envelope::Item                     ();
 use Sentry::Internal::Logger                   qw(logger);
+use Sentry::Internal::ItemType                 ();
 use Sentry::Internal::Transport::ClientReports qw(
   INTERNAL_SDK_ERROR
   NETWORK_ERROR
@@ -34,7 +34,8 @@ use constant _SENTRY_API_VERSION => '7';
 use constant _CLIENT_REPORT_INTERVAL => 30;
 
 # The items attachments belong to
-use constant _EVENT_TYPES => { map { ($_ => 1) } qw(event feedback) };
+use constant _EVENT_TYPES =>
+  (Sentry::Internal::ItemType::EVENT, Sentry::Internal::ItemType::FEEDBACK);
 
 # Sentry usually runs close to the applications, so small
 # envelopes are not worth the CPU time, which in the Mojo delivery is spent
@@ -137,7 +138,7 @@ sub describe ($class, $envelope) {
 # The logs in the envelope
 sub logs_in ($class, $envelope) {
   return sum0 map { $_->headers->{item_count} // 0 }
-    grep { $_->type eq 'log' } $envelope->items->@*;
+    grep { $_->has_type(Sentry::Internal::ItemType::LOG) } $envelope->items->@*;
 }
 
 # Sends what may be sent of the envelope with the first usable delivery,
@@ -217,8 +218,13 @@ sub record_lost ($self, $reason, $envelope) {
 sub _restore_reports ($self, $envelope) {
   my $reports = $self->client_reports;
   $reports->restore_item($_)
-    for grep { $_->type eq 'client_report' } $envelope->items->@*;
+    for grep { $_->has_type(Sentry::Internal::ItemType::CLIENT_REPORT) }
+    $envelope->items->@*;
   return;
+}
+
+sub _is_event ($item) {
+  return any { $item->has_type($_) } _EVENT_TYPES;
 }
 
 # The deliveries never die. Making the request may, e.g. serializing: the
@@ -252,14 +258,15 @@ sub _request_for ($self, $envelope, $deadline) {
   # Client reports are never rate limited. Attachments belong to their
   # event: without it, they would only use up quota.
   my $limited = sub ($item) {
-    my $category = $item->category;
-    return $category ne Sentry::Envelope::Item::INTERNAL_CATEGORY
-      && $rate_limits->is_limited($category);
+    my $category = $item->data_category;
+    return !$category->is_internal && $rate_limits->is_limited($category);
   };
   my $event_limited
-    = any { _EVENT_TYPES->{ $_->type } && $limited->($_) } $envelope->items->@*;
+    = any { _is_event($_) && $limited->($_) } $envelope->items->@*;
   for my $item ($envelope->remove_items(sub ($item) {
-    $limited->($item) || ($event_limited && $item->type eq 'attachment');
+    $limited->($item)
+      || ( $event_limited
+        && $item->has_type(Sentry::Internal::ItemType::ATTACHMENT));
   })) {
     logger->log(
       sprintf('Rate limited, dropping %s of %s', $item->type, $description),

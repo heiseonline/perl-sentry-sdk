@@ -8,6 +8,7 @@ use Sentry::DSN;
 use Sentry::Envelope;
 use Sentry::Internal::Event;
 use Sentry::Envelope::Item;
+use Sentry::Internal::ItemType;
 use Sentry::Test::Clock;
 
 # Envelopes are stamped with the time they are sent at
@@ -94,6 +95,33 @@ describe 'Sentry::Envelope::Item' => sub {
     is_deeply [map { Sentry::Envelope::Item->new(type => $_)->category }
         qw(event span attachment check_in client_report log unknown)],
       [qw(error span attachment monitor internal log_item default)];
+  };
+
+  # Custom transports read it
+  it 'has the type as a string, also if given as constant' => sub {
+    my $item = Sentry::Envelope::Item->new(
+      type => Sentry::Internal::ItemType::SESSION);
+    is_deeply [ref \$item->type, $item->type], [SCALAR => 'session'];
+  };
+
+  it 'counts what batches hold, and their size' => sub {
+    my $item
+      = Sentry::Envelope::Item->for_batch(Sentry::Internal::ItemType::LOG,
+        [{ body => 'a' }]);
+    is_deeply [$item->type, $item->headers, { $item->quantities }],
+      [
+        'log',
+        {
+          content_type => 'application/vnd.sentry.items.log+json',
+          item_count   => 1
+        },
+        { log_item => 1, log_byte => length $item->serialize =~ s/\A.*\n//r }
+      ];
+  };
+
+  it 'makes no batch of other types' => sub {
+    ok !eval { Sentry::Envelope::Item->for_batch(event => []); 1 };
+    is $@, "No batch item type event\n";
   };
 };
 

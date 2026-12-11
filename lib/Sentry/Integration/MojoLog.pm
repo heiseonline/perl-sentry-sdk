@@ -2,18 +2,18 @@ package Sentry::Integration::MojoLog;
 use Sentry::Internal::Base 'Sentry::Integration::Logging';
 
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Severity                 ();
+use Sentry::Internal::Severity       ();
 
 # The origin of its Sentry logs
 sub origin ($self) {'auto.log.mojo_log'}
 
 use constant _SEVERITY => {
-  trace => Sentry::Severity::DEBUG,
-  debug => Sentry::Severity::DEBUG,
-  info  => Sentry::Severity::INFO,
-  warn  => Sentry::Severity::WARNING,
-  error => Sentry::Severity::ERROR,
-  fatal => Sentry::Severity::FATAL,
+  trace => Sentry::Internal::Severity::DEBUG,
+  debug => Sentry::Internal::Severity::DEBUG,
+  info  => Sentry::Internal::Severity::INFO,
+  warn  => Sentry::Internal::Severity::WARNING,
+  error => Sentry::Internal::Severity::ERROR,
+  fatal => Sentry::Internal::Severity::FATAL,
 };
 
 # The level methods are Mojo::Log's documented API in all versions; the

@@ -1,17 +1,20 @@
 package Sentry::Integration::Redis;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
 use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
 use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port ttl);
-use Sentry::DataScrubber             ();
-use Sentry::Internal::Guard          ();
-use Sentry::Instrumentation::Patcher ();
-use Sentry::Internal::JSON           qw(false true);
-use Sentry::Internal::Parameterize   qw(parameterize_key);
+use Sentry::DataScrubber                ();
+use Sentry::Internal::DataScrubber::Url qw(FILTERED);
+use Sentry::Internal::Clock             ();
+use Sentry::Internal::Guard             ();
+use Sentry::Instrumentation::Patcher    ();
+use Sentry::Internal::JSON              qw(false true);
+use Sentry::Internal::Parameterize      qw(parameterize_key);
 
 # Its wrappers sit between the application and Redis: croak of the client
 # reports the application's line, as without the SDK
@@ -26,7 +29,7 @@ has cache_prefixes => sub { [] };
 
 # Spans name the command with its key, never the values, which may be
 # anything the application stores
-use constant { _FILTERED => '[Filtered]', _MAX_ARGS => 10, };
+use constant _MAX_ARGS => 10;
 
 # Commands whose first argument is no key, but a credential
 my %SECRET_ARGS = map { $_ => 1 } qw(AUTH);
@@ -54,15 +57,15 @@ my %CACHE_OP = (
 # key milliseconds value
 my %VALUE_INDEX = (SET => 1, SETEX => 2, PSETEX => 2);
 
-use constant _MS_PER_SECOND => 1000;
-
 # The expiry options of SET, as ttl() of Sentry::Instrumentation::Cache
 # takes them
 my %SET_EXPIRY = (
-  EX   => sub ($n) { (in => $n) },
-  PX   => sub ($n) { (in => $n / _MS_PER_SECOND) },
+  EX => sub ($n) { (in => $n) },
+  PX =>
+    sub ($n) { (in => Sentry::Internal::Clock::seconds_of_milliseconds($n)) },
   EXAT => sub ($n) { (at => $n) },
-  PXAT => sub ($n) { (at => $n / _MS_PER_SECOND) },
+  PXAT =>
+    sub ($n) { (at => Sentry::Internal::Clock::seconds_of_milliseconds($n)) },
 );
 
 # Redis::Fast keeps the server in C; it is recorded when the client sets it
@@ -205,7 +208,8 @@ sub _send ($self, $command, $call, $reply_of) {
 
   my $on_db_finish = sub ($span, $error, @result) {
     my (undef, $reply_error) = $reply_of->($name, $want, @result);
-    $span->set_status('error') if $span && defined $reply_error;
+    $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+      if $span && defined $reply_error;
   };
   return $self->instrumentation->in_span($command->{db}, $send, $on_db_finish)
     if !$cache;
@@ -221,7 +225,8 @@ sub _send ($self, $command, $call, $reply_of) {
       my ($reply, $reply_error) = $reply_of->($name, $want, @result);
       _set_cache_data($span, $name, $args,
         defined $error || defined $reply_error, $reply);
-      $span->set_status('error') if defined $reply_error;
+      $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+        if defined $reply_error;
     }
   );
 }
@@ -239,7 +244,7 @@ sub _start ($self, $command, $parent, $cb) {
       $reply)
       if $cache_span;
     for my $span (grep {defined} $db_span, $cache_span) {
-      $span->set_status('error') if $failed;
+      $span->set_status(Sentry::Internal::SpanStatus::ERROR) if $failed;
       $span->end;
     }
   };
@@ -313,7 +318,7 @@ sub _safe_command ($name, $args, $shown) {
   return join ' ', $name, map {
     $_ == 0 && !$SECRET_ARGS{$name}
       ? "'" . ($shown->($args->[0]) // '') . "'"
-      : _FILTERED
+      : FILTERED
   } 0 .. $count - 1;
 }
 
@@ -356,7 +361,9 @@ sub _ttl ($name, $args) {
   }
   my $n = $args->[1];    # SETEX and PSETEX: key, time, value
   return undef if !defined $n || $n !~ $number;
-  return ttl(in => $name eq 'PSETEX' ? $n / _MS_PER_SECOND : $n);
+  return ttl(in => $name eq 'PSETEX'
+    ? Sentry::Internal::Clock::seconds_of_milliseconds($n)
+    : $n);
 }
 
 # SET with NX or XX replies nil if it did not write; with GET, it replies the

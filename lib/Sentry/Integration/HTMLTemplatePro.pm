@@ -1,14 +1,13 @@
 package Sentry::Integration::HTMLTemplatePro;
 use Sentry::Internal::Base 'Sentry::Integration::HTMLTemplate';
 
-use Scalar::Util            qw(reftype);
-use Sentry::Instrumentation qw(guarded);
+use Scalar::Util                                  qw(reftype);
+use Sentry::Instrumentation                       qw(guarded);
+use Sentry::Internal::Integration::TemplateFrames qw(INLINE_TEMPLATE RENDER_OP);
 
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.template.html_template_pro'}
-
-use constant _INLINE => '<inline>';
 
 # Unlike HTML::Template, new() only takes the options: output() reads,
 # parses and renders the template in C, and renders loops itself
@@ -21,7 +20,7 @@ sub install ($self) {
       return $integration->instrumentation->in_active_span(
         sub {
           +{
-            op          => 'template.render',
+            op          => RENDER_OP,
             description => guarded(sub { _name_of_template($template) })
           };
         },
@@ -37,7 +36,7 @@ sub install ($self) {
 sub _name_of_template ($template) {
   my $filename
     = (reftype $template // '') eq 'HASH' ? $template->{filename} : undef;
-  return defined $filename && !ref $filename ? $filename : _INLINE;
+  return defined $filename && !ref $filename ? $filename : INLINE_TEMPLATE;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

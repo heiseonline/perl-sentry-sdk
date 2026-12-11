@@ -21,7 +21,6 @@ use overload                               ();
 use constant _MAX_CHAIN_LENGTH => 5;
 use constant _MAX_DUMP_DEPTH   => 3;
 use constant _MAX_DUMP_BREADTH => 20;
-use constant _MORE => '[MaxProperties ~]';    # as Sentry::Internal::Normalizer
 
 # Far beyond what Sentry keeps of a value; bounds the work spent on a message
 use constant _MAX_MESSAGE_LENGTH => 65_536;
@@ -33,7 +32,7 @@ use constant _CAUSE_ACCESSORS => qw(cause previous previous_exception);
 # Exception::Class
 use constant _STACK_TRACE_ACCESSORS => qw(stack_trace trace);
 
-my %Adapters;                                 # class => { hook => code }
+my %Adapters;    # class => { hook => code }
 
 use constant _ADAPTER_HOOKS => qw(type value frames cause);
 
@@ -424,7 +423,7 @@ sub _limit_depth ($data, $depth) {
     return "$type(tied)" if tied $data->@*;
     my $last   = min($#$data, _MAX_DUMP_BREADTH - 1);
     my @dumped = map { _limit_depth($_, $depth - 1) } @$data[0 .. $last];
-    push @dumped, _MORE if $last < $#$data;
+    push @dumped, Sentry::Internal::Normalizer::CUT if $last < $#$data;
     return \@dumped;
   }
 
@@ -433,7 +432,7 @@ sub _limit_depth ($data, $depth) {
   my ($keys, $more)
     = Sentry::Internal::Normalizer::first_keys($data, _MAX_DUMP_BREADTH);
   my %dumped = map { ($_ => _limit_depth($data->{$_}, $depth - 1)) } $keys->@*;
-  $dumped{'...'} = _MORE if $more;
+  $dumped{'...'} = Sentry::Internal::Normalizer::CUT if $more;
   return \%dumped;
 }
 

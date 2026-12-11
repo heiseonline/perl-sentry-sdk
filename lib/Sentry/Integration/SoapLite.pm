@@ -1,8 +1,9 @@
 package Sentry::Integration::SoapLite;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Scalar::Util            qw(blessed);
-use Sentry::Instrumentation qw(guarded);
+use Scalar::Util                 qw(blessed);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
 # Its wrappers sit between the application and SOAP::Lite: croak (e.g. of
 # the default on_fault) reports the application's line, as without the SDK
@@ -35,7 +36,7 @@ sub install ($self) {
         $span_context,
         sub ($) { $call->() },
         sub ($span, $error, $result = undef, @) {
-          $span->set_status('error')
+          $span->set_status(Sentry::Internal::SpanStatus::ERROR)
             if $span && !defined $error && _failed($soap, $result);
         }
       );

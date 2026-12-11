@@ -9,6 +9,8 @@ use Sentry::Internal::Id::Trace                ();
 use Sentry::Internal::JSON                     qw(false true);
 use Sentry::Internal::Logger                   qw(logger);
 use Sentry::Internal::Process                  ();
+use Sentry::Internal::SpanStatus               ();
+use Sentry::Internal::TransactionSource        ();
 use Sentry::Internal::Transport::ClientReports ();
 use Sentry::Internal::Value                    qw(described);
 
@@ -22,12 +24,6 @@ Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'warn');
 # A span records the first flags evaluated in it
 # Spec: foundations/client/integrations/feature-flags/#tracking-feature-flag-evaluations
 use constant MAX_FLAGS => 10;
-
-use constant _STATUSES => { ok => 1, error => 1 };
-
-# 4xx and 5xx responses are errors
-# Spec: foundations/client/integrations/http-client/#performance-spans
-use constant _FIRST_ERROR_STATUS => 400;
 
 has name            => '';
 has trace_id        => sub { Sentry::Internal::Id::Trace->generate };
@@ -200,14 +196,19 @@ sub get_name ($self) { return $self->name }
 # A root span is renamed by the application unless a source says otherwise
 sub set_name ($self, $name, $source = undef) {
   $self->name("$name");
-  $self->name_source($source // 'custom') if $self->is_root_span;
+  $self->name_source(Sentry::Internal::TransactionSource->of($source)->value)
+    if $self->is_root_span;
   return $self;
 }
 
-sub get_status ($self) { return $self->_status // 'ok' }
+sub get_status ($self) {
+  return $self->_status // Sentry::Internal::SpanStatus::OK->value;
+}
 
+# A string of the application's, or one of Sentry::Internal::SpanStatus
 sub set_status ($self, $status) {
-  return $self->_status($status) if _STATUSES->{ $status // '' };
+  my $known = Sentry::Internal::SpanStatus->parse($status);
+  return $self->_status($known->value) if $known;
   logger->warn(
     "Ignoring the span status '@{[ $status // 'undef' ]}': ok or error");
   return $self;
@@ -219,7 +220,7 @@ sub has_status ($self) { return defined $self->_status }
 
 sub set_http_status ($self, $status) {
   $self->set_attribute('http.response.status_code' => 0+ $status);
-  return $self->set_status($status >= _FIRST_ERROR_STATUS ? 'error' : 'ok');
+  return $self->set_status(Sentry::Internal::SpanStatus->from_http($status));
 }
 
 # The source of the name of a root span is its name_source
@@ -228,7 +229,12 @@ use constant _NAME_SOURCE => 'sentry.segment.name.source';
 sub get_attributes ($self) {
   return {
     $self->_attributes->%*,
-    $self->is_root_span ? (_NAME_SOURCE, $self->name_source // 'custom') : (),
+    $self->is_root_span
+    ? (
+      _NAME_SOURCE,
+      $self->name_source // Sentry::Internal::TransactionSource::CUSTOM->value
+      )
+    : (),
   };
 }
 
@@ -240,7 +246,8 @@ sub set_attribute ($self, $key, $value) {
 
   # The spec allows it on root spans only
   if ($key eq _NAME_SOURCE) {
-    $self->name_source("$value") if $self->is_root_span;
+    $self->name_source(Sentry::Internal::TransactionSource->of($value)->value)
+      if $self->is_root_span;
     return $self;
   }
   $self->_attributes->{$key} = $value;
@@ -450,7 +457,8 @@ sub dynamic_sampling_context ($self, $client) {
     defined $root->sample_rate
     ? (sample_rate => $root->sample_rate, sampled => 'true')
     : (),
-    ($root->name_source // '') ne 'url'
+    ($root->name_source // '') ne
+      Sentry::Internal::TransactionSource::URL->value
       && length $name ? (transaction => $name) : (),
   );
   return $root->is_ignored

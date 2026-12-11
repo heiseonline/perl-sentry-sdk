@@ -2,6 +2,7 @@ package Sentry::Internal::Transport::State;
 use Sentry::Internal::Base -base;
 
 use List::Util                                 qw(max);
+use Sentry::Internal::DataCategory             ();
 use Sentry::Internal::Process                  ();
 use Sentry::Internal::Transport::Backoff       ();
 use Sentry::Internal::Transport::ClientReports ();
@@ -64,8 +65,10 @@ sub for_dsn ($class, $dsn) {
 # takes. Spec: telemetry/traces/backpressure/#conditions
 sub throttled_until ($self) {
   my $limits = $self->rate_limits;
-  return max $limits->limited_until('transaction'),
-    $limits->limited_until('span'), $self->backoff->suspended_until;
+  return max $limits->limited_until(
+    Sentry::Internal::DataCategory::TRANSACTION),
+    $limits->limited_until(Sentry::Internal::DataCategory::SPAN),
+    $self->backoff->suspended_until;
 }
 
 # True the first time only, for each warning

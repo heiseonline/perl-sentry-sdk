@@ -2,6 +2,7 @@ package Sentry::Integration::ModPerl;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use List::Util                             qw(any);
+use Sentry::Internal::HttpStatus           qw(FIRST_SERVER_ERROR);
 use Sentry::Internal::Logger               qw(logger);
 use Sentry::Internal::Runtime              qw(MOD_PERL);
 use Sentry::Scope                          ();
@@ -11,8 +12,9 @@ use Sentry::Internal::Try                  qw(try_catch);
 use Sentry::Instrumentation                qw(guarded);
 use Sentry::Instrumentation::Web::Request  qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::ModPerl ();
+use Sentry::Internal::TransactionSource                ();
+use Sentry::Severity                                   ();
 
-use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
 use constant _AMBIGUOUS_INTERPRETER =>
   'Sentry::Integration::ModPerl does not know which servers this Perl'
   . ' interpreter serves, as virtual hosts have PerlOptions +Parent: add'
@@ -196,7 +198,7 @@ sub _start ($r) {
     name => http_transaction_name(
       $r->method, (split /\?/, $r->unparsed_uri // '/')[0]
     ),
-    source => 'url',
+    source => Sentry::Internal::TransactionSource::URL,
     origin => __PACKAGE__->origin,
   );
   return;
@@ -229,10 +231,10 @@ sub _finish ($r, $request) {
   if ($r->connection->aborted) {
     Sentry::Scope->get_isolation_scope->add_breadcrumb({
       category => 'http',
-      level    => 'info',
+      level    => Sentry::Severity::INFO,
       message  => 'The client closed the connection',
     });
-  } elsif ($status >= _HTTP_INTERNAL_SERVER_ERROR && !$request->failed) {
+  } elsif ($status >= FIRST_SERVER_ERROR && !$request->failed) {
     _capture_handler_error($last, $r, $request);
   }
 

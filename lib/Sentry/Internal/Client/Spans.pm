@@ -1,12 +1,16 @@
 package Sentry::Internal::Client::Spans;
 use Sentry::Internal::Base -base;
 
-use POSIX                        qw(uname);
-use Sentry::Internal::Attributes qw(request_attributes typed_attributes);
-use Sentry::Internal::Hook       qw(call_hook);
-use Sentry::Internal::JSON       qw(false true);
-use Sentry::Internal::Logger     qw(logger);
-use Sentry::Internal::Normalizer ();
+use POSIX qw(uname);
+use Sentry::Internal::Attributes
+  qw(request_attributes typed_attributes user_agent);
+use Sentry::Internal::Hook              qw(call_hook);
+use Sentry::Internal::JSON              qw(false true);
+use Sentry::Internal::Logger            qw(logger);
+use Sentry::Internal::Normalizer        ();
+use Sentry::Internal::DataCategory      ();
+use Sentry::Internal::SpanStatus        ();
+use Sentry::Internal::TransactionSource ();
 use Sentry::Internal::Tracing::LegacyInsightsAttributes
   qw(legacy_insights_attributes);
 use Sentry::Internal::Try   qw(try_catch);
@@ -33,7 +37,8 @@ sub capture ($self, $span, $scope, $client) {
   my $options = $self->options;
   my $root    = $span->root_span;
   if (my $reason = $root->drop_reason) {
-    return $self->sender->record_lost_event($reason, span => 1);
+    return $self->sender->record_lost_event($reason,
+      Sentry::Internal::DataCategory::SPAN, 1);
   }
 
   my $payload = $span->to_payload;
@@ -85,7 +90,8 @@ sub capture ($self, $span, $scope, $client) {
 # those sent already are beyond recall
 sub drop_buffered ($self, $root) {
   my $dropped = $self->buffers->get('span')->drop_spans_of($root);
-  $self->sender->record_lost_event($root->drop_reason, span => $dropped)
+  $self->sender->record_lost_event($root->drop_reason,
+    Sentry::Internal::DataCategory::SPAN, $dropped)
     if $dropped;
   return;
 }
@@ -117,7 +123,7 @@ sub _common_attributes ($self, $root, $scope, $request) {
     'user.email'             => $user->{email},
     'user.ip_address'        => $user->{ip_address},
     'user.name'              => $user->{username},
-    'user_agent.original'    => _header($request, 'User-Agent'),
+    'user_agent.original'    => user_agent($request),
   );
 }
 
@@ -137,9 +143,10 @@ sub _root_attributes ($self, $root, $scope, $request) {
   my $runtime  = $contexts->{runtime}  // _runtime();
   my $response = $contexts->{response} // {};
   return (
-    'sentry.segment.name.source' => $root->name_source // 'custom',
-    'server.address'             => $options->{server_name},
-    'sentry.dist'                => $options->{dist},
+    'sentry.segment.name.source' => $root->name_source
+      // Sentry::Internal::TransactionSource::CUSTOM->value,
+    'server.address'            => $options->{server_name},
+    'sentry.dist'               => $options->{dist},
     'sentry.sdk.integrations'   => [map { ref $_ } $self->integrations->active],
     'os.version'                => _os($scope)->{version},
     'process.runtime.name'      => $runtime->{name},
@@ -163,12 +170,6 @@ sub _request ($root, $scope) {
       return undef;
     }
   );
-}
-
-sub _header ($request, $name) {
-  return undef if ref $request ne 'HASH' || ref $request->{headers} ne 'HASH';
-  my $value = $request->{headers}{$name};
-  return ref $value eq 'ARRAY' ? $value->[0] : $value;
 }
 
 sub _os ($scope) {
@@ -226,9 +227,8 @@ sub _before_send_span ($options, $payload) {
     if defined $result->{name} && !ref $result->{name};
   $changed{attributes} = { $result->{attributes}->%* }
     if ref $result->{attributes} eq 'HASH';
-  $changed{status} = $result->{status}
-    if defined $result->{status}
-    && ($result->{status} eq 'ok' || $result->{status} eq 'error');
+  my $status = Sentry::Internal::SpanStatus->parse($result->{status});
+  $changed{status} = $status->value if $status;
   return \%changed;
 }
 

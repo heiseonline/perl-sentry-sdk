@@ -4,6 +4,7 @@ use Sentry::Internal::Base 'Plack::Middleware';
 use Sentry::Internal::Plack::Body                  ();
 use Plack::Util                                    ();
 use Sentry::Internal::Guard                        ();
+use Sentry::Internal::HttpStatus                   qw(INTERNAL_SERVER_ERROR);
 use Sentry::Integration::DieHandler                ();
 use Sentry::Internal::Runtime                      qw(PSGI);
 use Sentry::Scope                                  ();
@@ -13,6 +14,7 @@ use Sentry::Internal::Stacktrace                   ();
 use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
+use Sentry::Internal::TransactionSource            ();
 
 # What init loads, before preforking servers fork their workers: an
 # application initializing the SDK in each worker would load it once per
@@ -28,8 +30,6 @@ Sentry::Internal::Stacktrace->register_frame_filter(
   kind  => Sentry::Internal::Stacktrace::SDK_CODE,
   layer => ['call']
 );
-
-use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
 
 # Of its root spans and the exceptions it captures
 sub origin ($self) {'auto.http.plack'}
@@ -64,7 +64,7 @@ sub call ($self, $env) {
       $request = Sentry::Instrumentation::Web::Request->begin(
         data   => $data,
         name   => http_transaction_name($env->{REQUEST_METHOD}, $data->path),
-        source => 'url',
+        source => Sentry::Internal::TransactionSource::URL,
         origin => __PACKAGE__->origin,
       );
     });
@@ -103,7 +103,7 @@ sub _fail ($env, $request, $error) {
   Sentry::Scope->get_current_scope->capture_exception($error,
     { mechanism => { type => __PACKAGE__->origin, handled => 0 } })
     if defined $error && !$request->failed;
-  $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR);
+  $request->fail->finish(INTERNAL_SERVER_ERROR);
   return _release_after_response($env, $request)
     // $request->release_before_response;
 }

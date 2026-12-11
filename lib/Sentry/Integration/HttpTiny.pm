@@ -5,7 +5,9 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 # the application's line, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-use Sentry::Instrumentation ();
+use Sentry::Instrumentation      ();
+use Sentry::Internal::HttpStatus qw(CLIENT_FAILED);
+use Sentry::Internal::SpanStatus ();
 
 sub origin ($self) {'auto.http.http_tiny'}
 
@@ -13,10 +15,7 @@ sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
 
 # HTTP::Tiny's response to a request that failed without one (connection,
 # TLS, timeout): the error is its content
-use constant {
-  _INTERNAL_ERROR_STATUS => 599,
-  _INTERNAL_ERROR_REASON => 'Internal Exception',
-};
+use constant _INTERNAL_ERROR_REASON => 'Internal Exception';
 
 # The request() being recorded: its span and the headers the application
 # passed, which each request of its redirect chain starts from
@@ -131,7 +130,7 @@ sub _record ($self, $span, $request, $response, $hint_request) {
   my $status = ref $response eq 'HASH'
     && !_is_internal_error($response) ? $response->{status} : undef;
 
-  $span->set_status('error') if $span && !$status;
+  $span->set_status(Sentry::Internal::SpanStatus::ERROR) if $span && !$status;
   $self->instrumentation->record_response(
     $span, $request,
     status    => $status,
@@ -160,7 +159,7 @@ sub _headers ($http, $options) {
 }
 
 sub _is_internal_error ($response) {
-  return ($response->{status} // 0) == _INTERNAL_ERROR_STATUS
+  return ($response->{status} // 0) == CLIENT_FAILED
     && ($response->{reason} // '') eq _INTERNAL_ERROR_REASON;
 }
 

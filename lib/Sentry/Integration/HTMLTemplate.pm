@@ -3,9 +3,15 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use Scalar::Util qw(reftype);
-use Sentry::Internal::Integration::TemplateFrames
-  qw(current_frames name_below restore_throw_in_template template_file);
+use Scalar::Util                                  qw(reftype);
+use Sentry::Internal::Integration::TemplateFrames qw(
+  current_frames
+  INLINE_TEMPLATE
+  name_below
+  RENDER_OP
+  restore_throw_in_template
+  template_file
+);
 use Sentry::Internal::Stacktrace::Registry ();
 use Sentry::Internal::Try                  qw(try_catch);
 
@@ -14,8 +20,6 @@ use Sentry::Internal::Try                  qw(try_catch);
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.template.html_template'}
-
-use constant _INLINE => '<inline>';
 
 # Of templates from text, in HTML::Template's errors
 use constant _FAKE_PATH => '/fake/path/for/non/file/template';
@@ -59,11 +63,8 @@ sub install ($self) {
       return $orig->($template, @args) if $is_row;
 
       return $integration->instrumentation->in_active_span(
-        _span_context(
-          'template.render', sub { _name_of_template($template) }
-        ),
-        sub { $orig->($template, @args) }
-      );
+        _span_context(RENDER_OP, sub { _name_of_template($template) }),
+        sub { $orig->($template, @args) });
     }
   );
 
@@ -148,7 +149,7 @@ sub _restore_throw ($error, $options) {
 # directories of the option path, as for filename
 sub _template_file ($path, $options) {
   return template_file(_name($options->{filename})) if !defined $path;
-  return template_file(_INLINE)                     if $path eq _FAKE_PATH;
+  return template_file(INLINE_TEMPLATE)             if $path eq _FAKE_PATH;
 
   my $paths = $options->{path} // [];
   my $name  = name_below($path, ref $paths eq 'ARRAY' ? $paths->@* : $paths);
@@ -156,7 +157,7 @@ sub _template_file ($path, $options) {
 }
 
 sub _name ($filename) {
-  return defined $filename && !ref $filename ? $filename : _INLINE;
+  return defined $filename && !ref $filename ? $filename : INLINE_TEMPLATE;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

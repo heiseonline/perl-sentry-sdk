@@ -10,7 +10,7 @@ use Sentry::Internal::JSON qw(encode_json false true);
 use Sentry::Internal::Try  qw(try_catch);
 use Sentry::Internal::URL  ();
 
-our @EXPORT_OK = qw(header_attributes is_reserved request_attributes
+our @EXPORT_OK = qw(header_attributes is_reserved request_attributes user_agent
   typed_attribute typed_attributes);
 
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/
@@ -66,6 +66,13 @@ sub header_attributes ($headers) {
     grep { defined $headers->{$_} } keys $headers->%*;
 }
 
+# Of the data of a request, as events have it
+sub user_agent ($request) {
+  return undef if ref $request ne 'HASH' || ref $request->{headers} ne 'HASH';
+  my $agent = $request->{headers}{'User-Agent'};
+  return ref $agent eq 'ARRAY' ? $agent->[0] : $agent;
+}
+
 # The request of an event (url, method, query_string, headers), scrubbed
 # already, as attributes of the span serving it
 # (https://develop.sentry.dev/sdk/telemetry/spans/#attribute-conventions).
@@ -77,14 +84,13 @@ sub request_attributes ($request) {
     = defined $request->{url}
     ? Sentry::Internal::URL->parse("$request->{url}")
     : undef;
-  my $agent      = $headers->{'User-Agent'};
   my %attributes = (
     'url.full'            => $request->{url},
     'url.path'            => $url && $url->path,
     'url.scheme'          => $url && $url->scheme,
     'url.query'           => _query($request->{query_string}),
     'http.request.method' => $request->{method},
-    'user_agent.original' => ref $agent eq 'ARRAY' ? $agent->[0] : $agent,
+    'user_agent.original' => user_agent($request),
     header_attributes($headers),
   );
   return { map { ($_ => $attributes{$_}) }

@@ -5,6 +5,7 @@ use Sentry::Internal::Logger                      qw(logger);
 use Sentry::Internal::Tracing::HealthChecks       qw(is_health_check);
 use Sentry::Internal::Tracing::IgnoreSpans        ();
 use Sentry::Internal::Tracing::PropagationContext ();
+use Sentry::Internal::TransactionSource           ();
 use Sentry::Internal::Tracing::Sampling           qw(decide_sampling);
 use Sentry::Internal::Transport::ClientReports    ();
 use Sentry::Options                               ();
@@ -93,7 +94,9 @@ sub _root_span ($client, $name, $attributes, %internal) {
   $propagation //= $isolation->propagation_context
     if $isolation->propagation_context->is_continued;
   $propagation //= Sentry::Internal::Tracing::PropagationContext->new;
-  $attributes->{'sentry.segment.name.source'} //= 'custom';
+  $attributes->{'sentry.segment.name.source'}
+    = Sentry::Internal::TransactionSource->of(
+      $attributes->{'sentry.segment.name.source'})->value;
 
   my $options = $client->get_options;
   if (ignores_root_span($options, $name, $attributes)) {

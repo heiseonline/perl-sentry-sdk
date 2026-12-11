@@ -12,6 +12,8 @@ use Sentry::Internal::Stacktrace               ();
 use Sentry::Internal::Tracing::SpanStart       ();
 use Sentry::Internal::Transport::ClientReports qw(NO_PARENT_SPAN);
 use Sentry::Internal::Try                      qw(try_catch);
+use Sentry::Internal::DataCategory             ();
+use Sentry::Internal::SpanStatus               ();
 
 # Its frames sit between the application and the code it calls: carp,
 # croak and DBIx::Class report the application's frames, as without the SDK
@@ -51,7 +53,8 @@ sub _parent_span_of ($self, $span_context, $spans = 1) {
     return $parent if $parent;
     my $client = Sentry::Scope->get_client;
     return undef if !$client->is_tracing_enabled;
-    $client->record_lost_event(NO_PARENT_SPAN, span => $spans);
+    $client->record_lost_event(NO_PARENT_SPAN,
+      Sentry::Internal::DataCategory::SPAN, $spans);
     $self->_report_no_parent($span_context);
     return undef;
   });
@@ -200,7 +203,8 @@ sub _unwound ($failed, $error, $span, $on_finish) {
 sub _finish ($span, $on_finish, $failed, $error, @result) {
   guarded(sub { $on_finish->($span, $error, @result) }) if $on_finish;
   guarded(sub {
-    $span->set_status('error') if $failed && !$span->has_status;
+    $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+      if $failed && !$span->has_status;
     $span->end;
   }) if $span;
   return;

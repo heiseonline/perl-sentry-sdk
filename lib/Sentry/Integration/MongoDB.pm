@@ -1,15 +1,18 @@
 package Sentry::Integration::MongoDB;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
-use List::Util                       qw(any);
-use Scalar::Util                     qw(blessed);
-use Sentry::DataScrubber             ();
-use Sentry::Instrumentation::Patcher ();
-use Sentry::Internal::JSON           qw(encode_json);
-use Sentry::Scope                    ();
-use Sentry::Internal::Text           qw(truncate);
+use List::Util                          qw(any);
+use Scalar::Util                        qw(blessed);
+use Sentry::DataScrubber                ();
+use Sentry::Internal::DataScrubber::Url qw(FILTERED);
+use Sentry::Instrumentation::Patcher    ();
+use Sentry::Internal::JSON              qw(encode_json);
+use Sentry::Internal::Normalizer        ();
+use Sentry::Scope                       ();
+use Sentry::Internal::Text              qw(truncate);
 
 # Spans for the commands of the official driver, from its command
 # monitoring events
@@ -58,9 +61,10 @@ my %SAFE_STAGES = map { ($_ => 1) } qw($limit $skip);
 
 use constant {
   _MASKED      => '"?"',
-  _FILTERED    => '"[Filtered]"',
-  _MORE        => '"[MaxProperties ~]"',       # as Sentry::Internal::Normalizer
-  _MORE_FIELDS => '"...":"[MaxProperties ~]"',
+  _FILTERED    => encode_json(FILTERED),
+  _MORE        => encode_json(Sentry::Internal::Normalizer::CUT),
+  _MORE_FIELDS => encode_json('...') . ':'
+    . encode_json(Sentry::Internal::Normalizer::CUT),
   _MAX_DEPTH   => 10,
   _MAX_BREADTH => 100,
   _MAX_VALUES  => 1000,
@@ -117,7 +121,8 @@ sub _on_event ($self, $spans, $event) {
     $self->_started($spans, $event);
   } elsif ($type eq 'command_succeeded' || $type eq 'command_failed') {
     my $span = delete $spans->{ $event->{requestId} // '' } or return;
-    $span->set_status($type eq 'command_failed' ? 'error' : 'ok');
+    $span->set_status(
+      Sentry::Internal::SpanStatus->from_failed($type eq 'command_failed'));
     $self->instrumentation->add_query_source($span);
     $span->end;
   }

@@ -3,12 +3,17 @@ use Sentry::Internal::Base 'Sentry::Instrumentation';
 
 use Sentry::Instrumentation::HttpClient::FailedRequests ();
 use Sentry::Instrumentation::HttpClient::Request        ();
-use Sentry::Internal::JSON                              qw(true);
-use Sentry::Internal::Parameterize                      qw(parameterize_key);
-use Sentry::Internal::Tracing::SpanStart                ();
-use Sentry::Scope                                       ();
-use Sentry::Internal::Stacktrace                        ();
-use Sentry::Internal::Tracing::Baggage                  qw(with_sentry_entries);
+use Sentry::Internal::HttpStatus
+  qw(FIRST_CLIENT_ERROR FIRST_SERVER_ERROR FIRST_SUCCESS);
+use Sentry::Internal::JSON               qw(true);
+use Sentry::Internal::Parameterize       qw(parameterize_key);
+use Sentry::Internal::Tracing::SpanStart ();
+use Sentry::Scope                        ();
+use Sentry::Severity                     ();
+use Sentry::Internal::Stacktrace         ();
+use Sentry::Internal::Tracing::PropagationContext
+  qw(BAGGAGE_HEADER SENTRY_TRACE_HEADER TRACEPARENT_HEADER);
+use Sentry::Internal::Tracing::Baggage qw(with_sentry_entries);
 
 # Its frames sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -80,10 +85,14 @@ sub propagate_trace ($self, $span, $url, $header) {
 
     my ($trace_parent, $sampling_context)
       = Sentry::Scope->trace_propagation($span);
-    $header->('sentry-trace' => $trace_parent);
-    $header->(baggage =>
-        with_sentry_entries(scalar $header->('baggage'), $sampling_context));
-    $header->(traceparent => _w3c_traceparent($trace_parent))
+    $header->(SENTRY_TRACE_HEADER, $trace_parent);
+    $header->(
+      BAGGAGE_HEADER,
+      with_sentry_entries(
+        scalar $header->(BAGGAGE_HEADER), $sampling_context
+      )
+    );
+    $header->(TRACEPARENT_HEADER, _w3c_traceparent($trace_parent))
       if $client->get_options->propagate_traceparent;
   });
   return;
@@ -96,13 +105,6 @@ sub _w3c_traceparent ($sentry_trace) {
   return join '-', '00', $trace_id, $span_id,
     ($sampled // '') eq '1' ? '01' : '00';
 }
-
-# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#spec-http-breadcrumbs
-use constant {
-  _FIRST_INFO_STATUS    => 200,
-  _FIRST_WARNING_STATUS => 400,
-  _FIRST_ERROR_STATUS   => 500,
-};
 
 # The response to $request (a Sentry::Instrumentation::HttpClient::Request):
 # the HTTP status and body size of its span, if any, the breadcrumb, and
@@ -174,23 +176,26 @@ sub _add_request_source ($self, $span, $request) {
   return;
 }
 
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#spec-http-breadcrumbs
 sub _level ($status) {
-  return 'error'   if $status >= _FIRST_ERROR_STATUS;
-  return 'warning' if $status >= _FIRST_WARNING_STATUS;
-  return 'info'    if $status >= _FIRST_INFO_STATUS;
+  return Sentry::Severity::ERROR   if $status >= FIRST_SERVER_ERROR;
+  return Sentry::Severity::WARNING if $status >= FIRST_CLIENT_ERROR;
+  return Sentry::Severity::INFO    if $status >= FIRST_SUCCESS;
   return undef;
 }
 
 # The trace headers are the SDK's, not the application's: some clients
 # hand over the headers as sent, others those the application gave
 use constant _TRACE_HEADERS =>
-  { map { ($_ => 1) } qw(sentry-trace baggage traceparent) };
+  { map { ($_ => 1) } SENTRY_TRACE_HEADER, BAGGAGE_HEADER, TRACEPARENT_HEADER };
 
 sub _without_trace_headers ($headers) {
   return $headers if !$headers;
   return { map { ($_ => $headers->{$_}) }
     grep { !_TRACE_HEADERS->{ lc $_ } } keys $headers->%* };
 }
+
+use constant _EXCEPTION_TYPE => 'HTTPClientError';
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors:
 # a synthetic exception with the stack of the call (a snapshot), the
@@ -217,10 +222,10 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
 
       Sentry::Scope->get_current_scope->capture_event(
         {
-          level     => 'error',
+          level     => Sentry::Severity::ERROR,
           exception => {
             values => [{
-              type => 'HTTPClientError',
+              type => _EXCEPTION_TYPE,
               # The spec's message names no server: issues of different
               # backends would look the same. It gets what the issue groups.
               value =>
@@ -274,7 +279,7 @@ sub _stacktrace_of ($request) {
 # (what the issue groups) and the fingerprint.
 sub _failure ($request, $status) {
   my $server = $request->server;
-  return ("from $server", ['HTTPClientError', $server, "$status"])
+  return ("from $server", [_EXCEPTION_TYPE, $server, "$status"])
     if Sentry::Instrumentation::HttpClient::FailedRequests->is_backend_failure(
       $status);
 
@@ -282,7 +287,7 @@ sub _failure ($request, $status) {
   my $method = uc $request->method;
   $path = parameterize_key(defined $path && length $path ? $path : '/');
   return ("for $method $server$path",
-    ['HTTPClientError', $method, $server, $path, "$status"]);
+    [_EXCEPTION_TYPE, $method, $server, $path, "$status"]);
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

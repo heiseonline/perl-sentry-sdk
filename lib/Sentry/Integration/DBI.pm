@@ -1,7 +1,8 @@
 package Sentry::Integration::DBI;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
 use List::Util                             qw(sum0);
 use Sentry::Internal::Exception            ();
@@ -275,7 +276,8 @@ sub _connect ($self, $drh, $source, $user, $code) {
     },
     $code,
     sub ($span, $error, $dbh = undef) {
-      $span->set_status('error') if $span && !defined $error && !$dbh;
+      $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+        if $span && !defined $error && !$dbh;
     }
   );
 }
@@ -367,7 +369,7 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
       _note_error($dbh, $error) if defined $error;
 
       # Without RaiseError, a failure returns false (unseen in void context)
-      $span->set_status('error')
+      $span->set_status(Sentry::Internal::SpanStatus::ERROR)
         if $span && !defined $error && defined $want && !$result[0];
       $db->add_query_source($span);
       $self->_add_breadcrumb($description);

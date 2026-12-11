@@ -380,7 +380,7 @@ describe 'Sentry::Internal::Event::Feedback' => sub {
     my $feedback
       = Sentry::Internal::Event::Feedback->from_hash({ type => 'event' });
 
-    is_deeply [$feedback->item_type, $feedback->to_hash],
+    is_deeply [$feedback->item_type->value, $feedback->to_hash],
       ['feedback', { type => 'feedback' }];
   };
 };

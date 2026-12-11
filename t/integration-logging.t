@@ -5,6 +5,7 @@ use Local::Spec;
 use Local::IntegrationLogs qw(integration_logs);
 use Sentry::Integration::DieHandler;
 use Sentry::Integration::Logging;
+use Sentry::Internal::Severity;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 
@@ -65,6 +66,39 @@ describe 'Sentry::Integration::Logging' => sub {
 
     is_deeply [map { [map { $_->{type} } $_->{exception}{values}->@*] }
         $transport->events->@*], [['My::Failure']];
+  };
+
+  # The SDK's own integrations record its severities, applications strings:
+  # the hooks get strings either way
+  it 'hands the hooks levels as plain strings' => sub {
+    my %seen;
+    my sub seen ($kind, $data) {
+      push $seen{$kind}->@*, [ref \$data->{level}, $data->{level}];
+      return $data;
+    }
+    my $integration = My::App::Logging->new(
+      level       => 'warning',
+      event_level => 'warning',
+      logs_level  => 'warning'
+    );
+    Sentry::SDK->init({
+      transport            => Sentry::Transport::Memory->new,
+      default_integrations => 0,
+      integrations         => [$integration],
+      enable_logs          => ['My::App::Logging'],
+      before_breadcrumb    => sub ($crumb, $) { seen(breadcrumb => $crumb) },
+      before_send          => sub ($event, $) { seen(event      => $event) },
+      before_send_log      => sub ($log,   $) { seen(log        => $log) },
+    });
+    $integration->record('My.App', $_, ['disk full'], ' ')
+      for Sentry::Internal::Severity::WARNING, 'warning';
+
+    is_deeply \%seen,
+      {
+        breadcrumb => [[SCALAR => 'warning'], [SCALAR => 'warning']],
+        event      => [[SCALAR => 'warning'], [SCALAR => 'warning']],
+        log        => [[SCALAR => 'warn'],    [SCALAR => 'warn']],
+      };
   };
 
   it 'takes the class from SENTRY_ENABLE_LOGS, too' => sub {

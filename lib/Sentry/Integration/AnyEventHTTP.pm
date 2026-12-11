@@ -1,28 +1,21 @@
 package Sentry::Integration::AnyEventHTTP;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Hash::Util::FieldHash   qw(fieldhash);
-use Scalar::Util            qw(weaken);
-use Sentry::Internal::Guard ();
-use Sentry::Instrumentation qw(guarded);
-use Sentry::Scope::Context  ();
+use Hash::Util::FieldHash qw(fieldhash);
+use Scalar::Util          qw(weaken);
+use Sentry::Internal::HttpStatus
+  qw(CLIENT_CANCELLED CLIENT_FAILED CLIENT_STATUS);
+use Sentry::Internal::Guard      ();
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Scope::Context       ();
+use Sentry::Internal::SpanStatus ();
 
 sub origin ($self) {'auto.http.anyevent_http'}
 
 sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
 
-use constant {
-
-  # AnyEvent::HTTP's statuses of requests that failed without a complete
-  # response (connection, TLS, body, a garbled URL), with its reason
-  _INTERNAL_STATUS => qr/\A59[0-9]\z/,
-
-  # on_header or on_body of the application returned false
-  _CANCELLED_STATUS => 598,
-
-  # Recorded for a request whose http_request died
-  _FAILED => { Status => 599 },
-};
+# Recorded for a request whose http_request died
+use constant _FAILED => { Status => CLIENT_FAILED };
 
 # The request behind the headers, by the copy the SDK passed: AnyEvent::HTTP
 # passes the arguments on to the requests it makes itself (redirects, the
@@ -203,14 +196,15 @@ sub _real_headers ($headers) {
 # The span status of a request without response: one the application
 # cancelled did not fail
 sub _failure ($headers) {
-  return !$headers || $headers->{Status} == _CANCELLED_STATUS ? 'ok' : 'error';
+  return Sentry::Internal::SpanStatus->from_failed($headers
+      && $headers->{Status} != CLIENT_CANCELLED);
 }
 
 # AnyEvent::HTTP's own statuses come without a response (no HTTPVersion),
 # or replace that of an incomplete one (OrigStatus); a server may answer
 # with 59x itself
 sub _is_internal_error ($headers) {
-  return ($headers->{Status} // '') =~ _INTERNAL_STATUS
+  return ($headers->{Status} // '') =~ CLIENT_STATUS
     && (!defined $headers->{HTTPVersion} || defined $headers->{OrigStatus});
 }
 

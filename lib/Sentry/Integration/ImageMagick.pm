@@ -1,7 +1,8 @@
 package Sentry::Integration::ImageMagick;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
 use B                                   ();
 use List::Util                          qw(any);
@@ -127,7 +128,8 @@ sub _patch_alias ($self, $module, $name, $method) {
         },
         sub ($) { $orig->(@args) },
         sub ($span, $error, @result) {
-          $span->set_status('error') if $span && _failed(@result);
+          $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+            if $span && _failed(@result);
         },
       );
     }

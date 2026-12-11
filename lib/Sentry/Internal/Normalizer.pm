@@ -32,11 +32,13 @@ has _budget_left => sub ($self) { \(my $left = $self->node_budget) };
 # Spec: foundations/envelopes/#size-limits
 use constant MAX_EVENT_NODES => 100_000;
 
-# What replaces a reference to an ancestor, and lists and hashes left out
+# What replaces a reference to an ancestor, lists and hashes left out, and
+# what ends those cut to max_breadth
 use constant {
   CIRCULAR       => '[Circular ~]',
   LEFT_OUT_ARRAY => '[Array]',
   LEFT_OUT_HASH  => '[Object]',
+  CUT            => '[MaxProperties ~]',
 };
 
 # For the parts of one event
@@ -142,7 +144,7 @@ sub _hash ($context, $hash, $depth, $is_bounded) {
   my ($keys, $more) = first_keys($hash, $context->{max_breadth}, $is_bounded);
   my %normalized
     = map { ($_ => _normalize($context, $hash->{$_}, $depth - 1)) } $keys->@*;
-  $normalized{'...'} = '[MaxProperties ~]' if $more;
+  $normalized{'...'} = CUT if $more;
   return \%normalized;
 }
 
@@ -152,7 +154,7 @@ sub _array ($context, $array, $depth, $is_bounded) {
   my $last = min($#$array, $context->{max_breadth} - 1);
   my @normalized
     = map { _normalize($context, $_, $depth - 1) } @$array[0 .. $last];
-  push @normalized, '[MaxProperties ~]' if $last < $#$array;
+  push @normalized, CUT if $last < $#$array;
   return \@normalized;
 }
 

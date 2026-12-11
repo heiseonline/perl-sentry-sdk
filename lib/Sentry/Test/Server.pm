@@ -1,21 +1,22 @@
 package Sentry::Test::Server;
 use Sentry::Internal::Base;
 
-use Carp                       qw(croak);
-use File::Temp                 ();
-use IO::Select                 ();
-use IO::Socket::INET           ();
-use IO::Uncompress::Gunzip     qw(gunzip);
-use List::Util                 qw(any);
-use POSIX                      ();
-use Sentry::Internal::Deadline ();
-use Sentry::Envelope           ();
-use Sentry::Internal::JSON     qw(decode_json encode_json);
-use Sentry::Internal::Process  ();
-use Sentry::Transport::Memory  ();
-use Sentry::Internal::Try      qw(try_catch);
-use Sentry::Internal::Value    qw(is_finite_number);
-use Storable                   ();
+use Carp                         qw(croak);
+use File::Temp                   ();
+use IO::Select                   ();
+use IO::Socket::INET             ();
+use IO::Uncompress::Gunzip       qw(gunzip);
+use List::Util                   qw(any);
+use POSIX                        ();
+use Sentry::Internal::Deadline   ();
+use Sentry::Envelope             ();
+use Sentry::Internal::HttpStatus qw(OK);
+use Sentry::Internal::JSON       qw(decode_json encode_json);
+use Sentry::Internal::Process    ();
+use Sentry::Transport::Memory    ();
+use Sentry::Internal::Try        qw(try_catch);
+use Sentry::Internal::Value      qw(is_finite_number);
+use Storable                     ();
 
 # A Sentry in a child process, which the SDK sends to over HTTP while the
 # test goes on. The child appends each request to a file, so that big
@@ -30,7 +31,6 @@ use constant {
   _READ_SIZE    => 65_536,
   _LENGTH_SIZE  => length pack('N', 0),
   _HEADER_END   => "\r\n\r\n",
-  _OK           => 200,
   _MIN_STATUS   => 100,
   _MAX_STATUS   => 599,
 };
@@ -191,7 +191,7 @@ sub respond_with ($self, %response) {
   my %known   = map  { ($_ => 1) } _RESPONSE_FIELDS;
   my @unknown = grep { !$known{$_} } sort keys %response;
   croak "respond_with takes status, headers and body, not @unknown" if @unknown;
-  my $status = $response{status} // _OK;
+  my $status = $response{status} // OK;
   croak "respond_with needs an HTTP status, not '$status'"
     if $status !~ /\A[0-9]{3}\z/
     || $status < _MIN_STATUS
@@ -493,7 +493,7 @@ sub _chunked ($buffer, $position) {
 # The headers given win, but for the length, which must be the body's
 sub _response_bytes ($response, $request) {
   $response //= {};
-  my $status  = $response->{status} // _OK;
+  my $status  = $response->{status} // OK;
   my %headers = map { (lc $_ => $response->{headers}{$_}) }
     keys(($response->{headers} // {})->%*);
   my $body = $response->{body} // _event_id_body($request, $status);
@@ -507,7 +507,7 @@ sub _response_bytes ($response, $request) {
 
 # As Sentry answers an envelope
 sub _event_id_body ($request, $status) {
-  return '' if $status != _OK;
+  return '' if $status != OK;
   my ($header) = split /\n/, $request->{body} // '', 2;
   my $event_id
     = try_catch(sub { decode_json($header)->{event_id} }, sub ($) {undef});

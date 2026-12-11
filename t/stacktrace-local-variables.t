@@ -297,6 +297,33 @@ describe 'Local variables of stack frames' => sub {
       };
     };
 
+  # The same hash shows the same keys; of a huge one, any (sorting all of
+  # them at every die would take too long)
+  it 'take the first 10 keys of wide hashes, any 10 of huge ones' => sub {
+    eval {
+      my %wide = map { (sprintf('k%02d', $_) => $_) } 1 .. 12;
+      my %huge = map { (sprintf('k%04d', $_) => $_) } 1 .. 1000;
+      die "failed\n";
+    };
+    my $variables = variables_of($@)->[0];
+    my %huge      = $variables->{'%huge'}->%*;
+    my $more      = delete $huge{'...'};
+
+    is_deeply [
+      $variables->{'%wide'},
+      [$more, scalar keys %huge],
+      [grep { $huge{$_} != substr $_, 1 } keys %huge]
+      ],
+      [
+        {
+          (map { (sprintf('k%02d', $_) => $_) } 1 .. 10),
+          '...' => '[MaxProperties ~]'
+        },
+        ['[MaxProperties ~]', 10],
+        []
+      ];
+  };
+
   # 10 arrays of 10 strings cut to 1024 characters: the budget runs out in
   # the 8th string of the last one
   it 'stop at the budget of text within a frame, too' => sub {

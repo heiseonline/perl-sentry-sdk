@@ -6,6 +6,7 @@ use List::Util                    qw(any);
 use Scalar::Util                  qw(blessed);
 use Sentry::Envelope::Item        ();
 use Sentry::Internal::Id::CheckIn ();
+use Sentry::Internal::ItemType    ();
 use Sentry::Internal::Value       qw(is_finite_number);
 
 # https://develop.sentry.dev/sdk/telemetry/check-ins/
@@ -90,7 +91,7 @@ sub to_payload ($self, %client) {
 
 sub to_envelope_item ($self, %client) {
   return Sentry::Envelope::Item->new(
-    type    => 'check_in',
+    type    => Sentry::Internal::ItemType::CHECK_IN,
     payload => $self->to_payload(%client),
   );
 }

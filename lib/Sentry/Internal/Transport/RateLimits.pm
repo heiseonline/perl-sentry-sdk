@@ -25,16 +25,17 @@ use constant _MONTH_INDEX => do {
   +{ map { ($months[$_] => $_) } 0 .. $#months };
 };
 
-# category => until when, by the monotonic clock: setting the system's
+# category (its string) => until when, by the monotonic clock: setting the system's
 # time must not end or prolong a limit
 has _until => sub { {} };
 
+# $category: a Sentry::Internal::DataCategory
 sub is_limited ($self, $category) {
   return $self->limited_until($category) > Sentry::Internal::Clock::monotonic();
 }
 
 sub limited_until ($self, $category) {
-  return max map { $self->_until->{$_} // 0 } _ALL_CATEGORIES, $category;
+  return max map { $self->_until->{$_} // 0 } _ALL_CATEGORIES, $category->value;
 }
 
 # Every response may carry rate limits, not only 429. A 429 whose header

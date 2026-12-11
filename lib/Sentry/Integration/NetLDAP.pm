@@ -1,7 +1,8 @@
 package Sentry::Integration::NetLDAP;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
 
 use Scalar::Util qw(blessed);
 
@@ -86,7 +87,7 @@ use constant { _COMPARE_FALSE => 5, _COMPARE_TRUE => 6 };
 sub _set_result ($span, $message) {
   my $code = blessed $message && $message->can('code') ? $message->code : undef;
   return if !defined $code;
-  $span->set_status(_failed($code) ? 'error' : 'ok');
+  $span->set_status(Sentry::Internal::SpanStatus->from_failed(_failed($code)));
   $span->set_attribute('db.response.status_code'   => "$code");
   $span->set_attribute('db.response.returned_rows' => $message->count)
     if $message->can('count') && $message->isa('Net::LDAP::Search');

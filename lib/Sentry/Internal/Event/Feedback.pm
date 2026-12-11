@@ -2,6 +2,7 @@ package Sentry::Internal::Event::Feedback;
 use Sentry::Internal::Base 'Sentry::Internal::Event';
 
 use Sentry::Internal::Id::Event ();
+use Sentry::Internal::ItemType  ();
 use Sentry::Internal::Logger    ();
 use Sentry::Severity            ();
 
@@ -10,7 +11,7 @@ use Sentry::Severity            ();
 
 sub implied_fields ($class) { return (type => 'feedback') }
 
-sub item_type ($self) {'feedback'}
+sub item_type ($self) {Sentry::Internal::ItemType::FEEDBACK}
 
 # https://develop.sentry.dev/sdk/telemetry/feedbacks/#capture-feedback
 use constant _FIELDS => { map { ($_ => 1) }

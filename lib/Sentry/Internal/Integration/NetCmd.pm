@@ -1,7 +1,9 @@
 package Sentry::Internal::Integration::NetCmd;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation      qw(guarded);
+use Sentry::Internal::SpanStatus ();
+use Sentry::Severity             ();
 
 use Scalar::Util qw(blessed);
 
@@ -78,13 +80,14 @@ sub _in_command_span ($self, %command) {
       $server = { $server->%*, $command{connected}->($result[0])->%* }
         if $ok && $command{connected};
       $self->instrumentation->set_attributes($span, $server);
-      $span->set_status($ok ? 'ok' : 'error') if $span;
+      $span->set_status(Sentry::Internal::SpanStatus->from_failed(!$ok))
+        if $span;
 
       $self->instrumentation->add_breadcrumb({
         category => $self->protocol,
         message  => $description,
         data     => $server,
-        $ok ? () : (level => 'error'),
+        $ok ? () : (level => Sentry::Severity::ERROR),
       })
         if $command{breadcrumb} && $self->breadcrumbs;
     }

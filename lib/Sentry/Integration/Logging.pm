@@ -10,6 +10,7 @@ use Sentry::Internal::Exception            ();
 use Sentry::Internal::Logger               qw(logger);
 use Sentry::Scope                          ();
 use Sentry::Severity                       ();
+use Sentry::Internal::Severity             ();
 use Sentry::Internal::Stacktrace::Registry ();
 
 has level => Sentry::Severity::INFO;
@@ -21,25 +22,6 @@ has logs_level => Sentry::Severity::INFO;
 
 # Whether enable_logs of the client names it, asked for each message logged
 has _logs_enabled => !!0;
-
-use constant _RANK => {
-  Sentry::Severity::DEBUG   => 1,
-  Sentry::Severity::INFO    => 2,
-  Sentry::Severity::WARNING => 3,
-  Sentry::Severity::ERROR   => 4,
-  Sentry::Severity::FATAL   => 5,
-};
-
-use constant _SEVERITIES => sort { _RANK->{$a} <=> _RANK->{$b} } keys _RANK->%*;
-
-# The levels of Sentry logs
-use constant _LOG_LEVEL => {
-  Sentry::Severity::DEBUG   => 'debug',
-  Sentry::Severity::INFO    => 'info',
-  Sentry::Severity::WARNING => 'warn',
-  Sentry::Severity::ERROR   => 'error',
-  Sentry::Severity::FATAL   => 'fatal',
-};
 
 # Logger name patterns => regex, for all logging integrations
 my %Ignored;
@@ -65,9 +47,12 @@ sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
   for my $option (qw(level event_level logs_level)) {
     my $threshold = $self->$option;
+    next
+      if !defined $threshold || Sentry::Internal::Severity->parse($threshold);
+    my @severities = map { $_->value } Sentry::Internal::Severity->all;
     logger->warn(
-      qq{$class: $option "$threshold" is no severity (@{[_SEVERITIES]}), recording none}
-    ) if defined $threshold && !_RANK->{$threshold};
+      qq{$class: $option "$threshold" is no severity (@severities), recording none}
+    );
   }
   return $self;
 }
@@ -84,22 +69,22 @@ sub setup ($self, $client) {
 # Whether a message of $severity would be recorded: logging integrations
 # ask before they do any work for a message
 sub wants ($self, $severity) {
-  my $rank = _RANK->{$severity} // return 0;
-  return !!(_reaches($rank, $self->event_level)
-    || ($self->breadcrumbs && _reaches($rank, $self->level))
-    || $self->_sends_log($rank));
+  $severity = Sentry::Internal::Severity->parse($severity) // return 0;
+  return !!(_reaches($severity, $self->event_level)
+    || ($self->breadcrumbs && _reaches($severity, $self->level))
+    || $self->_sends_log($severity));
 }
 
 # What the application logs becomes Sentry logs only if it opted in: they
 # count against a quota. Spec: telemetry/logs/#auto-emitted-logs
-sub _sends_log ($self, $rank) {
-  return !!($self->_logs_enabled && _reaches($rank, $self->logs_level));
+sub _sends_log ($self, $severity) {
+  return !!($self->_logs_enabled && _reaches($severity, $self->logs_level));
 }
 
 # Unknown thresholds, like undef, are never reached
-sub _reaches ($rank, $threshold) {
-  my $threshold_rank = defined $threshold && _RANK->{$threshold};
-  return $threshold_rank && $rank >= $threshold_rank;
+sub _reaches ($severity, $threshold) {
+  $threshold = Sentry::Internal::Severity->parse($threshold) // return !!0;
+  return $severity->reaches($threshold);
 }
 
 use constant _RECORD_OPTIONS => { breadcrumb_only => 1, stack => 1 };
@@ -115,7 +100,7 @@ sub record ($self, $logger, $severity, $parts, $separator, %options) {
   Carp::croak "Unknown options of record: @unknown" if @unknown;
 
   return if $Recording;
-  my $rank = _RANK->{$severity} // return;
+  $severity = Sentry::Internal::Severity->parse($severity) // return;
   return if any { $logger =~ $_ } values %Ignored;
 
   # Capturing must not change what the application checks after logging,
@@ -128,17 +113,17 @@ sub record ($self, $logger, $severity, $parts, $separator, %options) {
     # A copy each below: hooks may change one (before_send ...)
     my $stack = $options{stack};
     $self->_capture($logger, $severity, $message, $parts, $stack)
-      if !$options{breadcrumb_only} && _reaches($rank, $self->event_level);
+      if !$options{breadcrumb_only} && _reaches($severity, $self->event_level);
     $self->instrumentation->add_breadcrumb({
       type     => 'log',
-      level    => $severity,
+      level    => $severity->value,
       category => $logger,
       message  => $message,
       $stack ? (data => { stack => [$stack->@*] }) : (),
     })
-      if $self->breadcrumbs && _reaches($rank, $self->level);
+      if $self->breadcrumbs && _reaches($severity, $self->level);
     $self->_send_log($logger, $severity, $message, $stack)
-      if $self->_sends_log($rank);
+      if $self->_sends_log($severity);
   });
   return;
 }
@@ -148,7 +133,7 @@ sub record ($self, $logger, $severity, $parts, $separator, %options) {
 sub _send_log ($self, $logger, $severity, $message, $stack) {
   my $scrubber = $self->instrumentation->scrubber;
   Sentry::Scope->get_current_scope->capture_log({
-    level      => _LOG_LEVEL->{$severity},
+    level      => $severity->log_level,
     body       => $scrubber->text($message),
     attributes => {
       $stack
@@ -186,7 +171,7 @@ sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
   Sentry::Scope->get_current_scope->capture_event(
     {
       $event->%*,
-      level    => $severity,
+      level    => $severity->value,
       logger   => $logger,
       logentry => { message => $scrubber->text($message) },
       $stack
