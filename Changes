@@ -3,6 +3,25 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Security: local variables of stack frames named like cookies were
+    sent unfiltered, e.g. a session token in $cookie or $sso_cookie. A
+    variable is now scrubbed like a key of its name without sigil:
+    $x_forwarded_for like that header, $code next to $state like an OAuth
+    authorization code. Regexes of the denylist are matched against the
+    name with and without sigil.
+
+  - Names with the word "cookie" or "cookies" (sso_cookie, cookie_data,
+    cookie2, accept_cookies) are credentials, filtered whatever
+    send_default_pii says, unless a setting or consent follows
+    (cookie_domain, cookie_name, cookies_enabled). This applies to all
+    names: variables, event data, query and form parameters (also of
+    URLs), cookie names, name=value in text and options of commands.
+
+  - Commands: the value after switches by GNU convention (--no-...,
+    --keep-..., --enable-... and alike) is no longer filtered when they
+    are named like a credential: "wget --keep-session-cookies URL" shows
+    the URL. curl's -b is filtered when it holds cookies (name=value).
+
   - Frames of templates whose line the engine's error message names
     (compile errors of Mojo::Template, parse errors of Template Toolkit,
     errors of HTML::Template) send their line as number: Sentry dropped

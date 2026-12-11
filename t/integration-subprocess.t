@@ -231,6 +231,23 @@ describe 'command_description()' => sub {
         'ls ',
       ];
   };
+
+  it 'filters cookies, not the value after a switch' => sub {
+    is_deeply [
+      command_description(
+        [qw(wget --keep-session-cookies --no-cookies https://example.com/x)]
+      ),
+      command_description(
+        [
+          qw(curl --cookie sso=abc -b sso=abc -b jar.txt https://example.com/)
+        ]
+      ),
+      ],
+      [
+        'wget --keep-session-cookies --no-cookies https://example.com/x',
+        'curl --cookie [Filtered] -b [Filtered] -b jar.txt https://example.com/',
+      ];
+  };
 };
 
 # The application must not notice the SDK: the same perl code, run with and

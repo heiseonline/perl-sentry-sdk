@@ -34,6 +34,14 @@ use constant {
   # Options of user and password (curl, wget and others)
   _USER => { u => 1, user => 1 },
 
+  # curl's short --cookie: cookies as name=value, else a file to read them
+  # from
+  _COOKIE => { b => 1 },
+
+  # Switches by GNU convention, taking no value even if named like a
+  # credential: wget --no-cookies URL, --keep-session-cookies URL
+  _SWITCH => qr/\A(?:no|keep|enable|disable|with|without|ignore|skip)-/,
+
   # Headers carrying credentials that is_sensitive does not recognize
   _PII_HEADERS  => { cookie => 1, 'set-cookie' => 1 },
   _OPEN3_FORKED => '-',
@@ -305,7 +313,9 @@ sub _unquoted ($word) {
 sub _shown_word ($scrubber, $value, $previous) {
   my ($option) = $previous =~ _OPTION;
   if (defined $option && $value !~ /\A-/) {
-    return _FILTERED if $scrubber->is_sensitive($option);
+    return _FILTERED
+      if $option !~ _SWITCH && $scrubber->is_sensitive($option)
+      || _COOKIE->{$option} && $value =~ /=/;
     return $value =~ s/:.*/:${\ _FILTERED}/sr
       if _USER->{$option} && $value =~ /:/;
   }
@@ -356,10 +366,13 @@ with its exit code.
 The span is named after the command, with the values of options and
 assignments named like credentials (C<--password=...>, C<--token ...>,
 C<API_KEY=...>, see L<Sentry::SDK/"denylist">), the password of
-C<-u>/C<--user user:password>, header arguments like
+C<-u>/C<--user user:password>, cookies of C<-b name=value>, header
+arguments like
 C<Authorization: ...> and C<Cookie: ...>, and user info and sensitive
 query parameters of URLs replaced by C<[Filtered]>, whatever
-L<Sentry::SDK/"send_default_pii"> says. This is best effort: what a program
+L<Sentry::SDK/"send_default_pii"> says. Switches (C<--no-...>,
+C<--keep-...>, C<--enable-...> and alike) take no value: the word after
+them is kept. This is best effort: what a program
 makes of its arguments is up to it (C<mysql -psecret> is not recognized),
 so keep secrets out of command lines (they are visible in the process list
 as well).
