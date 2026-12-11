@@ -2,7 +2,6 @@ package Sentry::Internal::Tracing::PropagationContext;
 use Sentry::Internal::Base -base;
 
 use Exporter                                  qw(import);
-use Scalar::Util                              qw(looks_like_number);
 use Sentry::Internal::Id::Span                ();
 use Sentry::Internal::Id::Trace               ();
 use Sentry::Internal::Random                  qw(random);
@@ -10,6 +9,7 @@ use Sentry::Internal::Text                    qw(truncate);
 use Sentry::Result                            ();
 use Sentry::Internal::Tracing::Baggage        qw(sentry_entries);
 use Sentry::Internal::Tracing::SamplingMethod ();
+use Sentry::Internal::Value                   qw(is_fraction);
 
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
 
@@ -99,7 +99,7 @@ sub from_incoming ($class, %args) {
     trace_id           => $trace_id,
     parent_span_id     => $parent_span_id,
     parent_sampled     => defined $sampled ? 0+ $sampled : undef,
-    parent_sample_rate => _is_fraction($baggage->{sample_rate})
+    parent_sample_rate => is_fraction($baggage->{sample_rate})
     ? 0+ $baggage->{sample_rate}
     : undef,
   );
@@ -166,19 +166,14 @@ sub _continues_org ($incoming, $own, $strict) {
 }
 
 sub _valid_sample_rand ($rand) {
-  return _is_fraction($rand) && $rand < 1 ? 0+ $rand : undef;
+  return is_fraction($rand) && $rand < 1 ? 0+ $rand : undef;
 }
 
 # Without an incoming sample_rand, one that the incoming decision would
 # have been made with
 sub _consistent_sample_rand ($rate, $sampled) {
-  return _sample_rand(0, 1) if !defined $sampled || !_is_fraction($rate);
+  return _sample_rand(0, 1) if !defined $sampled || !is_fraction($rate);
   return $sampled ? _sample_rand(0, $rate) : _sample_rand($rate, 1);
-}
-
-sub _is_fraction ($value) {
-  return
-    defined $value && looks_like_number($value) && $value >= 0 && $value <= 1;
 }
 
 # Six decimal places, in [$low, $high) and below 1. An interval narrower

@@ -5,8 +5,8 @@ use B            ();
 use Exporter     qw(import);
 use Scalar::Util qw(blessed looks_like_number);
 
-our @EXPORT_OK
-  = qw(deep_copy described is_finite_number is_number without_empty);
+our @EXPORT_OK = qw(deep_copy described is_finite_number is_fraction
+  is_number without_empty);
 
 # Of normalized or scrubbed data: hashes, lists and plain values, no
 # cycles. Objects (e.g. JSON booleans) are kept, not copied.
@@ -35,6 +35,16 @@ sub is_finite_number ($value) {
     && !ref $value
     && looks_like_number($value)
     && $value - $value == 0;
+}
+
+# A rate or probability: from 0 to 1. NaN compares false with both.
+sub is_fraction ($value) {
+  return
+       defined $value
+    && !ref $value
+    && looks_like_number($value)
+    && $value >= 0
+    && $value <= 1;
 }
 
 # A number to JSON encoders, which tell numbers from strings by these flags
@@ -92,6 +102,10 @@ C<an ARRAY reference>.
 =head2 is_finite_number
 
 Whether a value is a number other than NaN and infinity.
+
+=head2 is_fraction
+
+Whether a value is a number from 0 to 1, e.g. a sample rate.
 
 =head2 is_number
 

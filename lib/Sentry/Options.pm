@@ -1,23 +1,23 @@
 package Sentry::Options;
 use Sentry::Internal::Base;
 
-use Carp                           ();
-use Cwd                            ();
-use Hash::Util                     qw(lock_hashref);
-use Hash::Util::FieldHash          qw(fieldhash);
-use List::Util                     qw(any uniq);
-use Scalar::Util                   qw(blessed looks_like_number refaddr);
-use Sentry::Env                    ();
-use Sentry::DSN                    ();
-use Sentry::Internal::ApiAttribute qw(parse_environment parse_release);
-use Sentry::Internal::Logger       qw(logger);
-use Sentry::Internal::Release      ();
-use Sentry::Internal::StatusCodes  ();
+use Carp                                   ();
+use Cwd                                    ();
+use Hash::Util                             qw(lock_hashref);
+use Hash::Util::FieldHash                  qw(fieldhash);
+use List::Util                             qw(any uniq);
+use Scalar::Util                           qw(blessed refaddr);
+use Sentry::Env                            ();
+use Sentry::DSN                            ();
+use Sentry::Internal::ApiAttribute         qw(parse_environment parse_release);
+use Sentry::Internal::Logger               qw(logger);
+use Sentry::Internal::Release              ();
+use Sentry::Internal::StatusCodes          ();
 use Sentry::Internal::Tracing::IgnoreSpans ();
 use Sys::Hostname                          ();
 use Sentry::Internal::Try                  qw(try_catch);
-use Sentry::Internal::Value                qw(described is_finite_number);
-use Sub::Util                              qw(set_subname);
+use Sentry::Internal::Value qw(described is_finite_number is_fraction);
+use Sub::Util               qw(set_subname);
 
 # Unknown options die (with debug) where init was called
 our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
@@ -406,8 +406,7 @@ sub _own_logging_integrations ($given) {
 }
 
 sub _rate ($value) {
-  die "not a number between 0 and 1\n"
-    if !(looks_like_number($value) && $value >= 0 && $value <= 1);    # NaN
+  die "not a number between 0 and 1\n" if !is_fraction($value);
   return 0+ $value;
 }
 

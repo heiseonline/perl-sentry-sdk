@@ -2,14 +2,13 @@ package Sentry::Internal::Tracing::Sampling;
 use Sentry::Internal::Base;
 
 use Exporter                                  qw(import);
-use Scalar::Util                              qw(looks_like_number);
 use Sentry::Internal::Logger                  qw(logger);
 use Sentry::Options                           ();
 use Sentry::Internal::Tracing::SamplingMethod ();
 use Sentry::Internal::Transport::ClientReports
   qw(BACKPRESSURE CALLBACK_ERROR SAMPLE_RATE);
 use Sentry::Internal::Try   qw(try_catch);
-use Sentry::Internal::Value qw(without_empty);
+use Sentry::Internal::Value qw(is_fraction without_empty);
 
 our @EXPORT_OK = qw(decide_sampling);
 
@@ -145,12 +144,7 @@ sub _sampler_rate ($sampler, $sampling_context) {
       return 0;
     }
   );
-  return (0+ $rate, $failed)
-    if defined $rate
-    && !ref $rate
-    && looks_like_number($rate)
-    && $rate >= 0
-    && $rate <= 1;
+  return (0+ $rate, $failed) if is_fraction($rate);
 
   logger->warn('traces_sampler returned no number from 0 to 1, not sampling: '
       . (!defined $rate ? 'undef' : ref $rate ? ref $rate : "'$rate'"));

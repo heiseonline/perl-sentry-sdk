@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Internal::Value
-  qw(deep_copy described is_finite_number is_number without_empty);
+use Sentry::Internal::Value qw(deep_copy described is_finite_number
+  is_fraction is_number without_empty);
 
 it 'deep_copy()' => sub {
   my $object = bless {}, 'My::Thing';
@@ -44,6 +44,15 @@ it 'is_finite_number()' => sub {
     -1.5, '42', '1e3', 9**9**9, -9**9**9, 'nan', 'inf', 'x', '', undef, [1]
     ],
     [1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+};
+
+it 'is_fraction()' => sub {
+  is_deeply [
+    map { is_fraction($_) } 0,
+    1, 0.5, '0.25', '1e-3', -0.1, 1.000001, 'nan', 'inf', 'x', '', undef,
+    [0.5]
+    ],
+    [(!!1) x 5, (!!0) x 8];
 };
 
 it 'is_number() tells what JSON encoders write as number' => sub {
