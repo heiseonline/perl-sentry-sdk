@@ -118,6 +118,10 @@ describe 'Sentry::Internal::Exception' => sub {
     for my $message_of (
       sub ($size) { ' at' x $size . ' line 1' x $size . ".\n" },
       sub ($size) { 'x' x $size . " line 1.\n" },
+      sub ($size) { 'x' . ' at (' x $size . ') at' x $size . " line 1.\n" },
+      sub ($size) { 'x at' . ')' x $size . " line 1.\n" },
+      sub ($size) { 'x at )' . '(a)' x $size . " line 1.\n" },
+      sub ($size) { 'x at )' . '((a))' x $size . " line 1.\n" },
     ) {
       linear_ok(
         sub ($size) {

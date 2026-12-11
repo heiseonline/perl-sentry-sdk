@@ -196,6 +196,32 @@ describe 'Sentry::Internal::Exception' => sub {
           'a propagated exception',
           "boom at x line 1.\n\t...propagated at y line 2.\n", 'boom'
         ],
+        # Code generated with a "#line" directive naming its declaration
+        [
+          'a file naming the declaration of generated code',
+          "boom at accessor My::C::num (defined at lib/My/C.pm line 5) line 4.\n",
+          'boom'
+        ],
+        [
+          'a file naming the declaration of a delegation',
+          "boom at inline delegation in My::C for a->b (attribute declared in lib/My/C.pm at line 4) line 3.\n",
+          'boom'
+        ],
+        [
+          'a file in parentheses naming the declaration',
+          "boom at accessor My::C::num (defined at (eval 12) line 5) line 4.\n",
+          'boom'
+        ],
+        [
+          'parentheses before the place',
+          "failed at step (3 at most) at x line 1.\n",
+          'failed at step (3 at most)'
+        ],
+        [
+          'a file with an unmatched parenthesis',
+          "failed at step 3 at x) line 1.\n",
+          'failed at step 3'
+        ],
         ['no place', "boom at home\n", 'boom at home'],
         [
           'a place of the application without dot',

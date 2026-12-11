@@ -286,11 +286,15 @@ sub _strip_stack_trace ($message) {
 # so (dot_optional, see autodie's adapter), or if it is that of one of the
 # frames the exception was thrown with, as classes naming the place of
 # their throw themselves do (e.g. DBIx::Class::Exception via
-# DBIx::Class::Carp). A file name containing " at " is cut there.
-# Matched on the reversed last line: anchored at its start, the lazy file
-# name ends at the last " at ", in linear time.
-use constant _REVERSED_PLACE =>
-  qr/\A(?:\d+ (?:enil|knuhc) >[^<\n]*< ,)?(\d+) enil (.+?) ta /;
+# DBIx::Class::Carp). A file name containing " at " is cut there, but in
+# parentheses: code generated with a "#line" directive names its
+# declaration so ("accessor X (defined at FILE line N)"). Matched on the
+# reversed last line: anchored at its start, the lazy file name ends at
+# the last " at " outside parentheses (nested once, as a file name in
+# parentheses of the declaration), else at the last one, in linear time.
+use constant _REVERSED_PLACE => qr/
+  \A(?:\d+[ ](?:enil|knuhc)[ ]>[^<\n]*<[ ],)?(\d+)[ ]enil
+  [ ](?|((?:\)(?:[^()\n]|\)[^()\n]*+\()*+\(|[^()\n])+?)|(.+?))[ ]ta[ ]/x;
 
 sub without_place ($message, %options) {
   my $reversed = reverse substr($message, rindex($message, "\n") + 1);
