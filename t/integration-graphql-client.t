@@ -587,7 +587,9 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
           [{
             exception => {
               $graphql_error->%*,
-              value => 'GraphQL request failed: query GetUser (HTTP 500)'
+              value => 'GraphQL request failed from '
+              . ($failing->url('') =~ s{/\z}{}r)
+              . ' (HTTP 500)'
             },
             request  => $graphql_request->(url => $failing->url('/graphql')),
             response => { type => 'response', status_code => 500 },
@@ -598,8 +600,9 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       # A timeout or a refused connection is no error of the response
       it 'titles and groups a request without response apart' => sub {
         $init->(capture_failed_requests => 1);
-        my $gone     = server({});
-        my $gone_url = $gone->url('/graphql');
+        my $gone        = server({});
+        my $gone_url    = $gone->url('/graphql');
+        my $gone_server = $gone->url('') =~ s{/\z}{}r;
         $gone->stop;
         $unit->(sub { GraphQL::Client->new(url => $url)->execute(QUERY) });
         $unit->(
@@ -615,9 +618,43 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
               ['GetUser', 'query', '200']
             ],
             [
-              'GraphQL request failed: query GetUser (no response)',
-              ['GetUser', 'query', 'no response']
+              "GraphQL request failed from $gone_server (no response)",
+              ['GraphQLClientError', $gone_server, 'no response']
             ],
+          ];
+      };
+
+      # An outage of the backend fails every operation: one issue per server
+      # and status, as failed HTTP requests
+      it 'groups failures of the backend by server and status' => sub {
+        $init->(capture_failed_requests => 1);
+        my $down     = server({ errors => ERRORS }, '502 Bad Gateway', 2);
+        my $gone     = server({});
+        my $gone_url = $gone->url('/graphql');
+        $gone->stop;
+        for my $endpoint ($down->url('/graphql'), $gone_url) {
+          for my $query (QUERY, 'query GetOrder { order { id } }') {
+            $unit->(sub {
+              GraphQL::Client->new(url => $endpoint)->execute($query);
+            });
+          }
+        }
+        my ($down_server, $gone_server)
+          = map { $_->url('') =~ s{/\z}{}r } $down, $gone;
+
+        is_deeply [
+          map { [$_->{exception}{values}[0]{value}, $_->{fingerprint}] }
+            $transport->events_sent->@*
+          ],
+          [
+            ([
+              "GraphQL request failed from $down_server (HTTP 502)",
+              ['GraphQLClientError', $down_server, '502']
+            ]) x 2,
+            ([
+              "GraphQL request failed from $gone_server (no response)",
+              ['GraphQLClientError', $gone_server, 'no response']
+            ]) x 2,
           ];
       };
 
@@ -706,7 +743,9 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
             [
               'GraphQL request failed: query GetUser',
               'GraphQL request failed: query GetOrder',
-              'GraphQL request failed: query GetUser (HTTP 502)',
+              'GraphQL request failed from '
+              . ($down->url('') =~ s{/\z}{}r)
+              . ' (HTTP 502)',
             ],
             [{
               reason   => 'event_processor',

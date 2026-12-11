@@ -30,6 +30,14 @@ sub of_options ($class, $options) {
   );
 }
 
+use constant { _FIRST_SERVER_ERROR => 500, _TOO_MANY_REQUESTS => 429 };
+
+# Server errors and throttling are the backend's, the same on each of its
+# endpoints and for each operation
+sub is_backend_failure ($class, $status) {
+  return $status >= _FIRST_SERVER_ERROR || $status == _TOO_MANY_REQUESTS;
+}
+
 sub captures_status ($self, $status) {
   return $self->enabled && $self->status_codes->contains($status);
 }
@@ -103,6 +111,16 @@ Whether a failed request to this URL is captured, whatever its status
 
 Whether the response with this status to a request to C<$url> is
 captured.
+
+=head2 is_backend_failure
+
+  Sentry::Instrumentation::HttpClient::FailedRequests
+    ->is_backend_failure($status);
+
+For integrations of the SDK; may change. Whether a response with this
+status is a failure of the backend (5xx, 429) rather than of the request:
+such failures group by server and status (see
+L<Sentry::SDK/"capture_failed_requests">).
 
 =head2 capture_once
 

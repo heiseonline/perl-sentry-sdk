@@ -35,16 +35,23 @@ Revision history for Sentry-SDK
       http.query), only the names, as the events of failed requests.
       Parts without name (e.g. "?3f9a...") count as values there, too.
 
-    - GraphQL::Client: a request that got no response (a timeout, a
-      refused connection) is titled and grouped apart from errors of a
-      response, with "(no response)" like "(HTTP 502)".
-
     - Sending to Sentry left the application's $@ empty or set to the
       error of the request, e.g. after Sentry::SDK->flush or close in
       its error handling. $@ now stays as it was.
 
     - DBI: db.response.returned_rows of selectcol_arrayref with Columns
       was sent as a double; the conventions of Sentry make it an integer.
+
+  Grouping
+
+    - GraphQL::Client: a request that got no response (a timeout, a
+      refused connection) is titled and grouped apart from errors of a
+      response, with "(no response)" like "(HTTP 502)".
+
+    - GraphQL::Client: failures of the server (5xx, 429, no response) group
+      by server and status, titled "GraphQL request failed from <server>
+      (HTTP 502)", as failed HTTP requests: one outage made an issue per
+      operation. Such errors start new issues once.
 
   Other changes
 

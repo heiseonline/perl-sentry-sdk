@@ -265,9 +265,6 @@ sub _stacktrace_of ($request) {
   );
 }
 
-# Throttling is the server's, like its errors
-use constant _TOO_MANY_REQUESTS => 429;
-
 # The spec leaves grouping open. By the stack, a failing backend would make
 # an issue per place calling it and per retry. Server errors and
 # throttling are the backend's, the same on each endpoint: by server and
@@ -278,7 +275,8 @@ use constant _TOO_MANY_REQUESTS => 429;
 sub _failure ($request, $status) {
   my $server = $request->server;
   return ("from $server", ['HTTPClientError', $server, "$status"])
-    if $status >= _FIRST_ERROR_STATUS || $status == _TOO_MANY_REQUESTS;
+    if Sentry::Instrumentation::HttpClient::FailedRequests->is_backend_failure(
+      $status);
 
   my $path   = $request->url->path;
   my $method = uc $request->method;
