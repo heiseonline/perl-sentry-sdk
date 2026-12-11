@@ -142,8 +142,8 @@ L<Sentry::Instrumentation::HttpClient/"with_request_details">.
 
   my $server = $request->server;    # https://api.example.com
 
-Scheme, host and port of the URL: in lower case, without userinfo and
-without the default port of the scheme.
+For integrations of the SDK; may change. Scheme, host and port of the URL:
+in lower case, without userinfo and without the default port of the scheme.
 
 =head2 bare_url
 

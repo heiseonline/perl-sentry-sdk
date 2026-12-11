@@ -472,8 +472,9 @@ caller has put in effect, e.g. L<Plack::Middleware::StackTrace>.
 
   local $SIG{__DIE__} = Sentry::Integration::DieHandler->handler_in_front;
 
-For integrations, as L</"in_front"> for code that cannot be wrapped in a
-subroutine: the handler to put in effect, this one in front of the
-current one, or the current one if this one is in effect or disabled.
+For integrations of the SDK; may change. As L</"in_front"> for code that
+cannot be wrapped in a subroutine: the handler to put in effect, this one
+in front of the current one, or the current one if this one is in effect or
+disabled.
 
 =cut
