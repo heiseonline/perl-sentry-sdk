@@ -6,13 +6,24 @@ Revision history for Sentry-SDK
   - A GraphQL request that failed no longer becomes the request of the
     events captured afterwards in the unit of work, but their context
     graphql_request (method, url, query_string, operation_name,
-    operation_type, status_code): their request stays the request served,
-    so its URL shows which endpoint of the application failed, no longer
-    the GraphQL server's URL mixed with the headers and body of the
-    request served. With send_default_pii, the GraphQL response moves
-    from their response context to the graphql_request context. The
-    GraphQLClientError event keeps the GraphQL request as its request,
-    like HTTPClientError.
+    operation_type, status_code, and with send_default_pii data):
+    their request stays the request served, so its URL shows which
+    endpoint of the application failed, no longer the GraphQL server's
+    URL mixed with the headers and body of the request served. With
+    send_default_pii, the GraphQL response moves from their response
+    context to the graphql_request context. The GraphQLClientError event
+    keeps the GraphQL request as its request, like HTTPClientError.
+    Filters, searches and before_send hooks that rely on
+    request.api_target being graphql or on the GraphQL URL in the request
+    of the application's events no longer match them.
+
+  - The GraphQL response sent with send_default_pii is filtered and
+    limited like the variables: sensitive fields filtered, left out above
+    max_request_body_size. It was sent whole and unfiltered in the
+    response context. It goes to the response context of
+    GraphQLClientError and to the graphql_request context. Each event gets
+    a copy of its own, so an event processor changing it changes neither
+    the result execute returned nor the events captured later.
 
   - Exceptions naming the place of their throw themselves, without the
     final dot (e.g. DBIx::Class::Exception via DBIx::Class::Carp), are

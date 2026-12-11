@@ -1737,7 +1737,9 @@ How much of a request body (form parameters, JSON) to send: C<none>, C<small>
 (up to 1000 bytes), C<medium> (up to 10000 bytes, default) or C<always>,
 the values of the
 L<spec|https://develop.sentry.dev/sdk/foundations/client/configuration/#request-body-size>.
-Bodies above the limit are left out entirely.
+Bodies above the limit are left out entirely. It limits the GraphQL response
+L<Sentry::Integration::GraphQLClient> sends with L</send_default_pii> as
+well.
 
 =head3 record_sql_params
 

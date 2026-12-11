@@ -487,7 +487,8 @@ Databases, caches, HTTP clients and templates (all default):
 - [Sentry::Integration::GraphQLClient](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AGraphQLClient)
 
     Requests of [GraphQL::Client](https://metacpan.org/pod/GraphQL%3A%3AClient): the operation on the span of its HTTP
-    request, a request that failed on the events of the unit of work.
+    request, a request that failed as a context of the events of the unit of
+    work.
 
 - [Sentry::Integration::NetApnsSimple](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ANetApnsSimple)
 
@@ -1165,7 +1166,9 @@ How much of a request body (form parameters, JSON) to send: `none`, `small`
 (up to 1000 bytes), `medium` (up to 10000 bytes, default) or `always`,
 the values of the
 [spec](https://develop.sentry.dev/sdk/foundations/client/configuration/#request-body-size).
-Bodies above the limit are left out entirely.
+Bodies above the limit are left out entirely. It limits the GraphQL response
+[Sentry::Integration::GraphQLClient](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AGraphQLClient) sends with ["send\_default\_pii"](#send_default_pii) as
+well.
 
 ### record\_sql\_params
 
