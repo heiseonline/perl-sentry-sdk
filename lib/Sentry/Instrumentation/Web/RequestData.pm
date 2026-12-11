@@ -116,13 +116,16 @@ use constant _CGI_HEADER =>
   qr/\A(?|HTTP_(?!CONTENT_(?:TYPE|LENGTH)\z)(\w+)|(CONTENT_(?:TYPE|LENGTH)))\z/;
 
 # For subclasses: the headers of a CGI environment, named as in HTTP
-# (HTTP_USER_AGENT becomes User-Agent)
+# (HTTP_USER_AGENT becomes User-Agent). An empty CONTENT_TYPE or
+# CONTENT_LENGTH is none (RFC 3875, 4.1.2 and 4.1.3): servers set them so
+# for requests without body.
 sub cgi_headers ($class, $environment) {
   my %headers;
   for my $variable (keys $environment->%*) {
     my ($name) = $variable =~ _CGI_HEADER or next;
-    next if !defined $environment->{$variable};
-    $headers{ _header_name($name =~ tr/_/-/r) } = $environment->{$variable};
+    my $value = $environment->{$variable};
+    next if !defined $value || ($variable =~ /\ACONTENT_/ && $value eq '');
+    $headers{ _header_name($name =~ tr/_/-/r) } = $value;
   }
   return \%headers;
 }

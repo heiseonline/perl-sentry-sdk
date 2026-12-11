@@ -18,6 +18,24 @@ describe 'Sentry::Instrumentation::Web::RequestData' => sub {
     };
   };
 
+  # RFC 3875, 4.1.2 and 4.1.3: servers (e.g. nginx with its fastcgi_params)
+  # set both empty for a request without body; a header sent empty stays
+  describe 'cgi_headers' => sub {
+    it 'leaves out an empty CONTENT_TYPE and CONTENT_LENGTH' => sub {
+      is_deeply(
+        Sentry::Instrumentation::Web::RequestData->cgi_headers({
+          CONTENT_TYPE     => '',
+          CONTENT_LENGTH   => '',
+          HTTP_ACCEPT      => 'text/html',
+          HTTP_X_EMPTY     => '',
+          HTTP_CONTENT_MD5 => '',
+          HTTP_X_UNSET     => undef,
+        }),
+        { Accept => 'text/html', 'X-Empty' => '', 'Content-Md5' => '' }
+      );
+    };
+  };
+
   describe 'parse_cookies' => sub {
     it 'splits at semicolons' => sub {
       is_deeply(
@@ -102,6 +120,23 @@ describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
     local %ENV = (PATH => '/bin');
 
     is_deeply $data->full, $described;
+  };
+
+  it 'leaves out the empty content headers of a request without body' => sub {
+    Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+    on_finish(sub { Sentry::SDK->close });
+    local %ENV = (
+      %request_env,
+      REQUEST_METHOD => 'GET',
+      CONTENT_TYPE   => '',
+      CONTENT_LENGTH => '',
+    );
+    require CGI;
+    my $data
+      = Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => CGI->new);
+
+    is_deeply $data->headers,
+      { Host => 'example.com', 'User-Agent' => 'test/1.0' };
   };
 
   # Counts the calls of each method; url dies if asked to
