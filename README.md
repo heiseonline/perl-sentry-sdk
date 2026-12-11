@@ -133,7 +133,12 @@ has ended (e.g. as a request ends), once it holds 1000 spans or about
 thread: the interval is checked whenever a span ends and where
 integrations wait for work (see ["send\_due" in Sentry::Client](https://metacpan.org/pod/Sentry%3A%3AClient#send_due)), and
 ["flush"](#flush) and ["close"](#close) (also at exit) send what is left. An envelope carries spans of one trace only, with
-its dynamic sampling context frozen when they are sent.
+its dynamic sampling context frozen when they are sent, and at most 1000
+spans and about 5 MB (a bigger span goes alone): Relay rejects all spans
+of an envelope beyond its size limit. Strings of attributes (also of logs
+and metrics) are cut after 100,000 characters, not after
+["max\_value\_length"](#max_value_length): Relay trims spans and logs to their size itself,
+but rejects one beyond its limit (10 MiB a span, 2 MiB a log) whole.
 
 Without transactions, ["before\_send"](#before_send) no longer sees the traces of
 requests; what it dropped by URL, header or tag is decided elsewhere.
@@ -1302,9 +1307,12 @@ at all, this decides only its sampling. The spec has no such option.
     Sentry::SDK->init({ project_root => '/srv/my-app' });
 
 The application's directory: stack trace frames of files below it are
-application code, and their file names are sent relative to it. Defaults
-to the working directory at `init`; when [Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK)
-initializes the SDK, to the application's home.
+application code, and their file names are sent relative to it. A file
+counts as below it also if only their real paths say so (symbolic links
+resolved, once per directory). Defaults to the working directory at
+`init`; when [Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK) initializes the SDK, to
+the application's home. Below the root directory `/`, the working
+directory of many daemons, every file is, and names stay absolute.
 
 ### http\_proxy, https\_proxy
 
@@ -1475,8 +1483,12 @@ These options override that, taking a template by its whole name only.
 Called for error and message events immediately before they are sent, so
 it's the final place where you can edit their data. Return the (modified)
 event, or `undef` to drop it. For exceptions,
-`$hint->{original_exception}` holds the captured exception. The event
-is plain data as Sentry's protocol defines it, stack traces included
+`$hint->{original_exception}` holds the captured exception as it was
+thrown, also where the event reports what it wraps (see
+["capture\_exception"](#capture_exception): a [Mojo::Exception](https://metacpan.org/pod/Mojo%3A%3AException) Mojolicious made of a string,
+CGI::Application's message around a callback's exception);
+["ignore\_errors"](#ignore_errors) goes by what the event reports. The event is plain data
+as Sentry's protocol defines it, stack traces included
 (`$event->{exception}{values}[-1]{stacktrace}{frames}`, each frame a
 hash with `filename`, `lineno`, `function`, `vars` ...); so it is for
 event processors of scopes.
@@ -1642,9 +1654,10 @@ errors and messages, not to spans.
 ### max\_value\_length
 
 Strings of the data in events are cut after this many characters, default
-8192: breadcrumbs (e.g. SQL statements), span descriptions and data,
-request data (e.g. header values), contexts, extra data, the user and the
-parameters of messages. 0 disables the limit. Messages and exception
+8192: breadcrumbs (e.g. SQL statements), request data (e.g. header
+values), contexts, extra data, the user and the parameters of messages.
+0 disables the limit. Attributes of spans, logs and metrics are cut after
+100,000 characters instead (see ["TRACING"](#tracing)). Messages and exception
 values are sent whole: Sentry limits them, and
 [the spec](https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/)
 asks SDKs not to; only exception values beyond 65,536 characters are cut.
@@ -1761,34 +1774,29 @@ one issue per backend and status, rather than one per place calling it,
 per retry or per path (names in paths, e.g. `/articles/news/`, would
 make one per name). A 500 stays apart from the 502 of a deploy; the
 events have the URLs. Other statuses (e.g. a 404 in
-["failed\_request\_status\_codes"](#failed_request_status_codes)),
-mostly the caller's mistake with an endpoint, group by method and path
-with ids as `*`, too. The spec's message gets what the issue groups, so
-that issues of different backends do not look the same: `... 502 from
-https://api.example.com`, `... 404 for GET
-https://api.example.com/items/*`. The spec leaves grouping open; a
-fingerprint set in ["before\_send"](#before_send) wins.
+["failed\_request\_status\_codes"](#failed_request_status_codes)), mostly the caller's mistake with an
+endpoint, group by method and path with ids as `*`, too. The spec's
+message gets what the issue groups, so that issues of different backends
+do not look the same: `... 502 from https://api.example.com`, `... 404
+for GET https://api.example.com/items/*`. The spec leaves grouping open;
+a fingerprint set in ["before\_send"](#before_send) wins.
 
 A unit of work captures each such failure once, by the fingerprint the
-SDK gives it (not one ["before\_send"](#before_send) sets): retries and
-further calls to the failing backend make no more events. They are
-breadcrumbs of its later events, and count as `event_processor` in the
-client reports. Units of work are each request a web integration serves
-(CGI too) and the blocks of
-["with\_isolation\_scope"](#with_isolation_scope),
-["continue\_trace"](#continue_trace) and ["new\_trace"](#new_trace);
-threads of Coro belong to the one they were created in, so do timers and
-watchers set up in a request (e.g. a recurring one of a long poll), for
-as long as they run. A block of
-["with\_isolation\_scope"](#with_isolation_scope) in a request is a unit
-of work of its own. ["before\_send"](#before_send) and
-["sample\_rate"](#sample_rate) decide on the first alone: dropped, the
-unit of work reports none of that failure, for a server error none of
-that server and status. A unit of work that lasts (e.g.
-["with\_isolation\_scope"](#with_isolation_scope) around the loop of a
-daemon) captures a failure once for as long. Outside of units of work (a
-script, a daemon, a thread of Coro created outside of them), every
-failure is captured.
+SDK gives it (not one ["before\_send"](#before_send) sets): retries and further calls
+to the failing backend make no more events. They are breadcrumbs of its
+later events, and count as `event_processor` in the client reports.
+Units of work are each request a web integration serves (CGI too) and
+the blocks of ["with\_isolation\_scope"](#with_isolation_scope), ["continue\_trace"](#continue_trace) and
+["new\_trace"](#new_trace); threads of [Coro](https://metacpan.org/pod/Coro) belong to the one they were created
+in, so do timers and watchers set up in a request (e.g. a recurring one
+of a long poll), for as long as they run. A block of
+["with\_isolation\_scope"](#with_isolation_scope) in a request is a unit of work of its own.
+["before\_send"](#before_send) and ["sample\_rate"](#sample_rate) decide on the first alone: dropped,
+the unit of work reports none of that failure, for a server error none
+of that server and status. A unit of work that lasts (e.g.
+["with\_isolation\_scope"](#with_isolation_scope) around the loop of a daemon) captures a failure
+once for as long. Outside of units of work (a script, a daemon, a thread
+of Coro created outside of them), every failure is captured.
 
 Only responses of a server count: a request that got none (connection,
 TLS, timeout) is a span with status `error`, not an event, even if its
@@ -1865,8 +1873,7 @@ credentials. A string is a path, relative ones relative to
 ["project\_root"](#project_root): the file itself and every file below it as a directory
 (`conf` matches `conf/Db.pm`, not `conference.pm`). A regex is matched
 against the absolute path of the file. Paths are compared as given,
-symbolic links not resolved: name files as perl loads them (e.g. below
-the same ["project\_root"](#project_root)). A single string or regex may be given for a
+else by their real paths, as files to ["project\_root"](#project_root). A single string or regex may be given for a
 list of one. Their frames are sent without source lines, as
 with ["include\_source\_context"](#include_source_context) off.
 
@@ -2087,8 +2094,10 @@ appends it), on the last line only, `...propagated`
 lines and appended stack traces ([Carp](https://metacpan.org/pod/Carp)'s `confess`, [Devel::StackTrace](https://metacpan.org/pod/Devel%3A%3AStackTrace)).
 An unblessed reference is dumped. A string exception a die handler
 wrapped in an object (Mojolicious, in a [Mojo::Exception](https://metacpan.org/pod/Mojo%3A%3AException)) is reported as
-the string. Errors DBI raises get a type naming the SQLSTATE or the
-driver's error code (see ["Error types" in Sentry::Integration::DBI](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ADBI#Error-types)).
+the string, and an exception a framework caught and died with in a message
+of its own (CGI::Application's callbacks) as that exception. Errors DBI
+raises get a type naming the SQLSTATE or the driver's error code (see
+["Error types" in Sentry::Integration::DBI](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ADBI#Error-types)).
 
 Exceptions nobody catches, which end the program, are captured
 automatically (see [Sentry::Integration::DieHandler](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ADieHandler)).

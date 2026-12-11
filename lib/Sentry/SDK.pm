@@ -26,7 +26,7 @@ use Sentry::Uwe                              ();
 use Sentry::Instrumentation                  ();
 use Sentry::Instrumentation::Web::Request    ();
 
-our $VERSION = version->declare('2.1.3');
+our $VERSION = version->declare('2.1.4');
 
 # Applications mock these class methods in their tests; code of the SDK
 # therefore uses Sentry::Scope, never Sentry::SDK.
