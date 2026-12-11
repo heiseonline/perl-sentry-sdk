@@ -120,7 +120,9 @@ sub install ($self) {
       my $integration
         = Sentry::Scope->get_client->get_integration(__PACKAGE__);
       return undef if !$integration || !$integration->fix_stacktrace;
-      return sub ($frame) { _rewritten_frame(\%Templates, $frame) };
+      return sub ($frames) {
+        [map { _rewritten_frame(\%Templates, $_) } $frames->@*];
+      };
     }
   );
 

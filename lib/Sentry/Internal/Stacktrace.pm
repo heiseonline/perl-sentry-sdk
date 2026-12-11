@@ -352,8 +352,10 @@ use constant _SANDBOXES => {
 # Integrations that know code the frames of perl misname (template code
 # compiled into a namespace of its own), by name of the integration: a code
 # reference asked once per stack trace, returning undef or one that returns
-# a frame (caller() layout) as it should be, a copy if it differs. Applied
-# when frames are built, so that frames recorded earlier (the die
+# the frames (caller() layout, innermost first) as they should be: as many,
+# in the same order, a copy of each that differs. The whole stack, as
+# whether a frame is a template's may show in the frames around it.
+# Applied when frames are built, so that frames recorded earlier (the die
 # handler's, those of exception objects) stay as they were.
 my %Frame_rewriters;
 
@@ -383,6 +385,13 @@ sub _build_frames ($self) {
 
   my @rewriters = grep {defined}
     map { $Frame_rewriters{$_}->() } sort keys %Frame_rewriters;
+  my $rewritten = $self->caller_frames;
+  for my $rewriter (@rewriters) {
+    my $frames = $rewriter->($rewritten);
+    $rewritten = $frames
+      if ref $frames eq 'ARRAY' && $frames->@* == $rewritten->@*;
+  }
+
   # The function of the frame next to frames left out (see _frames) is
   # named by them: it is left out, too
   my $index    = $self->caller_frames->@*;
@@ -392,8 +401,7 @@ sub _build_frames ($self) {
   for my $caller_frame (reverse $self->caller_frames->@*) {
     $index--;
     my $vars  = pop @variables;
-    my $frame = $caller_frame;
-    $frame = $_->($frame) for @rewriters;
+    my $frame = $rewritten->[$index];
     my ($module, $filename, $line, $subroutine) = $frame->@*;
     $subroutine //= '';
     next if _is_eval_block($caller_frame);

@@ -4,16 +4,19 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation qw(guarded);
 
 use Hash::Util            qw(lock_hashref_recurse);
+use List::Util            qw(uniq);
 use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(blessed);
 use File::Spec            ();
 use Sentry::Internal::Integration::TemplateFrames
   qw(current_frames name_below restore_throw_in_template template_file);
-use Sentry::Internal::Exception            ();
-use Sentry::Internal::Stacktrace           ();
-use Sentry::Internal::Stacktrace::Registry ();
-use Sentry::Internal::Try                  qw(try_catch);
-use Sub::Util                              qw(set_subname subname);
+use Sentry::Internal::Exception                  ();
+use Sentry::Scope                                ();
+use Sentry::Internal::Stacktrace                 ();
+use Sentry::Internal::Stacktrace::LocalVariables ();
+use Sentry::Internal::Stacktrace::Registry       ();
+use Sentry::Internal::Try                        qw(try_catch);
+use Sub::Util                                    qw(set_subname subname);
 
 sub origin ($self) {'auto.template.template_toolkit'}
 
@@ -47,8 +50,23 @@ Sentry::Internal::Exception->register_adapter(
 # Template::Document: still the application's template
 Sentry::Internal::Stacktrace->register_template_package('Template::Document');
 
+# The packages compiled templates run in, see _template_files
+use constant _TEMPLATE_PACKAGES => lock_hashref_recurse(
+  { 'Template::Document' => 1, 'Template::Provider' => 1 });
+
+# The output a template has rendered so far may be big and hold any data
+# of the page
+Sentry::Internal::Stacktrace::LocalVariables->hide_variables($_, '$output')
+  for keys _TEMPLATE_PACKAGES->%*;
+
 # Where Template Toolkit created its exceptions: [frames, variables]
 fieldhash my %Throw_of;
+
+# The directories of INCLUDE_PATH templates were rendered from, the latest
+# last, to name templates on the stack (see _template_file). Bounded for
+# INCLUDE_PATHs computed per request.
+my @Include_dirs;
+use constant _MAX_INCLUDE_DIRS => 64;
 
 # Set while Template::Service->process records a template: the context then
 # renders it as compiled document, which must not get a second span.
@@ -66,6 +84,8 @@ sub install ($self) {
     'process',
     sub ($integration, $orig, $service, $template, @args) {
       local $Service_records_document = 1;    ## no critic (Variables::ProhibitLocalVars)
+      guarded(sub { _remember_include_dirs($service->context) })
+        if $integration->fix_stacktrace;
 
       my $output = $integration->_render(
         _description($template),
@@ -141,7 +161,19 @@ sub install ($self) {
     }
   );
 
+  Sentry::Internal::Stacktrace->set_frame_rewriter(__PACKAGE__,
+    \&_frame_rewriter);
   return;
+}
+
+# Frames are named when stack traces are built: those of every exception
+# thrown with templates on the stack, and live stacks taken while templates
+# run. The integration of the current client tells.
+sub _frame_rewriter () {
+  return undef if !$INC{'Template/Document.pm'};
+  my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__);
+  return undef if !$integration || !$integration->fix_stacktrace;
+  return \&_template_frames;
 }
 
 # Renders in a span of the template, so that spans and errors of the code it
@@ -233,7 +265,6 @@ sub _restore_throw ($context, $exception) {
   return if !blessed $exception || !$exception->isa('Template::Exception');
   my $throw = $Throw_of{$exception} or return;
   my ($frames, $variables) = $throw->@*;
-  $frames = _template_frames($context, $frames);
 
   # A parse error happens before any code of the template runs. Its info
   # is the exception of Template::Provider, made a file error.
@@ -263,16 +294,28 @@ sub _parsed_file ($context, $name) {
   return template_file($name, $path);
 }
 
+sub _remember_include_dirs ($context) {
+  my @new = uniq _include_paths($context);
+  my %new = map { ($_ => 1) } @new;
+  @Include_dirs = ((grep { !$new{$_} } @Include_dirs), @new);
+  splice @Include_dirs, 0, @Include_dirs - _MAX_INCLUDE_DIRS
+    if @Include_dirs > _MAX_INCLUDE_DIRS;
+  return;
+}
+
 # Compiled templates run with #line directives naming their file: their
 # frames are made to name the template as Template Toolkit does (relative
-# to INCLUDE_PATH), also as their module: Sentry groups frames without one
-# by the base name of the file only, which would put account/index.tt and
-# shop/index.tt together. The file stays the source of the frame. The
-# function of a frame is the BLOCK it is in, none for the template's body.
-sub _template_frames ($context, $frames) {
+# to INCLUDE_PATH), also as their module, whatever package their code was
+# compiled in (Template::Document, Template::Provider for COMPILE_DIR):
+# Sentry groups frames without one by the base name of the file only,
+# which would put account/index.tt and shop/index.tt together. The file
+# stays the source of the frame. The function of a frame is the BLOCK it is
+# in, none for the template's body.
+sub _template_frames ($frames) {
+  my %file_of = map { ($_ => _template_file($_)) } _template_files($frames);
+  return $frames if !%file_of;
+
   my @frames = map { [$_->@*] } $frames->@*;
-  my %file_of
-    = map { ($_ => _template_file($_, $context)) } _template_files(\@frames);
 
   my %containing;
   for my $i (keys @frames) {
@@ -297,13 +340,15 @@ sub _template_frames ($context, $frames) {
 
 # The files of compiled templates on the stack, told by how Template
 # Toolkit calls them: Template::Document runs a template's body, the
-# context its BLOCKs (named by _name_blocks). Code compiled by
-# Template::Document (not loaded from COMPILE_DIR) runs in its package, which
-# also catches MACROs. Never an application's module that happens to lie
-# below INCLUDE_PATH.
+# context its BLOCKs (named by _name_blocks). Template code runs in the
+# package it was compiled in, Template::Document, or Template::Provider when
+# loaded from COMPILE_DIR, which also catches MACROs, wherever they are
+# called from. Never an application's module that happens to lie below
+# INCLUDE_PATH.
 sub _template_files ($frames) {
   my $document = $INC{'Template/Document.pm'} // '';
   my $context  = $INC{'Template/Context.pm'}  // '';
+  my $provider = $INC{'Template/Provider.pm'} // '';
   my %files;
   for my $i (keys $frames->@*) {
     my ($package, $file, undef, $subroutine) = $frames->[$i]->@*;
@@ -311,7 +356,9 @@ sub _template_files ($frames) {
     # Frames of templates named before are no files
     next if !defined $file || ref $file;
     $files{$file} = 1
-      if ($package // '') eq 'Template::Document' && $file ne $document;
+      if exists _TEMPLATE_PACKAGES->{ $package // '' }
+      && $file ne $document
+      && $file ne $provider;
 
     my $inner = $i > 0 && $frames->[$i - 1][1];
     $files{$inner} = 1
@@ -336,10 +383,15 @@ sub _is_eval_block ($frame) {
 }
 
 # Templates compiled from text are named after the kind of text and have no
-# file; those loaded from an absolute path (ABSOLUTE) keep it as name
-sub _template_file ($file, $context) {
+# file; those loaded from an absolute path (ABSOLUTE) keep it as name. A
+# file below several directories of INCLUDE_PATHs (e.g. tpl/ and tpl/mail/)
+# is named after the outermost: always the same, whichever rendered last,
+# and tpl/mail/x.tt stays apart from tpl/x.tt.
+sub _template_file ($file) {
   return template_file(_INLINE) if _is_text($file);
-  my $name = name_below($file, _include_paths($context));
+  my ($name)
+    = sort { length $b <=> length $a || $a cmp $b }
+    grep {defined} map { name_below($file, $_) } @Include_dirs;
   return template_file($name, $file) if defined $name;
 
   # Not read from INCLUDE_PATH: a provider's own name, unless absolute
@@ -435,6 +487,20 @@ file name, it would only take the base name, the same for
 C<account/index.tt> and C<shop/index.tt>. So the errors of different
 templates, included templates and C<BLOCK>s make issues of their own.
 
+Template frames are named so in the stack traces of all exceptions (also
+those the application captures in code a template calls) and of stacks
+taken while a template runs (e.g. with L<Sentry::SDK/"attach_stacktrace">),
+whether the template was compiled anew or loaded from C<COMPILE_DIR>. A
+file below several directories of the C<INCLUDE_PATH>s rendered from is
+named after the outermost. Directories are those of the last 64 rendered
+from: an C<INCLUDE_PATH> computed per request with more of them names a
+template after its file if that is not among them.
+
+Where local variables are taken (see L<Sentry::SDK/"include_local_variables">),
+template frames carry those of the template's compiled code but
+C<$output>, the output rendered so far: it may be big and hold any data
+of the page.
+
 Templates are found on the stack by the C<#line> directives of compiled
 templates (also those in C<COMPILE_DIR>), which the option C<FILE_INFO>
 (default on) turns on: without them, the frames of templates are left as
@@ -463,7 +529,8 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
 =head2 fix_stacktrace
 
 Gives L<Template::Exception>s the stack trace of the place the error came
-from, with frames of the templates, see L</"Stack traces">. Default: 1.
+from, and names the frames of templates in all stack traces, see
+L</"Stack traces">. Default: 1.
 
 =head2 included_templates
 
