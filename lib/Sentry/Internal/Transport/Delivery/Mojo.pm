@@ -114,7 +114,6 @@ sub _drop_body ($tx, @) {
 # process or of a loop since reset: a forked child starts afresh, leaving
 # the parent's requests to the parent.
 my $Requests = Sentry::Internal::Process->per_process(sub { {} });
-my $Last_id  = 0;
 
 # A child forked inside a running loop inherits its "running" state, but must
 # not rely on it: it usually exits without returning to the loop, and an EV
@@ -123,6 +122,12 @@ my $Last_id  = 0;
 my $Loop = Sentry::Internal::Process->per_process(
   sub { { iterates => !!0, probing => !!0, stopping => !!0 } });
 
+# Not per process, unlike the above: a forked child runs the same
+# Mojolicious, so what the parent found missing or broken is so in the
+# child, and the ids only need to be unique among $Requests. Process-wide
+# like the loop: one disabled delivery disables those of all clients, which
+# then send with the blocking delivery, losing nothing.
+my $Last_id = 0;
 my ($Loop_api_checked, $Client_api_checked);
 my $Unusable;    # why the blocking delivery sends everything
 
