@@ -391,7 +391,7 @@ spans and errors of the code it calls belong to it.
 
 Like L</"in_span">, but the span is a child of C<$parent> instead; without
 C<$parent> there is no span. For nested spans of one call, e.g. a
-C<cache.get> span around the C<db.redis> span of the command.
+C<cache.get> span around the C<db.query> span of the command.
 
 =head2 in_active_child_span
 
