@@ -43,7 +43,6 @@ use constant {
   _MAX_BREADTH           => 10,
   _MAX_VALUE_LENGTH      => 1024,
   _MAX_SORTED_KEYS       => 256,
-  _MORE                  => '[MaxProperties ~]',
   _MAX_REMEMBERED_CODE   => 1000,
 };
 
@@ -236,7 +235,7 @@ sub _variables ($level, $subroutine, $hidden, $text) {
   my %values;
   if (@names > _MAX_BREADTH) {
     splice @names, _MAX_BREADTH - 1;
-    $values{'...'} = _MORE;
+    $values{'...'} = Sentry::Internal::Normalizer::CUT;
   }
 
   # Each variable gets its share of what is left, so that a big one does
@@ -244,7 +243,7 @@ sub _variables ($level, $subroutine, $hidden, $text) {
   my ($left, $sharing) = (_MAX_NESTED_VALUES, scalar @names);
   for my $name (@names) {
     if ($$text <= 0) {
-      $values{'...'} = _MORE;
+      $values{'...'} = Sentry::Internal::Normalizer::CUT;
       last;
     }
     my $reference = $variables->{$name};
@@ -319,7 +318,7 @@ sub _array ($array, $budget, $text, $depth) {
       : length $_ <= _MAX_VALUE_LENGTH ? do { $$text -= length;         $_ }
       : _leaf($_, $text)
   } @$array[0 .. $last];
-  push @values, _MORE if @values < @$array;
+  push @values, Sentry::Internal::Normalizer::CUT if @values < @$array;
   return \@values;
 }
 
@@ -369,7 +368,7 @@ sub _hash ($hash, $budget, $text, $depth) {
       ? do { $$text -= length $value; $value }
       : _leaf($value, $text);
   }
-  $values{'...'} = _MORE if $more;
+  $values{'...'} = Sentry::Internal::Normalizer::CUT if $more;
   return \%values;
 }
 

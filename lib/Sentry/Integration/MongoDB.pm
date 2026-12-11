@@ -10,6 +10,7 @@ use Sentry::DataScrubber                ();
 use Sentry::Internal::DataScrubber::Url qw(FILTERED);
 use Sentry::Instrumentation::Patcher    ();
 use Sentry::Internal::JSON              qw(encode_json);
+use Sentry::Internal::Normalizer        ();
 use Sentry::Scope                       ();
 use Sentry::Internal::Text              qw(truncate);
 
@@ -61,8 +62,9 @@ my %SAFE_STAGES = map { ($_ => 1) } qw($limit $skip);
 use constant {
   _MASKED      => '"?"',
   _FILTERED    => encode_json(FILTERED),
-  _MORE        => '"[MaxProperties ~]"',       # as Sentry::Internal::Normalizer
-  _MORE_FIELDS => '"...":"[MaxProperties ~]"',
+  _MORE        => encode_json(Sentry::Internal::Normalizer::CUT),
+  _MORE_FIELDS => encode_json('...') . ':'
+    . encode_json(Sentry::Internal::Normalizer::CUT),
   _MAX_DEPTH   => 10,
   _MAX_BREADTH => 100,
   _MAX_VALUES  => 1000,
