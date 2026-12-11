@@ -6,18 +6,18 @@ use Sentry::Instrumentation ();
 use Sentry::Internal::Integration::Log4perl::TracingCall ();
 use Sentry::Instrumentation::Patcher                     ();
 use Sentry::Scope                                        ();
-use Sentry::Severity                                     ();
+use Sentry::Internal::Severity                           ();
 
 # The origin of its Sentry logs
 sub origin ($self) {'auto.log.log4perl'}
 
 use constant _SEVERITY => {
-  TRACE => Sentry::Severity::DEBUG,
-  DEBUG => Sentry::Severity::DEBUG,
-  INFO  => Sentry::Severity::INFO,
-  WARN  => Sentry::Severity::WARNING,
-  ERROR => Sentry::Severity::ERROR,
-  FATAL => Sentry::Severity::FATAL,
+  TRACE => Sentry::Internal::Severity::DEBUG,
+  DEBUG => Sentry::Internal::Severity::DEBUG,
+  INFO  => Sentry::Internal::Severity::INFO,
+  WARN  => Sentry::Internal::Severity::WARNING,
+  ERROR => Sentry::Internal::Severity::ERROR,
+  FATAL => Sentry::Internal::Severity::FATAL,
 };
 
 # Log4perl builds a closure per logger and level that evaluates the message
@@ -188,9 +188,7 @@ sub _may_die ($integration, $severity) {
   return 0 if !defined $integration->event_level
 
     # :no_extra_logdie_message: logdie exits instead, nothing else reports
-    || !$Log::Log4perl::LOGDIE_MESSAGE_ON_STDERR
-    || ( $severity ne Sentry::Severity::FATAL
-      && $severity ne Sentry::Severity::ERROR);
+    || !$Log::Log4perl::LOGDIE_MESSAGE_ON_STDERR || !$severity->is_error;
 
   my $depth = 1;
   while (my $sub = (caller $depth++)[_CALLER_SUB]) {

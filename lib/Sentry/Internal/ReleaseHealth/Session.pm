@@ -8,7 +8,7 @@ use Sentry::Internal::Id::Session ();
 use Sentry::Internal::JSON        qw(true);
 use Sentry::Internal::Process     ();
 use Sentry::Internal::Runtime     ();
-use Sentry::Severity              ();
+use Sentry::Internal::Severity    ();
 
 # https://develop.sentry.dev/sdk/telemetry/sessions/
 
@@ -30,8 +30,6 @@ our @EXPORT_OK = qw(APPLICATION REQUEST OK EXITED UNHANDLED CRASHED ABNORMAL);
 
 use constant _SECONDS_PER_MINUTE => 60;
 use constant _MS_PER_SECOND      => 1000;
-use constant _ERROR_LEVEL        => Sentry::Severity::ERROR;
-use constant _ERROR_LEVELS       => (_ERROR_LEVEL, Sentry::Severity::FATAL);
 
 has mode        => APPLICATION;
 has release     => undef;
@@ -119,8 +117,9 @@ sub record_event ($self, $event, %how) {
   return $self->_crash if $unhandled && Sentry::Internal::Process->is_dying;
 
   # Sentry's default for events without level
-  my $level = $event->level // _ERROR_LEVEL;
-  return $self if $how{message} || !any { $level eq $_ } _ERROR_LEVELS;
+  my $level = Sentry::Internal::Severity->parse($event->level
+      // Sentry::Internal::Severity::ERROR);
+  return $self if $how{message} || !$level || !$level->is_error;
 
   $self->errors($self->errors + 1)->_changed(!!1);
   $self->status(UNHANDLED) if $unhandled && $self->status eq OK;

@@ -9,6 +9,7 @@ use Sentry::Internal::JSON               qw(true);
 use Sentry::Internal::Parameterize       qw(parameterize_key);
 use Sentry::Internal::Tracing::SpanStart ();
 use Sentry::Scope                        ();
+use Sentry::Severity                     ();
 use Sentry::Internal::Stacktrace         ();
 use Sentry::Internal::Tracing::Baggage   qw(with_sentry_entries);
 
@@ -171,9 +172,9 @@ sub _add_request_source ($self, $span, $request) {
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#spec-http-breadcrumbs
 sub _level ($status) {
-  return 'error'   if $status >= FIRST_SERVER_ERROR;
-  return 'warning' if $status >= FIRST_CLIENT_ERROR;
-  return 'info'    if $status >= FIRST_SUCCESS;
+  return Sentry::Severity::ERROR   if $status >= FIRST_SERVER_ERROR;
+  return Sentry::Severity::WARNING if $status >= FIRST_CLIENT_ERROR;
+  return Sentry::Severity::INFO    if $status >= FIRST_SUCCESS;
   return undef;
 }
 
