@@ -296,14 +296,25 @@ sub to_front ($class) {
 # Plack::Middleware::StackTrace, which plackup enables in development. Runs
 # $code with ours in front of the handler in effect.
 sub in_front ($class, $code) {
+  my $handler = $class->_handler_in_front // return $code->();
+  local $SIG{__DIE__} = $handler;
+  return $code->();
+}
+
+# For code that cannot be wrapped in a subroutine, e.g. that Mojo::Template
+# compiles: the handler to put in effect for a while instead of the
+# current one
+sub handler_in_front ($class) {
+  return $class->_handler_in_front // $SIG{__DIE__};
+}
+
+sub _handler_in_front ($class) {
   my $current = $SIG{__DIE__};
-  return $code->()
+  return undef
     if !$Handler
     || $class->is_disabled
     || (ref $current && $current == $Handler);
-
-  local $SIG{__DIE__} = _handler_before($current);
-  return $code->();
+  return _handler_before($current);
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
@@ -451,5 +462,13 @@ compiled.
 
 For integrations: runs the code with this handler in front of a handler the
 caller has put in effect, e.g. L<Plack::Middleware::StackTrace>.
+
+=head2 handler_in_front
+
+  local $SIG{__DIE__} = Sentry::Integration::DieHandler->handler_in_front;
+
+For integrations, as L</"in_front"> for code that cannot be wrapped in a
+subroutine: the handler to put in effect, this one in front of the
+current one, or the current one if this one is in effect or disabled.
 
 =cut

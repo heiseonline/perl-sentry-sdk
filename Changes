@@ -3,6 +3,14 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - An exception object thrown in code a Mojo::Template template calls
+    (e.g. a helper's die with an object) has the stack trace of its
+    throw, with the template's frame: Mojo::Template's die handler hid
+    the SDK's while the template ran, so the trace ended where the
+    renderer rethrew it, the same for all templates. Its issues are now
+    split by template and thrower. Templates compiled before
+    Sentry::SDK->init keep the old behaviour.
+
   - A file counts as below project_root also if only its real path
     does (symbolic links resolved once per directory), for in_app, its
     name and source_context_exclude. A script run by a path through a
