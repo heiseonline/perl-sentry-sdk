@@ -12,6 +12,15 @@ Revision history for Sentry-SDK
     - DBI: db.response.returned_rows of selectcol_arrayref with Columns
       was sent as a double; the conventions of Sentry make it an integer.
 
+  Other changes
+
+    - A scope with a client of its own (Sentry::Scope->set_client)
+      captures with that client, and continue_trace on it follows that
+      client's org_id and strict_trace_continuation. Capturing on a scope
+      other than the current one (e.g. $scope->capture_message on a scope
+      kept for later) used the client in effect where it was called.
+      Captures through Sentry::SDK are unchanged.
+
 2.1.4 2026-12-11T10:54:44Z
 
   Security

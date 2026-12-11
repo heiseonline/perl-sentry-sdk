@@ -290,9 +290,8 @@ sub set_new_propagation_context ($self) {
 }
 
 sub continue_trace ($self, $headers) {
-  $self->propagation_context(Sentry::Internal::Scope::Trace::continued(
-    $headers, Sentry::Scope->get_client
-  ));
+  $self->propagation_context(
+    Sentry::Internal::Scope::Trace::continued($headers, $self->_client));
   return $self;
 }
 
@@ -386,7 +385,7 @@ sub _capture ($self, $method, @args) {
 # the application. Scalar context: a client returning an empty list (e.g. a
 # mock) means no event id.
 sub _call_client ($self, $merge, $method, @args) {
-  my $client = Sentry::Scope->get_client;
+  my $client = $self->_client;
   return undef if !$client->is_active;
 
   return scalar try_catch(
@@ -748,8 +747,9 @@ breadcrumbs, feature flags etc.) are copied one level deep, their values
   $scope->capture_exception($exception, \%hint);
   $scope->capture_message($message, $level, \%hint);
 
-Captures with this scope as current scope. L<Sentry::SDK/"capture_exception">
-etc. call them on the current scope. The message is text or a
+Captures with this scope as current scope, with its client (see
+L</set_client>), else the one in effect (see L</get_client>).
+L<Sentry::SDK/"capture_exception"> etc. call them on the current scope. The message is text or a
 L<Sentry::LogEntry>.
 
 =head2 capture_span
