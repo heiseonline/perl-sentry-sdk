@@ -106,6 +106,46 @@ my $Has_plack = eval { require Plack::Middleware::SentrySDK; 1 };
   }
 }
 
+{
+
+  # Dispatches in a run mode, e.g. to embed the page of another application
+  package My::Portal;
+  use Sentry::Internal::Base 'CGI::Application';
+
+  sub setup ($self) {
+    $self->start_mode('portal');
+    $self->run_modes([qw(portal)]);
+  }
+
+  sub portal ($self) {
+    my $embedded = CGI::Application::Dispatch->dispatch(
+      prefix => 'My',
+      table  => [':app/:rm' => {}]
+    );
+    return "portal: $embedded";
+  }
+}
+
+{
+
+  # Runs another application in a run mode, which no dispatcher runs
+  package My::Frame;
+  use Sentry::Internal::Base 'CGI::Application';
+
+  BEGIN { $INC{'My/Frame.pm'} = __FILE__ }
+
+  sub setup ($self) {
+    $self->mode_param('frame');
+    $self->start_mode('frame');
+    $self->run_modes([qw(frame)]);
+  }
+
+  sub frame ($self) {
+    eval { My::Shop->new->run };
+    return 'frame';
+  }
+}
+
 my $transport;
 
 my @table = (
@@ -214,6 +254,37 @@ describe 'CGI::Application::Dispatch' => sub {
         "[Dispatch] ERROR: RM '' not found\n",
       ];
   };
+
+  it 'leaves a request dispatching in a run mode to its application' => sub {
+    my $warnings = warnings_of {
+      local %ENV = (
+        %ENV,
+        CGI_APP_RETURN_ONLY => 1,
+        REQUEST_METHOD      => 'GET',
+        PATH_INFO           => '/shop/nope'
+      );
+      CGI::initialize_globals();
+      capture { My::Portal->new->run };
+    };
+
+    is_deeply [sent(), $warnings],
+      [
+        [['root', 'GET My::Portal#portal', 'component', 'ok']],
+        ["[Dispatch] ERROR: RM 'nope' not found\n"]
+      ];
+  };
+
+  it 'reports run modes an application run in a run mode lacks as errors' =>
+    sub {
+      dispatch('CGI::Application::Dispatch', '/frame',
+        QUERY_STRING => 'rm=nope');
+
+      is_deeply sent(),
+      [
+        ['event', 'GET /:app', undef,   undef],
+        ['root',  'GET /:app', 'route', 'ok']
+      ];
+    };
 
   it 'keeps the route when prerun chooses another run mode' => sub {
     dispatch('CGI::Application::Dispatch', '/shop/show/42',

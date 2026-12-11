@@ -1,9 +1,9 @@
 package Sentry::Integration::CGIApplication;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                                            qw(blessed weaken);
-use Sentry::Integration::DieHandler                         ();
-use Sentry::Internal::Guard                                 ();
+use Scalar::Util                    qw(blessed refaddr weaken);
+use Sentry::Integration::DieHandler ();
+use Sentry::Internal::Guard         ();
 use Sentry::Internal::Integration::CGIApplication::Dispatch ();
 use Sentry::Instrumentation::Patcher                        ();
 use Sentry::Internal::Logger                                qw(logger);
@@ -34,6 +34,17 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 # The calls of new and run on the stack, see _release_wrappings. Package
 # variable for local.
 our $Units = 0;    ## no critic (Variables::ProhibitPackageVars)
+
+# The calls of run on the stack. One inside another (of an application a
+# run mode runs, or of the same object again) is part of the outer one's
+# request: it neither names nor ends it. Package variable for local.
+our $Runs = 0;     ## no critic (Variables::ProhibitPackageVars)
+
+# The state of the innermost run. Package variable for local.
+our $Running;      ## no critic (Variables::ProhibitPackageVars)
+
+# For Sentry::Internal::Integration::CGIApplication::Dispatch
+sub run_depth ($class) { return $Runs }
 
 # Set by CGI::Application::Plugin::Sentry, which initializes the SDK at the
 # first request: until then there is no client to have this integration
@@ -159,7 +170,9 @@ sub _new ($orig, @args) {
     sub ($failed, $error) {
       guarded(sub {
         _capture_unhandled($error) if defined $error;
-        _fail_outer_request();
+
+        # In a run mode, the outer run fails if nothing catches it
+        _fail_outer_request() if !$Runs;
       }) if $failed;
       _release_wrappings();
     },
@@ -170,32 +183,36 @@ sub _new ($orig, @args) {
 sub _run ($orig, $c, @args) {
   return $orig->($c, @args) if !_is_active();
   local $Units = $Units + 1;    ## no critic (Variables::ProhibitLocalVars)
-  $c->{ +__PACKAGE__ } = {};
+
+  # The callbacks find it in the object; one running itself again gets
+  # its own and has the outer one's back afterwards
+  my $state = { nested => $Runs > 0, outer => $Running };
+  local $Running             = $state;       ## no critic (Variables::ProhibitLocalVars)
+  local $Runs                = $Runs + 1;    ## no critic (Variables::ProhibitLocalVars)
+  local $c->{ +__PACKAGE__ } = $state;       ## no critic (Variables::ProhibitLocalVars)
 
   my $response = Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
     return Sentry::Internal::Guard->capturing(
       sub { $orig->($c, @args) },
       sub ($failed, $error) {
         if ($failed) {
-          _end_failed_request($c, $error);
+          _end_failed_request($c, $state, $error);
         } else {
 
           # Left by exit or loop control, in teardown or before it
-          _end_request($c);
-          _flush_response();
-          _release_request($c);
+          _end_request($state);
+          _release_request($state);
         }
         _release_wrappings();
       },
       sub (@) {
-        _end_request($c);
+        _end_request($state);
         _release_wrappings();
       }
     );
   });
 
-  _flush_response();
-  _release_request($c);
+  _release_request($state);
   return $response;
 }
 
@@ -209,16 +226,16 @@ sub _flush_response () {
 # Once all of teardown has run, not in the integration's callback, which
 # runs before most others: what the later callbacks and the application's
 # teardown call (e.g. disconnecting from a database) belongs to the request
-sub _end_request ($c) {
-  my $state   = $c->{ +__PACKAGE__ } or return;
-  my $request = $state->{request}    or return;
+sub _end_request ($state) {
+  my $request = $state->{request} or return;
   guarded(sub { $request->finish($state->{http_status}) });
   return;
 }
 
-sub _release_request ($c) {
-  my $state = delete $c->{ +__PACKAGE__ };
-  _release($state) if $state && $state->{request};
+sub _release_request ($state) {
+  return if !$state->{request};
+  _flush_response();
+  _release($state);
   return;
 }
 
@@ -252,6 +269,8 @@ sub _add_request_callbacks ($c, @) {
 
 sub _prerun ($c, $rm) {
   my $state = $c->{ +__PACKAGE__ } or return;
+  $state->{requested_run_mode} = $rm;
+  return _prerun_nested($c) if $state->{nested};
   guarded(sub {
     $Before_request->($c) if $Before_request;
 
@@ -265,7 +284,6 @@ sub _prerun ($c, $rm) {
     my $data
       = Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => $c->query);
     $state->{method} = try_catch(sub { $data->method }, sub ($) {undef});
-    $state->{requested_run_mode} = $rm;
 
     my $route = _resolved_route($c)
       // Sentry::Internal::Integration::CGIApplication::Dispatch->route;
@@ -281,6 +299,14 @@ sub _prerun ($c, $rm) {
     Sentry::Scope->get_isolation_scope->add_event_processor(
       _app_hint_processor($c));
   });
+}
+
+# The SDK stays as the outer run has it, unless there is none yet: e.g. an
+# application with the plugin embedded in one without
+sub _prerun_nested ($c) {
+  guarded(sub { $Before_request->($c) })
+    if $Before_request && !Sentry::Scope->get_client->is_active;
+  return;
 }
 
 sub _resolved_route ($c) {
@@ -299,14 +325,14 @@ sub _resolved_route ($c) {
 # Prerun may choose another run mode (prerun_mode, e.g. a login page) or
 # register the one asked for (CGI::Application::Plugin::AutoRunmode)
 sub _after_prerun ($c, @) {
-  my $state   = $c->{ +__PACKAGE__ } or return;
-  my $request = $state->{request}    or return;
+  my $state = $c->{ +__PACKAGE__ } or return;
+  guarded(sub { _name_run_modes($c) });
+  my $request = $state->{request} or return;
   my $mode    = $c->prerun_mode;
   $mode = $state->{requested_run_mode} if !length $mode;
   guarded(sub {
     $request->set_name(_transaction_name($c, $state, $mode), 'component');
     _describe_run_mode($c, $state->{requested_run_mode}, $mode);
-    _name_run_modes($c);
   });
   return;
 }
@@ -393,11 +419,25 @@ sub _postrun ($c, @) {
 # error_mode may have rethrown the exception (`die $error`)
 sub _capture_error ($state) {
   return if $state->{captured}++;
+
+  return if _reported_by_inner_run($state);
   Sentry::Internal::Stacktrace::Registry->restore_throw(
     $state->@{qw(error frames variables)})
     if $state->{frames};
   _capture_unhandled($state->{error});
   return;
+}
+
+# Of an application the run mode ran
+sub _reported_by_inner_run ($state) {
+  my $error = $state->{error};
+  return grep {
+        ref $error
+      ? ref $_ && refaddr $_ == refaddr $error
+      : !ref $_
+      && defined $error
+      && $_ eq $error
+  } ($state->{reported} // [])->@*;
 }
 
 # Exceptions outside of run modes (e.g. in cgiapp_prerun) reach neither the
@@ -407,8 +447,7 @@ sub _capture_error ($state) {
 # The events are sent before the caller prints its error page: CGI::Application
 # has no hook after the response, and in a persistent process nothing else
 # would send them before the next request.
-sub _end_failed_request ($c, $error) {
-  my $state = delete $c->{ +__PACKAGE__ } // {};
+sub _end_failed_request ($c, $state, $error) {
   guarded(sub {
     return _end_not_found($state->{request})
       if _lacks_run_mode($c, $state, $error);
@@ -416,6 +455,12 @@ sub _end_failed_request ($c, $error) {
       _capture_error($state);
     } elsif (defined $error) {
       _capture_unhandled($error);
+    }
+    # That of a run inside another one fails the outer request only if
+    # nothing catches it; the outer run mode then dies of it
+    if ($state->{nested}) {
+      push $state->{outer}{reported}->@*, $error if $state->{outer};
+      return;
     }
     my $request = $state->{request} or return _fail_outer_request();
     $request->fail;
@@ -437,8 +482,8 @@ sub _end_failed_request ($c, $error) {
 # the application chose (start_mode, prerun_mode) are its own errors.
 sub _lacks_run_mode ($c, $state, $error) {
   my $requested = $state->{requested_run_mode} // return !!0;
-  return
-       Sentry::Internal::Integration::CGIApplication::Dispatch->is_dispatching
+  return Sentry::Internal::Integration::CGIApplication::Dispatch->dispatched(
+    $Runs)
     && defined $error
     && !ref $error
     && $error =~ /\ANo such run mode /
@@ -570,8 +615,13 @@ the middleware for that:
 Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
 or L<Plack::Middleware::SentrySDK>) the application adopts that request:
 its span is renamed after the class and run mode and no second one is
-started. Requests L<CGI::Application::Dispatch> dispatches are named after
-the rule that matched (the pattern of a rule of
+started. An application a run mode runs (or the same object running
+again) is part of the request of the one running it: its exceptions are
+captured, but it neither names nor ends the request, its events have the
+tags and the C<cgiapp> hint of the outer application, and the plugin
+initializes the SDK for it only if there is no client yet. Requests
+L<CGI::Application::Dispatch> dispatches are named after the rule that
+matched (the pattern of a rule of
 L<CGI::Application::Dispatch::Regexp> without anchors, and without the
 flags of qr// interpolated into it), those of applications routing
 requests themselves
@@ -607,5 +657,9 @@ L<CGI::Application::Plugin::Sentry/Routes>).
 =head2 instrument_for_plugin
 
 Internal, for L<CGI::Application::Plugin::Sentry>.
+
+=head2 run_depth
+
+Internal: how many calls of C<run> are on the stack.
 
 =cut

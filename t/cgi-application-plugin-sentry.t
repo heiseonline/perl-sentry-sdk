@@ -297,6 +297,23 @@ sub in_process_scopes () {
 
 {
 
+  # Embeds an application with the plugin, without options of its own
+  package My::EmbeddingApplication;
+  use Sentry::Internal::Base 'CGI::Application';
+
+  sub setup ($self) {
+    $self->start_mode('page');
+    $self->run_modes([qw(page)]);
+  }
+
+  sub page ($self) {
+    My::Application->new->run;
+    return 'page';
+  }
+}
+
+{
+
   # Serves several requests with one object, as FastCGI loops may do
   package My::ApplicationReused;
   use Sentry::Internal::Base 'My::Application';
@@ -605,6 +622,21 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
           1,
           !!0,
         ];
+      };
+
+    it 'initializes the SDK for an application embedded in one without' =>
+      sub {
+        Sentry::SDK->init({ dsn => '' });
+        run_app('My::EmbeddingApplication');
+
+        is_deeply summaries,
+        [{
+          type        => 'event',
+          message     => 'hello',
+          transaction => 'GET My::EmbeddingApplication#page',
+          status      => undef,
+          user        => undef
+        }];
       };
 
     it 'turns the SDK off if init fails on changed options' => sub {

@@ -295,8 +295,8 @@ my $Has_plack    = eval { require Plack::Middleware::SentrySDK; 1 };
 {
 
   # Calls instrumented code after the SDK's teardown callback, which runs
-  # first: in a callback of its own, in one of its class (e.g. of plugins
-  # disconnecting from a database) and in teardown
+  # before most others: in a callback of its own, in one of its class (e.g.
+  # of plugins disconnecting from a database) and in teardown
   package My::TearingDown;
   use Sentry::Internal::Base 'My::Plain';
   use Sentry::Instrumentation ();
@@ -317,6 +317,80 @@ my $Has_plack    = eval { require Plack::Middleware::SentrySDK; 1 };
     Sentry::Instrumentation->new->in_span(
       { op => 'db', description => $description },
       sub ($) {1});
+  }
+}
+
+{
+
+  # Runs another application in a run mode, e.g. to embed its page
+  package My::Embedding;
+  use Sentry::Internal::Base 'CGI::Application';
+  use Sentry::Instrumentation ();
+
+  sub setup ($self) {
+    $self->start_mode('page');
+    $self->run_modes([qw(page leaking creating)]);
+  }
+
+  # Without catching what the embedded one dies of
+  sub leaking ($self) {
+    return My::Embedded->new(PARAMS => { fail => 1 })->run;
+  }
+
+  sub creating ($self) {
+    eval { My::DyingSetup->new };
+    return 'created';
+  }
+
+  sub page ($self) {
+    my $embedded = My::Embedded->new->run;
+    eval { My::Embedded->new(PARAMS => { fail => 1 })->run };
+    Sentry::Instrumentation->new->in_span(
+      { op => 'db', description => 'after' },
+      sub ($) {1});
+    return "page: $embedded";
+  }
+
+  # Sets a header of its own, which the response of the page does not get
+  package My::Embedded;
+  use Sentry::Internal::Base 'CGI::Application';
+
+  sub setup ($self) {
+    # Not the run mode of the page
+    $self->mode_param('part');
+    $self->start_mode('part');
+    $self->run_modes([qw(part)]);
+  }
+
+  sub part ($self) {
+    die "part failed\n" if $self->param('fail');
+    $self->header_props(-status => 404);
+    Sentry::SDK->capture_message('part');
+    return 'part';
+  }
+}
+
+{
+
+  # Runs itself once more in a run mode
+  package My::Recursive;
+  use Sentry::Internal::Base 'CGI::Application';
+  use Sentry::Instrumentation ();
+
+  sub setup ($self) {
+    $self->start_mode('again');
+    $self->run_modes([qw(again)]);
+  }
+
+  sub again ($self) {
+    return 'inner' if $self->param('inner');
+    $self->param(inner => 1);
+    $self->header_props(-status => 404);
+    my $inner = $self->run;
+    Sentry::Instrumentation->new->in_span(
+      { op => 'db', description => 'after' },
+      sub ($) {1});
+    return "outer: $inner";
   }
 }
 
@@ -907,6 +981,95 @@ describe 'Sentry::Integration::CGIApplication' => sub {
           ['event', undef, undef],
           ['event', undef, undef],
           ['root',  200,   'error']
+        ];
+    };
+  };
+
+  describe 'an application run in a run mode' => sub {
+    it 'is part of the request of the one running it' => sub {
+      run_app('My::Embedding');
+
+      is_deeply [run_modes(), spans()],
+        [
+          [
+            {
+              type        => 'event',
+              transaction => 'GET My::Embedding#page',
+              source      => undef,
+              tags => { runmode => 'page', 'cgiapp.class' => 'My::Embedding' },
+              cgiapp => undef,
+            },
+            {
+              type        => 'event',
+              transaction => 'GET My::Embedding#page',
+              source      => undef,
+              tags => { runmode => 'page', 'cgiapp.class' => 'My::Embedding' },
+              cgiapp => undef,
+            },
+            {
+              type        => 'root',
+              transaction => 'GET My::Embedding#page',
+              source      => 'component',
+              tags => { runmode => 'page', 'cgiapp.class' => 'My::Embedding' },
+              cgiapp => undef,
+            },
+          ],
+          [
+            { name => 'GET My::Embedding#page', parent => undef },
+            { name => 'after', parent => 'GET My::Embedding#page' },
+          ]
+        ];
+    };
+
+    it 'reports its errors, not failing the request' => sub {
+      run_app('My::Embedding');
+
+      is_deeply [map { [$_->@{qw(type message mechanism status)}] }
+          summaries->@*],
+        [
+          ['event', 'part',        undef,                       undef],
+          ['event', 'part failed', 'auto.http.cgi_application', undef],
+          ['root',  undef,         undef,                       'ok'],
+        ];
+    };
+
+    it 'fails the request with what it dies of, reported once' => sub {
+      eval { run_app('My::Embedding', QUERY_STRING => 'rm=leaking'); 1 }
+        and fail 'run must die';
+
+      is_deeply [map { [$_->@{qw(type message mechanism status)}] }
+          summaries->@*],
+        [
+          ['event', 'part failed', 'auto.http.cgi_application', undef],
+          ['root',  undef,         undef,                       'error'],
+        ];
+    };
+
+    it 'fails the request only if it fails while created' => sub {
+      run_app('My::Embedding', QUERY_STRING => 'rm=creating');
+
+      is_deeply [map { [$_->@{qw(type message mechanism status)}] }
+          summaries->@*],
+        [
+          ['event', 'setup failed', 'auto.http.cgi_application', undef],
+          ['root',  undef,          undef,                       'ok'],
+        ];
+    };
+
+    it 'is part of the request of the same object running it' => sub {
+      my $response = run_app('My::Recursive');
+
+      is_deeply [
+        $response =~ /(outer: .*)\z/s,
+        [map { [http_status_of($_), $_->{status}] } sent()->@*], spans()
+        ],
+        [
+          "outer: Status: 404\r\nContent-Type: text/html; charset=ISO-8859-1\r\n\r\ninner",
+          [[404, 'error']],
+          [
+            { name => 'GET My::Recursive#again', parent => undef },
+            { name => 'after', parent => 'GET My::Recursive#again' },
+          ]
         ];
     };
   };

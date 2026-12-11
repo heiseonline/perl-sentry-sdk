@@ -217,6 +217,11 @@ of the process initialized it, or initialize it from the environment
 (C<SENTRY_DSN>) if none did. They never initialize it again, also not when
 the environment changes.
 
+An application a run mode of another one runs (e.g. to embed its page) is
+part of the outer one's request: its C<sentry_options> apply only if the
+SDK has no client yet, and its events have the tags and the C<cgiapp> hint
+of the outer application.
+
 Options are compared by value, code references aside: the callbacks
 (C<before_send>, C<before_breadcrumb>, C<traces_sampler> and the other
 C<before_send_*>) of every request serve that request, so closures created
