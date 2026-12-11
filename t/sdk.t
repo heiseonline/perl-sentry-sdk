@@ -12,6 +12,7 @@ use Local::Scopes  qw(fresh_scopes);
 use Sentry::Internal::Logger 'logger';
 use Sentry::Scope;
 use Sentry::SDK;
+use Sentry::Test;
 use Sentry::Severity;
 use Sentry::Tracing::Span;
 use Sys::Hostname 'hostname';
@@ -65,6 +66,9 @@ sub default_options () {
     enable_db_query_source           => 1,
     enable_http_request_source       => 1,
     http_request_source_threshold_ms => 100,
+
+    # Set by Local::Hermetic
+    send_in_tests => 1,
   );
 }
 
@@ -299,6 +303,80 @@ describe 'Sentry::SDK' => sub {
             . 'no queue configured'
           ]
         ];
+    };
+
+    describe 'under a test harness' => sub {
+      my $remote = 'https://key@sentry.example.com/1';
+
+      # Whether init made a client that sends, under the harness and with
+      # the variable that opts in unset (the tests set it, see
+      # Local::Hermetic)
+      my $sends = sub (%options) {
+        local $ENV{HARNESS_ACTIVE}       = 1;
+        local $ENV{SENTRY_SEND_IN_TESTS} = '';
+        Sentry::SDK->init(\%options);
+        return client->is_active;
+      };
+
+      it 'sends nothing to a Sentry elsewhere' => sub {
+        my $log
+          = stderr_of { $sends->(dsn => $remote, debug => 1) for 1 .. 2 };
+        logger->active_contexts([]);
+
+        is_deeply [
+          $sends->(dsn => $remote),
+          ref client,
+          defined Sentry::SDK->capture_message('lost'),
+          [$log =~ /^\[Sentry\] (Sentry::SDK sends nothing: tests .*)$/mg]
+          ],
+          [
+            !!0,
+            'Sentry::Client::NoOp',
+            !!0,
+            [
+                'Sentry::SDK sends nothing: tests run (HARNESS_ACTIVE) and the'
+              . ' DSN is not on this host; send_in_tests sends all the same'
+            ]
+          ];
+      };
+
+      it 'sends to its own transport, a Sentry on this host, or if asked' =>
+        sub {
+          my @sends = (
+            $sends->(
+              dsn       => $remote,
+              transport => Mock::Sentry::Transport::HTTP->new
+            ),
+            $sends->(dsn => 'http://key@127.0.0.1:9/1'),
+            $sends->(dsn => 'http://key@localhost:9/1'),
+            $sends->(dsn => $remote, send_in_tests => 1),
+            do {
+              local $ENV{SENTRY_SEND_IN_TESTS} = 1;
+              local $ENV{HARNESS_ACTIVE}       = 1;
+              Sentry::SDK->init({ dsn => $remote });
+              client->is_active;
+            },
+            do {
+              delete local $ENV{HARNESS_ACTIVE};
+              Sentry::SDK->init({ dsn => $remote });
+              client->is_active;
+            },
+          );
+
+          is_deeply \@sends, [(!!1) x 6];
+        };
+
+      it 'captures with Sentry::Test whatever the DSN' => sub {
+        local $ENV{HARNESS_ACTIVE}       = 1;
+        local $ENV{SENTRY_SEND_IN_TESTS} = '';
+        my $sentry = Sentry::Test->start;
+        Sentry::SDK->init({ dsn => $remote });
+        Sentry::SDK->capture_message('kept');
+        my @messages = map { $_->{message} } $sentry->events->@*;
+        Sentry::Test->stop;
+
+        is_deeply \@messages, ['kept'];
+      };
     };
 
     it 'closes the previous client' => sub {

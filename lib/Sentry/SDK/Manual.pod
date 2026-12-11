@@ -332,6 +332,7 @@ Options not passed to C<init> are read from these environment variables:
   SENTRY_TRACES_SAMPLE_RATE  traces_sample_rate
   SENTRY_MAX_BREADCRUMBS     max_breadcrumbs
   SENTRY_SEND_DEFAULT_PII    send_default_pii (true/false, yes/no, on/off, 1/0)
+  SENTRY_SEND_IN_TESTS       send_in_tests (true/false, ...)
   SENTRY_ENABLE_LOGS         enable_logs (Log4perl,MojoLog)
   SENTRY_DEBUG               debug output (1 or a list of contexts,
                              see TROUBLESHOOTING)
@@ -1272,6 +1273,10 @@ exceptions of an event.
 Forked workers are not captured, so test in the test's process
 (L<Test::Mojo> and L<Plack::Test> do by default).
 
+Without L<Sentry::Test>, tests under a test harness (C<HARNESS_ACTIVE>)
+send nothing to a DSN on another host, whatever DSN the environment has;
+see L<Sentry::SDK/"send_in_tests">.
+
 =head2 Test helpers
 
 Keep tests independent of each other: C<< $sentry->reset >> starts a case
@@ -1359,6 +1364,16 @@ C<backpressure>.
 See L</"APPLICATION CODE IN STACK TRACES">. Messages with variable parts
 (ids, names) make an issue each: put the variable parts into tags or
 C<extra>, or set a C<fingerprint>.
+
+=item Spans missing for calls outside of requests and jobs
+
+Database queries, outgoing requests and other calls made while no span is
+active get no span (Sentry's statistics count them as
+C<no_parent_span>), e.g. in a job runner's loop between jobs. Debug
+output names the code making the first such call of each kind, e.g.
+C<No parent span for op db.query (origin auto.db.dbi) at
+lib/My/Worker.pm line 12 in My::Worker::poll>: start a root span around
+that work (L<Sentry::SDK/"start_span">).
 
 =item No spans for backticks
 

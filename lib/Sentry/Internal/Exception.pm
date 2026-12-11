@@ -299,12 +299,14 @@ sub _call ($object, $method) {
   return try_catch(sub { $object->$method }, sub ($) {undef});
 }
 
-# A message method is the most precise; stringification (overloaded or not)
-# describes any object
+# A message method is the most precise (some classes name it get_message,
+# and stringify with more than the message); stringification (overloaded
+# or not) describes any object
 sub _message ($object) {
-  my $message = $object->can('message') && _call($object, 'message');
-  return $message if defined $message && !ref $message && $message ne '';
-
+  for my $method (grep { $object->can($_) } qw(message get_message)) {
+    my $message = _call($object, $method);
+    return $message if defined $message && !ref $message && $message ne '';
+  }
   return try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) });
 }
 

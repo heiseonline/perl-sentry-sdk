@@ -69,6 +69,24 @@ Revision history for Sentry-SDK
       Web integrations name requests after a route with set_route of
       Sentry::Instrumentation::Web::Request, or begin's route.
 
+    - Without the option release or SENTRY_RELEASE, the release is read
+      from what the deployment tells: REVISION or the commit of .git in a
+      project_root given, else CI_COMMIT_SHA, GITHUB_SHA, SOURCE_VERSION
+      or HEROKU_SLUG_COMMIT. Not under a test harness. With a release,
+      release health sessions are sent; release => '' turns both off.
+
+    - While tests run under a test harness (HARNESS_ACTIVE), the SDK sends
+      nothing to a DSN on another host, so that a DSN in the environment
+      does not fill a project with test errors. Sentry::Test and DSNs on
+      localhost work as before; tests mocking the HTTP transport under
+      another DSN need send_in_tests (SENTRY_SEND_IN_TESTS).
+
+    - Debug output names the code whose calls get no span because no
+      span is active (no_parent_span), once per op and origin.
+
+    - Exceptions with a get_message method but no message method have
+      its result as value, not their stringification.
+
     - Sentry::Scope and Sentry::Integration::Base list the methods
       Sentry::Test and the SDK's tests use under FOR TESTS: not for
       applications.

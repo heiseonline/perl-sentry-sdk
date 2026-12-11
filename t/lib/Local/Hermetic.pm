@@ -21,6 +21,13 @@ sub import ($class, $what = 'all') {
   delete @ENV{ grep { /\ASENTRY_/ || /_proxy\z/i } keys %ENV };
   delete @ENV{qw(MOD_PERL MOD_PERL_API_VERSION GATEWAY_INTERFACE)};
 
+  # A release of the commit CI builds (see Sentry::Internal::Release)
+  delete @ENV{qw(CI_COMMIT_SHA GITHUB_SHA SOURCE_VERSION HEROKU_SLUG_COMMIT)};
+
+  # The DSNs of the tests lead to mocks or nowhere (see above): the SDK
+  # acts as deployed, as if the tests ran without harness
+  $ENV{SENTRY_SEND_IN_TESTS} = 1;
+
   my $lib = File::Spec->rel2abs(__FILE__) =~ s{/Local/Hermetic\.pm\z}{}r;
   $ENV{PERL5OPT} = join ' ', grep {length} $ENV{PERL5OPT} // '',
     "-I$lib -MLocal::Hermetic=network"

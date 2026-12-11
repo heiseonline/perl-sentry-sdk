@@ -41,15 +41,58 @@ sub guarded ($code) {
 # counts as no_parent_span, $spans of them. Not if there would be none
 # anyway.
 sub parent_span ($self, $spans = 1) {
+  return $self->_parent_span_of({}, $spans);
+}
+
+sub _parent_span_of ($self, $span_context, $spans = 1) {
   return undef if !$self->tracing;
   return guarded(sub {
     my $parent = Sentry::Scope->get_active_span;
     return $parent if $parent;
     my $client = Sentry::Scope->get_client;
-    $client->record_lost_event(NO_PARENT_SPAN, span => $spans)
-      if $client->is_tracing_enabled;
+    return undef if !$client->is_tracing_enabled;
+    $client->record_lost_event(NO_PARENT_SPAN, span => $spans);
+    $self->_report_no_parent($span_context);
     return undef;
   });
+}
+
+# The count says that spans are lost, not where: work running outside of
+# any root span (e.g. a job runner's loop) is found by its caller. Once per
+# op and origin: it is the same code over and over.
+{
+  my %reported;
+
+  sub _report_no_parent ($self, $span_context) {
+    my ($op, $origin)
+      = ref $span_context eq 'HASH'
+      ? ($span_context->{op}, $span_context->{origin})
+      : ();
+    $origin //= $self->origin;
+    my $key = join "\0", $origin, $op // '';
+    return if $reported{$key} || !logger->is_logging(__PACKAGE__);
+    $reported{$key} = 1;
+
+    my @frames
+      = _frames_inner_first(Sentry::Internal::Stacktrace->frames_from_caller);
+    my $frame = _application_frame(@frames) // $frames[0];
+    logger->log(
+      'No parent span for '
+        . (defined $op ? "op $op (origin $origin)" : "origin $origin")
+        . (
+          $frame
+          ? ' at '
+          . $frame->filename
+          . ' line '
+          . ($frame->line // '?')
+          . (defined $frame->function ? ' in ' . $frame->function : '')
+          : ''
+        )
+        . ': its spans are dropped; start a root span around such work',
+      __PACKAGE__
+    );
+    return;
+  }
 }
 
 # Calls $code in the caller's context, inside a child span of the current
@@ -58,16 +101,16 @@ sub parent_span ($self, $spans = 1) {
 # $on_finish->($span, $error, @result) records breadcrumbs and response data.
 # Failures of the SDK are logged and never reach the application.
 sub in_span ($self, $span_context, $code, $on_finish = undef) {
-  return $self->in_child_span($self->parent_span, $span_context, $code,
-    $on_finish);
+  return $self->in_child_span($self->_parent_span_of($span_context),
+    $span_context, $code, $on_finish);
 }
 
 # Like in_span, with the span active while $code runs: spans and errors of
 # what it calls (e.g. the requests of a transport, nested templates) belong
 # to it. An active span forks the current scope itself.
 sub in_active_span ($self, $span_context, $code, $on_finish = undef) {
-  return $self->_in_span($self->parent_span, $span_context, !!1, $code,
-    $on_finish);
+  return $self->_in_span($self->_parent_span_of($span_context),
+    $span_context, !!1, $code, $on_finish);
 }
 
 # Like in_span, with the span a child of $parent (if any) instead of the
@@ -218,18 +261,7 @@ sub scrubber ($self, @sensitive_names) {
 # #enablehttprequestsource: the same attributes, the function's name fully
 # qualified, so that it holds the package
 sub add_code_source ($self, $span, $caller_frames) {
-  my $client     = Sentry::Scope->get_client;
-  my $stacktrace = Sentry::Internal::Stacktrace->new(
-    caller_frames => $caller_frames,
-    $client->stacktrace_options, include_source_context => 0
-  );
-# Code of string evals counts as the application's (see
-# Sentry::Internal::Stacktrace::Origin), also that of libraries such as HTTP::Tiny,
-# whose get and friends are made with one: it names no file to go to
-  my $frame
-    = first { $_->in_app && $_->filename !~ /\A\(eval [0-9]+\)\z/ }
-    reverse $stacktrace->frames->@*
-    or return;
+  my $frame = _application_frame(_frames_inner_first($caller_frames)) or return;
 
   my %source = (
     'code.file.path'     => $frame->filename,
@@ -239,6 +271,23 @@ sub add_code_source ($self, $span, $caller_frames) {
   $span->set_attribute($_ => $source{$_})
     for grep { defined $source{$_} } sort keys %source;
   return;
+}
+
+# The frames of a stack trace, without the SDK's
+sub _frames_inner_first ($caller_frames) {
+  my $stacktrace = Sentry::Internal::Stacktrace->new(
+    caller_frames => $caller_frames,
+    Sentry::Scope->get_client->stacktrace_options, include_source_context => 0
+  );
+  return reverse $stacktrace->frames->@*;
+}
+
+# The innermost of the application's code. Code of string evals counts as
+# the application's (see Sentry::Internal::Stacktrace::Origin), also that
+# of libraries such as HTTP::Tiny, whose get and friends are made with one:
+# it names no file to go to.
+sub _application_frame (@frames) {
+  return first { $_->in_app && $_->filename !~ /\A\(eval [0-9]+\)\z/ } @frames;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
@@ -341,7 +390,8 @@ The active span, the parent of the span (or of C<$spans> spans) of an
 instrumented call; undef if L</tracing> is off or there is none. Without
 one, while the client traces, the client report counts the spans not
 started as C<no_parent_span> (see
-L<client reports|https://develop.sentry.dev/sdk/telemetry/spans/#client-reports>).
+L<client reports|https://develop.sentry.dev/sdk/telemetry/spans/#client-reports>),
+and debug output names the caller, once per op and origin.
 
 =head2 in_span
 

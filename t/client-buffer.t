@@ -3,7 +3,9 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Internal::Client::Buffer::Batch;
+use Sentry::Internal::Client::Buffer::Sessions;
 use Sentry::Internal::Client::Buffer::Spans;
+use Sentry::Internal::ReleaseHealth::Session;
 
 describe 'Sentry::Internal::Client::Buffer' => sub {
   my $buffer;
@@ -52,6 +54,51 @@ describe 'Sentry::Internal::Client::Buffer' => sub {
 
     is_deeply [$? >> 8, $taken->()],
       [0, [[log => { version => 2, items => ['a'] }]]];
+  };
+};
+
+describe 'Sentry::Internal::Client::Buffer::Sessions' => sub {
+  my $buffer;
+  my $start = sub () {
+    Sentry::Internal::ReleaseHealth::Session->start(
+      release     => '1.0',
+      environment => 'production'
+    );
+  };
+  my $taken = sub () {
+    return [map { [$_->type, $_->payload->{sid}] } $buffer->take_items];
+  };
+
+  before each => sub {
+    $buffer = Sentry::Internal::Client::Buffer::Sessions->new;
+  };
+
+  it 'sends what it kept apart from a dropped session' => sub {
+    my ($dropped, $kept) = ($start->(), $start->());
+    $buffer->add($_, 100) for $dropped, $kept;
+    $buffer->drop($dropped);
+    $buffer->drop($kept);
+    my $emptied = $taken->();
+
+    $buffer->add($_, 100) for $dropped, $kept;
+    $buffer->drop($dropped);
+
+    is_deeply [$emptied, $buffer->is_due(159), $taken->()],
+      [[], !!0, [[session => $kept->sid]]];
+  };
+
+  it 'drops in a forked child without touching what its parent kept' => sub {
+    my $session = $start->();
+    $buffer->add($session);
+    my $child = fork // die "fork: $!";
+    if (!$child) {
+      $buffer->drop($start->());
+      require POSIX;
+      POSIX::_exit($buffer->take_items ? 1 : 0);
+    }
+    waitpid $child, 0;
+
+    is_deeply [$? >> 8, $taken->()], [0, [[session => $session->sid]]];
   };
 };
 

@@ -9,6 +9,7 @@ use Sentry::Internal::CheckIn                ();
 use Sentry::Internal::CheckIn::MonitorConfig ();
 use Sentry::Internal::Client::Integrations   ();
 use Sentry::Internal::Clock                  ();
+use Sentry::DSN                              ();
 use Sentry::Env                              ();
 use Sentry::FeatureFlags                     ();
 use Sentry::LogEntry                         ();
@@ -33,7 +34,14 @@ our $VERSION = version->declare('2.1.4');
 # therefore uses Sentry::Scope, never Sentry::SDK.
 
 sub init ($package, $given_options = {}) {
-  my %given   = Sentry::Options->for_init($given_options // {})->%*;
+  $given_options //= {};
+
+  # Before the options are read: reading them has things to tell, too. An
+  # invalid value dies below.
+  Sentry::Internal::Logger::logger()
+    ->set_debug(Sentry::Env::flag($given_options->{debug}));
+
+  my %given   = Sentry::Options->for_init($given_options)->%*;
   my $options = Sentry::Options->new({
     %given,
     _metadata => {
@@ -46,10 +54,8 @@ sub init ($package, $given_options = {}) {
     },
   });
 
-  Sentry::Internal::Logger::logger()->set_debug($options->{debug});
-
-  my $client
-    = $options->{dsn} || $options->{transport} ? _new_client($options) : undef;
+  my $client = ($options->{dsn} || $options->{transport})
+    && !_held_back($options) ? _new_client($options) : undef;
   my $global   = Sentry::Scope->get_global_scope;
   my $previous = $global->client;
   $global->set_client($client);
@@ -113,6 +119,31 @@ sub init ($package, $given_options = {}) {
         return undef;
       }
     );
+  }
+}
+
+# Tests must not fill a project with their errors because the environment
+# they run in has a DSN (a developer's shell, CI). A transport of their
+# own (Sentry::Test's) and a Sentry on the test's host
+# (Sentry::Test::Server) are what tests send to: those are left alone.
+# Held back, the SDK is disabled as without DSN
+# (https://develop.sentry.dev/sdk/foundations/client/#concepts).
+{
+  my $logged;
+
+  sub _held_back ($options) {
+    return !!0
+      if $options->{transport}
+      || !Sentry::Options->is_test_run($options)
+      || Sentry::DSN->parse($options->{dsn})->is_on_loopback;
+    my $logger = Sentry::Internal::Logger::logger();
+    if (!$logged && $logger->is_logging) {
+      $logged = 1;
+      $logger->log('Sentry::SDK sends nothing: tests run (HARNESS_ACTIVE)'
+          . ' and the DSN is not on this host; send_in_tests sends all the same'
+      );
+    }
+    return !!1;
   }
 }
 
@@ -1398,7 +1429,8 @@ Options not given are read from C<SENTRY_*> environment variables where
 noted (C<SENTRY_DSN>, C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT>,
 C<SENTRY_DIST>, C<SENTRY_SERVER_NAME>, C<SENTRY_SAMPLE_RATE>,
 C<SENTRY_TRACES_SAMPLE_RATE>, C<SENTRY_MAX_BREADCRUMBS>,
-C<SENTRY_SEND_DEFAULT_PII>, C<SENTRY_ENABLE_LOGS>; C<SENTRY_DEBUG> see
+C<SENTRY_SEND_DEFAULT_PII>, C<SENTRY_SEND_IN_TESTS>, C<SENTRY_ENABLE_LOGS>;
+C<SENTRY_DEBUG> see
 L</debug>), and validated
 like options; empty ones count as unset. Variables missing from C<%ENV>,
 e.g. in a FastCGI request, whose parameters replace C<%ENV>, are taken from
@@ -1435,7 +1467,7 @@ The options by topic:
 =item Basics
 
 L</dsn>, L</release>, L</environment>, L</dist>, L</server_name>,
-L</debug>, L</auto_session_tracking>
+L</debug>, L</auto_session_tracking>, L</send_in_tests>
 
 =item Errors
 
@@ -1497,11 +1529,41 @@ Where to send the events, as shown in the project's settings in Sentry
 Without a DSN (and without L</transport>) the SDK captures and sends
 nothing; an empty string turns it off on purpose, without a warning.
 
+=head3 send_in_tests
+
+  Sentry::SDK->init({ dsn => ..., send_in_tests => 1 });
+
+While tests run under a test harness (C<prove> and C<yath> set
+C<HARNESS_ACTIVE>), the SDK sends nothing to a DSN on another host, so that
+a DSN in the environment of a developer or of CI does not fill a project
+with the errors of tests: it is disabled, as without DSN
+(L<disabled SDK|https://develop.sentry.dev/sdk/foundations/client/#concepts>),
+and debug output says why. L<Sentry::Test>, a L</transport> of the test's
+own and a DSN on C<localhost> or a loopback address (as of
+L<Sentry::Test::Server>) work as ever; tests that mock the HTTP transport
+(or HTTP::Tiny) under a DSN of another host see nothing sent, and
+C<capture_*> return C<undef>. Set to true, also with the environment
+variable C<SENTRY_SEND_IN_TESTS>, to send all the same, e.g. from
+end-to-end tests to a Sentry of their own or to a mock: the SDK then acts
+as deployed, and also detects the L</release>.
+
 =head3 release
 
 The version of the application, e.g. a version number or a commit id, so
 that Sentry can tell in which release an error appeared and when it was
-fixed. Defaults to the C<SENTRY_RELEASE> environment variable.
+fixed. Defaults to the C<SENTRY_RELEASE> environment variable, else to
+what the deployment tells: with L</project_root> given (as by
+L<Mojolicious::Plugin::SentrySDK>), the first line of its F<REVISION> file
+(as Capistrano writes it), else the commit checked out in its F<.git>
+(read from git's files, without running git); else the commit CI systems
+and platforms set in C<CI_COMMIT_SHA>, C<GITHUB_SHA>, C<SOURCE_VERSION> or
+C<HEROKU_SLUG_COMMIT> (commit ids only). The files are read once per
+process and C<project_root>: a worker keeps the release of the code it
+loaded when a deploy switches the directory. Debug output says where the
+release came from, or why a source was passed over. Under a test harness
+none is detected (see L</send_in_tests>): events of tests stay the same in
+a checkout and in CI. With a release, L</"RELEASE HEALTH"> sessions are
+sent; an empty C<release> sets none and detects none.
 
 =head3 environment
 
@@ -1885,7 +1947,8 @@ counts as below it also if only their real paths say so (symbolic links
 resolved, once per directory). Defaults to the working directory at
 C<init>; when L<Mojolicious::Plugin::SentrySDK> initializes the SDK, to
 the application's home. Below the root directory F</>, the working
-directory of many daemons, every file is, and names stay absolute.
+directory of many daemons, every file is, and names stay absolute. Given,
+it is also where the L</release> is detected.
 
 =head3 http_proxy, https_proxy
 
@@ -2676,7 +2739,8 @@ issue with its type and value. The type is the class of an object (with
 the type of a L<Template::Exception>, e.g. C<Template::Exception[file]>),
 C<Error> for a string and the reference type (e.g. C<HASH>) for an
 unblessed reference. The value is the message (of objects: their
-C<message> method, else their stringification) without what the frames
+C<message> method, else C<get_message>, else their stringification)
+without what the frames
 show and what differs per call: the place perl appends (C< at FILE line
 N.>, also with C<< , <FH> line N >>, and without the dot as L<autodie>
 appends it), on the last line only, C<...propagated>

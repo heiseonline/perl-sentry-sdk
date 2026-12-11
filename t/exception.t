@@ -128,6 +128,15 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
   use overload '""' => sub { die "no string\n" };
   sub new { bless {}, shift }
 
+  package My::Titled;
+  use overload '""' => sub ($self, @) {"Title: $self->{message}"};
+  sub new         ($class, $message) { bless { message => $message }, $class }
+  sub get_message ($self)            { $self->{message} }
+
+  package My::Untitled;
+  use parent -norequire, 'My::Titled';
+  sub message ($self) {''}
+
   package My::Broken;
   sub new     { bless {}, shift }
   sub message { die "broken message\n" }
@@ -411,6 +420,17 @@ describe 'Sentry::Internal::Exception' => sub {
       my $object = My::Plain->new;
       is_deeply [Sentry::Internal::Exception->new(thrown => $object)->value],
         ["$object"];
+    };
+
+    it 'of an object with a get_message method' => sub {
+      is_deeply [
+        map {
+          my $exception
+            = Sentry::Internal::Exception->new(thrown => $_->new('gone'));
+          [$exception->value, $exception->message]
+        } qw(My::Titled My::Untitled)
+        ],
+        [['gone', 'gone'], ['gone', 'gone']];
     };
 
     it 'of an object whose message method dies' => sub {

@@ -31,7 +31,10 @@ sub keep ($self, $session) {
   return;
 }
 
-# A program's session another client goes on with: that one sends it
+# A program's session another client goes on with: that one sends it. No
+# forget_parent: a session of this process is never among those inherited,
+# which every reader forgets first. The count and age stay those of all
+# kept: without max_items they can only send the rest early.
 sub drop ($self, $session) {
   my @kept = grep { $_ != $session } $self->_sessions->@*;
   $self->_sessions(\@kept);
