@@ -51,10 +51,10 @@ sub for_event ($class, $options) {
 
 # Strings of attributes, which max_value_length does not limit (nor does
 # it in sentry-python or sentry-javascript): integrations bound what they
-# record (e.g. the values of a query), and Relay trims spans and logs to
-# their size, largest attributes first. Only an item beyond Relay's limit
-# (10 MiB a span, 2 MiB a log) is rejected whole; this keeps a few big
-# values below it. sentry-python's max_value_length was 100,000 until it
+# record (e.g. the values of a query), and spans are cut to fit the
+# limit of a span item (see Sentry::Internal::Tracing::SpanSize), largest
+# attributes first, as Relay trims them. This keeps a few big values
+# whole. sentry-python's max_value_length was 100,000 until it
 # dropped the limit.
 use constant MAX_ATTRIBUTE_LENGTH => 100_000;
 

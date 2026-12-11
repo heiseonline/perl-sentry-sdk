@@ -406,7 +406,7 @@ sub cgiapp_prerun ($self, $run_mode) {
 }
 ```
 
-Sentry shows no trace for these requests. Spans sent before the decision cannot be recalled: the buffer is sent after `batch_flush_interval` (5 seconds by default), 1000 spans or 5 MB.
+Sentry shows no trace for these requests. Spans sent before the decision cannot be recalled: the buffer is sent after `batch_flush_interval` (5 seconds by default), 1000 spans or 1 MB.
 
 More: [`ignore_current_request`](https://metacpan.org/pod/Sentry::SDK#ignore_current_request)
 

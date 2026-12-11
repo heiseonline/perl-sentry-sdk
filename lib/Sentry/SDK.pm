@@ -691,17 +691,20 @@ Children of an ignored span become children of its parent.
 A span is sent once it has ended, after L</before_send_span>. Ended spans
 wait in a buffer per trace, which is sent once the root span of the trace
 has ended (e.g. as a request ends), once it holds 1000 spans or about
-5 MB, and all of it once its oldest span has waited
+1 MB, and all of it once its oldest span has waited
 L</batch_flush_interval> (5 seconds by default). Perl has no flusher
 thread: the interval is checked whenever a span ends and where
 integrations wait for work (see L<Sentry::Client/"send_due">), and
 L</flush> and L</close> (also at exit) send what is left. An envelope carries spans of one trace only, with
 its dynamic sampling context frozen when they are sent, and at most 1000
-spans and about 5 MB (a bigger span goes alone): Relay rejects all spans
-of an envelope beyond its size limit. Strings of attributes (also of logs
-and metrics) are cut after 100,000 characters, not after
-L</max_value_length>: Relay trims spans and logs to their size itself,
-but rejects one beyond its limit (10 MiB a span, 2 MiB a log) whole.
+spans and about 1 MB: Relay rejects all spans of an envelope beyond its
+size limit, 1 MiB for a span item by the
+L<spec|https://develop.sentry.dev/sdk/foundations/envelopes/#size-limits>.
+A span of about 1 MB or more is cut to fit: the largest strings of its
+attributes to the same length, then its largest lists are left out (its
+name and links are not cut).
+Strings of attributes (also of logs and metrics) are cut after 100,000
+characters anyway, not after L</max_value_length>.
 
 Without transactions, L</before_send> no longer sees the traces of
 requests; what it dropped by URL, header or tag is decided elsewhere.
@@ -3057,7 +3060,7 @@ cannot know. Its spans wait in a buffer until it ends (see L</TRACING>):
 those not sent yet are dropped, and so are the spans ending later;
 children started later are not recorded. Each is counted as C<ignored> in
 the client reports. Children sent already, after
-L</batch_flush_interval> (5 seconds) or with 1000 spans or 5 MB waiting,
+L</batch_flush_interval> (5 seconds) or with 1000 spans or 1 MB waiting,
 cannot be recalled: Sentry shows them without the span of the unit of
 work. Until it ends, outgoing requests pass on a negative sampling
 decision (C<sentry-trace> ending in C<-0>, baggage with
