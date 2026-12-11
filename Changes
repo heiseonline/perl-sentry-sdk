@@ -82,6 +82,13 @@ Revision history for Sentry-SDK
     different string evals of one function of package main now group
     together. Issues with such frames get new groups once.
 
+  - Anonymous classes and roles of Moose and Class::MOP (e.g. of
+    apply_all_roles on an object) are named without their serial number
+    in module and function, "Moose::Meta::Class::__ANON__::SERIAL": the
+    number counts the anonymous classes made before, which differs
+    between processes and split issues. Issues with such frames get new
+    groups once.
+
   - A continued trace whose sentry- baggage lacks a valid trace_id or
     public_key (e.g. set by a proxy, or by hand) gets a dynamic sampling
     context of its own, as one without sentry- baggage: the invalid one

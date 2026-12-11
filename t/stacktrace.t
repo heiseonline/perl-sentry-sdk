@@ -1023,6 +1023,29 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         };
     };
 
+    # E.g. of a role applied to a role
+    it 'name anonymous classes and roles without their number' => sub {
+      is_deeply payloads(
+        [
+          'Moose::Meta::Role::__ANON__::SERIAL::4', '/app/lib/My/Role.pm',
+          3,                                        'My::Role::check'
+        ],
+        [
+          'main', '/app/script',
+          9,      'Moose::Meta::Role::__ANON__::SERIAL::4::run'
+        ],
+        )->[1],
+        {
+          filename => 'lib/My/Role.pm',
+          abs_path => '/app/lib/My/Role.pm',
+          %$no_source,
+          lineno   => 3,
+          module   => 'Moose::Meta::Role::__ANON__::SERIAL',
+          function => 'Moose::Meta::Role::__ANON__::SERIAL::run',
+          in_app   => true,
+        };
+    };
+
     # Type constraints, closures compiled without a description: code of
     # the library that compiled them
     it 'name their sandbox without the number' => sub {

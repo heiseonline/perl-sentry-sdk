@@ -570,13 +570,17 @@ sub _names_code ($package) {
     && $package !~ _PATH_PACKAGE;
 }
 
-# Eval::Closure numbers its sandbox packages in the order closures are
-# compiled, which differs between processes
+# Packages numbered in the order they are made, which differs between
+# processes: Eval::Closure's sandboxes, Class::MOP's anonymous classes and
+# roles (METACLASS::__ANON__::SERIAL::N, e.g. of roles applied to objects)
 use constant _NUMBERED_SANDBOX => qr/\A(Eval::Closure::Sandbox)_[0-9]+\z/;
+use constant _NUMBERED_ANON =>
+  qr/\A(\w+(?:::\w+)*::__ANON__::SERIAL)::[0-9]+\z/;
 
 sub _stable_package ($package) {
   return undef if !defined $package;
-  return $package =~ s/${\_PATH_PACKAGE}/$1/r =~ s/${\_NUMBERED_SANDBOX}/$1/r;
+  return $package =~ s/${\_PATH_PACKAGE}/$1/r =~ s/${\_NUMBERED_SANDBOX}/$1/r
+    =~ s/${\_NUMBERED_ANON}/$1/r;
 }
 
 # Moose's method modifiers are all named Class::MOP::Class:::around (or
