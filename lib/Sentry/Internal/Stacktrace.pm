@@ -341,6 +341,14 @@ sub height ($package, $frames, $index) {
   return $frames->@* - $index + ($index < $at ? $count : 0);
 }
 
+# Packages libraries compile closures into, by the module of the library
+# (see _stable_package): their code is that library's unless generated for
+# a declaration
+use constant _SANDBOXES => {
+  'Eval::Closure::Sandbox'  => 'Eval/Closure.pm',
+  'Eval::TypeTiny::Sandbox' => 'Eval/TypeTiny.pm',
+};
+
 # Integrations that know code the frames of perl misname (template code
 # compiled into a namespace of its own), by name of the integration: a code
 # reference asked once per stack trace, returning undef or one that returns
@@ -362,8 +370,6 @@ sub set_frame_rewriter ($package, $name, $rewriter) {
 # their own. An empty name hides the function (see
 # Sentry::Integration::MojoTemplate).
 sub _build_frames ($self) {
-  my $origin = $self->origin;
-
   # Innermost first, as the variables were taken: the outer frames of a
   # recursion beyond those taken have none
   my %variables_at;
@@ -392,20 +398,12 @@ sub _build_frames ($self) {
     $subroutine //= '';
     next if _is_eval_block($caller_frame);
 
-    my $package = _stable_package($module);
-    my $eval    = _eval_file($filename);
-    my ($abs_path, $name)
-      = _is_template_file($filename) ? ($filename->path, $filename->name)
-      : defined $eval ? ($filename, $filename)
-      :   ($origin->abs_path($filename), $origin->filename($filename));
-    my $in_app
-      = _is_template_file($filename)
-      ? $origin->is_template_in_app($package, $abs_path)
-      : defined $eval ? _is_eval_in_app($origin, $package, $eval, $eval_in_app)
-      :                 $origin->is_in_app($package, $filename);
+    my $function = _function($enclosing, $outer);
+    my $location
+      = $self->_location($module, $filename, $line, $function, $eval_in_app);
 
     # The code an eval string runs belongs to the code running it
-    $eval_in_app = $in_app
+    $eval_in_app = $location->{in_app}
       if $subroutine eq '(eval)' && defined $caller_frame->[CALLER_EVALTEXT];
 
     # The framework's glue calling a layer of the SDK, which would not be
@@ -413,15 +411,9 @@ sub _build_frames ($self) {
     # traces of the application (see Sentry::Integration::HiddenFrames)
     push @frames,
       Sentry::Internal::Stacktrace::Frame->new(
-        module                 => _names_code($module) ? $package : undef,
-        abs_path               => $abs_path,
-        filename               => $name,
-        line                   => $line,
-        function               => _function($enclosing, $outer),
-        in_app                 => $in_app,
-        include_source_context => !defined $eval
-        && $self->_includes_source_of($abs_path),
-        vars => $vars,
+        %$location,
+        function => $function,
+        vars     => $vars,
       ) if !exists $Layer_entries{$subroutine} && $index != $boundary;
 
     ($outer, $enclosing) = ($enclosing, $subroutine eq '' ? undef : $subroutine)
@@ -429,6 +421,55 @@ sub _build_frames ($self) {
   }
 
   return grep { $self->frame_filter->($_) } @frames;
+}
+
+# Where the code of a frame is, and whether it is the application's: the
+# attributes of its Sentry::Internal::Stacktrace::Frame but the function
+sub _location ($self, $module, $filename, $line, $function, $eval_in_app) {
+  my ($declared_in, $declared_at) = _declaration($filename);
+  return $self->_declaration_location($declared_in, $declared_at,
+    _package_of($function))
+    if defined $declared_in;
+
+  my $origin  = $self->origin;
+  my $package = _stable_package($module);
+  my $sandbox = _SANDBOXES->{ $package // '' };
+  my $eval    = _eval_file($filename);
+  my ($abs_path, $name)
+    = _is_template_file($filename) ? ($filename->path, $filename->name)
+    : defined $eval ? ($filename, _eval_name($filename))
+    :   ($origin->abs_path($filename), $origin->filename($filename));
+  return {
+    module   => _names_code($module) ? $package : undef,
+    abs_path => $abs_path,
+    filename => $name,
+    line     => $line,
+    in_app   => _is_template_file($filename)
+    ? $origin->is_template_in_app($package, $abs_path)
+    : defined $sandbox ? _is_sandbox_in_app($origin, $package, $sandbox)
+    : defined $eval    ? _is_eval_in_app($origin, $package, $eval, $eval_in_app)
+    : $origin->is_in_app($package, $filename),
+    include_source_context => !defined $eval
+      && !defined $sandbox
+      && $self->_includes_source_of($abs_path),
+  };
+}
+
+# Generated code is the declaration's (a constructor's that of
+# make_immutable), of the class it was generated for, which may have the
+# declaration from a role: its source is in that file. The function names
+# the class; the sandbox package does not
+sub _declaration_location ($self, $file, $line, $class) {
+  my $origin   = $self->origin;
+  my $abs_path = $origin->abs_path($file);
+  return {
+    module                 => _names_code($class) ? $class : undef,
+    abs_path               => $abs_path,
+    filename               => $origin->filename($file),
+    line                   => $line,
+    in_app                 => $origin->is_in_app($class, $file),
+    include_source_context => $self->_includes_source_of($abs_path),
+  };
 }
 
 sub _includes_source_of ($self, $abs_path) {
@@ -452,6 +493,33 @@ sub _eval_file ($filename) {
   my ($file) = $filename =~ /\A\(eval [0-9]+\)(?:\[(.*):[0-9]+\])?\z/s
     or return undef;
   return $file // '';
+}
+
+# Perl counts string evals: the number depends on what ran before, Sentry
+# would group by it where the frame has no module
+sub _eval_name ($filename) {
+  return $filename =~ s/\(eval [0-9]+\)/(eval)/gr;
+}
+
+# Code generated for a declaration names the place of the declaration in
+# its file name ("#line" directive): Class::MOP's "reader My::Class::x
+# (defined at FILE line N)", Moose's delegations' "... (attribute declared
+# in FILE at line N)". Returns FILE and N, or nothing; Class::MOP names an
+# unknown file "<unknown file>".
+sub _declaration ($filename) {
+  return () if ref $filename;
+  my ($defined_in, $declared_in, $line)
+    = $filename
+    =~ /\((?:defined at (.+) line|attribute declared in (.+) at line) ([0-9]+)\)\z/s
+    or return ();
+  my $file = $defined_in // $declared_in;
+  return $file eq '<unknown file>' ? () : ($file, $line);
+}
+
+sub _is_sandbox_in_app ($origin, $package, $module) {
+  my $loaded = $INC{$module};
+  return
+    defined $loaded && !ref $loaded && $origin->is_in_app($package, $loaded);
 }
 
 # Application code if the code that compiled it is: the file in its name,
@@ -502,8 +570,13 @@ sub _names_code ($package) {
     && $package !~ _PATH_PACKAGE;
 }
 
+# Eval::Closure numbers its sandbox packages in the order closures are
+# compiled, which differs between processes
+use constant _NUMBERED_SANDBOX => qr/\A(Eval::Closure::Sandbox)_[0-9]+\z/;
+
 sub _stable_package ($package) {
-  return defined $package ? $package =~ s/${\_PATH_PACKAGE}/$1/r : undef;
+  return undef if !defined $package;
+  return $package =~ s/${\_PATH_PACKAGE}/$1/r =~ s/${\_NUMBERED_SANDBOX}/$1/r;
 }
 
 # Moose's method modifiers are all named Class::MOP::Class:::around (or
@@ -522,9 +595,17 @@ sub _function ($function, $outer) {
 # other characters (Try::Tiny's "try {...} ", routes named by
 # Mojolicious::Plugin::SentrySDK)
 sub _stable_function ($function) {
-  my ($package, $name) = ($function // '') =~ /\A(\w+(?:::\w+)*)::(.+)\z/s
-    or return $function;
+  my ($package, $name) = _split_function($function) or return $function;
   return _stable_package($package) . "::$name";
+}
+
+sub _split_function ($function) {
+  return ($function // '') =~ /\A(\w+(?:::\w+)*)::(.+)\z/s;
+}
+
+sub _package_of ($function) {
+  my ($package) = _split_function($function);
+  return $package;
 }
 
 # The stack trace as sent

@@ -49,6 +49,9 @@ on 'test' => sub {
   # For the test of rethrows from its catch blocks
   recommends 'Syntax::Keyword::Try';
 
+  # For the test of frames of generated accessors
+  recommends 'Moose';
+
   # Optional integrations, whose tests are skipped without them
   recommends 'AnyEvent';
   recommends 'AnyEvent::HTTP';

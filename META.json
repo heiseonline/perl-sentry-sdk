@@ -121,6 +121,7 @@
             "Log::Log4perl" : "0",
             "MIME::Lite" : "0",
             "Mojolicious" : "8",
+            "Moose" : "0",
             "Net::APNS::Simple" : "0",
             "Net::Amazon::S3" : "0",
             "Net::LDAP" : "0",
