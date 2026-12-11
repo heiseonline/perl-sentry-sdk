@@ -200,6 +200,26 @@ Revision history for Sentry-SDK
     that of the response printed, or is 500 if the caller gets the
     response (PSGI, CGI_APP_RETURN_ONLY).
 
+  - CGI::Application: an application run in a run mode (e.g. to embed
+    its page), or an object running itself again, is part of the request
+    of the one running it. It adopted that request, renamed it after
+    itself and ended its span when it returned: what the outer run mode
+    did afterwards had no parent span (counted as no_parent_span), and
+    the request was named after the inner application, whose tags
+    replaced the outer one's. Such requests are named after the outer
+    application again, which changes their names once. The inner
+    application's exceptions are still captured (as unhandled, also if
+    the outer run mode catches them), but fail the request only if they
+    leave the outer run; one leaving it is reported once, no longer also
+    as the outer run mode's; one while it is created (cgiapp_init, setup)
+    that the outer run mode catches no longer fails the request either.
+    A run mode nothing serves of an application CGI::Application::Dispatch
+    runs in a run mode is answered with 404, without an error, as for
+    dispatchers outside of run modes; one an application run there by a
+    dispatched one lacks is an error. Its sentry_options apply only if the
+    SDK has no client yet. An object running itself again lost the state of the
+    outer run, whose request then ended without its HTTP status.
+
   - Requests of CGI::Application::Dispatch::Regexp are named after their
     rule without anchors and without the flags perl writes around qr//
     interpolated into it, e.g. "GET /articles/" instead of "GET

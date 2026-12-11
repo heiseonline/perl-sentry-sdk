@@ -13,12 +13,17 @@ use Sentry::Instrumentation::Patcher ();
 # module that does not load) and a subclass may not ask the wrapped code.
 
 # matched_by: dispatcher (class) => route; running: the route of the
-# application being dispatched to; dispatching: whether one is
+# application being dispatched to; dispatching: the depth of its run (see
+# run_depth of the integration), as dispatchers may run in run modes
 my %Route = (matched_by => {});
+
+# The integration installing this
+my $Owner;
 
 sub route ($class) { return $Route{running} }
 
-sub is_dispatching ($class) { return !!$Route{dispatching} }
+# Whether the run at that depth is one a dispatcher runs
+sub dispatched ($class, $run) { return ($Route{dispatching} // 0) == $run }
 
 # Only the methods a package defines itself: wrapping inherited ones would
 # wrap the parent's code twice
@@ -36,6 +41,7 @@ my %Wrappers = (
 );
 
 sub install ($class, $owner) {
+  $Owner = $owner;
   for my $package (sort keys %Wrappers) {
     my $wrappers = $Wrappers{$package};
     Sentry::Instrumentation::Patcher::when_loaded(
@@ -69,7 +75,7 @@ sub _parse_path_by_rule ($route_of_rule) {
 sub _run_app ($orig, $self, @args) {
   ## no critic (Variables::ProhibitLocalVars)
   local $Route{running}     = delete $Route{matched_by}{ _dispatcher($self) };
-  local $Route{dispatching} = 1;
+  local $Route{dispatching} = $Owner->run_depth + 1;
   return $orig->($self, @args);
 }
 
@@ -109,7 +115,7 @@ API, may change without notice.
 
 =head2 install
 
-=head2 is_dispatching
+=head2 dispatched
 
 =head2 route
 
