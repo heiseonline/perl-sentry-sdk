@@ -21,7 +21,8 @@ sub install ($self) {
         if $tx->req->headers->header('x-sentry-auth')
         || $integration->instrumentation->is_to_sentry($tx->req->url->to_abs);
 
-      my $on_response = guarded(sub { $integration->_start($tx) }) // sub { };
+      my $on_response = guarded(sub { $integration->_start($tx, !!$cb) })
+        // sub { };
 
       # Non-blocking: start() returns right away, the response arrives later.
       # The caller's callback must run even if recording fails, or promises
@@ -59,7 +60,7 @@ sub incompatibility ($self, $module) {
 }
 
 # Starts the span and returns the code recording the response
-sub _start ($self, $tx) {
+sub _start ($self, $tx, $asynchronous) {
 
   # Callbacks of non-blocking requests may run in other scopes: the
   # breadcrumb goes to those of the request
@@ -67,9 +68,10 @@ sub _start ($self, $tx) {
     = (Sentry::Scope->get_isolation_scope, Sentry::Scope->get_current_scope);
   my $http    = $self->instrumentation;
   my $req     = $tx->req;
-  my $request = $http->request($req->method, $req->url->to_string);
-  my $parent  = $http->parent_span;
-  my $span    = $parent
+  my $request = $http->request($req->method, $req->url->to_string,
+    asynchronous => $asynchronous);
+  my $parent = $http->parent_span;
+  my $span   = $parent
     && $http->start_child_span($parent, sub { $request->span_context });
 
   $http->propagate_trace(

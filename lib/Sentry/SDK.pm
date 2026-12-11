@@ -2336,8 +2336,9 @@ L</failed_request_status_codes> to a URL of L</failed_request_targets> as
 errors, as
 L<HTTP client errors|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors>:
 with the exception C<HTTPClientError> (C<HTTP Client Error with status
-code: 503 from https://api.example.com>, with the stack of the call),
-the request (method, URL as spans record it, query) and the C<response>
+code: 503 from https://api.example.com>, with the stack of the call; of a
+non-blocking request, whose response arrives in the event loop, the stack
+where it was sent), the request (method, URL as spans record it, query) and the C<response>
 context (status code, body size).
 
 Server errors and throttling (5xx, 429), the backend's, group by server

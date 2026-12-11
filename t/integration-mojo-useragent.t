@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::NeedsMojolicious;
 
+use Local::Event      qw(throw_frames);
 use Local::HttpStatus qw(HTTP_CREATED);
 use Local::Match      qw(is_matching timestamp);
 use Local::Recorded
@@ -45,6 +46,13 @@ sub sent_headers ($tx) {
   my $headers = $tx->req->headers->to_hash;
   delete $headers->@{qw(sentry-trace baggage traceparent)};
   return $headers->%*;
+}
+
+# The line of this file the event's stack is innermost at
+sub sent_at ($event) {
+  my ($frame)
+    = grep { $_->{filename} eq __FILE__ } reverse throw_frames($event)->@*;
+  return $frame && $frame->{lineno};
 }
 
 describe 'Sentry::Integration::MojoUserAgent' => sub {
@@ -188,6 +196,21 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
         $tx->req,
         $tx->res
       ];
+  };
+
+  # Where the request was sent: a non-blocking one's response arrives in the
+  # event loop, whose stack says nothing of the request
+  it 'captures a failed request with the stack that sent it' => sub {
+    my $stop = sub (@) { Mojo::IOLoop->stop };
+    my @lines;
+    push @lines, __LINE__ + 1;
+    $ua->get($ua->server->url->path('/failing'));
+    push @lines, __LINE__ + 1;
+    $ua->get($ua->server->nb_url->path('/failing') => $stop);
+    Mojo::IOLoop->start;
+
+    is_deeply [map { sent_at($_) }
+        Sentry::Scope->get_client->transport->events->@*], \@lines;
   };
 
   # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:

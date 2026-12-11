@@ -9,8 +9,14 @@ has take_breadcrumb => undef;
 has requested_url   => sub { die 'requested_url is required' };
 has records_failure => !!1;
 
+# Its response arrives in an event loop, not where it was sent
+has asynchronous => !!0;
+
+# Its span names the code that sent it, if slow (enable_http_request_source)
+has records_source => !!0;
+
 # The frames of the code sending it (see Sentry::Internal::Stacktrace->frames_from_caller),
-# with enable_http_request_source
+# with enable_http_request_source and of asynchronous requests
 has caller_frames => undef;
 
 # https://develop.sentry.dev/sdk/telemetry/traces/structuring-data/: the
@@ -115,6 +121,16 @@ L<Sentry::DataScrubber/"outgoing_url">.
 The URL as the application requested it, not recorded: matched against
 L<Sentry::SDK/"failed_request_targets">, as trace headers go by the URL
 requested.
+
+=head2 asynchronous
+
+Whether the response arrives in an event loop rather than where the
+request was sent.
+
+=head2 records_source
+
+Whether the span of a slow request names the code that sent it (see
+L<Sentry::SDK/"enable_http_request_source">).
 
 =head2 records_failure
 
