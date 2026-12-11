@@ -512,9 +512,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   # As without Mojolicious (e.g. under FastCGI), not as the Mojo::Exception
-  # Mojolicious wraps them in; one the application throws stays one (with
-  # the frames of its own trace, which Mojolicious 8 starts a frame further
-  # out)
+  # Mojolicious wraps them in; one the application throws stays one, with
+  # the frame of its throw also where Mojolicious traced from its caller
   it 'reports string exceptions of actions and hooks as strings' => sub {
     $t->get_ok($_)->status_is(HTTP_INTERNAL_SERVER_ERROR)
       for '/dies', '/hook-dies', '/throws';
@@ -523,7 +522,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       = map { thrown_exception($_->{body}) }
       grep  { $_->{envelope}{items}[0]{header}{type} eq 'event' }
       $http->requests->@*;
-    my @innermost = map { $_->{stacktrace}{frames}[-1] } @exceptions[0, 1];
+    my @innermost = map { $_->{stacktrace}{frames}[-1] } @exceptions;
     is_deeply [
       [map { [$_->@{qw(type value module)}] } @exceptions],
       [map { [$_->@{qw(function lineno)}] } @innermost],
@@ -537,6 +536,10 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         [
           ['MyApp::Controller::Foo::dies', $MyApp::Controller::Foo::DIE_LINE],
           ['MyApp::__ANON__',              $MyApp::HOOK_DIE_LINE],
+          [
+            'MyApp::Controller::Foo::throws',
+            $MyApp::Controller::Foo::THROW_LINE
+          ],
         ],
       ];
   };

@@ -8,6 +8,7 @@ use mro                                    ();
 use Scalar::Util                           qw(blessed refaddr);
 use Sentry::DataScrubber                   ();
 use Sentry::Internal::Normalizer           ();
+use Sentry::Internal::Stacktrace           ();
 use Sentry::Internal::Stacktrace::Registry ();
 use Sentry::Internal::Try                  qw(try_catch);
 use overload                               ();
@@ -139,7 +140,9 @@ sub _found_caller_frames ($self) {
   # templates. Asked first: its trace() would overwrite them; one made
   # without has none.
   if (try_catch(sub { $thrown->isa('Mojo::Exception') }, sub ($) {0})) {
-    return $self->_own_frames || $self->_recorded_frames;
+    my $own   = $self->_own_frames or return $self->_recorded_frames;
+    my $throw = $self->_missing_throw($own);
+    return $throw ? [$throw, $own->@*] : $own;
   }
 
   for my $accessor (_STACK_TRACE_ACCESSORS) {
@@ -172,6 +175,36 @@ sub _own_frames ($self) {
   return undef if !$thrown->can('frames');
   my $frames = _call($thrown, 'frames');
   return ref $frames eq 'ARRAY' ? _complete_frames($frames->@*) : undef;
+}
+
+# Of frames in caller() layout: file, line, called subroutine
+use constant _CALLED      => Sentry::Internal::Stacktrace::CALLER_SUBROUTINE;
+use constant _CALL_FIELDS => (1, 2, _CALLED);
+
+# Mojo::Exception->throw of Mojolicious up to 8.18 traced from the caller
+# of the throwing subroutine on. The recorded throw has the call of throw;
+# its frames in the exception class's code are left out, as the object's
+# own frames leave them out. Only the next frame is compared: frames of
+# the object may be folded (see Sentry::Integration::HiddenFrames), then
+# it keeps them as they are.
+sub _missing_throw ($self, $own) {
+  my $recorded = $self->_recorded_frames or return undef;
+  my %class_code
+    = map { ($_ => 1) } mro::get_linear_isa(blessed $self->reported)->@*;
+  my @from_throw = $recorded->@*;
+  shift @from_throw while @from_throw && $class_code{ $from_throw[0][0] // '' };
+
+  my ($throw, $caller) = @from_throw;
+  my ($called_class) = ($throw && $throw->[_CALLED] // '') =~ /\A(.+)::/s;
+  return undef
+    if !$caller
+    || !$class_code{ $called_class // '' }
+    || !_is_same_call($caller, $own->[0]);
+  return $throw;
+}
+
+sub _is_same_call ($frame, $other) {
+  return !any { ($frame->[$_] // '') ne ($other->[$_] // '') } _CALL_FIELDS;
 }
 
 sub _recorded_frames ($self) {

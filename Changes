@@ -3,6 +3,12 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - A Mojo::Exception thrown with throw under Mojolicious up to 8.18
+    gets the frame of its throw as innermost frame: that throw traced
+    from the caller of the throwing subroutine on, so the stack trace
+    ended one call too early. Its issues may get a new culprit and, by
+    the added in-app frame, group anew.
+
   - Names of cache spans, of transactions made from the path and of
     outgoing requests (and failed-request groups), as well as scrubbed
     URLs and cache keys, replace an id or token after a name joined by

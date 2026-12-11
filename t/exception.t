@@ -55,6 +55,9 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
   use Sentry::Internal::Base -base;
   has [qw(frames trace)];
 
+  package My::MojoException;
+  our @ISA = ('Mojo::Exception');
+
   package My::OddIsa;
   sub new { bless {}, shift }
   sub isa { die "no isa\n" }
@@ -571,6 +574,73 @@ DUMP
         is_deeply(
           Sentry::Internal::Exception->new(thrown => $mojo)->caller_frames,
           $mojo->frames);
+      };
+
+      describe 'of a thrown Mojo::Exception' => sub {
+        my $die_site
+          = ['Mojo::Exception', 'Mojo/Exception.pm', 52, 'main::__ANON__'];
+        my $throw_site = ['main', 'app.pl', 3, 'Mojo::Exception::throw'];
+        my $call_site  = ['main', 'app.pl', 9, 'main::fail'];
+        my $subclass_die_site
+          = ['My::MojoException', 'My/MojoException.pm', 5, 'main::__ANON__'];
+
+        # Mojolicious up to 8.18 traced from the caller of the throwing
+        # subroutine on
+        it 'add the recorded throw its own miss' => sub {
+          return pass 'needs Mojolicious' unless $Has_mojolicious;
+          Sentry::Internal::Stacktrace::Registry->clear;
+          my $mojo = Mojo::Exception->new('thrown')->frames([[@$call_site]]);
+          Sentry::Internal::Stacktrace::Registry->record($mojo,
+            [$die_site, $throw_site, $call_site]);
+
+          is_deeply(
+            Sentry::Internal::Exception->new(thrown => $mojo)->caller_frames,
+            [$throw_site, $call_site]
+          );
+        };
+
+        it 'are its own if they start at the throw' => sub {
+          return pass 'needs Mojolicious' unless $Has_mojolicious;
+          Sentry::Internal::Stacktrace::Registry->clear;
+          my $mojo = Mojo::Exception->new('thrown')
+            ->frames([[@$throw_site], [@$call_site]]);
+          Sentry::Internal::Stacktrace::Registry->record($mojo,
+            [$die_site, $throw_site, $call_site]);
+
+          is_deeply(
+            Sentry::Internal::Exception->new(thrown => $mojo)->caller_frames,
+            [$throw_site, $call_site]
+          );
+        };
+
+        # Rethrown with die: the recorded frames start at the die
+        it 'are its own if recorded where it was rethrown' => sub {
+          return pass 'needs Mojolicious' unless $Has_mojolicious;
+          Sentry::Internal::Stacktrace::Registry->clear;
+          my $mojo = Mojo::Exception->new('thrown')->frames([[@$call_site]]);
+          Sentry::Internal::Stacktrace::Registry->record($mojo,
+            [['main', 'app.pl', 3, 'main::__ANON__'], $call_site]);
+
+          is_deeply(
+            Sentry::Internal::Exception->new(thrown => $mojo)->caller_frames,
+            [$call_site]
+          );
+        };
+
+        # A subclass throwing as Mojolicious did
+        it 'leave out the code of its class' => sub {
+          return pass 'needs Mojolicious' unless $Has_mojolicious;
+          Sentry::Internal::Stacktrace::Registry->clear;
+          my $mojo
+            = My::MojoException->new('thrown')->frames([[@$call_site]]);
+          Sentry::Internal::Stacktrace::Registry->record($mojo,
+            [$subclass_die_site, $throw_site, $call_site]);
+
+          is_deeply(
+            Sentry::Internal::Exception->new(thrown => $mojo)->caller_frames,
+            [$throw_site, $call_site]
+          );
+        };
       };
 
       it 'are the recorded frames if its stack trace has none' => sub {
