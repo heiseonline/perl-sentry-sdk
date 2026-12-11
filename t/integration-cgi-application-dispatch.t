@@ -245,6 +245,31 @@ describe 'CGI::Application::Dispatch' => sub {
       ['GET /shop/(\d+)/?', 'GET /shop/(\d+)/?'];
     };
 
+  # Dispatch::Regexp anchors rules itself; perl writes qr// interpolated
+  # into a rule with its flags
+  it 'names qr rules without anchors and the flags of embedded qr' => sub {
+    my $page   = qr{(?:/\d+)?};
+    my $format = qr{(xml|json)}i;
+    dispatch('CGI::Application::Dispatch::Regexp', '/shop/42/1.json',
+      table =>
+        [qr{^/shop/(\d+)$page\.$format/?$} => { app => 'Shop', rm => 'show' }]);
+
+    is_deeply [map { $_->[1] } named->@*],
+      [('GET /shop/(\d+)(?:(?:/\d+)?)\.(?:(xml|json))/?') x 2];
+  };
+
+  it 'names rules as written without anchors' => sub {
+    dispatch('CGI::Application::Dispatch::Regexp',
+      '/shop/42',
+      table => ['\A/shop/(\d+)/?\z' => { app => 'Shop', rm => 'show' }]);
+    dispatch('CGI::Application::Dispatch::Regexp', '/shop/42',
+      table => ['^/shop/(\d+)/?|/never\$' => { app => 'Shop', rm => 'show' }]
+    );
+
+    is_deeply [map { $_->[1] } named->@*],
+      [('GET /shop/(\d+)/?') x 2, ('GET /shop/(\d+)/?|/never\$') x 2];
+  };
+
   it 'names the rules of CGI::Application::Dispatch::Regexp as written' =>
     sub {
       dispatch('CGI::Application::Dispatch::Regexp',

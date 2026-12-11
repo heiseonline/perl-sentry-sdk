@@ -80,10 +80,16 @@ sub _route_of_path_rule ($rule) {
   return $rule =~ m{\A/} ? $rule : "/$rule";
 }
 
-# A qr// rule by its pattern, without the flags perl adds ("(?^u:...)")
+# A rule by its pattern. Without anchors, which Dispatch::Regexp adds
+# anyway, and without the flags perl writes around qr// interpolated into
+# a rule ("(?^u:...)"): they only clutter the name.
 sub _route_of_regexp_rule ($rule) {
-  my ($pattern) = regexp_pattern($rule);
-  return $pattern // "$rule";
+  my $pattern   = (regexp_pattern($rule))[0] // "$rule";
+  my $unescaped = qr/(?<!\\)((?:\\\\)*)/;
+  $pattern =~ s/$unescaped\(\?\^[a-z]*:/$1(?:/g;
+  $pattern =~ s/\A(?:\^|\\A)//;
+  $pattern =~ s/$unescaped(?:\$|\\[zZ])\z/$1/;
+  return $pattern;
 }
 
 1;

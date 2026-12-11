@@ -3,6 +3,12 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Requests of CGI::Application::Dispatch::Regexp are named after their
+    rule without anchors and without the flags perl writes around qr//
+    interpolated into it, e.g. "GET /articles/" instead of "GET
+    ^/articles/$", "(?:[0-9]+)" instead of "(?^u:[0-9]+)": the names were
+    hard to read. Such transactions get new names once.
+
   - Exceptions of CGI::Application callbacks (e.g. in cgiapp_prerun) are
     reported as the callback threw them, with its stack, no longer as
     CGI::Application's "Error executing class callback in prerun stage:
