@@ -23,6 +23,10 @@ no warnings 'experimental::signatures';
 # containers running; E2E_SDK_LIB=/path/to/lib tests another checkout.
 # Runs at the same time need their own E2E_COMPOSE_PROJECT and
 # E2E_FRONTEND_PORT; the tag e2e_run keeps their events apart in Sentry.
+#
+# The check-ins of the cron jobs create the monitors stock-sync and
+# order-summary in the project, with schedules that never come due. The
+# token cannot delete them: remove them in Sentry after the last run.
 
 use Cwd            qw(abs_path);
 use File::Basename qw(dirname);
