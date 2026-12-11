@@ -181,6 +181,32 @@ Revision history for Sentry-SDK
     Buffered spans of a client that is gone are sent without trace header
     instead of an empty, invalid one.
 
+  - Failed requests (HTTPClientError) with a server error or 429 group by
+    server (scheme, host in lower case, port unless the scheme's) and
+    status code, no longer also by method and path: names in paths (e.g.
+    /articles/news/) made one issue per name, and a failing backend made
+    dozens of issues titled the same. Such events start new issues once;
+    the old ones get no more events. Other statuses (e.g. a 404 asked
+    for), mostly the caller's mistake, group by method, server and path as
+    before; their issues go on, except for URLs with a host in upper case
+    or the scheme's port and for methods in lower case, whose events start
+    a new issue once. The message names what the issue groups, e.g. "HTTP
+    Client Error with status code: 502 from https://api.example.com", "...
+    404 for GET https://api.example.com/items/*"; titles change once.
+
+  - A unit of work (a request served, a block of with_isolation_scope,
+    continue_trace or new_trace, with the threads of Coro created in it)
+    captures a failed request once by its fingerprint, a failed GraphQL
+    request by its fingerprint and GraphQL server: retries and further
+    calls made many events per request, all of the same issue. Repeats are
+    breadcrumbs of later events and count as event_processor in the client
+    reports. Outside of units of work every one is captured.
+
+  - The message of a GraphQLClientError names the HTTP status if it is no
+    success, e.g. "GraphQL request failed: query GetUser (HTTP 502)":
+    failures of the transport and errors of the response group apart and
+    looked the same. Titles of such issues change once.
+
   - Exceptions naming the place of their throw themselves, without the
     final dot (e.g. DBIx::Class::Exception via DBIx::Class::Carp), are
     titled without it if file and line are those of a frame of their

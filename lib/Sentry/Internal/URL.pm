@@ -44,6 +44,26 @@ sub protocol ($self) {
   return lc($self->scheme // '');
 }
 
+# Ports of the schemes HTTP clients speak, where the URL names none
+use constant _DEFAULT_PORTS => { http => 80, https => 443 };
+
+sub default_port ($self) {
+  return _DEFAULT_PORTS->{ $self->protocol };
+}
+
+# scheme://host[:port], as one server has one however URLs name it: in
+# lower case, without user info and without the port of the scheme
+sub origin ($self) {
+  my $port = $self->port;
+  undef $port if defined $port && $port eq ($self->default_port // '');
+  my ($scheme, $host) = ($self->scheme, $self->host);
+  return ref($self)->new(
+    scheme => defined $scheme ? lc $scheme : undef,
+    host   => defined $host   ? lc $host   : undef,
+    port   => $port,
+  )->to_string;
+}
+
 sub host_port ($self) {
   my $host = $self->host // return undef;
   return defined $self->port ? "$host:" . $self->port : $host;
@@ -123,6 +143,18 @@ A copy with the given parts replaced.
 =head2 protocol
 
 The scheme in lower case, or an empty string.
+
+=head2 default_port
+
+The port of the scheme (80 for C<http>, 443 for C<https>), if known.
+
+=head2 origin
+
+  Sentry::Internal::URL->parse('HTTPS://API.Example.com:443/a')->origin;
+  # https://api.example.com
+
+Scheme, host and port: in lower case, without user info and without the
+port of the scheme.
 
 =head2 host_port
 

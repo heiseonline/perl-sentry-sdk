@@ -300,7 +300,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
 
   # Two places calling a failing backend, the second retrying: one issue
   # per status, not per place
-  it 'groups failed requests by target, not by the calling code' => sub {
+  it 'groups failed requests by server, not by the calling code' => sub {
     my $client = Sentry::Scope->get_client;
     my $server = Local::HttpServer->start(
       map {"HTTP/1.1 $_\r\nContent-Length: 0\r\n\r\n"} '502 Bad Gateway',
@@ -320,8 +320,8 @@ describe 'Sentry::Integration::HttpTiny' => sub {
     my $origin = $server->url('') =~ s{/\z}{}r;
     is_deeply [map { $_->{fingerprint} } $client->transport->events->@*],
       [
-        (['HTTPClientError', 'GET', $origin, '/items/*', '502']) x 2,
-        ['HTTPClientError', 'GET', $origin, '/items/*', '503'],
+        (['HTTPClientError', $origin, '502']) x 2,
+        ['HTTPClientError', $origin, '503'],
       ];
   };
 

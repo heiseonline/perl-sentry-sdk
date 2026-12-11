@@ -1,4 +1,5 @@
-use FindBin ();
+use FindBin                             ();
+use Sentry::Instrumentation::HttpClient ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
@@ -632,6 +633,19 @@ describe 'Sentry::Integration::FCGI' => sub {
           print {$out} "Content-Type: text/plain\r\n\r\nok";
         }
         $fcgi->Finish;
+
+        # Undone, the scopes are the process's again: outside of units of
+        # work, each failure counts
+        my $http = Sentry::Instrumentation::HttpClient->new(origin => 'test');
+        my $fail = sub {
+          $http->record_response(
+            undef,
+            $http->request(GET => 'https://api.example.com/'),
+            status => 502
+          );
+        };
+        $fail->();
+        $fail->();
       },
       init_in_request => sub ($options) {
         my $init = \&Sentry::SDK::init;
@@ -648,6 +662,7 @@ describe 'Sentry::Integration::FCGI' => sub {
         ['event',     { id => 'jane' }, undef],
         ['event',     undef,            'http://example.com/app.fcgi'],
         ['root_span', undef,            'http://example.com/app.fcgi'],
+        (['event', undef, 'https://api.example.com/']) x 2,
       ];
   };
 

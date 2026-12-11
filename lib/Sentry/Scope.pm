@@ -53,6 +53,14 @@ sub get_client ($class) {
     // $Global_scope->client // $no_op;
 }
 
+# A unit of work of its own, which clones (e.g. the scopes of Coro threads)
+# share. The process's isolation scope gets one only for a request served
+# in it (CGI).
+sub _start_unit_of_work ($self) {
+  $self->_unit_of_work(\my $unit);
+  return $self;
+}
+
 # The span of the current scope, or of the scopes below it
 sub get_active_span ($class) {
   my $context = Sentry::Scope::Context->active;
@@ -73,8 +81,10 @@ sub with_scope ($class, $cb) {
 # leak out of the isolated unit of work either
 # Spec: foundations/state-management/scopes/#isolation-scope
 sub with_isolation_scope ($class, $cb) {
-  my $context = Sentry::Scope::Context->active->clone;
-  return Sentry::Scope::Context->run($context, $cb, $context->isolation);
+  my $context   = Sentry::Scope::Context->active->clone;
+  my $isolation = $context->isolation;
+  $isolation->_start_unit_of_work;
+  return Sentry::Scope::Context->run($context, $cb, $isolation);
 }
 
 sub use_scopes ($class, $isolation, $current, $cb) {

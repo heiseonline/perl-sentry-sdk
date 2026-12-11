@@ -166,6 +166,30 @@ PERL
       ];
   };
 
+  # The request runs in the isolation scope of the process: it is the
+  # unit of work all the same
+  it 'captures a failed request of the request once' => sub {
+    my $run = run_cgi(<<'PERL');
+init_sentry();
+use Sentry::Instrumentation::HttpClient;
+my $http = Sentry::Instrumentation::HttpClient->new(origin => 'auto.http.test');
+my $fail = sub {
+  my ($url) = @_;
+  $http->record_response(undef, $http->request(GET => $url), status => 502);
+};
+$fail->('https://api.example.com/items/1');
+$fail->('https://api.example.com/items/2');
+print "Status: 502 Bad Gateway\r\n\r\n";
+PERL
+
+    is_deeply [map { [$_->{exception}{values}[0]{value}, $_->{request}{url}] }
+        $run->{events}->@*],
+      [[
+        'HTTP Client Error with status code: 502 from https://api.example.com',
+        'https://api.example.com/items/1'
+      ]];
+  };
+
   it 'reads the request at init, not when it ends' => sub {
     my $run = run_cgi(<<'PERL');
 init_sentry();

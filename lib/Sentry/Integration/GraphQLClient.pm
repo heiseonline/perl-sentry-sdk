@@ -8,6 +8,7 @@ use Sentry::Instrumentation                             qw(guarded);
 use Sentry::Instrumentation::HttpClient                 ();
 use Sentry::Instrumentation::HttpClient::FailedRequests ();
 use Sentry::Internal::JSON                              qw(true);
+use Sentry::Internal::URL                               ();
 use Sentry::Internal::Value                             qw(deep_copy);
 use Sentry::Scope                                       ();
 use Sentry::Scope::Context                              ();
@@ -248,46 +249,66 @@ sub _response_data ($scrubber, $response) {
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#spec-graphql-client-errors:
 # like a failed HTTP request, whatever its status, fingerprinted by
-# operation and status. The hint has the response as GraphQL::Client
-# returned it, unscrubbed, as the HTTP client integrations give theirs.
+# operation and status. Operations have names of their own, unlike paths
+# (see Sentry::Instrumentation::HttpClient): grouped by them, not by server.
+# The hint has the response as GraphQL::Client returned it, unscrubbed, as
+# the HTTP client integrations give theirs.
 sub _capture ($self, $client, $request, $response, $graphql, $data) {
   my $url = _full_url($client, $request) // return;
   return
     if !Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
       Sentry::Scope->get_client->get_options)->captures_url($url);
 
-  my $stacktrace = Sentry::Scope->get_client->current_stacktrace;
-  $stacktrace->snapshot(!!1);
-  my $operation = $request->{operation};
-  my $label     = $request->{label};
   my $status    = _status($request);
-
-  Sentry::Scope->get_current_scope->capture_event(
-    {
-      level     => 'error',
-      exception => {
-        values => [{
-          type  => 'GraphQLClientError',
-          value => 'GraphQL request failed'
-            . (length $label ? ": $label" : ''),
-          mechanism  => { type => $self->origin, handled => true },
-          stacktrace => $stacktrace,
-        }]
-      },
-      request  => { api_target => 'graphql', $graphql->%* },
-      contexts => {
-        response => {
-          type => 'response',
-          defined $status ? (status_code => 0+ $status) : (),
-          $data           ? (data        => $data)      : (),
-        }
-      },
-      fingerprint =>
-        [map {"$_"} grep {defined} $operation->@{qw(name type)}, $status],
-    },
-    { response => $response }
+  my $operation = $request->{operation};
+  my $fingerprint
+    = [map {"$_"} grep {defined} $operation->@{qw(name type)}, $status];
+  # The same operation failing at another GraphQL endpoint is another
+  # failure; one endpoint however its URL names it
+  my $endpoint = Sentry::Internal::URL->parse("$url");
+  my $path     = $endpoint->path;
+  Sentry::Instrumentation::HttpClient::FailedRequests->capture_once(
+    [
+      'GraphQLClientError',
+      $endpoint->origin . (defined $path && length $path ? $path : '/'),
+      $fingerprint->@*
+    ],
+    sub {
+      my $stacktrace = Sentry::Scope->get_client->current_stacktrace;
+      $stacktrace->snapshot(!!1);
+      Sentry::Scope->get_current_scope->capture_event(
+        {
+          level     => 'error',
+          exception => {
+            values => [{
+              type       => 'GraphQLClientError',
+              value      => _message($request->{label}, $status),
+              mechanism  => { type => $self->origin, handled => true },
+              stacktrace => $stacktrace,
+            }]
+          },
+          request  => { api_target => 'graphql', $graphql->%* },
+          contexts => {
+            response => {
+              type => 'response',
+              defined $status ? (status_code => 0+ $status) : (),
+              $data           ? (data        => $data)      : (),
+            }
+          },
+          fingerprint => $fingerprint,
+        },
+        { response => $response }
+      );
+    }
   );
   return;
+}
+
+# Errors of the response come with a success, a failing transport (e.g. a
+# 502 of a proxy) with another status: they group apart, so titles differ
+sub _message ($label, $status) {
+  return join '', 'GraphQL request failed', length $label ? ": $label" : (),
+    defined $status && $status !~ /\A2/ ? " (HTTP $status)" : ();
 }
 
 # The URL the request went to, as the application gave it
@@ -419,13 +440,17 @@ feedback do not get it.
 Such a request is also an error event of its own (unless
 L<Sentry::SDK/"capture_failed_requests"> is off), whatever its HTTP status, if its URL matches
 L<Sentry::SDK/"failed_request_targets">: the exception
-C<GraphQLClientError> (C<GraphQL request failed: query GetUser>), as
+C<GraphQLClientError> (C<GraphQL request failed: query GetUser>, with
+the HTTP status if it is no success, e.g. C<(HTTP 502)>), as
 C<request> the GraphQL request (C<api_target> C<graphql>, C<method>,
 C<url>, C<query_string> and C<data> as above), the C<response> context
 with the HTTP status
 (and with L<Sentry::SDK/"send_default_pii"> the GraphQL response as
 above), and the fingerprint operation name, operation type and HTTP
-status, as far as known. L<Sentry::SDK/"before_send"> gets the GraphQL
+status, as far as known. Like failed HTTP requests (see
+L<Sentry::SDK/"capture_failed_requests">), a unit of work captures a
+failure of an operation with a status at a GraphQL server once.
+L<Sentry::SDK/"before_send"> gets the GraphQL
 response in the hint as C<response>, as GraphQL::Client returned it.
 The HTTP client integration captures no C<HTTPClientError> of its own
 for the request. Errors GraphQL::Client makes of a request without

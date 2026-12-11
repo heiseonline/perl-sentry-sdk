@@ -4,6 +4,8 @@ use Sentry::Internal::Base -base;
 use Hash::Util::FieldHash                         qw(fieldhash);
 use Sentry::Internal::StatusCodes                 ();
 use Sentry::Internal::Tracing::PropagationTargets ();
+use Sentry::Internal::Transport::ClientReports    qw(EVENT_PROCESSOR);
+use Sentry::Scope                                 ();
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors:
 # which responses the HTTP client integrations capture as errors, by the
@@ -38,6 +40,28 @@ sub captures_url ($self, $url) {
 
 sub captures ($self, $status, $url) {
   return $self->captures_status($status) && $self->targets->matches($url);
+}
+
+# By unit of work: the failures captured in it. Gone with it. Their
+# fingerprints have ids as "*": bounded by the endpoints called.
+fieldhash my %Captured;
+
+# A failing backend fails each retry and each call of a unit of work: one
+# event per unit of work and failure, the others are breadcrumbs of its
+# later events. Dropped ones count like those of a dedupe event processor.
+# Outside of units of work (a script, a daemon) that would be once for
+# good: each is captured.
+sub capture_once ($class, $failure, $capture) {
+  my $client = Sentry::Scope->get_client;
+  return if !$client->is_active;
+  my $isolation = Sentry::Scope->get_isolation_scope;
+  my $unit      = $isolation->_unit_of_work // return $capture->();
+  my $key       = join "\0", $failure->@*;
+  if (($Captured{$unit} //= {})->{$key}++) {
+    $client->record_lost_event(EVENT_PROCESSOR, 'error');
+    return;
+  }
+  return $capture->();
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
@@ -79,5 +103,16 @@ Whether a failed request to this URL is captured, whatever its status
 
 Whether the response with this status to a request to C<$url> is
 captured.
+
+=head2 capture_once
+
+  Sentry::Instrumentation::HttpClient::FailedRequests->capture_once(
+    $failure, sub { ...capture the event... });
+
+Calls the code unless the failure (a list of strings naming it, e.g. the
+fingerprint of its event) was captured in the unit of work in effect
+before (see L<Sentry::SDK/"capture_failed_requests">). Such repeats count
+as dropped by an event processor in the client reports. Outside of units
+of work, it always calls it; without active client, never.
 
 =cut

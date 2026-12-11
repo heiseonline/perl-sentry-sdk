@@ -105,4 +105,21 @@ subtest 'unescape' => sub {
   is Sentry::Internal::URL::unescape('a+b%21%zz'), 'a+b!%zz';
 };
 
+# One server however a URL names it
+subtest 'origin' => sub {
+  is_deeply [
+    map { Sentry::Internal::URL->parse($_)->origin }
+      'HTTPS://jane:pw@API.Example.com:443/a?b#c',
+    'http://example.com:80',
+    'https://[FE80::1]:8443/',
+    'https://example.com:80/',
+    '/relative'
+    ],
+    [
+      'https://api.example.com', 'http://example.com',
+      'https://[fe80::1]:8443',  'https://example.com:80',
+      '',
+    ];
+};
+
 done_testing;

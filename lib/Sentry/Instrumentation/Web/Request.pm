@@ -96,7 +96,7 @@ sub begin ($class, %args) {
   my $current   = Sentry::Scope->get_current_scope;
   $_->set_span(undef)->set_transaction_name(undef) for $isolation, $current;
   $isolation->clear_breadcrumbs->last_event_id(undef);
-  $isolation->request($self);
+  $isolation->request($self)->_start_unit_of_work;
   weaken($self->_isolation($isolation)->{_isolation});
   $self->session(_start_session($isolation));
 

@@ -570,7 +570,9 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
           ];
       };
 
-      # GraphQL::Client reports any other status as errors of the response
+      # GraphQL::Client reports any other status as errors of the response.
+      # The title tells such a failure of the transport from errors of a
+      # response with success, which group apart.
       it 'captures one event of a request answered with a 5xx' => sub {
         $init->(capture_failed_requests => 1);
         my $failing
@@ -582,10 +584,13 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
 
         is_deeply $events->(),
           [{
-            exception => $graphql_error,
-            request   => $graphql_request->(url => $failing->url('/graphql')),
-            response  => { type => 'response', status_code => 500 },
-            graphql   => undef,
+            exception => {
+              $graphql_error->%*,
+              value => 'GraphQL request failed: query GetUser (HTTP 500)'
+            },
+            request  => $graphql_request->(url => $failing->url('/graphql')),
+            response => { type => 'response', status_code => 500 },
+            graphql  => undef,
           }];
       };
 
@@ -611,8 +616,9 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
             },
             {
               exception => {
-                type      => 'HTTPClientError',
-                value     => 'HTTP Client Error with status code: 503',
+                type  => 'HTTPClientError',
+                value => 'HTTP Client Error with status code: 503 from '
+                . ($other->url('') =~ s{/\z}{}r),
                 mechanism => { type => 'auto.http.http_tiny', handled => true },
               },
               request  => { method => 'GET', url => $other->url('/other') },
@@ -645,6 +651,41 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
               $event->%*,
               request => $graphql_request->(url => $again->url('/graphql'))
             }
+          ];
+      };
+
+      # As failed HTTP requests: retries make no events of their own
+      it 'captures a failure once per unit of work' => sub {
+        $init->(capture_failed_requests => 1);
+        my $failing
+          = server({ errors => ERRORS, data => undef }, '200 OK', 3);
+        my $execute = sub ($query) {
+          GraphQL::Client->new(url => $failing->url('/graphql'))
+            ->execute($query);
+        };
+        my $down = server({ errors => ERRORS }, '502 Bad Gateway');
+        $unit->(sub {
+          $execute->(QUERY);
+          $execute->(QUERY);
+          $execute->('query GetOrder { order { id } }');
+          GraphQL::Client->new(url => $down->url('/graphql'))->execute(QUERY);
+        });
+
+        is_deeply [
+          [map { $_->{exception}{value} } $events->()->@*],
+          $transport->discarded_events
+          ],
+          [
+            [
+              'GraphQL request failed: query GetUser',
+              'GraphQL request failed: query GetOrder',
+              'GraphQL request failed: query GetUser (HTTP 502)',
+            ],
+            [{
+              reason   => 'event_processor',
+              category => 'error',
+              quantity => 1
+            }]
           ];
       };
 

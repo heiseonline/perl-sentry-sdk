@@ -2,14 +2,17 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Recorded qw(breadcrumbs sent_spans start_root_span);
-use Local::Match    qw(is_matching anything);
-use Sentry::Instrumentation::HttpClient ();
-use Sentry::Internal::JSON              qw(true);
-use Sentry::Options                     ();
-use Sentry::SDK                         ();
-use Sentry::Test                        ();
-use Sentry::Test::Clock                 ();
+use Local::Recorded      qw(breadcrumbs sent_spans start_root_span);
+use Local::Match         qw(is_matching anything);
+use Sentry::Client::NoOp ();
+use Sentry::Instrumentation::HttpClient   ();
+use Sentry::Instrumentation::Web::Request ();
+use Sentry::Internal::JSON                qw(true);
+use Sentry::Options                       ();
+use Sentry::Scope                         ();
+use Sentry::SDK                           ();
+use Sentry::Test                          ();
+use Sentry::Test::Clock                   ();
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -295,10 +298,13 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
     my $sentry;
 
     # A response to a request with credentials in its headers
-    sub respond ($status,
-      $url = 'https://api.example.com/v1/items?token=a&page=2') {
+    sub respond (
+      $status,
+      $url = 'https://api.example.com/v1/items?token=a&page=2',
+      $method = 'GET'
+    ) {
       my $http    = http();
-      my $request = $http->request(GET => $url);
+      my $request = $http->request($method => $url);
       $http->record_response(
         undef, $request,
         status    => $status,
@@ -342,42 +348,257 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
         ];
     };
 
-    # One backend failing makes the same error at every place calling it:
-    # one issue per target and kind of failure, not per calling code
-    it 'groups by method, server, path and status' => sub {
-      $sentry = start({ failed_request_status_codes => [[400, 599]] });
+    # One backend failing or throttling makes the same error wherever it is
+    # called, on whichever path: one issue per backend and status. Paths
+    # with names (e.g. /articles/news/2026) are no ids to mask.
+    it 'groups server errors and 429 by server and status' => sub {
+      $sentry = start();
 
       respond(502, 'https://api.example.com/v1/items/42?page=2');
-      respond(502, 'https://api.example.com/v1/items/43');
+      respond(502, 'https://api.example.com/v1/articles/news/2026', 'POST');
       respond(500, 'https://api.example.com/v1/items/42');
-      respond(404, 'http://api.example.com:8080/v1/items/42');
+      respond(502, 'http://api.example.com:8080/v1/items/42');
 
-      my $target
-        = ['HTTPClientError', 'GET', 'https://api.example.com', '/v1/items/*'];
       is_deeply [map { $_->{fingerprint} } $sentry->events->@*],
         [
-          [$target->@*, '502'],
-          [$target->@*, '502'],
-          [$target->@*, '500'],
-          [
-            'HTTPClientError',             'GET',
-            'http://api.example.com:8080', '/v1/items/*',
-            '404'
-          ],
+          ['HTTPClientError', 'https://api.example.com',     '502'],
+          ['HTTPClientError', 'https://api.example.com',     '502'],
+          ['HTTPClientError', 'https://api.example.com',     '500'],
+          ['HTTPClientError', 'http://api.example.com:8080', '502'],
         ];
     };
 
-    it 'groups ids of the path together also with send_default_pii' => sub {
-      $sentry = start({ send_default_pii => 1 });
+    # Throttling is the backend's, too
+    it 'groups 429 by server and status, as the title says' => sub {
+      $sentry = start({ failed_request_status_codes => [429] });
 
-      respond(500, 'https://api.example.com/v1/users/7/orders/3f9a1c2b');
+      respond(429, 'https://api.example.com/v1/items/42');
 
-      is_deeply $sentry->last_event->{fingerprint},
+      my $event = $sentry->last_event;
+      is_deeply [$event->{fingerprint},
+        $event->{exception}{values}[0]{value}],
         [
-          'HTTPClientError',         'GET',
-          'https://api.example.com', '/v1/users/*/orders/*',
-          '500'
+          ['HTTPClientError', 'https://api.example.com', '429'],
+          'HTTP Client Error with status code: 429 from https://api.example.com'
         ];
+    };
+
+    # However a URL names it: one server, one issue
+    it 'groups by the server in lower case, without default port' => sub {
+      $sentry = start();
+
+      respond(502, 'HTTPS://API.Example.com:443/v1/items');
+      respond(502, 'http://api.example.com:80/v1/items');
+      respond(502, 'https://api.example.com:8443/v1/items');
+
+      is_deeply [map { $_->{fingerprint} } $sentry->events->@*],
+        [
+          ['HTTPClientError', 'https://api.example.com',      '502'],
+          ['HTTPClientError', 'http://api.example.com',       '502'],
+          ['HTTPClientError', 'https://api.example.com:8443', '502'],
+        ];
+    };
+
+    # Other statuses (e.g. a 404 or 400 asked for) are mostly the caller's
+    # mistake, of an endpoint: grouped by it, ids of its path as "*" also
+    # with send_default_pii. As up to 2.1.3: their issues go on.
+    it 'groups other statuses by method, server, path and status' => sub {
+      $sentry = start({
+        failed_request_status_codes => [[400, 499]], send_default_pii => 1 });
+
+      respond(404, 'https://api.example.com/v1/items/42?page=2');
+      respond(404, 'https://api.example.com/v1/items/43', 'delete');
+      respond(400, 'https://api.example.com');
+
+      is_deeply [map { $_->{fingerprint} } $sentry->events->@*],
+        [
+          [
+            'HTTPClientError',         'GET',
+            'https://api.example.com', '/v1/items/*',
+            '404'
+          ],
+          [
+            'HTTPClientError',         'DELETE',
+            'https://api.example.com', '/v1/items/*',
+            '404'
+          ],
+          ['HTTPClientError', 'GET', 'https://api.example.com', '/', '400'],
+        ];
+    };
+
+    # Titles of issues show the exception: they name what the issue groups,
+    # issues of different backends must not look the same
+    it_each 'names {what} in the exception, without credentials' => [
+      {
+        what   => 'the server of a server error',
+        status => 502,
+        value  =>
+          'HTTP Client Error with status code: 502 from https://api.example.com:8443',
+      },
+      {
+        what   => 'the request of a client error',
+        status => 404,
+        value  => 'HTTP Client Error with status code: 404 for GET '
+          . 'https://api.example.com:8443/v1/reset/*/items',
+      },
+    ] => sub ($row) {
+      $sentry = start({ failed_request_status_codes => [404, 502] });
+
+      respond($row->{status}, URL);
+
+      is_matching $sentry->last_event->{exception},
+        {
+          values => [{
+            type       => 'HTTPClientError',
+            value      => $row->{value},
+            mechanism  => { type   => 'auto.http.test', handled  => true },
+            stacktrace => { frames => anything(),       snapshot => true },
+          }]
+        };
+    };
+
+    # Retries and requests fanning out to a failing backend: the first
+    # failure of the request served is its event, the others are in its
+    # breadcrumbs
+    it 'captures a failure once per unit of work' => sub {
+      $sentry = start();
+
+      Sentry::SDK->with_isolation_scope(sub ($) {
+        respond(502, 'https://api.example.com/v1/items/1');
+        respond(502, 'https://api.example.com/v1/items/2');
+        respond(503, 'https://api.example.com/v1/items/1');
+        respond(502, 'https://other.example.com/');
+      });
+      Sentry::SDK->with_isolation_scope(sub ($) {
+        respond(502, 'https://api.example.com/v1/items/3');
+      });
+
+      is_deeply [
+        [
+          map { [$_->{request}{url}, $_->{contexts}{response}{status_code}] }
+            $sentry->events->@*
+        ],
+        $sentry->discarded_events
+        ],
+        [
+          [
+            ['https://api.example.com/v1/items/1', 502],
+            ['https://api.example.com/v1/items/1', 503],
+            ['https://other.example.com/',         502],
+            ['https://api.example.com/v1/items/3', 502],
+          ],
+          [{ reason => 'event_processor', category => 'error', quantity => 1 }]
+        ];
+    };
+
+    # Each starts a unit of work, as with_isolation_scope does
+    it_each 'captures a failure once per block of {name}' => [
+      {
+        name => 'continue_trace',
+        run  => sub ($code) {
+          Sentry::SDK->continue_trace({}, $code);
+        }
+      },
+      {
+        name => 'new_trace',
+        run  => sub ($code) {
+          Sentry::SDK->new_trace($code);
+        }
+      },
+    ] => sub ($row) {
+      $sentry = start();
+
+      $row->{run}->(sub ($) {
+        respond(502, 'https://api.example.com/v1/items/1');
+        respond(502, 'https://api.example.com/v1/items/2');
+      });
+      $row->{run}->(sub ($) {
+        respond(502, 'https://api.example.com/v1/items/3');
+      });
+
+      is_deeply [map { $_->{request}{url} } $sentry->events->@*],
+        [
+          'https://api.example.com/v1/items/1',
+          'https://api.example.com/v1/items/3'
+        ];
+    };
+
+    # What runs after the response (e.g. a cleanup) is the request's still
+    it 'captures a failure once per request, also after its end' => sub {
+      $sentry = start();
+
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+        my $request = Sentry::Instrumentation::Web::Request->begin(
+          name   => 'GET /items',
+          source => 'route'
+        );
+        respond(502, 'https://api.example.com/v1/items/1');
+        $request->finish(502);
+        respond(502, 'https://api.example.com/v1/items/2');
+      });
+
+      is_deeply [
+        [map { $_->{request}{url} } $sentry->events->@*],
+        $sentry->discarded_events
+        ],
+        [
+          ['https://api.example.com/v1/items/1'],
+          [{ reason => 'event_processor', category => 'error', quantity => 1 }]
+        ];
+    };
+
+    # Without client nothing is captured: nothing to count either
+    it 'counts nothing without client' => sub {
+      $sentry = start();
+      my $client = Sentry::Scope->get_client;
+
+      Sentry::SDK->with_isolation_scope(sub ($scope) {
+        $scope->set_client(Sentry::Client::NoOp->new);
+        respond(502);
+        $scope->set_client($client);
+        respond(502);
+      });
+
+      is_deeply [
+        [map { $_->{contexts}{response}{status_code} } $sentry->events->@*],
+        $sentry->discarded_events
+        ],
+        [[502], []];
+    };
+
+    # The first decides for the unit of work, as sampling would: dropped,
+    # the unit of work reports no failure of that server and status
+    it 'lets before_send decide on the first alone' => sub {
+      $sentry = start({ before_send => sub ($, $) {undef} });
+
+      Sentry::SDK->with_isolation_scope(sub ($) {
+        respond(502, 'https://api.example.com/v1/health');
+        respond(502, 'https://api.example.com/v1/items');
+      });
+
+      is_deeply [$sentry->events, $sentry->discarded_events],
+        [
+          [],
+          [
+            { reason => 'before_send',     category => 'error', quantity => 1 },
+            { reason => 'event_processor', category => 'error', quantity => 1 },
+          ]
+        ];
+    };
+
+    # A script or daemon without units of work would report a failure once
+    # for good
+    it 'captures every failure outside of units of work' => sub {
+      $sentry = start();
+
+      respond(502);
+      respond(502);
+
+      is_deeply [
+        [map { $_->{contexts}{response}{status_code} } $sentry->events->@*],
+        $sentry->discarded_events
+        ],
+        [[502, 502], []];
     };
 
     it 'lets before_send replace the fingerprint' => sub {
@@ -423,8 +644,9 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
           'error',
           {
             values => [{
-              type       => 'HTTPClientError',
-              value      => 'HTTP Client Error with status code: 503',
+              type  => 'HTTPClientError',
+              value =>
+              'HTTP Client Error with status code: 503 from https://api.example.com',
               mechanism  => { type   => 'auto.http.test', handled  => true },
               stacktrace => { frames => anything(),       snapshot => true },
             }]

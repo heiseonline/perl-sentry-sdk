@@ -1342,7 +1342,7 @@ subtest 'error across Mojolicious and FastCGI' => sub {
     exists $stored->{request}{headers}, $stored->{contexts}{response}{status_code},
     $stored->{contexts}{trace}{trace_id},
   ],
-  [ 'HTTPClientError', 'HTTP Client Error with status code: 500', !!0, 500, $error->{contexts}{trace}{trace_id} ],
+  [ 'HTTPClientError', 'HTTP Client Error with status code: 500 from http://web', !!0, 500, $error->{contexts}{trace}{trace_id} ],
     'FastCGI: the failed call as client error, without headers';
 };
 
