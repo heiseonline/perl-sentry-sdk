@@ -1,6 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
-use Local::Event qw(thrown_exception throw_frames);
+use Local::Event qw(thrown_exception throw_frame throw_frames);
 use Local::Spec;
 
 use Local::Options qw(with_options);
@@ -13,7 +13,7 @@ use Local::HttpStatus qw(HTTP_CREATED HTTP_INTERNAL_SERVER_ERROR HTTP_OK);
 use IO::Select;
 use IO::Socket::IP;
 use Mock::Sentry::Delivery;
-use Mojo::JSON qw(false);
+use Mojo::JSON qw(false true);
 use Mojo::Server::Daemon;
 use Mojo::Server::Prefork;
 use Mojo::Server::PSGI;
@@ -59,12 +59,30 @@ my $slow_started;
       }
     );
 
+    # Rendering the exception page fails as well: the exception escapes
+    # Mojolicious and reaches the reactor of the server
+    $self->hook(
+      before_render => sub ($c, $args) {
+        my $fails = $c->stash->{exception} && $c->stash->{error_page_fails};
+        $fails->() if $fails;
+      }
+    );
+
     $self->routes->get('/')->to('foo#index');
     $self->routes->get('/renamed')->to('foo#renamed');
     $self->routes->get('/renamed-in-hook')->to('foo#index');
     $self->routes->get('/renamed-dies')->to('foo#renamed_dies');
     $self->routes->get('/delayed')->to('foo#delayed');
     $self->routes->get('/throws')->to('foo#throws');
+    $self->routes->get('/error-page-repeats')->to('foo#error_page_repeats');
+    $self->routes->get('/error-page-fails')->to('foo#error_page_fails');
+    $self->routes->get('/error-page-fails-alike/:kind')
+      ->to('foo#error_page_fails_alike');
+    $self->routes->get('/captures-and-replies')->to('foo#captures_and_replies');
+    $self->routes->get('/dies-constant')->to('foo#dies_constant');
+    $self->routes->get('/replies-constant')->to('foo#replies_constant');
+    $self->routes->get('/replies-error-page-repeats')
+      ->to('foo#replies_error_page_repeats');
     $self->routes->post('/login')->to('foo#index');
     $self->routes->get('/sets-user')->to('foo#sets_user');
     $self->routes->get('/promise-rejects')->to('foo#promise_rejects');
@@ -247,6 +265,67 @@ my $slow_started;
     $THROW_LINE = __LINE__ + 1;
     Mojo::Exception->throw('thrown');
   }
+
+  our ($ERROR_PAGE_DIE_LINE, $ERROR_PAGE_FAILS_DIE_LINE);
+
+  # The same failure again, e.g. of a layout both pages use
+  sub error_page_repeats ($self) {
+    my $look_up_session = sub { die 'unknown session' };
+    $self->stash(error_page_fails => $look_up_session);
+    $look_up_session->();
+  }
+
+  # The same message, thrown at another place
+  our %UNAVAILABLE_LINE;
+
+  sub error_page_fails_alike ($self) {
+    my $kind = $self->param('kind');
+    $self->stash(error_page_fails => sub { unavailable_in_page($kind) });
+    unavailable_in_action($kind);
+  }
+
+  sub unavailable_in_action ($kind) {
+    $UNAVAILABLE_LINE{action} = __LINE__ + 1;
+    $kind eq 'string'
+      ? die "unavailable\n"
+      : Mojo::Exception->throw('unavailable');
+  }
+
+  sub unavailable_in_page ($kind) {
+    $UNAVAILABLE_LINE{page} = __LINE__ + 1;
+    $kind eq 'string'
+      ? die "unavailable\n"
+      : Mojo::Exception->throw('unavailable');
+  }
+
+  # Long-lived, as in a constant
+  my $constant = Mojo::Exception->new('constant');
+  sub dies_constant    ($self) { die $constant }
+  sub replies_constant ($self) { $self->reply->exception($constant) }
+
+  sub captures_and_replies ($self) {
+    my $exception = Mojo::Exception->new('captured');
+    Sentry::SDK->capture_exception($exception);
+    $self->reply->exception($exception);
+  }
+
+  # Inside the request, where the SDK's die handler is in front already
+  sub replies_error_page_repeats ($self) {
+    my $look_up_session = sub { die 'unknown session' };
+    $self->stash(error_page_fails => $look_up_session);
+    eval { $look_up_session->(); 1 } or $self->reply->exception($@);
+  }
+
+  sub error_page_fails ($self) {
+    $self->stash(
+      error_page_fails => sub {
+        $ERROR_PAGE_DIE_LINE = __LINE__ + 1;
+        die 'error page failed';
+      }
+    );
+    $ERROR_PAGE_FAILS_DIE_LINE = __LINE__ + 1;
+    die 'boom';
+  }
 }
 
 {
@@ -304,6 +383,13 @@ sub named ($requests) {
         : [$_->{type}, $_->{body}{transaction}, undef]
     } grep { $_->{type} ne 'span' } sent_items($requests)->@*
   ];
+}
+
+# The exceptions of the events sent: type, value, mechanism
+sub thrown_exceptions ($http) {
+  return [map { +{ thrown_exception($_->{body})->%{qw(type value mechanism)} } }
+    grep { $_->{envelope}{items}[0]{header}{type} eq 'event' }
+      $http->requests->@*];
 }
 
 # A breadcrumb as sent, at any time
@@ -541,6 +627,131 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
             $MyApp::Controller::Foo::THROW_LINE
           ],
         ],
+      ];
+  };
+
+  # The exception escapes the application: the reactor of the server warns
+  # about it, the client gets no response
+  describe 'when rendering the exception page fails' => sub {
+    my $exceptions_of = sub ($path) {
+      my $ua = $t->ua->inactivity_timeout(0.5);
+      my @warnings;
+      local $SIG{__WARN__} = sub { push @warnings, @_ };
+      $ua->get($path);
+
+      # Closes the connection the application left
+      $ua->server->restart;
+      fail 'no warning of the reactor' if !@warnings;
+      return [
+        map {
+          my $exception = thrown_exception($_->{body});
+          +{
+            $exception->%{qw(type value mechanism)},
+            transaction => $_->{body}{transaction},
+            throw_frame => [throw_frame($_->{body})->@{qw(function lineno)}],
+          }
+        } grep { $_->{envelope}{items}[0]{header}{type} eq 'event' }
+          $http->requests->@*
+      ];
+    };
+    my $in_request = { type => 'auto.http.mojolicious', handled => false };
+    my $in_reactor
+      = { type => 'auto.function.mojo_reactor', handled => false };
+    my $unknown_session = sub ($mechanism, $transaction) {
+      return {
+        type        => 'Error',
+        value       => 'unknown session',
+        mechanism   => $mechanism,
+        transaction => $transaction,
+        throw_frame => ['MyApp::Controller::Foo::__ANON__', anything()],
+      };
+    };
+
+    it 'reports it once if it repeats the reported failure' => sub {
+      is_matching $exceptions_of->('/error-page-repeats'),
+        [$unknown_session->($in_request, 'GET /error-page-repeats')];
+    };
+
+    it 'also if the application renders the page itself' => sub {
+      is_matching $exceptions_of->('/replies-error-page-repeats'),
+        [$unknown_session->($in_request, 'GET /replies-error-page-repeats')];
+    };
+
+    it 'reports another failure where it was thrown, in the request' => sub {
+      is_deeply $exceptions_of->('/error-page-fails'),
+        [
+          {
+            type        => 'Error',
+            value       => 'boom',
+            mechanism   => $in_request,
+            transaction => 'GET /error-page-fails',
+            throw_frame => [
+              'MyApp::Controller::Foo::error_page_fails',
+              $MyApp::Controller::Foo::ERROR_PAGE_FAILS_DIE_LINE
+            ],
+          },
+          {
+            type        => 'Error',
+            value       => 'error page failed',
+            mechanism   => $in_reactor,
+            transaction => 'GET /error-page-fails',
+            throw_frame => [
+              'MyApp::Controller::Foo::__ANON__',
+              $MyApp::Controller::Foo::ERROR_PAGE_DIE_LINE
+            ],
+          },
+        ];
+    };
+
+    for my $kind (qw(string object)) {
+      it "reports the same message from another place ($kind)" => sub {
+        my $unavailable = sub ($mechanism, $where) {
+          return {
+            type        => $kind eq 'string' ? 'Error' : 'Mojo::Exception',
+            value       => 'unavailable',
+            mechanism   => $mechanism,
+            transaction => 'GET /error-page-fails-alike/:kind',
+            throw_frame => [
+              "MyApp::Controller::Foo::unavailable_in_$where",
+              $MyApp::Controller::Foo::UNAVAILABLE_LINE{$where}
+            ],
+          };
+        };
+        is_deeply $exceptions_of->("/error-page-fails-alike/$kind"),
+          [
+            $unavailable->($in_request, 'action'),
+            $unavailable->($in_reactor, 'page')
+          ];
+      };
+    }
+  };
+
+  it
+    'renders an exception the application captured without capturing it again'
+    => sub {
+      $t->get_ok('/captures-and-replies')
+      ->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+      is_deeply thrown_exceptions($http),
+      [{
+        type      => 'Mojo::Exception',
+        value     => 'captured',
+        mechanism => { type => 'generic', handled => true },
+      }];
+    };
+
+  # Its exception counts as reported as long as it lives
+  it 'reports a long-lived exception object in every request' => sub {
+    $t->get_ok($_)->status_is(HTTP_INTERNAL_SERVER_ERROR)
+      for '/replies-constant', '/dies-constant', '/dies-constant';
+
+    is_deeply thrown_exceptions($http),
+      [
+        ({
+          type      => 'Mojo::Exception',
+          value     => 'constant',
+          mechanism => { type => 'auto.http.mojolicious', handled => false },
+        }) x 3
       ];
   };
 

@@ -3,16 +3,19 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use List::Util                       qw(none);
-use Scalar::Util                     qw(blessed);
-use Sentry::Internal::AtExit         ();
-use Sentry::Integration::DieHandler  ();
-use Sentry::Internal::Guard          ();
-use Sentry::Instrumentation::Patcher ();
-use Sentry::Internal::Logger         ();
-use Sentry::Internal::Process        ();
-use Sentry::Scope                    ();
-use Sentry::Scope::Context           ();
+use List::Util                               qw(any);
+use Scalar::Util                             qw(blessed refaddr);
+use Sentry::Internal::AtExit                 ();
+use Sentry::Integration::DieHandler          ();
+use Sentry::Internal::Client::ExceptionEvent ();
+use Sentry::Internal::Exception              ();
+use Sentry::Internal::Guard                  ();
+use Sentry::Internal::Stacktrace::Registry   ();
+use Sentry::Instrumentation::Patcher         ();
+use Sentry::Internal::Logger                 ();
+use Sentry::Internal::Process                ();
+use Sentry::Scope                            ();
+use Sentry::Scope::Context                   ();
 
 sub origin ($self) {'auto.function.mojo_ioloop'}
 
@@ -35,10 +38,12 @@ use constant _LOOP_METHODS => (
   ['Mojo::UserAgent', 'start']
 );
 
-# The exception of the last failed callback and the scopes it ran in, until
+# The exception of the last failed callback (or other code of ours, see
+# note_failure), the scopes it ran in and the frames of its throw, until
 # the reactor reports it. The reactor reports it right after the callback
 # died, as a string; the original keeps objects and the request's scopes.
-# If a handler subscribed before ours dies, it stays until the next failure.
+# If the exception is caught before it reaches the reactor, it stays until
+# a callback of the loop starts or the next failure.
 my $Failed_callback;
 
 # The process forking a Mojo::IOLoop::Subprocess (see Sentry::Internal::Process->id),
@@ -185,6 +190,7 @@ sub _bind_loop_callback ($self, $loop, $cb) {
   my $callback = sub {
     return           if Sentry::Internal::AtExit::is_exiting();
     return $cb->(@_) if !$capture_errors;
+    __PACKAGE__->forget_failure;
     my $guard = Sentry::Internal::Guard->new(\&_note_failure);
     $cb->(@_);
     $guard->dismiss;
@@ -195,9 +201,34 @@ sub _bind_loop_callback ($self, $loop, $cb) {
     : $callback;
 }
 
-# While the reactor's eval unwinds the callback, in its scopes
+# While the reactor's eval unwinds the callback, in its scopes. Not over
+# the one code further in noted with its own scopes, e.g. a failure of an
+# exception page rendered in a timer.
 sub _note_failure ($failed, $error) {
-  $Failed_callback = [$error, Sentry::Scope::Context->active] if defined $error;
+  __PACKAGE__->note_failure($error)
+    if defined $error
+    && !($Failed_callback && _is_same($Failed_callback->[0], $error));
+  return;
+}
+
+sub _is_same ($first, $second) {
+  return
+      ref $first
+    ? ref $second  && refaddr $first == refaddr $second
+    : !ref $second && $first eq $second;
+}
+
+sub note_failure ($class, $error) {
+  $Failed_callback = [
+    $error,
+    Sentry::Scope::Context->active,
+    Sentry::Internal::Stacktrace::Registry->frames_for($error)
+  ];
+  return;
+}
+
+sub forget_failure ($class) {
+  undef $Failed_callback;
   return;
 }
 
@@ -207,26 +238,36 @@ sub _watch_errors ($loop) {
   my $reactor = (ref $loop ? $loop : $loop->singleton)->reactor;
 
   # subscribers() creates the list, which would make errors non-fatal
-  $reactor->on(error => \&_on_reactor_error)
-    if !$reactor->has_subscribers('error')
-    || none { $_ == \&_on_reactor_error } $reactor->subscribers('error')->@*;
+  return $reactor->on(error => \&_on_reactor_error)
+    if !$reactor->has_subscribers('error');
+
+  # First: those before (e.g. Mojo::IOLoop's, which warns) may reset $@,
+  # e.g. a __WARN__ handler with an eval. A new list: emit may be running
+  # through the old one, e.g. a subscriber registering a timer.
+  my @others = $reactor->subscribers('error')->@*;
+  return if any { $_ == \&_on_reactor_error } @others;
+  $reactor->unsubscribe('error');
+  $reactor->on(error => $_) for \&_on_reactor_error, @others;
   return;
 }
 
 sub _on_reactor_error ($reactor, $message) {
+  # Before anything can reset it
+  my $thrown = $@;
   my $failed = $Failed_callback;
   undef $Failed_callback;
 
-  my $captured = _capture_reactor_error($message, $failed);
+  my $reported = _capture_reactor_error($message, $thrown, $failed);
 
   # Errors nobody else handles are fatal, as without this subscriber
   return if $reactor->subscribers('error')->@* > 1;
   my $error = "@{[blessed $reactor]}: $message";
-  Sentry::Integration::DieHandler->rethrow_reported($error) if $captured;
+  Sentry::Integration::DieHandler->rethrow_reported($error) if $reported;
   die $error;
 }
 
-sub _capture_reactor_error ($message, $failed) {
+# Whether the error is reported to Sentry
+sub _capture_reactor_error ($message, $thrown, $failed) {
   my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__);
   # The subscription outlives a disabling
   return 0
@@ -234,28 +275,78 @@ sub _capture_reactor_error ($message, $failed) {
     || !$integration->capture_errors
     || $integration->is_disabled;
 
-  # Not ours: an I/O watcher of Mojo itself or one registered directly
-  my ($error, $context)
-    = $failed && _reports($message, $failed->[0])
-    ? $failed->@*
-    : ($message =~ s/\A[\w\/ ]+? failed: //r, Sentry::Scope::Context->active);
-
   guarded(sub {
+    my ($error, $context) = _failure($message, $thrown, $failed);
+
     Sentry::Scope::Context->run(
       $context,
       sub {
-        Sentry::Scope->get_current_scope->capture_exception($error,
-          { mechanism => { type => _MECHANISM_TYPE, handled => 0 } });
+        # In these scopes, e.g. by Mojolicious::Plugin::SentrySDK before it
+        # left the application; a string captured elsewhere and thrown
+        # here is another error
+        my $isolation = Sentry::Scope->get_isolation_scope;
+        return
+          if Sentry::Internal::Exception->new(thrown => $error)
+          ->is_reported($isolation);
+
+        # Without the stack of the reactor, the same for every error
+        my $hint  = { mechanism => { type => _MECHANISM_TYPE, handled => 0 } };
+        my $event = Sentry::Internal::Client::ExceptionEvent->new(
+          client             => Sentry::Scope->get_client,
+          capture_site_stack => 0,
+        )->event($error, $hint);
+        Sentry::Internal::Stacktrace::Registry->mark_reported($error,
+          $isolation);
+        Sentry::Scope->get_current_scope->capture_event($event,
+          { original_exception => $error, $hint->%* });
       }
     );
   });
   return 1;
 }
 
+# The reactor passes on a text ("I/O watcher failed: $@"): the exception
+# stringified (the text of a verbose Mojo::Exception with source lines and
+# trace), unknown to the registry of throws. The exception itself is still
+# in $@: the reactor emits inside the eval that caught it. One that failed
+# code of ours comes with the scopes it ran in; Mojolicious may have
+# wrapped it (string) in the Mojo::Exception in $@. Only if neither is, the
+# text is all there is.
+sub _failure ($message, $thrown, $failed) {
+  my $caught = _reports($message, $thrown) ? $thrown : undef;
+  return ($caught // $failed->[0], $failed->[1])
+    if $failed
+    && _is_noted_throw($failed)
+    && (_reports($message, $failed->[0])
+      || defined $caught && _is_wrapping($caught, $failed->[0]));
+  return ($caught // $message =~ s/\A[\w\/ ]+? failed: //r,
+    Sentry::Scope::Context->active);
+}
+
+# Thrown anew since it was noted (e.g. the same message by a watcher of the
+# reactor, which runs no callback of the loop), it is another failure. The
+# throws are known only to the die handler.
+sub _is_noted_throw ($failed) {
+  my ($error, undef, $noted) = $failed->@*;
+  my $frames = Sentry::Internal::Stacktrace::Registry->frames_for($error);
+  return
+      defined $frames
+    ? defined $noted && refaddr $frames == refaddr $noted
+    : !defined $noted;
+}
+
+sub _is_wrapping ($caught, $error) {
+  return _is_same(Sentry::Internal::Exception->new(thrown => $caught)->reported,
+    $error);
+}
+
 sub _reports ($message, $error) {
+  return !!0 if !defined $error;
   my $text = "$error";
   return
-    length $message >= length $text && substr($message, -length $text) eq $text;
+       length $text
+    && length $message >= length $text
+    && substr($message, -length $text) eq $text;
 }
 
 # The child is a copy of the process. It ends with POSIX::_exit, which skips
@@ -326,7 +417,16 @@ L<Sentry::Scope/"bind_scopes">.
 Exceptions of callbacks the event loop runs (timers, callbacks of
 non-blocking requests, I/O watchers), which L<Mojo::IOLoop> only warns
 about, are captured as unhandled with the mechanism
-C<auto.function.mojo_reactor>, in the scopes the callback ran in.
+C<auto.function.mojo_reactor>, in the scopes the callback ran in. The
+reactor hands them on as text; they are reported as the exception thrown
+(its type and the frames of its throw), and not if it has been reported
+already in the isolation scope it fails in, e.g. by
+L<Mojolicious::Plugin::SentrySDK>. One whose throw is
+unknown has no stack trace: that of the reactor is the same for every
+error, Sentry groups it by type and value instead. Exceptions leaving a
+L<Mojolicious> application served by Mojolicious's own servers (daemon,
+prefork, hypnotoad) reach the reactor this way, e.g. when the exception
+page fails.
 Exceptions of promise callbacks reject the promise and are not captured
 here. Errors nobody else subscribed to stay fatal (see
 L<Mojo::Reactor/"error">).
@@ -379,6 +479,17 @@ See L<Sentry::Integration::Base/"install">.
 =head2 incompatibility
 
 See L<Sentry::Integration::Base/"incompatibility">.
+
+=head2 note_failure, forget_failure
+
+  Sentry::Integration::MojoIOLoop->note_failure($error);
+  Sentry::Integration::MojoIOLoop->forget_failure;
+
+Internal, for L<Mojolicious::Plugin::SentrySDK>. C<note_failure>: code of
+the SDK saw C<$error> leave the application; if the reactor reports this
+throw next, it is captured in the scopes in effect at the note, as the
+original exception. C<forget_failure> drops the note, e.g. when a request
+starts.
 
 =head1 SPAN ORIGIN
 

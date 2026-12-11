@@ -4,6 +4,7 @@ use Local::Spec;
 use Local::NeedsMojolicious;
 
 use Local::Capture qw(stderr_of);
+use Local::Event   qw(thrown_exception throw_frame);
 use Local::HttpServer;
 use Local::Mock   qw(hide spy stub);
 use Local::Scopes qw(fresh_scopes);
@@ -12,14 +13,16 @@ use Mock::Sentry::Transport::HTTP;
 use Mojo::Exception;
 use Mojo::IOLoop;
 use Mojo::IOLoop::Subprocess;
-use Mojo::JSON qw(false);
+use Mojo::JSON qw(false true);
 use Mojo::Promise;
 use Time::HiRes qw(time);
 use Mojo::UserAgent;
 use Mojolicious::Lite ();
 use Sentry::Client;
 use Sentry::DSN;
+use Sentry::Integration::DieHandler;
 use Sentry::Integration::MojoIOLoop;
+use Sentry::Internal::Stacktrace::Registry;
 use Sentry::Scope;
 use Sentry::Transport::Http;
 use Sentry::Internal::Transport::Delivery::Mojo;
@@ -69,6 +72,12 @@ sub exceptions_sent ($transport) {
       }
     } $transport->events_sent->@*
   ];
+}
+
+# What exceptions_sent has for one exception per event, of level error
+sub errors (@exceptions) {
+  return [map { +{ exception => [$_], level => 'error', tags => undef } }
+      @exceptions];
 }
 
 # Mojo::IOLoop still warns about errors of callbacks
@@ -343,6 +352,153 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
         }];
     };
 
+    # As the reactor reports them: as string, after "I/O watcher failed: "
+    it 'of watchers registered with the reactor, keeping objects' => sub {
+      my $line;
+      Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
+      Mojo::IOLoop->singleton->reactor->timer(
+        0 => sub {
+          $line = __LINE__ + 1;
+          die Mojo::Exception->new('verbose')->trace(0)->verbose(1);
+        }
+      );
+      quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* });
+      });
+
+      my $event = $transport->events_sent->[0];
+      is_deeply {
+        thrown_exception($event)->%{qw(type value mechanism)},
+        throw_frame => { throw_frame($event)->%{qw(function lineno)} },
+        },
+        {
+          type        => 'Mojo::Exception',
+          value       => 'verbose',
+          mechanism   => $unhandled,
+          throw_frame => { function => 'main::__ANON__', lineno => $line },
+        };
+    };
+
+    # Its stack is that of every error: it would group them all into one
+    # issue
+    it 'without the stack of the reactor if the throw is unknown' => sub {
+      Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
+      Mojo::IOLoop->singleton->reactor->timer(0 => sub { die "unknown\n" });
+      quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* });
+      });
+
+      is_deeply thrown_exception($transport->events_sent->[0]),
+        { type => 'Error', value => 'unknown', mechanism => $unhandled };
+    };
+
+    # Mojo::IOLoop subscribes first, to warn
+    it 'also if a warn handler resets $@' => sub {
+      Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
+      Mojo::IOLoop->singleton->reactor->timer(
+        0 => sub { die Mojo::Exception->new('object') });
+      {
+        local $SIG{__WARN__} = sub {
+          eval {1}
+        };
+        run_loop_until(sub { $transport->events_sent->@* });
+      }
+
+      is_deeply exceptions_sent($transport),
+        [{
+          exception => [{
+            type      => 'Mojo::Exception',
+            value     => 'object',
+            mechanism => $unhandled
+          }],
+          level => 'error',
+          tags  => undef,
+        }];
+    };
+
+    # Mojo::EventEmitter runs through the list of subscribers it had
+    it 'without changing the subscribers of the error being emitted' => sub {
+      my $loop = Mojo::IOLoop->new;
+      my $runs = 0;
+      $loop->reactor->on(
+        error => sub (@) {
+          $runs++;
+          $loop->next_tick(sub { });    # subscribes to errors
+        }
+      );
+      $loop->reactor->timer(0    => sub { die "unseen\n" });
+      $loop->reactor->timer(0.01 => sub { die "seen\n" });
+      quietly(sub {
+        $loop->one_tick while $runs < 2;
+      });
+
+      is_deeply [$runs, exceptions_sent($transport)],
+        [
+          2,
+          errors({ type => 'Error', value => 'seen', mechanism => $unhandled })
+        ];
+    };
+
+    # E.g. one of an exception page, caught before it reached the reactor
+    it 'not with the scopes of a failure noted before' => sub {
+      Sentry::Scope->with_scope(sub ($scope) {
+        $scope->set_tag(unit => 'old');
+        Sentry::Integration::MojoIOLoop->note_failure("timeout\n");
+      });
+      Mojo::IOLoop->timer(0 => sub { die "timeout\n" });
+      quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* });
+      });
+
+      is_deeply exceptions_sent($transport),
+        errors({
+          type => 'Error', value => 'timeout', mechanism => $unhandled });
+    };
+
+    it 'unless they were reported already' => sub {
+      my $reported = Mojo::Exception->new('reported');
+      Sentry::Scope->get_current_scope->capture_exception($reported);
+      my $called;
+      Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
+      Mojo::IOLoop->singleton->reactor->timer(0 => sub { die $reported });
+      Mojo::IOLoop->timer(0.01 => sub { $called = 1 });
+      quietly(sub {
+        run_loop_until(sub {$called});
+      });
+
+      is_deeply exceptions_sent($transport),
+        [{
+          exception => [{
+            type      => 'Mojo::Exception',
+            value     => 'reported',
+            mechanism => { type => 'generic', handled => true },
+          }],
+          level => 'error',
+          tags  => undef,
+        }];
+    };
+
+    # Without the die handler, nothing tells a new throw from the one
+    # reported
+    it 'but reports an equal message again' => sub {
+      Sentry::Scope->get_current_scope->capture_exception("recurring\n");
+      Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
+      Mojo::IOLoop->singleton->reactor->timer(0 => sub { die "recurring\n" });
+      quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* >= 2 });
+      });
+
+      is_deeply exceptions_sent($transport),
+        errors(
+          {
+            type      => 'Error',
+            value     => 'recurring',
+            mechanism => { type => 'generic', handled => true }
+          },
+          { type => 'Error', value => 'recurring', mechanism => $unhandled }
+        );
+    };
+
     it 'but leaves rejected promises to their handlers' => sub {
       my $rejected;
       Mojo::Promise->resolve->then(sub { die "promise\n" })
@@ -370,10 +526,12 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
 
     # Returns the error the loop died of, if it did
     my $run_failing_timer = sub {
+      my $sent = $transport->events_sent->@*;
       $loop->timer(0 => sub { die "fatal\n" });
       my $ticks = 0;
       eval {
-        $loop->one_tick while !$transport->events_sent->@* && $ticks++ < 100;
+        $loop->one_tick
+          while $transport->events_sent->@* == $sent && $ticks++ < 100;
         1;
       } or return $@;
       return undef;
@@ -390,11 +548,117 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
         [undef, 1];
     };
 
+    # Ours runs first: one subscribed once is still there
+    it 'leaves errors to a subscriber for once, fatal afterwards' => sub {
+      $loop->reactor->unsubscribe('error');
+      my $handled = 0;
+      $loop->reactor->once(error => sub (@) { $handled++ });
+
+      is_deeply [
+        $run_failing_timer->(), $run_failing_timer->(),
+        $handled,               scalar $transport->events_sent->@*
+        ],
+        [undef, ref($loop->reactor) . ": Timer failed: fatal\n", 1, 2];
+    };
+
     it 'keeps errors fatal nobody else handles' => sub {
       $loop->reactor->unsubscribe('error');
 
       is_deeply [$run_failing_timer->(), scalar $transport->events_sent->@*],
         [ref($loop->reactor) . ": Timer failed: fatal\n", 1];
+    };
+  };
+
+  describe 'with the die handler, which records every throw,' => sub {
+    my $previous;
+    my $unhandled
+      = { type => 'auto.function.mojo_reactor', handled => false };
+
+    before each => sub {
+      $previous = $SIG{__DIE__};
+      Sentry::Internal::Stacktrace::Registry->clear;
+      Sentry::Integration::DieHandler->new->setup_once;
+    };
+
+    after each => sub { $SIG{__DIE__} = $previous };
+
+    # Each failure of the timer is a new throw of the string reported before
+    it 'reports a recurring string every time' => sub {
+      my $fails = sub { die "recurring\n" };
+      Mojo::IOLoop->timer(0 => $fails) for 1 .. 2;
+      quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* >= 2 });
+      });
+
+      is_deeply exceptions_sent($transport),
+        errors(
+          ({ type => 'Error', value => 'recurring', mechanism => $unhandled })
+          x 2);
+    };
+
+    # Captured before it was ever thrown, it counts as reported for its
+    # next throw, in the same scopes only
+    it 'reports a string captured elsewhere when thrown' => sub {
+      Sentry::Scope->with_isolation_scope(sub ($) {
+        Sentry::Scope->get_current_scope->capture_exception("declined\n");
+      });
+      Mojo::IOLoop->timer(0 => sub { die "declined\n" });
+      quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* >= 2 });
+      });
+
+      is_deeply exceptions_sent($transport),
+        errors(
+          {
+            type      => 'Error',
+            value     => 'declined',
+            mechanism => { type => 'generic', handled => true }
+          },
+          { type => 'Error', value => 'declined', mechanism => $unhandled }
+        );
+    };
+
+    # Thrown anew by a watcher of the reactor, which runs no callback of
+    # the loop that would forget the note
+    it 'reports a failure noted before not with its scopes' => sub {
+      my $subscribed;
+      Mojo::IOLoop->next_tick(sub { $subscribed = 1 });
+      run_loop_until(sub {$subscribed});
+      Sentry::Scope->with_scope(sub ($scope) {
+        $scope->set_tag(unit => 'old');
+        eval { die "timeout\n" };
+        Sentry::Integration::MojoIOLoop->note_failure($@);
+      });
+      Mojo::IOLoop->singleton->reactor->timer(0 => sub { die "timeout\n" });
+      quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* });
+      });
+
+      is_deeply exceptions_sent($transport),
+        errors({
+          type => 'Error', value => 'timeout', mechanism => $unhandled });
+    };
+
+    it 'reports none the application captured and rethrew' => sub {
+      my $called;
+      Mojo::IOLoop->timer(
+        0 => sub {
+          eval { die "once\n" };
+          Sentry::Scope->get_current_scope->capture_exception($@);
+          die $@;
+        }
+      );
+      Mojo::IOLoop->timer(0.01 => sub { $called = 1 });
+      quietly(sub {
+        run_loop_until(sub {$called});
+      });
+
+      is_deeply exceptions_sent($transport),
+        errors({
+          type      => 'Error',
+          value     => 'once',
+          mechanism => { type => 'generic', handled => true }
+        });
     };
   };
 

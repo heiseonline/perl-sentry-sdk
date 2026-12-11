@@ -7,6 +7,7 @@ use List::Util                                      qw(any min);
 use Mojo::IOLoop                                    ();
 use Scalar::Util                                    qw(weaken);
 use Sentry::Integration::DieHandler                 ();
+use Sentry::Integration::MojoIOLoop                 ();
 use Sentry::Internal::Runtime                       qw(MOJO PSGI);
 use Sentry::Scope                                   ();
 use Sentry::SDK                                     ();
@@ -14,7 +15,10 @@ use Sentry::Internal::Transport::Delivery::Mojo     ();
 use Sentry::Instrumentation                         qw(guarded);
 use Sentry::Instrumentation::Web::Request           qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Mojo ();
+use Sentry::Internal::Exception                     ();
+use Sentry::Internal::Guard                         ();
 use Sentry::Internal::Stacktrace                    ();
+use Sentry::Internal::Stacktrace::Registry          ();
 use Sub::Util                                       qw(set_subname subname);
 
 # What init loads, before preforking servers fork their workers: an
@@ -121,7 +125,13 @@ sub register ($self, $app, $conf) {
       _in_request_scope(
         $c,
         sub {
+          # Not again in this request, e.g. captured by the application, or
+          # the page failed the same way before. Long-lived exception
+          # objects (e.g. in a constant) may be reported by every request.
           guarded(sub {
+            return
+              if Sentry::Internal::Exception->new(thrown => $exception)
+              ->is_reported(Sentry::Scope->get_isolation_scope);
             Sentry::Scope->get_current_scope->capture_exception(
               $exception,
               {
@@ -129,7 +139,23 @@ sub register ($self, $app, $conf) {
               }
             );
           }) if defined $exception;
-          $reply_exception->($c, $exception, @args);
+
+          # Rendering the page may fail, too: the exception leaves the
+          # application, the reactor reports it (see
+          # Sentry::Integration::MojoIOLoop). Mojolicious calls this outside
+          # of around_dispatch, with its own die handler hiding ours. Taken
+          # before: a string thrown again replaces the frames of its throw.
+          my $shown
+            = defined $exception && guarded(sub { _failure_of($exception) });
+          return Sentry::Internal::Guard->call(
+            sub {
+              Sentry::Integration::DieHandler->in_front(
+                sub { $reply_exception->($c, $exception, @args) });
+            },
+            sub ($failed, $error) {
+              _on_failed_exception_page($error, $shown) if defined $error;
+            }
+          );
         }
       );
     }
@@ -223,6 +249,9 @@ sub _send_due ($server) {
 # Each request is a trace of its own. Breadcrumbs and spans recorded
 # outside of requests (e.g. by timers) belong to no request.
 sub _start_request ($c, $isolation) {
+  # Not a failure of this request, see _on_failed_exception_page
+  Sentry::Integration::MojoIOLoop->forget_failure;
+
   # Sent in the background, nothing to hold back
   my $req    = $c->req;
   my $server = _server($req);
@@ -285,6 +314,7 @@ sub _watch_client ($tx) {
 }
 
 sub _after_dispatch ($c, $request) {
+  Sentry::Integration::MojoIOLoop->forget_failure;
 
   # Static files would outnumber the requests of the application
   return $request->drop_span if $c->stash->{'mojo.static'};
@@ -349,6 +379,24 @@ sub _route_name ($route) {
   my $methods = $route->can('methods') ? $route->methods : $route->via;
   return ($methods && $methods->@* ? join('|', $methods->@*) : 'ANY') . ' '
     . ($route->to_string || '/');
+}
+
+# Failing again the same way, e.g. in a layout both pages use, is no
+# failure of its own. Others are reported by the reactor, in the request.
+sub _on_failed_exception_page ($error, $shown) {
+  Sentry::Internal::Stacktrace::Registry->mark_reported($error,
+    Sentry::Scope->get_isolation_scope)
+    if $shown && ($shown eq (_failure_of($error) // ''));
+  Sentry::Integration::MojoIOLoop->note_failure($error);
+  return;
+}
+
+# Type, message and place of the throw; undef if the place is unknown: the
+# same message from elsewhere is another failure
+sub _failure_of ($thrown) {
+  my $exception = Sentry::Internal::Exception->new(thrown => $thrown);
+  my $frame     = ($exception->caller_frames // [])->[0] or return undef;
+  return join "\0", $exception->type, $exception->message, $frame->@[1, 2];
 }
 
 sub _in_request_scope ($c, $cb) {
@@ -419,6 +467,17 @@ were thrown), as without Mojolicious, although Mojolicious wraps them in
 L<Mojo::Exception> objects; the same failure groups into the same issue
 under any server. A L<Mojo::Exception> the application throws itself keeps
 its type.
+
+An exception the application captured itself in the request's isolation
+scope before rendering it with C<reply.exception> is not reported again;
+one captured in a nested C<with_isolation_scope>, C<new_trace> or
+C<continue_trace> (see L<Sentry::SDK>) is. If rendering
+the exception page fails as well, the exception leaves the application.
+Under Mojolicious's own servers (daemon, prefork, hypnotoad, L<Test::Mojo>)
+L<Sentry::Integration::MojoIOLoop> reports it in the request's scopes,
+unless it is the same failure again (same type, message and place of the
+throw, e.g. of a layout both pages use); under PSGI or CGI the server gets
+it.
 
 The request data (URL, headers, form parameters) is collected and scrubbed
 only when an event or a recorded root span needs it; root spans carry

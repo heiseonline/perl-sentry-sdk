@@ -5,6 +5,7 @@ use Sentry::Instrumentation qw(guarded);
 
 use B                                        ();
 use Carp                                     qw(croak);
+use Hash::Util::FieldHash                    qw(fieldhash);
 use List::Util                               qw(any);
 use Sentry::Internal::Exception              ();
 use Sentry::Internal::Guard                  ();
@@ -32,6 +33,10 @@ use constant _UNCAUGHT_MECHANISM =>
 # the SDK (`ref $@`, `$@ eq ...`). A handler installed before is called
 # afterwards.
 my $Handler;    # ours, once installed
+
+# Every handler of ours, also those in_front sets for a while: one in front
+# already needs no other, which would record each die twice
+fieldhash my %Ours;
 
 # autodie names the place of its exceptions as perl does, without the
 # final dot
@@ -62,7 +67,7 @@ sub setup_once ($self) {
 }
 
 sub _handler_before ($previous) {
-  return sub {
+  my $handler = sub {
     my ($exception) = @_;
 
     # The innermost frame is the die itself
@@ -80,6 +85,8 @@ sub _handler_before ($previous) {
       && _is_mojolicious($previous_code);
     return $previous_code->(@_);
   };
+  $Ours{$handler} = 1;
+  return $handler;
 }
 
 # Mojolicious's handler wraps every string exception in a Mojo::Exception,
@@ -128,8 +135,10 @@ sub _on_die ($exception, $frames) {
     Sentry::Internal::Stacktrace::Registry->record($exception, $frames,
       $local_variables && sub { $local_variables->capture($frames) });
 
-    # Also when the application rethrows it once more
-    Sentry::Internal::Stacktrace::Registry->mark_reported($exception)
+    # Also when the application rethrows it once more. Before its wrapping
+    # is recorded: the exception in $@ it may wrap was not reported with it.
+    Sentry::Internal::Stacktrace::Registry->mark_reported($exception,
+      Sentry::Scope->get_isolation_scope)
       if $Rethrowing_reported;
     _record_wrapping($exception, $caught, $frames) if !ref $exception;
 
@@ -283,9 +292,7 @@ sub register_rethrowing_sub ($class, $subroutine, $prefix) {
 sub to_front ($class) {
   my $current = $SIG{__DIE__};
   return
-       if !$Handler
-    || $class->is_disabled
-    || (ref $current && $current == $Handler);
+    if !$Handler || $class->is_disabled || (ref $current && $Ours{$current});
 
   $Handler = _handler_before($current);
   $SIG{__DIE__} = $Handler;                    ## no critic (Variables::RequireLocalizedPunctuationVars)
@@ -311,9 +318,7 @@ sub handler_in_front ($class) {
 sub _handler_in_front ($class) {
   my $current = $SIG{__DIE__};
   return undef
-    if !$Handler
-    || $class->is_disabled
-    || (ref $current && $current == $Handler);
+    if !$Handler || $class->is_disabled || (ref $current && $Ours{$current});
   return _handler_before($current);
 }
 

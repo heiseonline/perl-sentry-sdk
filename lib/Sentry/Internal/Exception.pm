@@ -219,6 +219,21 @@ sub _complete_frames (@frames) {
   return @complete ? \@complete : undef;
 }
 
+# Whether this throw was reported (with $unit, in that unit, see
+# Sentry::Internal::Stacktrace::Registry->mark_reported), also as the string
+# a die handler wrapped. Strings have no identity: only the die handler,
+# recording every throw, tells one from an equal message reported before;
+# without it, a recurring error would count as reported.
+sub is_reported ($self, $unit = undef) {
+  return any { _is_reported_throw($_, $unit) } $self->thrown, $self->reported;
+}
+
+sub _is_reported_throw ($thrown, $unit) {
+  return Sentry::Internal::Stacktrace::Registry->is_reported($thrown, $unit)
+    && (ref $thrown
+      || Sentry::Internal::Stacktrace::Registry->frames_for($thrown));
+}
+
 # The variables of the frames where the exception was thrown, see
 # Sentry::Internal::Stacktrace::LocalVariables
 sub local_variables ($self) {
@@ -472,6 +487,27 @@ The exception that caused this one and the name of what it was found
 through (the C<source> of the chained exception).
 
 =back
+
+=head2 is_reported
+
+  return if Sentry::Internal::Exception->new(thrown => $error)->is_reported;
+  return if $exception->is_reported(Sentry::Scope->get_isolation_scope);
+
+Whether this throw of the exception, or of the string it wraps (see
+L</"DESCRIPTION">), has been captured, e.g. by another integration that
+saw it first. Without a unit, captured anywhere; with a unit (e.g. an
+isolation scope), captured in it, see C<mark_reported> of
+C<Sentry::Internal::Stacktrace::Registry>: an object living longer than a
+request may be reported by every request. Marked without a unit, it does
+not count as reported in a unit.
+
+A string counts only if the die handler recorded its throw: an equal
+message thrown again is a new error. If the die handler did not see the
+new throw (e.g. code with a C<local $SIG{__DIE__}>), it is taken for the
+earlier one and counts as reported. A string captured before it was ever
+thrown counts as reported for its next throw (C<capture_exception($e);
+die $e>). An object counts as long as it lives, unless the die handler
+saw it thrown anew.
 
 =head2 without_place
 

@@ -4,6 +4,8 @@ use Local::Spec;
 
 use Local::Capture qw(capture);
 use Sentry::Internal::Guard;
+use Sentry::Internal::Stacktrace::Registry;
+use Sentry::Scope;
 
 describe 'Sentry::Internal::Guard->call' => sub {
   my @calls;
@@ -132,5 +134,27 @@ describe 'With the die handler of the SDK, Sentry::Internal::Guard->call' =>
       ["1,again\n\n", 0];
     };
   };
+
+describe 'Sentry::Internal::Guard->capturing' => sub {
+  it 'marks the exception reported in the isolation scope it failed in' =>
+    sub {
+      my $error = bless {}, 'My::Error';
+      my ($in_isolation, $in_other);
+      Sentry::Scope->with_isolation_scope(sub ($isolation) {
+        eval {
+          Sentry::Internal::Guard->capturing(sub { die $error }, sub (@) { });
+        };
+        $in_isolation
+        = Sentry::Internal::Stacktrace::Registry->is_reported($error,
+          $isolation);
+      });
+      Sentry::Scope->with_isolation_scope(sub ($other) {
+        $in_other
+        = Sentry::Internal::Stacktrace::Registry->is_reported($error, $other);
+      });
+
+      is_deeply [$in_isolation, $in_other], [!!1, !!0];
+    };
+};
 
 runtests;

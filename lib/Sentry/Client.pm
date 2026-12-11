@@ -1,10 +1,10 @@
 package Sentry::Client;
 use Sentry::Internal::Base -base;
 
-use Sentry::Internal::JSON                           qw(false true);
 use Sentry::Internal::Client::Buffers                ();
 use Sentry::Internal::Client::EventPipeline          ();
 use Sentry::Internal::Client::EventPipeline::Capture ();
+use Sentry::Internal::Client::ExceptionEvent         ();
 use Sentry::Internal::Client::Integrations           ();
 use Sentry::Internal::Event::Feedback                ();
 use Sentry::Internal::ReleaseHealth                  ();
@@ -16,7 +16,6 @@ use List::Util                                       qw(max);
 use Scalar::Util                                     qw(blessed);
 use Sentry::Internal::Deadline                       ();
 use Sentry::DSN                                      ();
-use Sentry::Internal::Exception                      ();
 use Sentry::Internal::Tracing::PropagationTargets    ();
 use Sentry::Instrumentation::Patcher                 ();
 use Sentry::Internal::Logger                         qw(logger);
@@ -239,57 +238,10 @@ sub capture_event ($self, $event, $hint = undef, $scope = undef) {
   return $self->_capture_event($event, $hint, $scope);
 }
 
-# The exception and its causes become exception values, oldest first. A
-# chain is linked by exception_id/parent_id, the most recent one has id 0.
+# The exception and its causes, see Sentry::Internal::Client::ExceptionEvent
 sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
-  my %mechanism = (type => 'generic', (($hint // {})->{mechanism} // {})->%*);
-  $mechanism{handled} = ($mechanism{handled} // 1) ? true : false;
-
-  my @chain = Sentry::Internal::Exception->new(thrown => $exception)->chain;
-  my @values;
-  for my $id (0 .. $#chain) {
-    my $value = $self->_exception_value($chain[$id], $id == 0);
-
-    $value->{mechanism}
-      = { %mechanism, @chain > 1 ? (exception_id => $id) : () };
-    $value->{mechanism}->@{qw(type source parent_id)}
-      = ('chained', $chain[$id]->source, $id - 1)
-      if $id > 0;
-
-    unshift @values, $value;
-  }
-
-  return {
-    event_id  => $hint && $hint->{event_id},
-    level     => ($hint && $hint->{level}) || Sentry::Severity::ERROR,
-    exception => { values => \@values },
-  };
-}
-
-sub _exception_value ($self, $exception, $is_captured) {
-  my $stacktrace = $self->_stacktrace_of($exception, $is_captured);
-  my $module     = $exception->module;
-  return {
-    type  => $exception->type,
-    value => $exception->value,
-    defined $module                        ? (module     => $module)     : (),
-    $stacktrace && $stacktrace->frames->@* ? (stacktrace => $stacktrace) : (),
-  };
-}
-
-# Without a known stack the best we have is the capturing call site, which
-# an exception of other languages would have in its traceback, too
-sub _stacktrace_of ($self, $exception, $is_captured) {
-  my $frames = $exception->caller_frames
-    or return $is_captured ? $self->current_stacktrace : undef;
-
-  my $local_variables = $self->local_variables;
-  return Sentry::Internal::Stacktrace->new(
-    caller_frames   => $frames,
-    local_variables => $local_variables
-      && $local_variables->admit($exception->local_variables),
-    $self->stacktrace_options,
-  );
+  return Sentry::Internal::Client::ExceptionEvent->new(client => $self)
+    ->event($exception, $hint);
 }
 
 # The frames are live: their variables are taken here
@@ -327,9 +279,11 @@ has local_variables => sub ($self) {
     origin => $self->_origin);
 };
 
-# Rethrown, the exception may end the program: it is reported once
+# Rethrown, the exception may end the program: it is reported once. In the
+# isolation scope in effect: $scope is the merged data of the scopes.
 sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
-  Sentry::Internal::Stacktrace::Registry->mark_reported($exception);
+  Sentry::Internal::Stacktrace::Registry->mark_reported($exception,
+    Sentry::Scope->get_isolation_scope);
   $hint = { original_exception => $exception, ($hint // {})->%* };
   my $event = $self->event_from_exception($exception, $hint);
 
@@ -730,7 +684,8 @@ server forks its workers.
 
 =head2 event_from_message, event_from_exception
 
-The event data of a message or an exception.
+The event data of a message or an exception. If the throw of the exception
+is unknown, the outermost exception value gets the stack of the capture.
 
 =head2 stacktrace_options
 

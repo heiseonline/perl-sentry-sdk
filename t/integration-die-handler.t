@@ -2,6 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Mock qw(spy);
+
 use Carp qw(croak);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Internal::JSON qw(decode_json encode_json);
@@ -174,6 +176,21 @@ describe 'Sentry::Integration::DieHandler' => sub {
 
       eval { die "boom\n" };
       is_deeply [\@seen, $@], [["boom\n"], "boom\n"];
+    };
+
+    # E.g. Mojolicious::Plugin::SentrySDK around a request and around an
+    # exception page rendered in it
+    it 'records each die once when put in front again' => sub {
+      install_handler();
+      my $records = spy('Sentry::Internal::Stacktrace::Registry', 'record');
+      local $SIG{__DIE__} = sub { };
+      Sentry::Integration::DieHandler->in_front(sub {
+        Sentry::Integration::DieHandler->in_front(sub {
+          eval { die "boom\n" }
+        });
+      });
+
+      is_deeply [map { $_->[1] } $records->calls->@*], ["boom\n"];
     };
 
     it 'lets the previous handler replace the exception' => sub {
