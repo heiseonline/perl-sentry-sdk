@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception throw_frames);
 use Local::Spec;
 
 use Carp ();
@@ -44,7 +45,7 @@ sub frames_of ($exception) {
   $Transport->clear;
   Sentry::SDK->capture_exception($exception);
   my $event = decode_json(encode_json($Transport->events->[0]));
-  return $event->{exception}{values}[-1]{stacktrace}{frames};
+  return throw_frames($event);
 }
 
 # Like URI, an object whose string is a URL
@@ -123,7 +124,7 @@ describe 'Local variables of the place an event is captured at' => sub {
     init();
 
     is_deeply captured_variables(
-      sub ($event) { $event->{exception}{values}[-1]{stacktrace} },
+      sub ($event) { thrown_exception($event)->{stacktrace} },
       sub { Sentry::SDK->capture_exception(bless {}, 'My::NeverThrown') }
       ),
       \@At_capture;

@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception);
 use Local::Spec;
 
 use Local::NeedsMojolicious;
@@ -34,7 +35,7 @@ sub app_initializing ($where) {
 sub summary ($sentry) {
   return {
     events => [
-      map { [$_->{release}, $_->{exception}{values}[-1]{value}] }
+      map { [$_->{release}, thrown_exception($_)->{value}] }
         $sentry->events->@*
     ],
     root_spans => [map { $_->{name} } $sentry->root_spans->@*],

@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception);
 use Local::Hermetic;
 use Sentry::Internal::Base;
 
@@ -21,7 +22,7 @@ sub run_script ($code) {
     $? >> 8;
   };
   my @events = map {
-    my $exception = $_->{exception}{values}[-1];
+    my $exception = thrown_exception($_);
     {
       environment => $_->{environment},
       value       => $exception->{value},

@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception);
 use Local::Spec;
 
 use Local::Scopes qw(fresh_scopes);
@@ -138,12 +139,12 @@ describe 'Sentry::Test' => sub {
 
     is_deeply [
       [
-        map { $_->{message} // $_->{exception}{values}[-1]{value} }
+        map { $_->{message} // thrown_exception($_)->{value} }
           $sentry->events->@*
       ],
       [map { $_->{name} } $sentry->spans->@*],
       [map { $_->{name} } $sentry->root_spans->@*],
-      $sentry->last_event->{exception}{values}[-1]{value},
+      thrown_exception($sentry->last_event)->{value},
       [map { [map { $_->type } $_->items->@*] } $sentry->envelopes->@*],
       ],
       [

@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception throw_frame);
 use Local::Spec;
 
 use CGI;
@@ -317,9 +318,8 @@ sub post_request (%env) {
 sub summaries () {
   return [
     map { {
-      type    => $_->{type} // 'event',
-      message => $_->{message}
-        // ($_->{exception} && $_->{exception}{values}[-1]{value}),
+      type        => $_->{type}    // 'event',
+      message     => $_->{message} // thrown_exception($_)->{value},
       transaction => _is_root($_) ? $_->{name} : $_->{transaction},
       status      => status($_),
       user        => _is_root($_) ? $_->{attributes}{'user.id'} : $_->{user},
@@ -896,8 +896,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies');
 
       is_deeply [
-        events->[0]{exception}{values}[-1]{stacktrace}{frames}[-1]
-          ->@{qw(function lineno)},
+        throw_frame(events->[0])->@{qw(function lineno)},
         events->[1]{type},
         ],
         ['My::Application::dies', My::Application::DIES_LINE, 'root'];
@@ -932,12 +931,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         1;
       } and fail 'run must die';
 
-      is_deeply [
-        map {
-          $_->{exception}{values}[-1]{stacktrace}{frames}[-1]
-            ->@{qw(function lineno)}
-        } grep { !$_->{type} } events->@*
-        ],
+      is_deeply [map { throw_frame($_)->@{qw(function lineno)} }
+        grep { !$_->{type} } events->@*],
         ['My::Application::dies', My::Application::DIES_LINE];
     };
 
@@ -972,7 +967,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies');
 
       # A JSON boolean: as which value it compares depends on the JSON module
-      is_deeply events->[0]{exception}{values}[-1]{mechanism},
+      is_deeply thrown_exception(events->[0])->{mechanism},
         { $mechanism->%*, handled => false };
     };
 
@@ -982,7 +977,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
       is_deeply [
         [map { $_->{type} // 'event' } events->@*],
-        events->[0]{exception}{values}[-1]{value},
+        thrown_exception(events->[0])->{value},
         $hints[0]{mechanism},
         status(events->[1]),
         events->[1]{name},
@@ -1001,7 +996,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       eval { run_app('My::ApplicationDyingInPrerun'); 1 }
         and fail 'run must die';
 
-      my $exception = events->[0]{exception}{values}[-1];
+      my $exception = thrown_exception(events->[0]);
       is_deeply {
         value => $exception->{value},
         frame =>
@@ -1020,14 +1015,14 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       eval { run_app('My::ApplicationDyingInNestedHook'); 1 }
         and fail 'run must die';
 
-      is events->[0]{exception}{values}[-1]{value}, 'nested failed';
+      is thrown_exception(events->[0])->{value}, 'nested failed';
     };
 
     it 'in callbacks keep the message of CGI::Application if unseen' => sub {
       eval { run_app('My::ApplicationDyingInPrerunUnseen'); 1 }
         and fail 'run must die';
 
-      is events->[0]{exception}{values}[-1]{value},
+      is thrown_exception(events->[0])->{value},
         "Error executing class callback in prerun stage: unseen prerun failure";
     };
 
@@ -1037,7 +1032,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         eval { run_app('My::ApplicationDyingInPrerunWithObject'); 1 }
         and fail 'run must die';
 
-        like events->[0]{exception}{values}[-1]{value},
+        like thrown_exception(events->[0])->{value},
         qr/\AError executing class callback in prerun stage: My::PrerunError=/;
       };
   };

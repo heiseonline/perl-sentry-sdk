@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception throw_frames throw_frame);
 use Local::Spec;
 
 use CGI;
@@ -297,10 +298,6 @@ sub run_app ($class, %env) {
   return $response;
 }
 
-sub _exception ($event) {
-  return $event->{exception} ? $event->{exception}{values}[-1] : {};
-}
-
 # The events and root spans (type root, attributes as plain values) sent,
 # in this order
 sub sent () {
@@ -339,8 +336,8 @@ sub summaries () {
     map { {
       type      => $_->{type} // 'event',
       name      => _is_root($_) ? $_->{name} : $_->{transaction},
-      message   => $_->{message} // _exception($_)->{value},
-      mechanism => _exception($_)->{mechanism}{type},
+      message   => $_->{message} // thrown_exception($_)->{value},
+      mechanism => thrown_exception($_)->{mechanism}{type},
       status    => _is_root($_) ? $_->{status} : undef,
     } } sent()->@*
   ];
@@ -574,7 +571,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         and fail 'run must die';
     }
 
-    is_deeply [map { _exception($_)->{stacktrace}{frames}[-1]{function} }
+    is_deeply [map { throw_frame($_)->{function} }
       grep { !$_->{type} } sent()->@*],
       [
         'My::Callbacks::start (run mode)',
@@ -779,7 +776,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       and fail 'run must die';
 
     my ($event) = grep { $_->{exception} } sent()->@*;
-    my @frames = _exception($event)->{stacktrace}{frames}->@*;
+    my @frames = throw_frames($event)->@*;
     is_deeply [map { $_->{function} } @frames[-4 .. -1]],
       [map {"My::Plain::$_"} qw(throws level1 level2 level3)];
   };

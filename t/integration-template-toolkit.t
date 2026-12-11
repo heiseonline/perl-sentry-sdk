@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception);
 use Local::Spec;
 
 BEGIN {
@@ -356,7 +357,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       run_app(QUERY_STRING => 'rm=fails');
 
       my ($event) = $transport->events->@*;
-      my $exception = $event->{exception}{values}[-1];
+      my $exception = thrown_exception($event);
 
       # The run mode renders with the plugin's tt_process, which dies: the
       # templates are what tells the errors of run modes apart

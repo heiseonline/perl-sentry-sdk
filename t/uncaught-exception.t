@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Event qw(thrown_exception);
 use Local::Hermetic;
 use Sentry::Internal::Base;
 
@@ -502,7 +503,7 @@ PERL
     for my $case (sort keys %startup) {
       is_deeply [
         map {
-          my $exception = $_->{exception}{values}[-1];
+          my $exception = thrown_exception($_);
           [
             $exception->{mechanism}{type},
             !!(
