@@ -14,6 +14,7 @@ use URI;
 use POSIX ();
 use Scalar::Util 'looks_like_number';
 use Sentry::Client;
+use Sentry::Transport::Memory;
 use Sentry::Internal::Stacktrace::Registry;
 use Sentry::DataScrubber;
 use Sentry::Scope;
@@ -1399,6 +1400,26 @@ describe 'Sentry::Client' => sub {
       my $flushed = $client->flush(3);
 
       is_deeply [$flushed, $transport->flushes], [1, [3]];
+    };
+  };
+
+  describe 'buffers' => sub {
+    # Relay rejects an empty trace header, as it would without one
+    it 'sends spans without trace header once the client is gone' => sub {
+      my $memory = Sentry::Transport::Memory->new;
+      my $gone   = Sentry::Client->new(
+        transport => $memory,
+        _options  => { dsn => 'https://public@o42.ingest.example.com/1' }
+      );
+      my $buffers = $gone->buffers;
+      my $payload = { trace_id => 'a' x 32, span_id => 'b' x 16 };
+      $buffers->add(span => { payload => $payload, root => undef });
+      undef $gone;
+      $buffers->send_all;
+
+      is_deeply [map { [$_->headers->{trace}, $_->items->[0]->payload] }
+          $memory->envelopes->@*],
+        [[undef, { version => 2, items => [$payload] }]];
     };
   };
 

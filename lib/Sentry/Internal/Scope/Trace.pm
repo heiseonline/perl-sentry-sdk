@@ -57,8 +57,8 @@ sub of_events ($scope, $client) {
 
 # The dynamic sampling context of that trace if it is the one of
 # $trace_id, for the envelope header of an event linked by it. Compared by
-# the trace, not by the context: one frozen from incoming baggage may lack
-# the trace id.
+# the trace, not by the context: an incoming one may spell the trace id in
+# upper case.
 sub dynamic_sampling_context_of ($scope, $client, $trace_id) {
   my $trace = of_events($scope, $client);
   return undef

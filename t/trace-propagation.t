@@ -226,6 +226,29 @@ describe 'Continuing a trace' => sub {
         [$expected, $expected];
     };
 
+    # E.g. of a proxy that sets sentry- baggage of its own
+    it 'is made as without incoming baggage for an incomplete one' => sub {
+      init(traces_sample_rate => 1);
+      $continued->(
+        TRACE_ID . '-' . SPAN_ID . '-1',
+        'sentry-environment=prod,sentry-release=x,sentry-sample_rand=0.5'
+      );
+      my $expected = {
+        trace_id    => TRACE_ID,
+        public_key  => 'public',
+        org_id      => '42',
+        release     => '2.0',
+        environment => 'staging',
+        transaction => 'job',
+        sample_rate => '1',
+        sampled     => 'true',
+        sample_rand => '0.500000',
+      };
+
+      is_deeply [map { $_->headers->{trace} } $transport->envelopes->@*],
+        [$expected, $expected];
+    };
+
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#incoming-trace-without-dsc:
 # sampled and rate of the root span's decision, also if an error before it
 # froze the context
@@ -528,7 +551,7 @@ describe 'get_traceparent() and get_baggage()' => sub {
       );
     };
     my $deferred_baggage = join ',', 'sentry-trace_id=' . TRACE_ID,
-      'sentry-public_key=public',  'sentry-org_id=42',
+      'sentry-public_key=' . HEAD_PUBLIC_KEY, 'sentry-org_id=42',
       'sentry-release=head%401.0', 'sentry-environment=prod',
       'sentry-sample_rate=0.25',   'sentry-sample_rand=0.654321';
     my $propagated = sub () {
@@ -569,7 +592,7 @@ describe 'get_traceparent() and get_baggage()' => sub {
           sub ($scope) {
             my %negative = (
               trace_id    => TRACE_ID,
-              public_key  => 'public',
+              public_key  => HEAD_PUBLIC_KEY,
               org_id      => '42',
               release     => 'head@1.0',
               environment => 'prod',

@@ -10,12 +10,13 @@ use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Test::Mojo;
 
-# Two services in one process: the frontend calls the backend over HTTP
+# Two services in one process: the frontend calls the backend over HTTP.
+# The backend takes the frontend's DSC only with a key Relay would take.
 my $transport = Sentry::Transport::Memory->new;
 Sentry::SDK->init({
-  dsn                => 'https://public@o42.ingest.example.com/1',
-  transport          => $transport,
-  release            => '1.0',
+  dsn       => 'https://' . ('frontend' x 4) . '@o42.ingest.example.com/1',
+  transport => $transport,
+  release   => '1.0',
   traces_sample_rate => 1,
 
   # Not the requests of the test, which would make it the head of the trace

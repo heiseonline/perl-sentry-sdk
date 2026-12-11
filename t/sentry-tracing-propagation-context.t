@@ -7,6 +7,12 @@ use Local::IncomingTrace qw(:all);
 use Sentry::Client;
 use Sentry::Internal::Tracing::PropagationContext;
 
+# What a head's baggage has at least
+use constant HEAD_BAGGAGE => 'sentry-trace_id='
+  . TRACE_ID
+  . ',sentry-public_key='
+  . HEAD_PUBLIC_KEY;
+
 sub incoming (%args) {
   return Sentry::Internal::Tracing::PropagationContext->from_incoming(%args);
 }
@@ -97,7 +103,9 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
       my @rands = map {
         my $context = incoming(
           sentry_trace => TRACE_ID . '-' . SPAN_ID . "-$_",
-          baggage      => 'sentry-sample_rate=0.25,sentry-sample_rand=1.5'
+          baggage      => HEAD_BAGGAGE
+            . ',sentry-sample_rate=0.25'
+            . ',sentry-sample_rand=1.5'
         );
         [
           $context->sample_rand,
@@ -118,7 +126,7 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
     it 'keeps sample_rand below 1' => sub {
       my $context = incoming(
         sentry_trace => TRACE_ID . '-' . SPAN_ID . '-0',
-        baggage      => 'sentry-sample_rate=1'
+        baggage      => HEAD_BAGGAGE . ',sentry-sample_rate=1'
       );
 
       is_deeply [
@@ -136,6 +144,48 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
       );
 
       is $context->dynamic_sampling_context($client)->{release}, undef;
+    };
+
+    # Relay rejects spans whose context lacks either
+    it 'makes its own dynamic sampling context instead of one without'
+      . ' valid trace_id or public_key' => sub {
+        my $client     = Sentry::Client->new(_options => { dsn => DSN });
+        my $context_of = sub ($baggage) {
+          return incoming(
+            sentry_trace => TRACE_ID . '-' . SPAN_ID . '-1',
+            baggage      => $baggage
+          )->dynamic_sampling_context($client);
+        };
+        my $own = {
+          trace_id    => TRACE_ID,
+          public_key  => 'public',
+          org_id      => '42',
+          environment => 'production',
+          sample_rate => '1',
+          sampled     => 'true',
+          sample_rand => '0.123456',
+        };
+
+        is_deeply [
+          $context_of->(INCOMING_BAGGAGE =~ s/,sentry-trace_id=\w+//r),
+          $context_of->(INCOMING_BAGGAGE =~ s/,sentry-public_key=\w+//r),
+          $context_of->(INCOMING_BAGGAGE =~ s/(sentry-public_key=)\w+/$1/r),
+          $context_of->(INCOMING_BAGGAGE =~ s/(sentry-public_key=\w+)/$1x/r),
+          $context_of->(
+            INCOMING_BAGGAGE =~ s/(sentry-public_key=)\w/$1%C3%A4/r
+          ),
+        ],
+        [($own) x 5];
+      };
+
+    it 'passes on an incoming trace_id in lower case' => sub {
+      my $client  = Sentry::Client->new(_options => { dsn => DSN });
+      my $context = incoming(
+        sentry_trace => TRACE_ID . '-' . SPAN_ID . '-1',
+        baggage      => INCOMING_BAGGAGE =~ s/(sentry-trace_id=)(\w+)/$1\U$2/r
+      );
+
+      is_deeply $context->dynamic_sampling_context($client), INCOMING_CONTEXT;
     };
 
     # https://develop.sentry.dev/sdk/foundations/trace-propagation/

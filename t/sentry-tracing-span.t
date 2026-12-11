@@ -1,6 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
+use Local::IncomingTrace qw(HEAD_PUBLIC_KEY);
 
 use Local::Capture         qw(debug_log_of stderr_of);
 use Local::Fork            qw(in_child);
@@ -1294,7 +1295,9 @@ describe 'Spans' => sub {
               baggage        => 'sentry-trace_id='
               . trace_id(7)
               . ',sentry-sample_rate=0.5,sentry-sample_rand=0.25'
-              . ',sentry-public_key=caller,sentry-transaction=GET%20%2F',
+              . ',sentry-public_key='
+              . HEAD_PUBLIC_KEY
+              . ',sentry-transaction=GET%20%2F',
             },
             sub ($) {
               Sentry::SDK->start_span({ name => 'job' })->end;
@@ -1305,7 +1308,7 @@ describe 'Spans' => sub {
             trace_id    => trace_id(7),
             sample_rate => '0.5',
             sample_rand => '0.25',
-            public_key  => 'caller',
+            public_key  => HEAD_PUBLIC_KEY,
             transaction => 'GET /',
           };
         };

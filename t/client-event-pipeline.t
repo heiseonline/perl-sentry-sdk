@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(stderr_of);
-use Local::Mock    qw(stub);
+use Local::Capture       qw(stderr_of);
+use Local::Mock          qw(stub);
+use Local::IncomingTrace qw(HEAD_PUBLIC_KEY);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Internal::Client::EventPipeline;
@@ -103,8 +104,10 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
       $scope->propagation_context(
         Sentry::Internal::Tracing::PropagationContext->from_incoming(
           sentry_trace => "$trace_id-bbbbbbbbbbbbbbbb-1",
-          baggage      =>
-          'sentry-sample_rate=0.5,sentry-sample_rand=0.250000,sentry-release=head',
+          baggage      => "sentry-trace_id=$trace_id,sentry-public_key="
+          . HEAD_PUBLIC_KEY
+          . ',sentry-sample_rate=0.5,sentry-sample_rand=0.250000'
+          . ',sentry-release=head',
         )
       );
       $client->capture_message($_, undef, undef, $scope)
@@ -119,6 +122,8 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
       [
         [
           {
+            trace_id    => $trace_id,
+            public_key  => HEAD_PUBLIC_KEY,
             sample_rate => '0.5',
             sample_rand => '0.250000',
             release     => 'head'
