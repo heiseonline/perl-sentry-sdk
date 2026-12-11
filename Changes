@@ -3,6 +3,12 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Frames of templates whose line the engine's error message names
+    (compile errors of Mojo::Template, parse errors of Template Toolkit,
+    errors of HTML::Template) send their line as number: Sentry dropped
+    it, as text, with a processing error ("expected an unsigned
+    integer"). A line that is no line number is left out.
+
   - A GraphQL request that failed no longer becomes the request of the
     events captured afterwards in the unit of work, but their context
     graphql_request (method, url, query_string, operation_name,

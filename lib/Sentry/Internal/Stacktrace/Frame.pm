@@ -6,9 +6,29 @@ use Sentry::Internal::SourceFileRegistry ();
 
 # abs_path is the file as perl knows it, filename its display name; a
 # template's frame may have no file and no line
-has [qw(module abs_path filename line function in_app vars)];
+has [qw(module abs_path filename function in_app vars)];
+has line                   => undef;    # a number, see _line_number
 has include_source_context => 1;
 has _source_file_registry  => sub { Sentry::Internal::SourceFileRegistry->new };
+
+sub new ($class, @args) {
+  my $self = $class->SUPER::new(@args);
+  $self->{line} = _line_number($self->{line});
+  return $self;
+}
+
+sub line ($self, @value) {
+  return $self->{line} if !@value;
+  $self->{line} = _line_number($value[0]);
+  return $self;
+}
+
+# Template engines name lines in their messages: as text, which JSON would
+# send as such, while Relay takes only unsigned integers. Other text is no
+# line, nor are digits beyond what a double holds exactly.
+sub _line_number ($line) {
+  return defined $line && $line =~ /\A[0-9]{1,15}\z/ ? 0+ $line : undef;
+}
 
 sub to_payload ($self) {
   my %frame = (
