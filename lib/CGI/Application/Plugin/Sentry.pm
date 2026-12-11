@@ -300,11 +300,15 @@ the route that matched with a route resolver: a code reference given to
 the integration, called with the application object as the request
 begins (source C<route>); the SDK's names after the run mode don't replace
 it. Where the application starts the request, as a CGI script without the
-CGI integration or a PSGI application without middleware,
+CGI integration or a PSGI application of its own without middleware,
 L<Sentry::SDK/traces_sampler> and L<Sentry::SDK/ignore_spans> see the
-route. Under a server integration (FastCGI, mod_perl, CGI, Plack), the
+route. Under a server integration (FastCGI, mod_perl, CGI, Plack, also
+the middleware serving C<psgi_app>, see
+L<Sentry::Integration::CGIApplication>), the
 server has started the root span before the application exists:
-C<traces_sampler> sees the URL, and the route renames the span, which is
+C<traces_sampler> sees the URL (with C<psgi_app> from the second request
+of a process on, the first begins before the plugin initialized the SDK),
+and the route renames the span, which is
 then matched against the names of C<ignore_spans> and, if one matches,
 dropped with its spans (counted as C<ignored>). A resolver returning
 C<undef> leaves the name to the dispatch table of
@@ -368,7 +372,7 @@ loading the content) keep the name after the run mode.
 
 =head2 Sending
 
-In a FastCGI loop or under a PSGI server (also with C<psgi_app> or
+In a FastCGI loop or under a PSGI server (also with C<psgi_app>, or
 C<run_as_psgi> without L<Plack::Middleware::SentrySDK>), events are handed
 to a sender process at once (see L<Sentry::SDK/"SENDING">). Under CGI, the
 script's process is the request (see L<Sentry::Integration::CGI>): its
@@ -379,9 +383,12 @@ the client has the whole page while Sentry is waited for. The request
 itself still ends only after that: under FastCGI or mod_perl when the next
 request is accepted or the handler returns. (With C<CGI_APP_RETURN_ONLY> the caller even outputs the response
 after that; as PSGI application too, unless the server has a cleanup phase
-(C<psgix.cleanup>), which sends them.) An application calling C<exit> in C<teardown> sends
+(C<psgix.cleanup>), which sends them, or it is served by
+L<Plack::Middleware::SentrySDK>, which sends them once the server has
+written the response.) An application calling C<exit> in C<teardown> sends
 them at exit. If C<run> dies, the events are sent before the exception
-leaves it, within C<http_timeout> in all: whoever catches it still has to
+leaves it (served by the middleware: once the server has answered),
+within C<http_timeout> in all: whoever catches it still has to
 answer (e.g. print an error page), and a persistent process would keep them
 until its next request. A request to Sentry still running then is cut off
 (and counted as lost in the client reports); events not yet sent go with

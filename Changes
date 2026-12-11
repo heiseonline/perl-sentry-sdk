@@ -3,6 +3,21 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - The PSGI applications of CGI::Application's psgi_app and of
+    CGI::Application::Dispatch::PSGI's as_psgi are served by
+    Plack::Middleware::SentrySDK (with Plack installed and the SDK
+    initialized): their requests begin before the application object is
+    created, so that the spans of cgiapp_init and setup (e.g. connecting
+    to a database) are part of the request; they were not recorded and
+    counted as no_parent_span in the client reports. As under the other
+    server integrations, traces_sampler sees the URL as name, requests
+    CGI::Application::Dispatch::PSGI answers itself (e.g. 404 for unknown
+    paths) get a root span named after the URL, responses of servers
+    without cleanup phase get a Content-Length header if they lack one,
+    and events are sent once the server has written the response. Only
+    applications built after Sentry::SDK->init or loading
+    CGI::Application::Plugin::Sentry.
+
   - Once the request (or root span) was ignored with
     ignore_current_request or $span->ignore, or dropped as its route
     matches ignore_spans, outgoing requests pass on a negative sampling

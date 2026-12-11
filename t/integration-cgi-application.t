@@ -4,7 +4,9 @@ use Local::Event qw(thrown_exception throw_frames throw_frame);
 use Local::Spec;
 
 use CGI;
-use Local::Capture qw(capture stderr_of);
+use Local::Capture  qw(capture stderr_of);
+use Local::Recorded qw(discards sent_spans spans_of);
+use Sentry::Instrumentation;
 use Sentry::Integration::CGIApplication;
 use Sentry::Internal::Runtime;
 use Sentry::SDK;
@@ -16,7 +18,8 @@ use Sentry::Internal::Transport::Queue;
 
 my $transport;
 
-my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
+my $Has_cgi_psgi = eval { require CGI::PSGI;                    1 };
+my $Has_plack    = eval { require Plack::Middleware::SentrySDK; 1 };
 
 {
 
@@ -266,6 +269,19 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   package My::Callbacks;
   *_shared = sub ($self) { die "shared failed\n" };
+}
+
+{
+
+  # Reads its configuration as it is created, as applications do in
+  # cgiapp_init (e.g. from a database)
+  package My::Configured;
+  use Sentry::Internal::Base 'My::Plain';
+
+  sub cgiapp_init ($self, @) {
+    Sentry::Instrumentation->new->in_span({ description => 'configuration' },
+      sub { });
+  }
 }
 
 {
@@ -896,16 +912,15 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
 describe 'Sentry::Integration::CGIApplication as PSGI application' => sub {
   before each => sub {
-    Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+    $transport = Sentry::Transport::Memory->new;
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
     Sentry::Internal::Runtime->reset;
   };
 
   after each => sub { Sentry::Internal::Runtime->reset };
 
-  # Without Plack::Middleware::SentrySDK
-  my $serve = sub (%env) {
-    my $app = My::Plain->psgi_app;
-    stderr_of {
+  my $call = sub ($app, %env) {
+    my (undef, undef, $response) = capture {
       $app->({
         'psgi.version'    => [1, 1],
         'psgi.run_once'   => 0,
@@ -918,6 +933,25 @@ describe 'Sentry::Integration::CGIApplication as PSGI application' => sub {
         %env,
       });
     };
+    return $response;
+  };
+
+  # As a server does once it has written the response
+  my $close = sub ($response) {
+    my $body = $response->[2];
+    return if ref $body eq 'ARRAY';
+    1 while defined $body->getline;
+    $body->close;
+  };
+
+  # A PSGI application of its own, without Plack::Middleware::SentrySDK
+  my $serve = sub (%env) {
+    $close->($call->(
+      sub ($env) {
+        My::Plain->new(QUERY => CGI::PSGI->new($env))->run_as_psgi;
+      },
+      %env
+    ));
     return [
       Sentry::Internal::Runtime->server,
       Sentry::Internal::Transport::Queue->is_held
@@ -943,6 +977,66 @@ describe 'Sentry::Integration::CGIApplication as PSGI application' => sub {
   it 'serves no requests of a server when run once' => sub {
     return pass 'needs CGI::PSGI' if !$Has_cgi_psgi;
     is_deeply $serve->('psgi.run_once' => 1), [undef, !!0];
+  };
+
+  # psgi_app creates the object per request: what cgiapp_init and setup
+  # call belongs to the request, as under a server integration
+  describe 'of psgi_app' => sub {
+    it 'traces what the application calls as it is created' => sub {
+      return pass 'needs CGI::PSGI and Plack'
+        if !$Has_cgi_psgi || !$Has_plack;
+      $close->($call->(My::Configured->psgi_app));
+      my ($root) = grep { $_->{is_segment} } sent_spans->@*;
+
+      is_deeply [$root->{name}, spans_of($root), discards],
+        [
+          'GET My::Configured#hello',
+          [[undef, 'configuration', 'ok', 'auto', 'root']], []
+        ];
+    };
+
+    it 'sends once the server has written the response' => sub {
+      return pass 'needs CGI::PSGI and Plack'
+        if !$Has_cgi_psgi || !$Has_plack;
+      my $response = $call->(My::Plain->psgi_app);
+      my $held     = Sentry::Internal::Transport::Queue->is_held;
+      $close->($response);
+
+      is_deeply [$held, Sentry::Internal::Transport::Queue->is_held],
+        [!!1, !!0];
+    };
+
+    it 'fails the request of an application failing to be created' => sub {
+      return pass 'needs CGI::PSGI and Plack'
+        if !$Has_cgi_psgi || !$Has_plack;
+      my $app   = My::DyingSetup->psgi_app;
+      my $error = eval { $call->($app); '' } // $@;
+
+      is_deeply [
+        $error,
+        map { [$_->@{qw(type message mechanism status)}] } summaries->@*
+        ],
+        [
+          "setup failed\n",
+          ['event', 'setup failed', 'auto.http.cgi_application', undef],
+          ['root',  undef,          undef,                       'error'],
+        ];
+    };
+
+    it 'is left as it is while the integration is not enabled' => sub {
+      return pass 'needs CGI::PSGI and Plack'
+        if !$Has_cgi_psgi || !$Has_plack;
+      my $app = My::Configured->psgi_app;
+      Sentry::SDK->init({
+        transport            => $transport,
+        traces_sample_rate   => 1,
+        default_integrations => 0,
+      });
+      $close->($call->($app));
+
+      is_deeply [sent_spans(), discards],
+        [[], [['no_parent_span', 'span', 1]]];
+    };
   };
 };
 
