@@ -426,6 +426,14 @@ sub set_route ($self, $route) {
   return $self;
 }
 
+# The function that handled the request (e.g. My::App::show), as the
+# framework called it: http.server spans carry it as code.function.name
+sub set_function_name ($self, $name) {
+  my $span = $self->span or return $self;
+  $span->set_attribute('code.function.name' => $name);
+  return $self;
+}
+
 use constant _RANK_OF_SOURCE =>
   { url => 1, task => 2, component => 2, view => 2, route => 3, custom => 4 };
 
@@ -608,6 +616,13 @@ Sets the route the framework matched, as its path template, as
 C<http.route> of the span and names the request after method and route
 (source C<route>, see L</set_name>). C<begin> takes it as C<route>
 instead of C<name> and C<source>.
+
+=head2 set_function_name
+
+  $request->set_function_name('My::App::show');
+
+Sets the function that handled the request, fully qualified, as
+C<code.function.name> of the span.
 
 =head2 drop_span
 

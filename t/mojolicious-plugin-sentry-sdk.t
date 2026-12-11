@@ -103,6 +103,7 @@ my $slow_started;
     Scalar::Util::weaken($self->ua->server->app($self)->{app});
     $self->routes->get('/ping')
       ->to(cb => sub ($c) { $c->render(text => 'pong') });
+    $self->routes->get('/named-callback')->to(cb => \&MyApp::status);
     $self->routes->get('/last-event-id')->to(
       cb => sub ($c) {
         $c->render(text => Sentry::SDK->last_event_id // 'none');
@@ -119,6 +120,8 @@ my $slow_started;
     $route->get('')->to(action => 'dies');
     $route->get('/nested/:foo')->to(action => 'dies');
   }
+
+  sub status ($c) { $c->render(text => 'up') }
 
   package MyApp::Controller::Foo;
   use Mojo::Base 'Mojolicious::Controller', -signatures;
@@ -519,6 +522,24 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       $root->{attributes}->@{qw(sentry.segment.name.source http.route)}
       ],
       ['GET /dies/nested/:foo', 'route', '/dies/nested/:foo'];
+  };
+
+  # Anonymous callbacks have no name of their own, also once the SDK named
+  # them after their route for their frames
+  it 'gives the root span the action that ran' => sub {
+    $t->get_ok($_)
+      for qw(/dies/nested/1 /bridged /named-callback /ping /ping);
+    Mojo::IOLoop->one_tick while root_spans($http->requests)->@* < 5;
+
+    is_deeply [map { [$_->{name}, $_->{attributes}{'code.function.name'}] }
+        root_spans($http->requests)->@*],
+      [
+        ['GET /dies/nested/:foo', 'MyApp::Controller::Foo::dies'],
+        ['GET /bridged',          'MyApp::Controller::Foo::adds_breadcrumb'],
+        ['GET /named-callback',   'MyApp::status'],
+        ['GET /ping',             undef],
+        ['GET /ping',             undef],
+      ];
   };
 
   it 'sets the status of the root span of a failed request' => sub {

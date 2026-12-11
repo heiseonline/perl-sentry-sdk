@@ -199,13 +199,24 @@ sub is_dying_package ($package, $name) {
 # callbacks they know by what they are for (a route, a run mode), which
 # stays when the code is edited. Named ones keep their name, also those
 # named already.
+fieldhash my %Named_anonymous;
+
 sub name_anonymous_sub ($package, $code, $name) {
   return
     if ref $code ne 'CODE'
     || defined Sentry::Instrumentation::Patcher::wrapped_method($code);
   my ($code_package) = subname($code) =~ /\A(.*)::__ANON__\z/s or return;
   set_subname("${code_package}::$name", $code);
+  $Named_anonymous{$code} = 1;
   return;
+}
+
+# The fully qualified name the code was declared with; undef for anonymous
+# subroutines, also those name_anonymous_sub named for their frames
+sub declared_name ($package, $code) {
+  return undef if ref $code ne 'CODE' || $Named_anonymous{$code};
+  my $name = subname($code);
+  return $name =~ /::__ANON__\z/ ? undef : $name;
 }
 
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames

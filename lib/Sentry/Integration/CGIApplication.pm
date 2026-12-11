@@ -333,6 +333,8 @@ sub _after_prerun ($c, @) {
   guarded(sub {
     $request->set_name(_transaction_name($c, $state, $mode), 'component');
     _describe_run_mode($c, $state->{requested_run_mode}, $mode);
+    my $function = _function_name($c, $mode);
+    $request->set_function_name($function) if defined $function;
   });
   return;
 }
@@ -356,6 +358,19 @@ use constant _UNKNOWN_RUN_MODE => '<unknown>';
 sub _run_mode ($modes, $rm) {
   return $rm if exists $modes->{$rm};
   return exists $modes->{AUTOLOAD} ? 'AUTOLOAD' : _UNKNOWN_RUN_MODE;
+}
+
+# The subroutine the run mode runs, as CGI::Application looks it up; an
+# anonymous one by the run mode. Undef if nothing serves it.
+sub _function_name ($c, $rm) {
+  my %modes = $c->run_modes;
+  my $mode  = _run_mode(\%modes, $rm);
+  return undef if $mode eq _UNKNOWN_RUN_MODE;
+  my $target = $modes{$mode};
+  my $code   = ref $target eq 'CODE' ? $target : $c->can($target);
+  return ref($c) . '::' . (ref $target ? $mode : $target) if !$code;
+  return Sentry::Internal::Stacktrace->declared_name($code)
+    // ref($c) . "::$mode";
 }
 
 # All of them, in order: a subroutine of several run modes is named after

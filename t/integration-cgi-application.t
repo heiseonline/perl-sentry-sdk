@@ -126,9 +126,12 @@ my $Has_plack    = eval { require Plack::Middleware::SentrySDK; 1 };
     $self->run_modes(
       show     => 'display_page',
       list     => sub ($self) {'list'},
+      export   => \&csv,
       AUTOLOAD => 'not_found',
     );
   }
+
+  sub csv ($self) {'a,b'}
 
   sub display_page ($self)      {'show'}
   sub not_found    ($self, $rm) {'not found'}
@@ -513,16 +516,24 @@ sub _run_mode_of ($sent) {
       map { exists $tags->{$_} ? ($_ => $tags->{$_}) : () }
         qw(runmode runmode.requested cgiapp.class)
     },
-    cgiapp => $root ? undef : $sent->{contexts}{cgiapp},
+    cgiapp   => $root ? undef : $sent->{contexts}{cgiapp},
+    function => $root ? $sent->{attributes}{'code.function.name'} : undef,
   };
 }
 
-# Only root spans carry the source of their name, only events tags and the
-# context
+# Only root spans carry the source of their name and the code the run mode
+# ran, only events tags and the context
 sub event_and_root (%named) {
+  my $function = delete $named{function};
   return [
-    { %named, source => undef, type   => 'event' },
-    { %named, tags   => undef, cgiapp => undef, type => 'root' }
+    { %named, source => undef, function => undef, type => 'event' },
+    {
+      %named,
+      tags     => undef,
+      cgiapp   => undef,
+      function => $function,
+      type     => 'root'
+    }
   ];
 }
 
@@ -614,7 +625,8 @@ describe 'Sentry::Integration::CGIApplication' => sub {
             'runmode.requested' => 'dies',
             'cgiapp.class'      => 'My::Redirecting',
           },
-          cgiapp => { requested_run_mode => 'dies' },
+          cgiapp   => { requested_run_mode => 'dies' },
+          function => 'My::Plain::hello',
         );
     };
 
@@ -627,6 +639,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
           source      => 'component',
           tags   => { runmode => 'hello', 'cgiapp.class' => 'My::Redirecting' },
           cgiapp => undef,
+          function => 'My::Plain::hello',
         );
     };
 
@@ -639,6 +652,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
           source      => 'component',
           tags   => { runmode => 'hello', 'cgiapp.class' => 'My::Redirecting' },
           cgiapp => { requested_run_mode => 'x1234' },
+          function => 'My::Plain::hello',
         );
     };
 
@@ -654,6 +668,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
             source      => 'component',
             tags        => undef,
             cgiapp      => undef,
+            function    => 'My::LateRunModes::late',
           },
         ];
     };
@@ -673,12 +688,14 @@ describe 'Sentry::Integration::CGIApplication' => sub {
             source      => 'component',
             tags        => undef,
             cgiapp      => undef,
+            function    => 'My::Autoloading::fallback',
           },
           event_and_root(
             transaction => 'GET My::Autoloading#hello',
             source      => 'component',
             tags => { runmode => 'hello', 'cgiapp.class' => 'My::Autoloading' },
-            cgiapp => undef,
+            cgiapp   => undef,
+            function => 'My::Plain::hello',
           )->@*,
         ];
     };
@@ -736,6 +753,20 @@ describe 'Sentry::Integration::CGIApplication' => sub {
           'GET My::Keyed#AUTOLOAD',
           'POST My::Keyed#show',
           '_OTHER My::Keyed#show',
+        ];
+    };
+
+   # Spec: https://develop.sentry.dev/sdk/telemetry/spans/#attribute-conventions
+   # (code.function.name); anonymous ones by the run mode, also once the
+   # SDK named them for their frames
+    it 'with the code it ran as code.function.name' => sub {
+      run_app('My::Keyed', QUERY_STRING => "rm=$_")
+        for qw(show list list export nope);
+
+      is_deeply [map { $_->{attributes}{'code.function.name'} }
+        grep { _is_root($_) } sent()->@*],
+        [
+        qw(My::Keyed::display_page My::Keyed::list My::Keyed::list My::Keyed::csv My::Keyed::not_found)
         ];
     };
   };
@@ -1013,14 +1044,16 @@ describe 'Sentry::Integration::CGIApplication' => sub {
               transaction => 'GET My::Embedding#page',
               source      => undef,
               tags => { runmode => 'page', 'cgiapp.class' => 'My::Embedding' },
-              cgiapp => undef,
+              cgiapp   => undef,
+              function => undef,
             },
             {
               type        => 'event',
               transaction => 'GET My::Embedding#page',
               source      => undef,
               tags => { runmode => 'page', 'cgiapp.class' => 'My::Embedding' },
-              cgiapp => undef,
+              cgiapp   => undef,
+              function => undef,
             },
             {
               type        => 'root',
@@ -1028,6 +1061,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
               source      => 'component',
               tags        => undef,
               cgiapp      => undef,
+              function    => 'My::Embedding::page',
             },
           ],
           [

@@ -19,7 +19,10 @@ Revision history for Sentry-SDK
       tags the root span no longer has are request_id (the
       http.request.header.x-request-id attribute stays) and the run mode
       tags of CGI::Application (runmode, cgiapp.class,
-      runmode.requested).
+      runmode.requested). Instead, the root span names the code that
+      handled the request in code.function.name: the subroutine the run
+      mode of CGI::Application ran (also one prerun_mode switched to),
+      the controller method or named callback of Mojolicious.
 
   Fixes
 

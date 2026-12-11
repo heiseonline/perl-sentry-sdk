@@ -25,6 +25,7 @@ use Sentry::Integration::CGIApplication;
 use Sentry::SDK;
 use Sentry::Transport::Http;
 use Time::HiRes qw(time);
+use Try::Tiny   ();
 
 # A FastCGI worker in a child process, spoken to over the FastCGI protocol
 # like a web server does
@@ -45,8 +46,17 @@ use constant {
 
   sub setup ($self) {
     $self->start_mode('hello');
-    $self->run_modes([qw(hello renamed quiet own_header)]);
+    $self->run_modes([qw(hello renamed quiet own_header dies error)]);
   }
+
+  # A failing check (e.g. of a session) sends to an error page
+  sub cgiapp_prerun ($self, $rm) {
+    Try::Tiny::try { die "denied\n" if $self->query->param('deny') }
+    Try::Tiny::catch { $self->prerun_mode('error') };
+  }
+
+  sub error ($self) {'error'}
+  sub dies  ($self) { die "oops\n" }
 
   sub own_header ($self) {
     $self->header_type('none');
@@ -748,6 +758,53 @@ describe 'Sentry::Integration::FCGI' => sub {
         ['root_span', 'GET My::App#hello', 'component', 'ok', { id => 'jane' }],
       ];
   };
+  # The FCGI integration starts the request, CGI::Application adopts it: a
+  # new application object per request, the SDK initialized by the plugin
+  # in the first one, %ENV reset and failures answered by the loop
+  it 'gives the root span the run mode method that ran' => sub {
+    my ($pid, $port) = start_worker(
+      4,
+      sub ($socket, $count) {
+        my %process = %ENV;
+        local $ENV{FCGI_SOCKET_PATH} = undef;
+        CGI::Fast->file_handles({ fcgi_input_file_handle => \*STDIN });
+        $CGI::Fast::Ext_Request
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \%ENV, $socket);
+        while ($count-- && (my $q = CGI::Fast->new)) {
+          Try::Tiny::try { My::App->new(QUERY => $q)->run }
+          Try::Tiny::catch { print $q->header(-status => 500) };
+        } continue {
+          %ENV = %process;
+        }
+        $CGI::Fast::Ext_Request->Finish;
+      },
+      init_in_request => sub ($options) {
+        require CGI::Application::Plugin::Sentry;
+        My::App->add_callback(
+          init => sub ($c, @) { $c->param(sentry_options => $options) });
+      },
+    );
+    fastcgi_request($port, %request, QUERY_STRING => $_)
+      for 'rm=hello', 'rm=quiet', 'rm=quiet&deny=1', 'rm=dies';
+    waitpid $pid, 0;
+
+    is_deeply [
+      map { [
+        $_->{name}, $_->{status},
+        $_->{attributes}->@{qw(sentry.origin code.function.name)}
+      ] } root_spans->@*
+      ],
+      [
+        map { [
+          "GET My::App#$_->[0]",       $_->[1],
+          'auto.http.cgi_application', "My::App::$_->[0]"
+        ] } [hello => 'ok'],
+        [quiet => 'ok'],
+        [error => 'ok'],
+        [dies  => 'error'],
+      ];
+  };
+
   it 'drops a request whose route ignore_spans names, not its errors' => sub {
     my ($pid, $port) = start_worker(
       1,

@@ -105,7 +105,7 @@ sub register ($self, $app, $conf) {
   $app->hook(
     around_action => set_subname(
       __PACKAGE__ . '::around_action' => sub ($next, $c, $action, $last) {
-        guarded(sub { _name_transaction($c) }) if $last;
+        guarded(sub { _describe_endpoint($c, $action) }) if $last;
         guarded(sub { _name_callbacks($c->app->routes, $action) });
         return $next->();
       }
@@ -342,9 +342,13 @@ sub _note_closed_connection ($isolation) {
   return;
 }
 
-sub _name_transaction ($c) {
+# The route and the action (controller method or named callback) that
+# answers
+sub _describe_endpoint ($c, $action) {
   my $request = $c->stash->{'sentry.request'} or return;
   $request->set_route($c->match->endpoint->to_string || '/');
+  my $function = Sentry::Internal::Stacktrace->declared_name($action);
+  $request->set_function_name($function) if defined $function;
   return;
 }
 
@@ -421,7 +425,8 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 Captures exceptions and records a root span per request (op
 C<http.server>, origin C<auto.http.mojolicious>), named after method and
 route (e.g. C<GET /users/:id>, source C<route>, the route as
-C<http.route>), or after method and path
+C<http.route>, the controller method or named callback that ran as
+C<code.function.name>), or after method and path
 (e.g. C<GET /not-found>, ids and tokens replaced by C<*>) for requests
 that reach no action, with the attribute C<sentry.module.Mojolicious> (the
 version of Mojolicious). Static files get no span. The span ends with the
