@@ -294,6 +294,34 @@ my $Has_plack    = eval { require Plack::Middleware::SentrySDK; 1 };
 
 {
 
+  # Calls instrumented code after the SDK's teardown callback, which runs
+  # first: in a callback of its own, in one of its class (e.g. of plugins
+  # disconnecting from a database) and in teardown
+  package My::TearingDown;
+  use Sentry::Internal::Base 'My::Plain';
+  use Sentry::Instrumentation ();
+
+  __PACKAGE__->add_callback(teardown => sub ($self) { _query('class') });
+
+  sub setup ($self) {
+    $self->SUPER::setup;
+    $self->add_callback(teardown => sub ($self) { _query('object') });
+  }
+
+  sub teardown ($self) {
+    _query('teardown');
+    die "teardown failed\n" if $self->query->param('fail');
+  }
+
+  sub _query ($description) {
+    Sentry::Instrumentation->new->in_span(
+      { op => 'db', description => $description },
+      sub ($) {1});
+  }
+}
+
+{
+
   # A STDOUT whose flushing fails, e.g. of a client gone away
   package Local::FailingFlush;
 
@@ -340,6 +368,28 @@ sub _root ($span) {
 }
 
 sub _is_root ($sent) { return ($sent->{type} // '') eq 'root' }
+
+sub http_status_of ($sent) {
+  return _is_root($sent)
+    ? $sent->{attributes}{'http.response.status_code'}
+    : undef;
+}
+
+# The spans sent, by name, with the name of their parent
+sub spans () {
+  Sentry::SDK->get_client->send_buffered('span');
+  my @spans = map { $_->payload->{items}->@* }
+    grep { $_->type eq 'span' } map { $_->items->@* } $transport->envelopes->@*;
+  my %name_of = map { ($_->{span_id} => $_->{name}) } @spans;
+  return [
+    sort { $a->{name} cmp $b->{name} } map { {
+      name   => $_->{name},
+      parent => defined $_->{parent_span_id}
+      ? $name_of{ $_->{parent_span_id} } // '<unknown>'
+      : undef
+    } } @spans
+  ];
+}
 
 sub _source ($sent) {
   return _is_root($sent)
@@ -783,6 +833,80 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         [
           ['event', 'GET My::Renaming#page', undef],
           ['root',  'GET My::Renaming#page', 'component'],
+        ];
+    };
+  };
+
+  describe 'teardown after the callback of the integration' => sub {
+    it 'is part of the span of the request' => sub {
+      run_app('My::TearingDown');
+
+      is_deeply spans(),
+        [
+          { name => 'GET My::TearingDown#hello', parent => undef },
+          { name => 'class',    parent => 'GET My::TearingDown#hello' },
+          { name => 'object',   parent => 'GET My::TearingDown#hello' },
+          { name => 'teardown', parent => 'GET My::TearingDown#hello' },
+        ];
+    };
+
+    it 'has a parent span in requests not sampled' => sub {
+      Sentry::SDK->init({ transport => $transport, traces_sample_rate => 0 });
+      run_app('My::TearingDown');
+
+      # The root span and the three of teardown
+      is_deeply $transport->discarded_events,
+        [{ reason => 'sample_rate', category => 'span', quantity => 4 }];
+    };
+
+    it 'fails the request when it dies' => sub {
+      eval { run_app('My::TearingDown', QUERY_STRING => 'fail=1'); 1 }
+        and fail 'run must die';
+
+      is_deeply summaries,
+        [
+          {
+            type      => 'event',
+            name      => 'GET My::TearingDown#hello',
+            message   => 'hello',
+            mechanism => undef,
+            status    => undef,
+          },
+          {
+            type      => 'event',
+            name      => 'GET My::TearingDown#hello',
+            message   => 'teardown failed',
+            mechanism => 'auto.http.cgi_application',
+            status    => undef,
+          },
+          {
+            type      => 'root',
+            name      => 'GET My::TearingDown#hello',
+            message   => undef,
+            mechanism => undef,
+            status    => 'error',
+          },
+        ];
+    };
+
+    it 'keeps the status of the response printed when it dies' => sub {
+      eval {
+        run_app(
+          'My::TearingDown',
+          QUERY_STRING        => 'fail=1',
+          CGI_APP_RETURN_ONLY => 0
+        );
+        1;
+      } and fail 'run must die';
+
+      is_deeply [
+        map { [$_->{type} // 'event', http_status_of($_), $_->{status}] }
+          sent()->@*
+        ],
+        [
+          ['event', undef, undef],
+          ['event', undef, undef],
+          ['root',  200,   'error']
         ];
     };
   };

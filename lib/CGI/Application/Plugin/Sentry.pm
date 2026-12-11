@@ -230,8 +230,10 @@ Callbacks need no closure over the application object, though: events
 captured during a request get it in the hint as C<cgiapp>, as weak
 reference. It is missing for events outside of requests. Closures over
 the application object, also weakened ones, work as well: the span of the
-request ends in C<teardown>, while the object lives, also when a server
+request ends as C<run> returns, while the object lives, also when a server
 integration (FastCGI, mod_perl, CGI, PSGI) ends the request only later.
+What C<teardown> and its callbacks call (e.g. disconnecting from a
+database) is part of the span.
 
   before_send => sub ($event, $hint) {
     my $c = $hint->{cgiapp} or return $event;
