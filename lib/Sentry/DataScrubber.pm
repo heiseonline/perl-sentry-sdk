@@ -844,10 +844,10 @@ The URL of an outgoing request as recorded, see
 L<URLs|https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls>:
 without user info, the values of sensitive parameters of its query and
 fragment replaced by C<[Filtered]> (see L</fragment>). Without
-L</send_default_pii>, path segments that look like tokens (UUIDs, hex ids,
-long random strings, see L</key>) or mail addresses become C<*>; numbers
-stay. Query and fragment values that are mail addresses become
-C<[Filtered]>.
+L</send_default_pii>, every value of query and fragment is
+C<[Filtered]>, the names kept (as in L</event_query>), and path segments
+that look like tokens (UUIDs, hex ids, long random strings, see L</key>)
+or mail addresses become C<*>; numbers stay.
 
 =head2 event_query
 
@@ -857,7 +857,8 @@ C<[Filtered]>.
 The query of a request in an event the SDK captures itself (e.g. of a
 failed HTTP request, see L<Sentry::SDK/"capture_failed_requests">): with
 L</send_default_pii> as it is, else with every value replaced by
-C<[Filtered]>, the names kept.
+C<[Filtered]>, the names kept; a part without name (e.g. a token,
+C<?3f9a...>) is a value.
 
 =head2 fragment
 

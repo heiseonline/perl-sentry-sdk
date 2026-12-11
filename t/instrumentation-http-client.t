@@ -47,6 +47,8 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
   };
 
   describe 'request()' => sub {
+    # Values of the query only with send_default_pii, as in the events of
+    # failed requests: search terms, mail addresses and ids name people
     it 'records the URL in the attributes of the span as the spec shows it' =>
       sub {
         start({ traces_sample_rate => 1 });
@@ -60,9 +62,9 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
             description => 'GET https://api.example.com:8443/v1/reset/*/items',
             data        => {
                 'url.full' => 'https://api.example.com:8443/v1/reset/*/items'
-              . '?token=[Filtered]&page=2'
-              . '#access_token=[Filtered]&state=1',
-              'http.query'          => '?token=[Filtered]&page=2',
+              . '?token=[Filtered]&page=[Filtered]'
+              . '#access_token=[Filtered]&state=[Filtered]',
+              'http.query'          => '?token=[Filtered]&page=[Filtered]',
               'http.request.method' => 'GET',
               'server.address'      => 'api.example.com',
               'server.port'         => 8443,
@@ -70,13 +72,13 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
           },
           {
             url          => 'https://api.example.com:8443/v1/reset/*/items',
-            'http.query' => '?token=[Filtered]&page=2',
+            'http.query' => '?token=[Filtered]&page=[Filtered]',
             'http.request.method' => 'GET',
           }
         ];
       };
 
-    it 'keeps ids and tokens of the path with send_default_pii' => sub {
+    it 'keeps ids, tokens and query values with send_default_pii' => sub {
       start({ send_default_pii => 1 });
 
       my $request = http()->request(GET => URL);
@@ -113,7 +115,7 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
     };
 
     it 'filters pairs of a hash route after its "?"' => sub {
-      start();
+      start({ send_default_pii => 1 });
 
       my $data
         = http()

@@ -323,7 +323,7 @@ sub _full_url ($client, $request) {
 sub _graphql_request ($scrubber, $client, $request) {
   my $full_url = _full_url($client, $request);
   my $url      = defined $full_url ? $scrubber->outgoing_url($full_url) : undef;
-  my $query    = $url && $scrubber->event_query($url->query);
+  my $query    = $url                        && $url->query;
   my $data     = $scrubber->send_default_pii && $scrubber->body({
     defined $request->{query} ? (query => $request->{query}) : (),
     defined $request->{operation}{name}

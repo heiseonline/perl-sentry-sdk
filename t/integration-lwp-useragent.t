@@ -116,7 +116,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     my $data = {
       url                         => 'https://example.com/a',
-      'http.query'                => '?token=[Filtered]&page=2',
+      'http.query'                => '?token=[Filtered]&page=[Filtered]',
       'http.request.method'       => 'GET',
       'http.response.status_code' => HTTP_CREATED,
     };
@@ -127,7 +127,8 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
         'GET https://example.com/a',
         http_attributes(
           $data,
-          'url.full' => 'https://example.com/a?token=[Filtered]&page=2#frag'
+          'url.full' =>
+          'https://example.com/a?token=[Filtered]&page=[Filtered]#frag'
         )
       ];
   };

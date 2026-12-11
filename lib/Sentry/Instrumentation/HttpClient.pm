@@ -213,7 +213,7 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
         _without_trace_headers($details{request_headers}),
         $details{response_headers}
         : ();
-      my $query = $scrubber->event_query($request->url->query);
+      my $query = $request->url->query;
 
       Sentry::Scope->get_current_scope->capture_event(
         {

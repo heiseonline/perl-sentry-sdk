@@ -1179,7 +1179,8 @@ says:
 
 a span (op C<http.client>, while a span is active), named
 C<METHOD scheme://host/path>, with the attributes C<url.full> (the whole
-URL), C<http.query> (with its C<?>), C<http.request.method>,
+URL), C<http.query> (with its C<?>; the values of both only with
+L</send_default_pii>), C<http.request.method>,
 C<server.address>, C<server.port>, C<http.response.status_code> and
 C<http.response.body.size>; its status is C<error> from 400 on and for a
 request that failed without response. A request outside of any span gets

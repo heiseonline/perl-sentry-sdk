@@ -120,7 +120,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
 
     my $data = {
       url                         => '/created',
-      'http.query'                => '?token=[Filtered]&page=2',
+      'http.query'                => '?token=[Filtered]&page=[Filtered]',
       'http.request.method'       => 'GET',
       'http.response.status_code' => HTTP_CREATED,
       'http.response.body.size'   => 2,

@@ -30,6 +30,11 @@ Revision history for Sentry-SDK
       were captured with the event loop's stack, which showed no code of
       the application. They now have the stack where the request was sent.
 
+    - Outgoing HTTP requests: without send_default_pii, spans and
+      breadcrumbs no longer carry the values of the query (url.full,
+      http.query), only the names, as the events of failed requests.
+      Parts without name (e.g. "?3f9a...") count as values there, too.
+
     - Sending to Sentry left the application's $@ empty or set to the
       error of the request, e.g. after Sentry::SDK->flush or close in
       its error handling. $@ now stays as it was.

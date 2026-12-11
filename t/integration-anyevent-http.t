@@ -152,7 +152,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
 
     my $data = {
       url                         => $server->url('/a'),
-      'http.query'                => '?token=[Filtered]&page=2',
+      'http.query'                => '?token=[Filtered]&page=[Filtered]',
       'http.request.method'       => 'GET',
       'http.response.status_code' => 404,
       'http.response.body.size'   => 9,
@@ -164,7 +164,9 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           'http.client',
           'GET ' . $server->url('/a'),
           http_attributes(
-            $data, 'url.full' => $server->url('/a?token=[Filtered]&page=2#frag')
+            $data,
+            'url.full' =>
+            $server->url('/a?token=[Filtered]&page=[Filtered]#frag')
           ),
           'error',
           'auto.http.anyevent_http'

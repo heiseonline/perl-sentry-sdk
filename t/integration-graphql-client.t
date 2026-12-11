@@ -237,9 +237,10 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       [[
         "GET $url (query)",
         $span_data->(
-          "$url?page=1&query=[Filtered]&variables=[Filtered]",
+          "$url?page=[Filtered]&query=[Filtered]&variables=[Filtered]",
           'http.request.method' => 'GET',
-          'http.query' => '?page=1&query=[Filtered]&variables=[Filtered]',
+          'http.query'          =>
+          '?page=[Filtered]&query=[Filtered]&variables=[Filtered]',
           'graphql.operation.type' => 'query',
         )
       ]];
