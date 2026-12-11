@@ -249,9 +249,15 @@ SDK calls, breaks in ways the real client never does.
 
   $t->get_ok('/fails')->status_is(500);
 
-  # die "Something failed\n" in the action
-  is_deeply [map { $_->{exception}{values}[-1]{value} } $sentry->events->@*],
-    ['Something failed'];
+  # die "Something failed\n" in the action. Project each event on what the
+  # test is about and compare the whole list: a failure shows all of it.
+  is_deeply [
+    map { {
+      transaction => $_->{transaction},
+      exceptions  => [map { $_->{value} } $sentry->exceptions($_)->@*],
+    } } $sentry->events->@*
+    ],
+    [{ transaction => 'GET /fails', exceptions => ['Something failed'] }];
   is_deeply [map { $_->{name} } $sentry->root_spans->@*], ['GET /fails'];
 
 =head2 Plack::Test
