@@ -10,8 +10,11 @@ our @EXPORT_OK = qw(as_sdk_io is_sdk_io);
 our $Sdk_io = 0;
 ## use critic
 
+# HTTP::Tiny catches its failures with eval: the application's $@ (e.g.
+# while it flushes in its error handling) stays as it was
 sub as_sdk_io ($cb) {
   local $Sdk_io = 1;    ## no critic (Variables::ProhibitLocalVars)
+  local $@      = $@;
   return $cb->();
 }
 
@@ -44,7 +47,8 @@ leave that I/O alone.
 
 =head2 as_sdk_io
 
-Runs code as the SDK's own I/O and returns what it returns.
+Runs code as the SDK's own I/O and returns what it returns. The caller's
+C<$@> stays as it was.
 
 =head2 is_sdk_io
 

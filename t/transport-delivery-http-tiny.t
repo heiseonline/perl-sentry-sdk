@@ -3,8 +3,9 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::HttpServer;
-use Local::Fork qw(in_child);
-use Local::Mock qw(stub wrap);
+use Local::Capture qw(stderr_of);
+use Local::Fork    qw(in_child);
+use Local::Mock    qw(stub wrap);
 use Sentry::Test::Clock;
 use Sentry::Internal::Transport::Connection;
 use Sentry::Internal::Transport::Request;
@@ -469,6 +470,42 @@ describe 'retrying' => sub {
     $server->stop;
 
     is_deeply [statuses(@responses), paused()], [[!!1], []];
+  };
+
+  # It sends in the application's process, e.g. when an event is captured
+  # in its error handling
+  it "leaves the caller's \$@ alone" => sub {
+    my $server = Local::HttpServer->start('', Local::HttpServer->ok);
+    my $url    = $server->url;
+
+    local $@ = "the application's error\n";
+    post_with(delivery($url), $url, 'envelope', retry());
+    $server->stop;
+
+    is $@, "the application's error\n";
+  };
+
+  it "leaves the caller's \$@ alone when pausing fails" => sub {
+    my $server = Local::HttpServer->start('', Local::HttpServer->ok);
+    my $url    = $server->url;
+    stub('Sentry::Internal::Transport::Delivery::HttpTiny',
+      '_pause', sub (@) { die "no pause\n" });
+
+    my ($errsv, @responses);
+    my $stderr = stderr_of {
+      local $@ = "the application's error\n";
+      @responses = post_with(delivery($url), $url, 'envelope', retry());
+      $errsv     = $@;
+    };
+    $server->stop;
+
+    is_deeply [statuses(@responses), $errsv, $stderr],
+      [
+        [!!1],
+        "the application's error\n",
+        "[Sentry::Transport::Delivery::HttpTiny] ERROR: "
+        . "Pausing before a retry failed: no pause\n"
+      ];
   };
 
   # The application waits no longer than it would without retries

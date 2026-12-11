@@ -3,6 +3,12 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  Fixes
+
+    - Sending to Sentry left the application's $@ empty or set to the
+      error of the request, e.g. after Sentry::SDK->flush or close in
+      its error handling. $@ now stays as it was.
+
 2.1.4 2026-12-11T10:54:44Z
 
   Security

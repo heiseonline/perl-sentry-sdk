@@ -377,7 +377,10 @@ sub record_lost_event ($self, $reason, $category, $quantity = 1) {
 # Spec: foundations/client/#shutdown
 # Spec: foundations/client/#client-lifecycle, at most $timeout seconds in
 # all, also for the buffered logs, metrics and spans
+# The application may call it while handling an error: what sends (e.g.
+# HTTP::Tiny, Mojo::IOLoop) catches its failures with eval
 sub flush ($self, $timeout = undef) {
+  local $@ = $@;
   my $deadline = Sentry::Internal::Deadline->after(max 0,
     $timeout // $self->_options->{shutdown_timeout});
   my $transport = $self->transport;
@@ -391,6 +394,7 @@ sub flush ($self, $timeout = undef) {
 # Like flush, but the client captures nothing afterwards: the session of
 # the program ends
 sub close ($self, $timeout = undef) {
+  local $@ = $@;
   $self->end_application_session;
   my $flushed = $self->flush($timeout);
   $self->_closed(1);
