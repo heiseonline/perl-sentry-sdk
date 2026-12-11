@@ -9,12 +9,15 @@ BEGIN {
 
 use CGI;
 use CGI::Application::Dispatch::Regexp;
-use Local::Capture qw(capture);
+use Local::Capture  qw(capture);
+use Local::Recorded qw(discards sent_spans spans_of);
+use Sentry::Instrumentation;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 
 my $Has_psgi
   = eval { require CGI::Application::Dispatch::PSGI; require CGI::PSGI; 1 };
+my $Has_plack = eval { require Plack::Middleware::SentrySDK; 1 };
 
 {
 
@@ -42,6 +45,27 @@ my $Has_psgi
   }
 
   sub login ($self) {'login'}
+}
+
+{
+
+  # Reads its configuration as it is created
+  package My::Configured;
+  use Sentry::Internal::Base 'CGI::Application';
+
+  BEGIN { $INC{'My/Configured.pm'} = __FILE__ }
+
+  sub cgiapp_init ($self, @) {
+    Sentry::Instrumentation->new->in_span({ description => 'configuration' },
+      sub { });
+  }
+
+  sub setup ($self) {
+    $self->start_mode('show');
+    $self->run_modes([qw(show)]);
+  }
+
+  sub show ($self) {'shown'}
 }
 
 {
@@ -283,15 +307,13 @@ describe 'CGI::Application::Dispatch' => sub {
       ];
     };
 
-  it 'names the requests of CGI::Application::Dispatch::PSGI' => sub {
-    return pass 'needs CGI::Application::Dispatch::PSGI and CGI::PSGI'
-      if !$Has_psgi;
+  my $serve_psgi = sub ($path) {
     my $app = CGI::Application::Dispatch::PSGI->as_psgi(
       prefix => 'My',
       table  => \@table
     );
     capture {
-      $app->({
+      my $response = $app->({
         'psgi.version'    => [1, 1],
         'psgi.run_once'   => 1,
         'psgi.input'      => \*STDIN,
@@ -300,9 +322,20 @@ describe 'CGI::Application::Dispatch' => sub {
         REQUEST_METHOD    => 'GET',
         SERVER_NAME       => 'example.com',
         SERVER_PORT       => 80,
-        PATH_INFO         => '/shop/show/42',
+        PATH_INFO         => $path,
       });
+      my $body = $response->[2];
+      if (ref $body ne 'ARRAY') {
+        1 while defined $body->getline;
+        $body->close;
+      }
     };
+  };
+
+  it 'names the requests of CGI::Application::Dispatch::PSGI' => sub {
+    return pass 'needs CGI::Application::Dispatch::PSGI and CGI::PSGI'
+      if !$Has_psgi;
+    $serve_psgi->('/shop/show/42');
 
     is_deeply named,
       [
@@ -310,6 +343,18 @@ describe 'CGI::Application::Dispatch' => sub {
         ['root',  'GET /:app/:rm/:id', 'route'],
       ];
   };
+
+  it
+    'traces what applications CGI::Application::Dispatch::PSGI creates call' =>
+    sub {
+      return pass 'needs CGI::Application::Dispatch::PSGI, CGI::PSGI and Plack'
+      if !$Has_psgi || !$Has_plack;
+      $serve_psgi->('/configured');
+      my ($root) = grep { $_->{is_segment} } sent_spans->@*;
+
+      is_deeply [$root->{name}, spans_of($root), discards],
+      ['GET /:app', [[undef, 'configuration', 'ok', 'auto', 'root']], []];
+    };
 };
 
 runtests;

@@ -72,6 +72,10 @@ sub install ($self) {
         \&_run, __PACKAGE__);
       Sentry::Instrumentation::Patcher::around('CGI::Application', 'new',
         \&_new, __PACKAGE__);
+      Sentry::Instrumentation::Patcher::around(
+        'CGI::Application',      'psgi_app',
+        \&_creating_per_request, __PACKAGE__
+      ) if CGI::Application->can('psgi_app');
 
       # Callbacks of the object run before those of any class, so the
       # request is started before cgiapp_prerun
@@ -93,6 +97,15 @@ sub install ($self) {
       $self->activate;
     }
   );
+  Sentry::Instrumentation::Patcher::when_loaded(
+    'CGI::Application::Dispatch::PSGI' => sub {
+      return if $self->is_disabled;
+      Sentry::Instrumentation::Patcher::around(
+        'CGI::Application::Dispatch::PSGI', 'as_psgi',
+        \&_creating_per_request,            __PACKAGE__
+      );
+    }
+  );
   Sentry::Internal::Integration::CGIApplication::Dispatch->install(__PACKAGE__);
   return;
 }
@@ -110,6 +123,31 @@ sub _is_active () {
   return 0 if __PACKAGE__->is_disabled;
   return 1 if $Before_request;
   return !!Sentry::Scope->get_client->get_integration(__PACKAGE__);
+}
+
+# Of PSGI applications that create the application object per request
+# (psgi_app, CGI::Application::Dispatch::PSGI's as_psgi): served by
+# Plack::Middleware::SentrySDK, the request begins before the object, so
+# that what cgiapp_init and setup call is part of it, as under a server
+# integration. Not without a client: CGI::Application::Plugin::Sentry
+# initializes the SDK in prerun, and a request begun before would not be
+# traced. Without Plack, as before.
+sub _creating_per_request ($orig, @args) {
+  my $app = $orig->(@args);
+  return $app
+    if !try_catch(
+      sub { require Plack::Middleware::SentrySDK },
+      sub ($error) {
+        logger->log("Not tracing the creation of applications: $error",
+          __PACKAGE__);
+        return !!0;
+      }
+    );
+  my $served = Plack::Middleware::SentrySDK->wrap($app);
+  return sub ($env) {
+    return _is_active()
+      && Sentry::Scope->get_client->is_active ? $served->($env) : $app->($env);
+  };
 }
 
 # Exceptions in cgiapp_init or setup
@@ -472,7 +510,25 @@ integration is not among the client's integrations.
 Run as PSGI application (C<psgi_app>, C<run_as_psgi>) by a server that
 serves many requests per process, its requests are those of a server:
 events are sent by a sender process, or in the server's cleanup phase (see
-L<CGI::Application::Plugin::Sentry/Sending>).
+L<CGI::Application::Plugin::Sentry/Sending>). The PSGI applications of
+C<psgi_app> and of L<CGI::Application::Dispatch::PSGI>'s C<as_psgi>, which
+create the application object per request, are served by
+L<Plack::Middleware::SentrySDK> if L<Plack> is installed: the request
+begins before the object, so that what C<cgiapp_init> and C<setup> call
+(e.g. a database) is part of it, as under a server integration, and its
+events are sent once the server has written the response. Only those
+built after C<< Sentry::SDK->init >> or loading
+L<CGI::Application::Plugin::Sentry>, and only for requests while the SDK
+is initialized. Requests L<CGI::Application::Dispatch::PSGI> answers itself
+(e.g. 404 for a path no rule matches) get a root span as well, named after
+the URL. A PSGI application of your own creating the object
+(C<< My::App->new(QUERY => CGI::PSGI->new($env))->run_as_psgi >>) needs
+the middleware for that:
+
+  builder {
+    enable 'SentrySDK';
+    sub ($env) { My::App->new(QUERY => CGI::PSGI->new($env))->run_as_psgi };
+  };
 
 Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
 or L<Plack::Middleware::SentrySDK>) the application adopts that request:
@@ -505,7 +561,8 @@ them in alphabetical order.
 A code reference returning the route of a request (e.g.
 C<'/articles/:id'>) or C<undef>, called with the application object as
 the request begins: before its root span starts, unless a server
-integration (FastCGI, mod_perl, CGI, Plack) started it already (see
+integration (FastCGI, mod_perl, CGI, Plack, also the middleware serving
+C<psgi_app>) started it already (see
 L<CGI::Application::Plugin::Sentry/Routes>).
 
 =head1 METHODS

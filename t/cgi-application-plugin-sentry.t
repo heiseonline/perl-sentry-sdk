@@ -702,6 +702,65 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       is_deeply [$release, $?], ['own', 0];
     };
 
+    # The SDK is initialized in prerun, after the first application object
+    # was created: that request begins there, the following ones before
+    # their object is created, with what it calls
+    it 'traces the requests of a PSGI application from the first' => sub {
+      return pass 'needs CGI::PSGI and Plack'
+        if !eval { require CGI::PSGI; require Plack::Middleware::SentrySDK };
+      my $code = <<~'PERL';
+        package My::App;
+        use parent 'CGI::Application';
+        use CGI::Application::Plugin::Sentry;
+        use Sentry::Instrumentation;
+        use Sentry::Transport::Memory;
+        our $Transport;
+        sub cgiapp_init ($self, @) {
+          Sentry::Instrumentation->new->in_span(
+            { description => 'configuration' }, sub { });
+          $self->param(sentry_options => { dsn => 'https://key@example.com/1',
+            traces_sample_rate => 1, auto_session_tracking => 0,
+            transport => ($Transport //= Sentry::Transport::Memory->new) });
+        }
+        sub setup ($self) { $self->run_modes(start => sub {''}) }
+
+        package main;
+        use Local::Recorded qw(discards sent_spans spans_of);
+        use Sentry::Internal::JSON qw(encode_json);
+        my $app = My::App->psgi_app;
+        for (1, 2) {
+          my $body = $app->({ 'psgi.version' => [1, 1], 'psgi.input' => \*STDIN,
+            'psgi.errors' => \*STDERR, 'psgi.url_scheme' => 'http',
+            REQUEST_METHOD => 'GET', SERVER_NAME => 'example.com',
+            SERVER_PORT => 80 })->[2];
+          $body->close if ref $body ne 'ARRAY';
+        }
+        print encode_json([
+          (map { [$_->{name}, spans_of($_)] } grep { $_->{is_segment} }
+            sent_spans->@*),
+          discards
+        ]);
+        PERL
+      open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC),
+        '-MSentry::Internal::Base', '-MSentry::SDK', '-e', $code
+        or die "Cannot run perl: $!";
+      my $sent = do { local $/; <$child> };
+      close $child;
+
+      is_deeply [Sentry::Internal::JSON::decode_json($sent), $?],
+        [
+          [
+            ['GET My::App#start', []],
+            [
+              'GET My::App#start',
+              [[undef, 'configuration', 'ok', 'auto', 'root']]
+            ],
+            []
+          ],
+          0
+        ];
+    };
+
     it 'keeps a given server_name' => sub {
       local $My::Application::OPTIONS{server_name} = 'web-1';
       run_app('My::Application');
