@@ -47,6 +47,61 @@ it 'parameterize_segment() judges the parts of a segment one by one' => sub {
     ];
 };
 
+# Perl's fat comma, as in keys built from hashes
+it 'parameterize_segment() judges the parts around "=>"' => sub {
+  is_deeply [
+    map { parameterize_segment($_) } 'uid=>1234567890123456789',
+    'id=>42,lang=>de', 'uid => 42', '=>'
+    ],
+    ['uid=>*', 'id=>*,lang=>de', 'uid => *', '=>'];
+};
+
+# Short random tokens switch between upper case, lower case and digits at
+# about every second character, names once a word
+it 'parameterize_segment() replaces short random tokens after a name' => sub {
+  my @segments = (
+    'Notify_xKpQmZrT',      'notify-7Gq2xLp9',
+    'Notify_4w_Qz-r7',      'Notify_user_Hq5Vz8Lp3W',
+    'session_3f9a1c2b4d5e', 'order-1234567890',
+    'notify_Xk3pQ9zT.json', 'Abc-k3Jd9mZr2wQe7Lp5Vn8xY',
+    'abcde_fghij_klmno_p1q.json',
+  );
+  is_deeply [map { parameterize_segment($_) } @segments],
+    [
+      'Notify_*',  'notify-*', 'Notify_*',      'Notify_user_*',
+      'session_*', 'order-*',  'notify_*.json', '*',
+      '*.json',
+    ];
+};
+
+# Names of short words or with digits between letters switch as often as
+# tokens do: on their own, a part needs the length of a long token
+it 'parameterize_segment() keeps names' => sub {
+  my @segments = (
+    '_getIdByKey',          '-secp384r1',
+    '_Xk3pQ9zT',            'getIdByKey',
+    'IPv6Addr',             'secp384r1',
+    'xKpQmZrT',             'Xk3pQ9zT.json',
+    'Article',              'userName',
+    'getUserById',          'HTMLParser',
+    'IPv4Address',          'OAuth2Token',
+    'pyQt5Widgets',         'MacBookAir',
+    'S3Bucket',             'x86_64-linux-gnu',
+    'utf-8',                'iso-8859-1',
+    'de_DE',                'user_42',
+    'Notify_handler',       'get_fresh_or_create',
+    'build_id_from_cookie', 'release-notes-2024',
+  );
+  is_deeply [map { parameterize_segment($_) } @segments], \@segments;
+};
+
+# Names have few words: a token is looked for among the first pieces only
+it 'parameterize_segment() takes linear time on long parts' => sub {
+  my $long = join '_', ('word') x 10, 'xKpQmZrT';
+  is_deeply [map { parameterize_segment($_) } $long, 'ab_' x 5000],
+    [$long, 'ab_' x 5000];
+};
+
 it 'parameterize_segment() keeps the parts $keeps returns true for' => sub {
   is parameterize_segment('7,3f9a1c2b', sub ($part) { $part eq '7' }), '7,*';
 };
