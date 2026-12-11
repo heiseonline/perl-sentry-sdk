@@ -100,6 +100,12 @@ Revision history for Sentry-SDK
       which made a transaction per path asked for. One a bridge (under)
       stops is named after its route.
 
+    - Spans: an envelope holds about 1 MB at most (was 5 MB), and a span
+      of about 1 MB or more is cut below the spec's limit of 1 MiB (its
+      largest attribute values first) instead of being sent whole: Relay
+      may reject such envelopes with all spans of the trace
+      (too_large:span).
+
 2.1.4 2026-12-11T10:54:44Z
 
   Security

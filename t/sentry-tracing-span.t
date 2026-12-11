@@ -1231,6 +1231,86 @@ describe 'Spans' => sub {
         ];
     };
 
+    # Spec: foundations/envelopes/#size-limits, 1 MiB a span. Relay would
+    # reject the envelope with all spans of the trace (too_large:span).
+    describe 'beyond 1 MiB' => sub {
+
+      # Of the span sent: its size as JSON, and its attributes, the strings
+      # as their length and end
+      my sub trimmed (%attributes) {
+        $sentry = Sentry::Test->start({
+          traces_sample_rate => 1, default_integrations => 0, })->reset;
+        Sentry::SDK->start_span({ name => 'job', attributes => \%attributes })
+          ->end;
+        my ($root)
+          = $sentry->envelopes->[0]->items->[0]->payload->{items}->@*;
+        my $sent = sent()->[0]{attributes};
+        return [
+          length(encode_json($root)) <= 1_048_576,
+          {
+            map {
+              my $value = $sent->{$_};
+              ($_ => ref $value ? $value : [length $value, substr $value, -3])
+            } grep { !/\Asentry\./ } keys $sent->%*
+          }
+        ];
+      }
+
+      it 'cuts its largest strings to the same length, the others stay' =>
+        sub {
+          my ($fits, $attributes)
+          = trimmed(blobs(14)->%*, small => 'kept', medium => 'y' x 50_000)->@*;
+          my %blob_lengths = map { ($attributes->{$_}[0] => 1) }
+          grep {/\Ablob/} keys $attributes->%*;
+          my ($length) = keys %blob_lengths;
+
+          is_deeply [$fits, scalar keys %blob_lengths, $attributes],
+          [
+            !!1,
+            1,
+            {
+              (map { ("blob.$_" => [$length, '...']) } 1 .. 14),
+              small  => [4,      'ept'],
+              medium => [50_000, 'yyy'],
+            }
+          ];
+        };
+
+      # JSON escapes them in 2 or 6 bytes
+      it 'counts the bytes of escaped characters' => sub {
+        my ($fits, $attributes)
+          = trimmed(map { ("blob.$_" => qq{"\x01} x 50_000) } 1 .. 4)->@*;
+        my ($length) = map { $_->[0] } values $attributes->%*;
+
+        is_deeply [$fits, $length < 100_000, $attributes],
+          [!!1, !!1, { map { ("blob.$_" => [$length, '...']) } 1 .. 4 }];
+      };
+
+      it 'counts the bytes of keys' => sub {
+        my $key = 'k' x 300;
+        my ($fits, $attributes)
+          = trimmed(map { ("$key.$_" => 'v' x 1500) } 1 .. 600)->@*;
+
+        is_deeply [$fits,
+          scalar grep { $_->[0] < 1500 } values $attributes->%*],
+          [!!1, 600];
+      };
+
+      it 'drops its largest lists if that is not enough' => sub {
+        is_deeply trimmed(
+          small => 'kept',
+          map { ("list.$_" => [('z' x 1000) x 400]) } 1 .. 3
+          ),
+          [
+            !!1,
+            {
+              small => [4, 'ept'],
+              map { ("list.$_" => [('z' x 1000) x 400]) } 2 .. 3
+            }
+          ];
+      };
+    };
+
     describe 'before_send_span' => sub {
       it 'changes name, status and attributes, but cannot drop the span' =>
         sub {
@@ -1449,25 +1529,26 @@ describe 'Spans' => sub {
             $sentry->envelopes->@*], [1000, 2];
       };
 
-      it 'of spans whose root has not ended go once about 5 MB wait' => sub {
+      it 'of spans whose root has not ended go once about 1 MB wait' => sub {
         my $root = Sentry::SDK->start_span({ name => 'job' });
-        Sentry::SDK->start_span({ name => 'big', attributes => blobs(17) })
+        Sentry::SDK->start_span({ name => 'big', attributes => blobs(4) })
           ->end
           for 1 .. 3;
         is_deeply [map { $_->items->[0]->headers->{item_count} }
             $sentry->envelopes->@*], [2, 1];
       };
 
-      # Relay's default limit of a span item is 12 MiB (max_container_size)
-      it 'hold about 5 MB at most, a bigger span alone' => sub {
+      # Spec: foundations/envelopes/#size-limits, 1 MiB a span item
+      it 'hold about 1 MB at most' => sub {
         my $root = Sentry::SDK->start_span({ name => 'job' });
         Sentry::SDK->start_span({ name => "step $_" })->end for 1 .. 3;
-        Sentry::SDK->start_span({ name => 'big', attributes => blobs(20) })
+        Sentry::SDK->start_span({ name => 'big', attributes => blobs(6) })
           ->end;
-        # 4.2 MB in UTF-8
+        # 600 kB in UTF-8
         Sentry::SDK->start_span({
-          name => 'bigger', attributes => blobs(14, "\x{20ac}"), })->end;
-        Sentry::SDK->start_span({ name => 'huge', attributes => blobs(55) })
+          name => 'bigger', attributes => blobs(2, "\x{20ac}"), })->end;
+        # Cut to fit
+        Sentry::SDK->start_span({ name => 'huge', attributes => blobs(20) })
           ->end;
         $root->end;
         is_deeply [
@@ -1475,11 +1556,47 @@ describe 'Spans' => sub {
             my $item = $_->items->[0];
             [
               $item->headers->{item_count},
-              length($item->serialize) < 5_000_000 ? 'small' : 'big'
+              length($item->serialize) <= 1_048_576
             ]
           } $sentry->envelopes->@*
           ],
-          [[4, 'small'], [1, 'small'], [1, 'big'], [1, 'small']];
+          [[4, !!1], [1, !!1], [1, !!1], [1, !!1]];
+      };
+
+      # Strings below 1 kB stay whole: the span goes alone, as it is
+      it 'hold a span cutting cannot fit alone, the others apart' => sub {
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        Sentry::SDK->start_span({ name => 'step 1' })->end;
+        Sentry::SDK->start_span({
+          name       => 'many',
+          attributes => { map { ("a.$_" => 'x' x 1020) } 1 .. 1000 }
+        })->end;
+        Sentry::SDK->start_span({ name => 'step 2' })->end;
+        $root->end;
+
+        is_deeply [
+          map {
+            my @spans = $_->items->[0]->payload->{items}->@*;
+            [
+              [map { $_->{name} } @spans],
+              scalar grep {/\Aa\./} map { keys $_->{attributes}->%* } @spans
+            ]
+          } $sentry->envelopes->@*
+          ],
+          [[['step 1'], 0], [['many'], 1000], [['step 2', 'job'], 0]];
+      };
+
+      # The spans of a trace are named after their root when sent
+      it 'hold about 1 MB also once the root got a longer name' => sub {
+        my $root = Sentry::SDK->start_span({ name => 'GET /a' });
+        Sentry::SDK->start_span(
+          { name => 'step', attributes => { blob => 'x' x 4000 } })->end
+          for 1 .. 200;
+        $root->set_name('GET /' . 'y' x 2000);
+        $root->end;
+
+        is_deeply [grep { length($_->items->[0]->serialize) > 1_048_576 }
+            $sentry->envelopes->@*], [];
       };
 
       it 'carry the incoming trace as it came, following its decision' =>
