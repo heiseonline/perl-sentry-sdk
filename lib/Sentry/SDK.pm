@@ -9,7 +9,6 @@ use Sentry::Internal::CheckIn                ();
 use Sentry::Internal::CheckIn::MonitorConfig ();
 use Sentry::Internal::Client::Integrations   ();
 use Sentry::Internal::Clock                  ();
-use Sentry::DSN                              ();
 use Sentry::Env                              ();
 use Sentry::FeatureFlags                     ();
 use Sentry::LogEntry                         ();
@@ -135,7 +134,7 @@ sub init ($package, $given_options = {}) {
     return !!0
       if $options->{transport}
       || !Sentry::Options->is_test_run($options)
-      || Sentry::DSN->parse($options->{dsn})->is_on_loopback;
+      || $options->parsed_dsn->is_on_loopback;
     my $logger = Sentry::Internal::Logger::logger();
     if (!$logged && $logger->is_logging) {
       $logged = 1;

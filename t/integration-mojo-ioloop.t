@@ -854,8 +854,8 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       my $sender = Mock::Sentry::Delivery->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
         transport => Sentry::Transport::Http->new(
-          dsn            => Sentry::DSN->parse('https://key@example.com/1'),
-          _delivery      => $sender,
+          dsn       => Sentry::DSN->parse('https://key@example.com/1')->value,
+          _delivery => $sender,
           _loop_delivery => $sender->loop,
         ),
         _options => { integrations => [$integration] }

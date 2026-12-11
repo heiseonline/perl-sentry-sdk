@@ -129,6 +129,31 @@ describe 'Sentry::Options' => sub {
     is_deeply normalized_with_warnings({ dsn => '' }), [\%DEFAULTS, []];
   };
 
+  it 'tells why a DSN is invalid' => sub {
+    is_deeply [
+      map { error_of({ dsn => $_ }) } 'https://example.com/1',
+      'https://key@example.com/sentry'
+      ],
+      [
+          q{Invalid option dsn, 'https://example.com/1': not a DSN}
+        . ' (https://<key>@<host>/<project id>): no public key',
+        q{Invalid option dsn, 'https://key@example.com/sentry': not a DSN}
+        . ' (https://<key>@<host>/<project id>): no project id',
+      ];
+  };
+
+  it 'keeps the DSN as given, and parsed beside it' => sub {
+    my $options
+      = Sentry::Options->new({ dsn => 'https://key@example.com/1' });
+
+    is_deeply [
+      $options->dsn,
+      $options->parsed_dsn->to_string,
+      Sentry::Options->new({ dsn => '' })->parsed_dsn
+      ],
+      ['https://key@example.com/1', 'https://key@example.com/1', undef];
+  };
+
   it 'is immutable and dies on unknown names' => sub {
     my $options = Sentry::Options->new({ release => '1' });
     my @errors  = map {
@@ -551,7 +576,7 @@ describe 'Sentry::Options' => sub {
       'Invalid option disabled_integrations, an ARRAY reference: '
       . 'not a list of integration classes or objects',
       q{Invalid option dsn, 'sentry.example.com': }
-      . 'not a DSN (https://<key>@<host>/<project id>)',
+      . 'not a DSN (https://<key>@<host>/<project id>): not http or https',
       'Invalid option enable_logs, a HASH reference: '
       . 'a list of logging integrations (Log4perl, MojoLog)',
       'Invalid option environment, an ARRAY reference: not a string',

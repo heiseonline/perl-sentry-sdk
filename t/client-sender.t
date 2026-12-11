@@ -39,7 +39,7 @@ describe 'Sentry::Internal::Client::Sender' => sub {
   it 'sends items in envelopes of at most 100, with the headers' => sub {
     Sentry::Internal::Client::Sender->new(
       transport => $transport,
-      dsn       => Sentry::DSN->parse('https://key@sentry.example/42'),
+      dsn       => Sentry::DSN->parse('https://key@sentry.example/42')->value,
       sdk       => { name => 'sentry.perl', version => '2.0.0' },
     )->send_items(map { log_item($_) } 1 .. 150);
 

@@ -115,7 +115,7 @@ sub config ($self) {
 # The protocol of a config, posting with @deliveries
 sub from_config ($class, $config, @deliveries) {
   return $class->new(
-    dsn           => Sentry::DSN->parse($config->{dsn}),
+    dsn           => Sentry::DSN->parse($config->{dsn})->value,
     sentry_client => $config->{sentry_client},
     (map { ($_ => $config->{$_}) } grep { exists $config->{$_} } OPTIONS),
     deliveries => \@deliveries,
@@ -124,9 +124,8 @@ sub from_config ($class, $config, @deliveries) {
 
 sub url_for ($class, $dsn) {
   die 'DSN missing' unless $dsn;
-  my $project_id = $dsn->project_id // die 'DSN without project id';
   return sprintf('%s://%s%s/api/%s',
-    $dsn->protocol, $dsn->host_port, $dsn->path, $project_id);
+    $dsn->protocol, $dsn->host_port, $dsn->path, $dsn->project_id);
 }
 
 # For log messages, e.g. "event 0123..."

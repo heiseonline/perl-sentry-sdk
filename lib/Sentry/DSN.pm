@@ -2,7 +2,16 @@ package Sentry::DSN;
 use Sentry::Internal::Base -base;
 
 use Socket                qw(AF_INET AF_INET6 inet_ntop inet_pton);
+use Sentry::Result        ();
 use Sentry::Internal::URL ();
+
+# Why a string is no DSN: https://<key>@<host>/<project id>
+use constant {
+  NOT_HTTP      => 'not http or https',
+  NO_HOST       => 'no host',
+  NO_PUBLIC_KEY => 'no public key',
+  NO_PROJECT_ID => 'no project id',
+};
 
 # Loopback and private networks: a DSN pointing there is a local or
 # in-house relay. Only IP literals count, a host name may resolve anywhere.
@@ -35,8 +44,16 @@ has host_port  => sub ($self) { $self->_url->host_port };
 # Sentry's SaaS hosts name the organization: o123.ingest.sentry.io
 has org_id => sub ($self) { ($self->host // '') =~ /\Ao(\d+)\./ ? $1 : undef };
 
-sub parse ($package, $url) {
-  return $url && Sentry::DSN->new(_url => Sentry::Internal::URL->parse($url));
+sub parse ($package, $string) {
+  my $dsn = $package->new(_url => Sentry::Internal::URL->parse($string // ''));
+  my $reason
+    = ($dsn->protocol // '') !~ /\Ahttps?\z/ ? NOT_HTTP
+    : !length($dsn->host // '')              ? NO_HOST
+    : !length($dsn->user // '')              ? NO_PUBLIC_KEY
+    : !defined $dsn->project_id              ? NO_PROJECT_ID
+    :                                          undef;
+  return
+    defined $reason ? Sentry::Result->fail($reason) : Sentry::Result->ok($dsn);
 }
 
 # With the secret key, if any: for the SDK's own processes
@@ -54,11 +71,10 @@ sub to_public_string ($self) {
 
 # Below /api/<project id>/: envelope, store, security, minidump ...
 sub is_endpoint ($self, $url) {
-  my $project_id = $self->project_id // return !!0;
-  my $parsed     = Sentry::Internal::URL->parse($url);
-  return !!0 if lc($parsed->host // '') ne lc($self->host // '');
+  my $parsed = Sentry::Internal::URL->parse($url);
+  return !!0 if lc($parsed->host // '') ne lc $self->host;
   return !!0 if _port($parsed) ne _port($self->_url);
-  my $prefix = ($self->path // '') . "/api/$project_id/";
+  my $prefix = $self->path . '/api/' . $self->project_id . '/';
   return index($parsed->path // '', $prefix) == 0;
 }
 
@@ -76,7 +92,7 @@ sub is_on_loopback ($self) {
 }
 
 sub _is_in ($self, $networks) {
-  my $host = $self->host // return !!0;
+  my $host = $self->host;
   return lc $host eq 'localhost'
     || _is_address_in($host =~ s/\A\[(.*)\]\z/$1/r, $networks);
 }
@@ -132,7 +148,7 @@ Sentry::DSN - The parts of a Sentry DSN
 
 =head1 SYNOPSIS
 
-  my $dsn = Sentry::DSN->parse('https://key@o1.ingest.sentry.io/42');
+  my $dsn = Sentry::DSN->parse('https://key@o1.ingest.sentry.io/42')->value;
 
   $dsn->host;          # o1.ingest.sentry.io
   $dsn->project_id;    # 42
@@ -148,10 +164,16 @@ L<Sentry::Transport::Http/"new"> takes one.
 
 =head2 parse
 
-  my $dsn = Sentry::DSN->parse($string);
+  my $dsn = Sentry::DSN->parse($string)->value;
 
-The DSN of the string; the string itself if it is false (C<undef>, empty).
-Does not validate it; L<Sentry::SDK/"init"> does.
+  my $dsn = Sentry::DSN->parse($string)->value_or(sub ($reason, $) {
+    die "Not a DSN: $reason\n";
+  });
+
+A L<Sentry::Result>: C<value> is the DSN of the string, and dies if the
+string is none. C<is_ok> tells whether it is one, C<reason> why not, one of the
+constants C<NOT_HTTP>, C<NO_HOST>, C<NO_PUBLIC_KEY> and C<NO_PROJECT_ID>,
+and C<value_or> calls the code with the reason instead of dying.
 
 =head2 protocol, host, port, host_port
 
@@ -170,8 +192,8 @@ C</sentry>, else C<''>.
 
 =head2 project_id
 
-The project id, the last segment of the path if it is a number (a
-trailing slash is ignored), else C<undef>.
+The project id, the last segment of the path (a trailing slash is
+ignored).
 
 =head2 org_id
 

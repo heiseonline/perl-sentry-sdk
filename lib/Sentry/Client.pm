@@ -15,7 +15,6 @@ use Sentry::Internal::Client::Backpressure           ();
 use List::Util                                       qw(max);
 use Scalar::Util                                     qw(blessed);
 use Sentry::Internal::Deadline                       ();
-use Sentry::DSN                                      ();
 use Sentry::Internal::Tracing::PropagationTargets    ();
 use Sentry::Instrumentation::Patcher                 ();
 use Sentry::Internal::Logger                         qw(logger);
@@ -29,7 +28,7 @@ use Sentry::Internal::ReleaseHealth::Session         qw(APPLICATION);
 use Sentry::Transport::Http                          ();
 use Sentry::Internal::Try                            qw(try_catch);
 
-has _dsn => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
+sub _dsn ($self) { $self->_options->parsed_dsn }
 
 # Read-only, given to new: what the client derives from them is built once
 sub _options ($self) { $self->{_options} }

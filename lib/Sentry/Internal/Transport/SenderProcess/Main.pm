@@ -316,7 +316,7 @@ sub _configure ($self, $config) {
     on_pause   => sub ($seconds) { $weak->_pause($seconds) },
     connection => Sentry::Internal::Transport::Connection->new(
       url => Sentry::Internal::Transport::Protocol->url_for(
-        Sentry::DSN->parse($config->{dsn})
+        Sentry::DSN->parse($config->{dsn})->value
       ),
       map { ($_ => $config->{$_}) } qw(proxy ssl_options)
     ),

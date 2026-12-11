@@ -335,7 +335,7 @@ Sentry::Internal::Tracing::PropagationContext - Internal: the trace of a unit of
   my $context = Sentry::Internal::Tracing::PropagationContext->from_incoming(
     sentry_trace => $headers->{'sentry-trace'},
     baggage      => $headers->{baggage},
-  )->value_or(sub ($reason) {
+  )->value_or(sub (@) {
     Sentry::Internal::Tracing::PropagationContext->new;
   });
 

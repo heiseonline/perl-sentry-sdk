@@ -108,7 +108,7 @@ describe 'Sentry::Internal::Transport::Delivery::Mojo' => sub {
     $http      = Mock::Mojo::UserAgent->new(defer => 1);
     $blocking  = Mock::Sentry::Delivery->new;
     $transport = Sentry::Transport::Http->new(
-      dsn            => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+      dsn => Sentry::DSN->parse('https://key@sentry.example.com/1')->value,
       _delivery      => $blocking,
       _loop_delivery => Sentry::Internal::Transport::Delivery::Mojo->new(
         _http      => $http,
@@ -537,7 +537,8 @@ describe 'Sentry::Internal::Transport::Delivery::Mojo' => sub {
       sub ($sender, $seconds, $cb) { Mojo::IOLoop->timer(0 => $cb) });
     my $transport = Sentry::Transport::Http->new(
       dsn =>
-        Sentry::DSN->parse('http://key@127.0.0.1:' . $server->port . '/1'),
+        Sentry::DSN->parse('http://key@127.0.0.1:' . $server->port . '/1')
+        ->value,
       _delivery => $blocking,
     );
     in_loop(sub { send_event($transport) });
@@ -883,7 +884,7 @@ describe 'Sentry::Internal::Transport::Delivery::Mojo' => sub {
       $transport = Sentry::Transport::Http->new(
         dsn => Sentry::DSN->parse(
           'http://key@127.0.0.1:' . $daemon->ports->[0] . '/1'
-        ),
+        )->value,
         _delivery => $blocking,
       );
     };
@@ -956,7 +957,7 @@ describe 'Sentry::Internal::Transport::Delivery::Mojo' => sub {
     my $transport = Sentry::Transport::Http->new(
       dsn => Sentry::DSN->parse(
         'http://key@127.0.0.1:' . $daemon->ports->[0] . '/1'
-      ),
+      )->value,
       _delivery => $blocking,
     );
 
@@ -985,7 +986,8 @@ describe 'Sentry::Internal::Transport::Delivery::Mojo' => sub {
       my $sentry    = Local::HttpServer->start(undef);
       my $transport = Sentry::Transport::Http->new(
         dsn =>
-        Sentry::DSN->parse('http://key@127.0.0.1:' . $sentry->port . '/1'),
+        Sentry::DSN->parse('http://key@127.0.0.1:' . $sentry->port . '/1')
+        ->value,
         http_timeout => 4,
       );
       my $app = Mojolicious->new;
@@ -1037,7 +1039,8 @@ describe 'Sentry::Internal::Transport::Delivery::Mojo' => sub {
       my $server    = Local::HttpServer->start_tls(Local::HttpServer->ok);
       my $transport = Sentry::Transport::Http->new(
         dsn =>
-          Sentry::DSN->parse('https://key@127.0.0.1:' . $server->port . '/1'),
+          Sentry::DSN->parse('https://key@127.0.0.1:' . $server->port . '/1')
+          ->value,
         _delivery => $blocking,
         %options
       );

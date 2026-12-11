@@ -4,6 +4,7 @@ use Sentry::Internal::Base;
 use Carp                          ();
 use Cwd                           ();
 use Hash::Util                    qw(lock_hashref);
+use Hash::Util::FieldHash         qw(fieldhash);
 use List::Util                    qw(any uniq);
 use Scalar::Util                  qw(blessed looks_like_number refaddr);
 use Sentry::Env                   ();
@@ -332,6 +333,15 @@ sub default ($package, $name) {
   return $default->();
 }
 
+# The DSN option as Sentry::DSN, undef without one. Kept beside the
+# options, which are the application's to read as given.
+fieldhash my %Parsed_dsn;
+
+sub parsed_dsn ($self) {
+  my $dsn = $self->{dsn} or return undef;
+  return $Parsed_dsn{$self} //= Sentry::DSN->parse($dsn)->value;
+}
+
 # The sdk metadata of events and envelopes, set by Sentry::SDK->init
 sub sdk_metadata ($self) {
   my $metadata = $self->{_metadata};
@@ -493,13 +503,11 @@ sub _status_codes ($value) {
 # An empty DSN turns the SDK off on purpose
 sub _dsn ($value) {
   return undef if !ref $value && $value eq '';
-  my $dsn = Sentry::DSN->parse(_string($value));
-  die "not a DSN (https://<key>\@<host>/<project id>)\n"
-    if !$dsn
-    || ($dsn->protocol // '') !~ /\Ahttps?\z/
-    || !$dsn->host
-    || !$dsn->user
-    || !defined $dsn->project_id;
+  Sentry::DSN->parse(_string($value))->value_or(
+    sub ($reason, $) {
+      die "not a DSN (https://<key>\@<host>/<project id>): $reason\n";
+    }
+  );
   return $value;
 }
 
@@ -642,6 +650,11 @@ The options given to L<Sentry::SDK/"init"> with the C<SENTRY_*>
 environment variables applied for those not given; dies on invalid values
 of the variables it applies, e.g. C<Invalid SENTRY_TRACES_SAMPLE_RATE
 'often': not a number between 0 and 1>.
+
+=head2 parsed_dsn
+
+The C<dsn> option as L<Sentry::DSN>, C<undef> without one. The option
+itself stays the string the application gave.
 
 =head2 sdk_metadata
 

@@ -3,13 +3,17 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::DSN;
+use Local::Result qw(is_result);
+use Sentry::Result;
 
 describe 'Sentry::DSN' => sub {
   my $dsn;
 
   before each => sub {
-    $dsn = Sentry::DSN->parse(
-      'http://ff21cbe6ddaf4314833eabd2075e38e3@localhost:9000/foo/bar/2');
+    $dsn
+      = Sentry::DSN->parse(
+        'http://ff21cbe6ddaf4314833eabd2075e38e3@localhost:9000/foo/bar/2')
+      ->value;
   };
 
   it 'protocol' => sub {
@@ -25,7 +29,8 @@ describe 'Sentry::DSN' => sub {
   };
 
   it 'decodes user and pass' => sub {
-    my $escaped = Sentry::DSN->parse('https://k%2By:s%3Ac+t@example.com/42');
+    my $escaped
+      = Sentry::DSN->parse('https://k%2By:s%3Ac+t@example.com/42')->value;
 
     is_deeply [$escaped->user, $escaped->pass], ['k+y', 's:c+t'];
   };
@@ -40,22 +45,17 @@ describe 'Sentry::DSN' => sub {
 
   it 'to_public_string() leaves out the secret' => sub {
     is_deeply [
-      map { Sentry::DSN->parse($_)->to_public_string }
+      map { Sentry::DSN->parse($_)->value->to_public_string }
         'https://key:secret@example.com:9000/sentry/42',
-      'https://key@example.com/42',
-      'https://example.com/42'
+      'https://key@example.com/42'
       ],
-      [
-        'https://key@example.com:9000/sentry/42',
-        'https://key@example.com/42',
-        'https://example.com/42'
-      ];
+      ['https://key@example.com:9000/sentry/42', 'https://key@example.com/42'];
   };
 
   it 'path' => sub {
     is($dsn->path, '/foo/bar');
 
-    $dsn = Sentry::DSN->parse('http://abc@localhost:9000/2');
+    $dsn = Sentry::DSN->parse('http://abc@localhost:9000/2')->value;
     is($dsn->path, '');
   };
 
@@ -68,21 +68,32 @@ describe 'Sentry::DSN' => sub {
   it 'reads path and project id from the same segments' => sub {
     is_deeply [
       map {
-        my $parsed = Sentry::DSN->parse("https://key\@example.com$_");
+        my $parsed = Sentry::DSN->parse("https://key\@example.com$_")->value;
         [$parsed->path, $parsed->project_id]
-      } qw(/42 /42/ /sentry/42 /sentry/42/ /sentry42 /sentry/ /42/sentry),
-      ''
+      } qw(/42 /42/ /sentry/42 /sentry/42/)
       ],
-      [
-        ['',           42],
-        ['',           42],
-        ['/sentry',    42],
-        ['/sentry',    42],
-        ['/sentry42',  undef],
-        ['/sentry',    undef],
-        ['/42/sentry', undef],
-        ['',           undef],
-      ];
+      [['', 42], ['', 42], ['/sentry', 42], ['/sentry', 42]];
+  };
+
+  it 'tells why a string is no DSN' => sub {
+    my %reason = (
+      'https://key@example.com'           => Sentry::DSN::NO_PROJECT_ID,
+      'https://key@example.com/sentry42'  => Sentry::DSN::NO_PROJECT_ID,
+      'https://key@example.com/sentry/'   => Sentry::DSN::NO_PROJECT_ID,
+      'https://key@example.com/42/sentry' => Sentry::DSN::NO_PROJECT_ID,
+      'https://example.com/42'            => Sentry::DSN::NO_PUBLIC_KEY,
+      'https://:secret@example.com/42'    => Sentry::DSN::NO_PUBLIC_KEY,
+      'https://key@/42'                   => Sentry::DSN::NO_HOST,
+      'ftp://key@example.com/42'          => Sentry::DSN::NOT_HTTP,
+      'key@example.com/42'                => Sentry::DSN::NOT_HTTP,
+      'no dsn'                            => Sentry::DSN::NOT_HTTP,
+      ''                                  => Sentry::DSN::NOT_HTTP,
+    );
+    my @strings = sort keys %reason;
+
+    is_result [map { Sentry::DSN->parse($_) } @strings, undef],
+      [map { Sentry::Result->fail($_) }
+        (@reason{@strings}, Sentry::DSN::NOT_HTTP)];
   };
 
   it 'knows the endpoints of its project' => sub {
@@ -108,7 +119,8 @@ describe 'Sentry::DSN' => sub {
 
   it 'knows the endpoints without port by the default port of the protocol' =>
     sub {
-      my $default = Sentry::DSN->parse('https://key@o1.ingest.sentry.io/42');
+      my $default
+      = Sentry::DSN->parse('https://key@o1.ingest.sentry.io/42')->value;
       is_deeply [
         map { $default->is_endpoint($_) }
         'https://o1.ingest.sentry.io:443/api/42/envelope/',
@@ -151,7 +163,7 @@ describe 'Sentry::DSN' => sub {
 
     is_deeply [
       map {
-        my $dsn = Sentry::DSN->parse("http://k\@$_/1");
+        my $dsn = Sentry::DSN->parse("http://k\@$_/1")->value;
         [$dsn->is_on_private_network, $dsn->is_on_loopback]
       } @hosts
       ],
