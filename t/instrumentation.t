@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Errno                       ();
+use Local::Capture              qw(debug_log_of);
 use Local::Recorded             qw(attributes_of sent_spans start_root_span);
 use Local::Scopes               qw(fresh_scopes);
 use Sentry::Client              ();
@@ -329,6 +330,38 @@ describe 'parent_span()' => sub {
       [
         undef,
         [{ reason => 'no_parent_span', category => 'span', quantity => 2 }]
+      ];
+    };
+
+  it 'logs where a call without parent came from, once per op and origin' =>
+    sub {
+      Sentry::Test->start({ traces_sample_rate => 1 });
+      fresh_scopes(Sentry::SDK->get_client);
+      my $instrumentation
+      = Sentry::Instrumentation->new(origin => 'auto.test.orphans');
+      my @lines;
+      my $log = debug_log_of {
+        for my $span_context (
+          { op => 'orphan.a' },
+          { op => 'orphan.a' },
+          { op => 'orphan.b' },
+          { op => 'orphan.a', origin => 'auto.test.b' }
+        ) {
+          push @lines, __LINE__ + 1;
+          $instrumentation->in_span($span_context, sub ($) {1});
+        }
+      };
+
+      my $place = sub ($op, $origin, $line) {
+        "[Sentry::Instrumentation] No parent span for op $op (origin $origin)"
+        . " at ${\ __FILE__} line $line in main::__ANON__:"
+        . ' its spans are dropped; start a root span around such work';
+      };
+      is_deeply [grep {/No parent span/} split /\n/, $log],
+      [
+        $place->('orphan.a', 'auto.test.orphans', $lines[0]),
+        $place->('orphan.b', 'auto.test.orphans', $lines[2]),
+        $place->('orphan.a', 'auto.test.b',       $lines[3]),
       ];
     };
 

@@ -1360,6 +1360,16 @@ See L</"APPLICATION CODE IN STACK TRACES">. Messages with variable parts
 (ids, names) make an issue each: put the variable parts into tags or
 C<extra>, or set a C<fingerprint>.
 
+=item Spans missing for calls outside of requests and jobs
+
+Database queries, outgoing requests and other calls made while no span is
+active get no span (Sentry's statistics count them as
+C<no_parent_span>), e.g. in a job runner's loop between jobs. Debug
+output names the code making the first such call of each kind, e.g.
+C<No parent span for op db.query (origin auto.db.dbi) at
+lib/My/Worker.pm line 12 in My::Worker::poll>: start a root span around
+that work (L<Sentry::SDK/"start_span">).
+
 =item No spans for backticks
 
 Backticks and C<qx//> compiled before L<Sentry::SDK> was loaded are not

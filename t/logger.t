@@ -10,7 +10,7 @@ use Sentry::Internal::Clock;
 sub printed_contexts ($sentry_debug, @contexts) {
   local $ENV{SENTRY_DEBUG} = $sentry_debug;
   my $logger = Sentry::Internal::Logger->new;
-  return [grep { $logger->_should_print($_) } @contexts];
+  return [grep { $logger->is_logging($_) } @contexts];
 }
 
 describe 'Sentry::Internal::Logger' => sub {

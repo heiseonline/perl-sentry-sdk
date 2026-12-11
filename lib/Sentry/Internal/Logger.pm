@@ -49,6 +49,12 @@ sub log ($self, $message, $context = $self->context) {
   return;
 }
 
+# Whether log prints for $context: what costs to find out or may be said
+# only once waits until someone reads it
+sub is_logging ($self, $context = $self->context) {
+  return $self->_should_print(_public_name($context));
+}
+
 sub warn ($self, $message, $context = $self->context) {
   $self->_report(WARNING => $message, _public_name($context));
 }
@@ -127,6 +133,7 @@ Internal; not part of the public API, may change without notice. Prints the
 debug messages of the SDK to STDERR (never STDOUT, which is the response of
 a CGI request) per context, and warnings and errors, repeated ones at most
 once a minute unless debugging. Enabled with L<Sentry::SDK/"debug"> or
-C<SENTRY_DEBUG>.
+C<SENTRY_DEBUG>. C<is_logging($context)> tells whether debug messages of a
+context are printed, for messages that cost to make or are said once.
 
 =cut
