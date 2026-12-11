@@ -502,8 +502,10 @@ sub _read_response ($tx) {
     error        => $error,
     transient    => _is_transient($error),
     inconclusive => !!(defined $error && $error =~ _TIMEOUT),
-    rate_limits  => $res->headers->header('X-Sentry-Rate-Limits'),
-    retry_after  => $res->headers->header('Retry-After'),
+    rate_limits  => $res->headers->header(
+      Sentry::Internal::Transport::Response::RATE_LIMITS_HEADER),
+    retry_after => $res->headers->header(
+      Sentry::Internal::Transport::Response::RETRY_AFTER_HEADER),
   );
 }
 

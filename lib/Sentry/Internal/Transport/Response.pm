@@ -4,6 +4,13 @@ use Sentry::Internal::Base -base;
 use Sentry::Internal::HttpStatus
   qw(CONTENT_TOO_LARGE FIRST_REDIRECTION FIRST_SUCCESS TOO_MANY_REQUESTS);
 
+# Where Sentry tells its rate limits, see
+# https://develop.sentry.dev/sdk/foundations/transport/rate-limiting/
+use constant {
+  RATE_LIMITS_HEADER => 'X-Sentry-Rate-Limits',
+  RETRY_AFTER_HEADER => 'Retry-After',
+};
+
 # What the transport needs to know of a response to an envelope, whatever
 # HTTP client sent it. Without status the request failed: error says why,
 # transient whether it may be gone a moment later (only the delivery knows

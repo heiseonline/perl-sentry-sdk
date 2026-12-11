@@ -1,6 +1,7 @@
 package Sentry::Internal::Tracing::PropagationContext;
 use Sentry::Internal::Base -base;
 
+use Exporter                                  qw(import);
 use Scalar::Util                              qw(looks_like_number);
 use Sentry::Internal::Id::Span                ();
 use Sentry::Internal::Id::Trace               ();
@@ -40,6 +41,16 @@ use constant _SAMPLE_RAND_PRECISION => 1_000_000;
 
 # A header comes from anywhere: the log shows its start
 use constant _MAX_LOGGED_HEADER => 100;
+
+# Of distributed tracing, see
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/
+use constant {
+  SENTRY_TRACE_HEADER => 'sentry-trace',
+  BAGGAGE_HEADER      => 'baggage',
+  TRACEPARENT_HEADER  => 'traceparent',
+};
+
+our @EXPORT_OK = qw(BAGGAGE_HEADER SENTRY_TRACE_HEADER TRACEPARENT_HEADER);
 
 # traceid-spanid[-sampled]; the ids are checked by their classes
 use constant _SENTRY_TRACE => qr/\A\s*(\w+)-(\w+)(?:-([01]))?\s*\z/a;
@@ -125,16 +136,16 @@ sub from_headers ($class, $headers, %args) {
   for my $name (sort keys $headers->%*) {
     my $normalized = lc $name;
     $normalized =~ tr/_/-/ if $normalized =~ s/\Ahttp_//;
-    next if $normalized ne 'sentry-trace' && $normalized ne 'baggage';
+    next if $normalized ne SENTRY_TRACE_HEADER && $normalized ne BAGGAGE_HEADER;
     my $value = $headers->{$name};
     push $incoming{$normalized}->@*,
       grep {defined} ref $value eq 'ARRAY' ? $value->@* : $value;
   }
-  my $baggage = $incoming{baggage};
+  my $baggage = $incoming{ +BAGGAGE_HEADER };
 
   return $class->from_incoming(
     %args,
-    sentry_trace => ($incoming{'sentry-trace'} // [])->[0],
+    sentry_trace => ($incoming{ +SENTRY_TRACE_HEADER } // [])->[0],
     baggage      => $baggage && $baggage->@* ? join(',', $baggage->@*) : undef,
   );
 }

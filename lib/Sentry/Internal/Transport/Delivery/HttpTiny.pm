@@ -225,14 +225,18 @@ sub _response ($response) {
   my $headers = $response->{headers};
   return Sentry::Internal::Transport::Response->new(
     status      => $response->{status},
-    rate_limits => _header($headers, 'x-sentry-rate-limits'),
-    retry_after => _header($headers, 'retry-after'),
+    rate_limits => _header(
+      $headers, Sentry::Internal::Transport::Response::RATE_LIMITS_HEADER
+    ),
+    retry_after => _header(
+      $headers, Sentry::Internal::Transport::Response::RETRY_AFTER_HEADER
+    ),
   );
 }
 
-# Repeated headers come as array ref
+# HTTP::Tiny has the names in lower case, repeated headers as array ref
 sub _header ($headers, $name) {
-  my $value = $headers->{$name};
+  my $value = $headers->{ lc $name };
   return ref $value ? join(',', $value->@*) : $value;
 }
 

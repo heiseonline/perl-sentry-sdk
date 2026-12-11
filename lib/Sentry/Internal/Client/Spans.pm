@@ -1,8 +1,9 @@
 package Sentry::Internal::Client::Spans;
 use Sentry::Internal::Base -base;
 
-use POSIX                          qw(uname);
-use Sentry::Internal::Attributes   qw(request_attributes typed_attributes);
+use POSIX qw(uname);
+use Sentry::Internal::Attributes
+  qw(request_attributes typed_attributes user_agent);
 use Sentry::Internal::Hook         qw(call_hook);
 use Sentry::Internal::JSON         qw(false true);
 use Sentry::Internal::Logger       qw(logger);
@@ -121,7 +122,7 @@ sub _common_attributes ($self, $root, $scope, $request) {
     'user.email'             => $user->{email},
     'user.ip_address'        => $user->{ip_address},
     'user.name'              => $user->{username},
-    'user_agent.original'    => _header($request, 'User-Agent'),
+    'user_agent.original'    => user_agent($request),
   );
 }
 
@@ -167,12 +168,6 @@ sub _request ($root, $scope) {
       return undef;
     }
   );
-}
-
-sub _header ($request, $name) {
-  return undef if ref $request ne 'HASH' || ref $request->{headers} ne 'HASH';
-  my $value = $request->{headers}{$name};
-  return ref $value eq 'ARRAY' ? $value->[0] : $value;
 }
 
 sub _os ($scope) {
