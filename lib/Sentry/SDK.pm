@@ -9,7 +9,6 @@ use Sentry::Internal::CheckIn                ();
 use Sentry::Internal::CheckIn::MonitorConfig ();
 use Sentry::Internal::Client::Integrations   ();
 use Sentry::Internal::Clock                  ();
-use Sentry::DSN                              ();
 use Sentry::Env                              ();
 use Sentry::FeatureFlags                     ();
 use Sentry::LogEntry                         ();
@@ -135,7 +134,7 @@ sub init ($package, $given_options = {}) {
     return !!0
       if $options->{transport}
       || !Sentry::Options->is_test_run($options)
-      || Sentry::DSN->parse($options->{dsn})->is_on_loopback;
+      || $options->parsed_dsn->is_on_loopback;
     my $logger = Sentry::Internal::Logger::logger();
     if (!$logged && $logger->is_logging) {
       $logged = 1;
@@ -1567,13 +1566,22 @@ loaded when a deploy switches the directory. Debug output says where the
 release came from, or why a source was passed over. Under a test harness
 none is detected (see L</send_in_tests>): events of tests stay the same in
 a checkout and in CI. With a release, L</"RELEASE HEALTH"> sessions are
-sent; an empty C<release> sets none and detects none.
+sent; an empty C<release> sets none and detects none. Sentry strips
+releases with control characters (e.g. newlines, tabs), slashes or
+backslashes, longer than 200 bytes of UTF-8, or named C<.>, C<..> or
+C<latest> from events (see
+L<sentry-release-parser|https://github.com/getsentry/sentry-release-parser>):
+init dies on such a C<release> or C<SENTRY_RELEASE>.
 
 =head3 environment
 
-A free-form name such as C<production> or C<staging>, to tell events of
-the same release in different deployments apart. Defaults to the
-C<SENTRY_ENVIRONMENT> environment variable, else C<production>.
+A name such as C<production> or C<staging>, to tell events of the same
+release in different deployments apart. Defaults to the
+C<SENTRY_ENVIRONMENT> environment variable, else C<production>. Sentry
+strips environments with control characters, slashes or backslashes,
+longer than 64 bytes of UTF-8, or named C<.>, C<..> or C<None> (in any
+case) from events: init dies on such an C<environment> or
+C<SENTRY_ENVIRONMENT>.
 
 =head3 dist
 
@@ -3319,7 +3327,8 @@ L<Sentry::Tracing::NoopSpan>, L<Sentry::Client>, L<Sentry::Client::NoOp>,
 L<Sentry::Options>, L<Sentry::DataScrubber>, L<Sentry::Attachment>,
 L<Sentry::LogEntry>, L<Sentry::FeatureFlags>, L<Sentry::Logs>,
 L<Sentry::Metrics>, L<Sentry::Severity>, L<Sentry::Unit>, L<Sentry::Env>,
-L<Sentry::DSN>, L<Sentry::Envelope>, L<Sentry::Envelope::Item> and the
+L<Sentry::DSN>, L<Sentry::Result>, L<Sentry::Envelope>,
+L<Sentry::Envelope::Item> and the
 transports L<Sentry::Transport>, L<Sentry::Transport::Http> and
 L<Sentry::Transport::Memory>;
 

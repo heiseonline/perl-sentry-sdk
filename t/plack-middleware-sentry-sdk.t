@@ -630,8 +630,8 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       $sender = Mock::Sentry::Delivery->new;
       Sentry::SDK->init({
         transport => Sentry::Transport::Http->new(
-          dsn               => Sentry::DSN->parse('https://key@example.com/1'),
-          _delivery         => $sender,
+          dsn       => Sentry::DSN->parse('https://key@example.com/1')->value,
+          _delivery => $sender,
           _loop_delivery    => $sender->loop,
           background_sender => 0,
         ),

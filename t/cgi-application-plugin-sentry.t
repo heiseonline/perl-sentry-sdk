@@ -1361,8 +1361,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     before each => sub {
       $sender    = Mock::Sentry::Delivery->new;
       $transport = Sentry::Transport::Http->new(
-        dsn            => Sentry::DSN->parse('https://key@example.com/1'),
-        _delivery      => $sender,
+        dsn       => Sentry::DSN->parse('https://key@example.com/1')->value,
+        _delivery => $sender,
         _loop_delivery => $sender->loop,
       );
     };
@@ -1429,8 +1429,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     before each => sub {
       $sender    = Mock::Sentry::Delivery->new;
       $transport = Sentry::Transport::Http->new(
-        dsn            => Sentry::DSN->parse('https://key@example.com/1'),
-        _delivery      => $sender,
+        dsn       => Sentry::DSN->parse('https://key@example.com/1')->value,
+        _delivery => $sender,
         _loop_delivery => $sender->loop,
       );
     };

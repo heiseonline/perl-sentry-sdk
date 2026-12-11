@@ -35,14 +35,14 @@ sub with_system_clock ($now, $code) {
 }
 
 sub sentry_url ($dsn) {
-  return Sentry::Transport::Http->new(dsn => Sentry::DSN->parse($dsn))
+  return Sentry::Transport::Http->new(dsn => Sentry::DSN->parse($dsn)->value)
     ->_sentry_url;
 }
 
 sub transport_with ($http, %options) {
   return Sentry::Transport::Http->new(
-    dsn            => Sentry::DSN->parse('https://key@sentry.example.com/1'),
-    _delivery      => $http,
+    dsn       => Sentry::DSN->parse('https://key@sentry.example.com/1')->value,
+    _delivery => $http,
     _loop_delivery => $http->loop,
     %options,
   );
@@ -85,7 +85,7 @@ sub sent_as ($message, %options) {
   my $sender = Mock::Sentry::Delivery->new;
   send_event(
     Sentry::Transport::Http->new(
-      dsn            => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+      dsn => Sentry::DSN->parse('https://key@sentry.example.com/1')->value,
       _delivery      => $sender,
       _loop_delivery => $sender->loop,
       %options,
@@ -185,13 +185,6 @@ describe 'Sentry::Transport::Http' => sub {
         '/'
         ],
         [('https://example.com:9000/sentry/api/42') x 2];
-    };
-
-    # Not api/0: init rejects such a DSN, a transport made without init
-    # must not send elsewhere
-    it 'dies without project id' => sub {
-      eval { sentry_url('https://key@example.com/sentry') };
-      like $@, qr/\ADSN without project id/;
     };
   };
 
@@ -539,8 +532,9 @@ describe 'Sentry::Transport::Http' => sub {
 
       my $other_http = Mock::Sentry::Delivery->new;
       my $other      = Sentry::Transport::Http->new(
-        dsn       => Sentry::DSN->parse('https://other@sentry.example.com/1'),
-        _delivery => $other_http,
+        dsn =>
+          Sentry::DSN->parse('https://other@sentry.example.com/1')->value,
+        _delivery      => $other_http,
         _loop_delivery => $other_http->loop,
       );
       send_event($other, {});
@@ -610,7 +604,8 @@ describe 'Sentry::Transport::Http' => sub {
 
       my $transport_for = sub ($server) {
         return Sentry::Transport::Http->new(dsn =>
-            Sentry::DSN->parse('http://key@127.0.0.1:' . $server->port . '/1'));
+            Sentry::DSN->parse('http://key@127.0.0.1:' . $server->port . '/1')
+            ->value);
       };
 
       it 'sends an envelope again whose connection closed, losing nothing' =>

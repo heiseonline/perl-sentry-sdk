@@ -17,7 +17,8 @@ use Sentry::Internal::Stacktrace;
   sub to_payload ($self)  { { frames => [{ function => 'main' }] } }
 }
 
-my $dsn = Sentry::DSN->parse('https://public:secret@sentry.example.com/42');
+my $dsn
+  = Sentry::DSN->parse('https://public:secret@sentry.example.com/42')->value;
 my %sdk = (name => 'sentry.perl', version => '2.0.0');
 
 sub synthetic ($value) {

@@ -828,6 +828,19 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `debug` | `SENTRY_DEBUG` | diagnostic output on STDERR |
 | `send_in_tests` | `SENTRY_SEND_IN_TESTS`, else off | send under a test harness, see [testing](#testing-your-application) |
 
+### Checking a DSN
+
+[`Sentry::DSN`](https://metacpan.org/pod/Sentry::DSN)`->parse` tells whether a string is a DSN, and why not, as a [`Sentry::Result`](https://metacpan.org/pod/Sentry::Result): the value, or a reason the code can compare (a constant such as `Sentry::DSN::NO_PROJECT_ID`) and an optional detail.
+
+```perl
+my $dsn = Sentry::DSN->parse($ENV{SENTRY_DSN})->value_or(sub ($reason, $detail) {
+  die "SENTRY_DSN is no DSN: $reason\n";
+});
+print $dsn->project_id, "\n";
+```
+
+`value` returns the value or dies with the reason, `is_ok` and `reason` ask without dying. A result is no boolean: `parse(...) or die` would never die for an invalid DSN, so a result used as boolean dies instead.
+
 ## Testing your application
 
 ```perl

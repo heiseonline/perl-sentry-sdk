@@ -1,11 +1,12 @@
 package Sentry::Internal::Release;
 use Sentry::Internal::Base;
 
-use File::Spec               ();
-use List::Util               qw(any uniq);
-use Sentry::Env              ();
-use Sentry::Internal::Logger qw(logger);
-use Sentry::Internal::Try    qw(try_catch);
+use File::Spec                     ();
+use List::Util                     qw(any uniq);
+use Sentry::Env                    ();
+use Sentry::Internal::ApiAttribute qw(parse_release);
+use Sentry::Internal::Logger       qw(logger);
+use Sentry::Internal::Try          qw(try_catch);
 
 # What a deployment tells of the code it deployed, for an application that
 # sets no release. No process is started (git would be one per init, also
@@ -18,10 +19,6 @@ use constant _COMMIT_VARIABLES =>
 
 # SHA-1, or SHA-256 of repositories made with --object-format=sha256
 use constant _COMMIT_ID => qr/\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/;
-
-# Sentry refuses releases with these, and longer ones
-use constant _NOT_IN_RELEASE    => qr{[/\\\r\n\t]};
-use constant _MAX_RELEASE_CHARS => 200;
 
 # What the files of a project root tell, read once per process: a worker
 # goes on with the code it loaded when a deploy switches the directory
@@ -81,12 +78,11 @@ sub _variable_source ($name) {
 sub _revision_file ($root) {
   my $release = _first_line(File::Spec->catfile($root, 'REVISION'))
     // return undef;
-  die "not a release Sentry takes: $release\n"
-    if $release =~ _NOT_IN_RELEASE
-    || $release eq '.'
-    || $release eq '..'
-    || length $release > _MAX_RELEASE_CHARS;
-  return $release;
+  return parse_release($release)->value_or(
+    sub ($reason, $) {
+      die "not a release Sentry takes: $reason: $release\n";
+    }
+  );
 }
 
 # The commit checked out, read as git stores it: HEAD names a branch (a

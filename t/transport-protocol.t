@@ -11,7 +11,8 @@ describe 'Sentry::Internal::Transport::Protocol' => sub {
   # How the sender process sends like the transport of its worker
   it 'is made again of its config, with other deliveries' => sub {
     my $protocol = Sentry::Internal::Transport::Protocol->new(
-      dsn => Sentry::DSN->parse('https://key:secret@sentry.example.com/1'),
+      dsn =>
+        Sentry::DSN->parse('https://key:secret@sentry.example.com/1')->value,
       sentry_client               => 'sentry.perl/1.0',
       http_timeout                => 5,
       transport_compression_level => 0,

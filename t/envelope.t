@@ -15,7 +15,8 @@ use Sentry::Test::Clock;
 my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
 use constant SENT_AT => '2026-01-01T00:00:00.000Z';
 
-my $dsn = Sentry::DSN->parse('https://public:secret@sentry.example.com/42');
+my $dsn
+  = Sentry::DSN->parse('https://public:secret@sentry.example.com/42')->value;
 my %sdk = (name => 'sentry.perl', version => '2.0.0');
 
 describe 'Sentry::Envelope' => sub {

@@ -2,10 +2,12 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use File::Find                ();
 use File::Path                qw(make_path);
 use File::Spec                ();
 use File::Temp                ();
 use Local::Capture            qw(debug_log_of stderr_of);
+use Local::Git                qw(environment_without_git);
 use Sentry::Internal::Logger  ();
 use Sentry::Internal::Release ();
 use Sentry::SDK               ();
@@ -44,6 +46,28 @@ sub release_of_init (%options) {
     Sentry::SDK->get_client->get_options->release,
     [$log =~ /^\[Sentry::Release\] (.*)$/mg]
   );
+}
+
+# A new repository made by git
+sub git_repository () {
+  local %ENV = environment_without_git();
+  my $dir = File::Temp->newdir;
+  system("git init -q $dir") == 0 or die "git failed\n";
+  return $dir;
+}
+
+# The files below $dir and their content
+sub files_of ($dir) {
+  my %files;
+  File::Find::find(
+    sub {
+      return if !-f;
+      open my $fh, '<:raw', $_ or die "$File::Find::name: $!";
+      $files{$File::Find::name} = do { local $/; <$fh> };
+    },
+    $dir
+  );
+  return \%files;
 }
 
 describe 'Sentry::Internal::Release->detect' => sub {
@@ -176,20 +200,31 @@ describe 'Sentry::Internal::Release->detect' => sub {
     is_deeply [$first, detect($project)], ['1', '1'];
   };
 
+  # The test's git commands must not reach the repository of a GIT_DIR
+  # the test runs under, e.g. that of `git rebase --exec prove`
   it 'reads what git wrote' => sub {
     return pass 'needs git' if system('git --version >/dev/null 2>&1');
-    my $repo = File::Temp->newdir;
-    my $git
-      = "git -C $repo -c user.name=Test -c user.email=test\@example.com";
-    system("git init -q $repo && $git commit -q --allow-empty -m one"
-        . " && $git worktree add -q -b other $repo/wt 2>/dev/null"
-        . " && $git -C $repo/wt commit -q --allow-empty -m two"
-        . " && $git pack-refs --all") == 0
-      or die "git failed\n";
-    my @commits
-      = map { chomp(my $id = `$git rev-parse $_`); $id } qw(HEAD other);
+    my $outer  = git_repository();
+    my $before = files_of("$outer/.git");
+    local $ENV{GIT_DIR} = "$outer/.git";
 
-    is_deeply [detect($repo), detect("$repo/wt")], \@commits;
+    my $repo = git_repository();
+    my @commits;
+    {
+      local %ENV = environment_without_git();
+      my $git
+        = "git -C $repo -c user.name=Test -c user.email=test\@example.com";
+      system("$git commit -q --allow-empty -m one"
+          . " && $git worktree add -q -b other $repo/wt 2>/dev/null"
+          . " && $git -C $repo/wt commit -q --allow-empty -m two"
+          . " && $git pack-refs --all") == 0
+        or die "git failed\n";
+      @commits
+        = map { chomp(my $id = `$git rev-parse $_`); $id } qw(HEAD other);
+    }
+
+    is_deeply [detect($repo), detect("$repo/wt"), files_of("$outer/.git")],
+      [@commits, $before];
   };
 };
 

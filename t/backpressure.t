@@ -227,7 +227,7 @@ describe 'Backpressure handling' => sub {
             Sentry::Internal::Tracing::PropagationContext->from_incoming(
               sentry_trace => $trace,
               baggage      => $baggage,
-            ),
+            )->value,
             active => !!1,
           );
           my $context
@@ -262,7 +262,7 @@ describe 'Backpressure handling' => sub {
               . HEAD_PUBLIC_KEY
               . ',sentry-sample_rate=1'
               . ',sentry-sample_rand=0.1',
-            ),
+            )->value,
           );
           push @rates,
           $span->dynamic_sampling_context(Sentry::SDK->get_client)

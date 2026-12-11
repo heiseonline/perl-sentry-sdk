@@ -60,6 +60,7 @@ use constant SENTRY_MODULES => [
     Internal/Try
     Internal/URL
     Internal/Value
+    Result
     )
 ];
 
@@ -108,7 +109,7 @@ sub perl (@args) {
 sub modules_of_sender ($sentry, %options) {
   my $dsn       = $sentry->scheme . '://key@127.0.0.1:' . $sentry->port . '/1';
   my $transport = Sentry::Transport::Http->new(
-    dsn                 => Sentry::DSN->parse($dsn),
+    dsn                 => Sentry::DSN->parse($dsn)->value,
     send_client_reports => 0,
     %options,
   );

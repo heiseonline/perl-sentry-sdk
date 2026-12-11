@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Options qw(with_options);
-use Local::Capture qw(stderr_of);
+use Local::Capture qw(debug_log_of stderr_of);
 use Local::Mock    qw(stub);
 use Local::Scopes  qw(fresh_scopes);
 use Data::Dumper   ();
@@ -1030,6 +1030,26 @@ describe 'Sentry::Scope' => sub {
       });
 
       isnt $scope->propagation_context->trace_id->to_string, $trace_id;
+    };
+
+    it 'log why they do not continue an incoming trace' => sub {
+      my $trace = '771a43a4192642f0b136d5159a501700-b7ad6b7169203331-1';
+      my $scope = Sentry::Scope->get_current_scope->clone->set_client(
+        Sentry::Client->new(
+          _options => { org_id => '7', strict_trace_continuation => 1 }
+        )
+      );
+      my $log = debug_log_of {
+        $scope->continue_trace($_) for { }
+        , { 'sentry-trace' => 'invalid' },
+          { 'sentry-trace' => $trace, baggage => 'sentry-org_id=42' };
+      };
+
+      is $log,
+          '[Sentry::Tracing::PropagationContext] Not continuing the incoming'
+        . " trace: invalid sentry-trace header: invalid\n"
+        . '[Sentry::Tracing::PropagationContext] Not continuing the incoming'
+        . " trace: trace of another organization: org_id 42, own 7\n";
     };
 
     it 'resolve the client from the current scope downwards' => sub {

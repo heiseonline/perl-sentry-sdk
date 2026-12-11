@@ -108,7 +108,7 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
           . HEAD_PUBLIC_KEY
           . ',sentry-sample_rate=0.5,sentry-sample_rand=0.250000'
           . ',sentry-release=head',
-        )
+        )->value
       );
       $client->capture_message($_, undef, undef, $scope)
       for qw(linked relinked);

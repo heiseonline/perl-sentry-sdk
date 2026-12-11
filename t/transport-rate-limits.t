@@ -2,7 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use List::Util qw(max);
+use List::Util     qw(max);
+use Local::Capture qw(debug_log_of);
 use Sentry::Internal::Clock;
 use Sentry::Internal::DataCategory;
 use Sentry::Test::Clock;
@@ -146,6 +147,21 @@ describe 'Sentry::Internal::Transport::RateLimits' => sub {
       until_of(limits_after(429),                             'error'),
       ],
       [[30], [120], [60], [60], [60]];
+  };
+
+  it 'logs a Retry-After it cannot read, for debugging' => sub {
+    my $log = debug_log_of {
+      limits_after(429, 'Retry-After' => $_)
+        for 30, 'Mon, 12 Jan 1970 13:48:40 GMT',
+        'Mon, 12 Foo 1970 13:48:40 GMT', 'garbage';
+      limits_after(429);
+    };
+
+    is $log,
+        "[Sentry::Transport::RateLimits] Unreadable Retry-After, waiting 60"
+      . " seconds: Mon, 12 Foo 1970 13:48:40 GMT\n"
+      . "[Sentry::Transport::RateLimits] Unreadable Retry-After, waiting 60"
+      . " seconds: garbage\n";
   };
 
   it 'ignores Retry-After without 429' => sub {

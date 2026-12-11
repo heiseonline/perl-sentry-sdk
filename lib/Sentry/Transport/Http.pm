@@ -121,7 +121,7 @@ sub new ($class, @args) {
 
 sub from_options ($class, $options) {
   return $class->new(
-    dsn => Sentry::DSN->parse($options->{dsn}),
+    dsn => $options->{dsn} && Sentry::DSN->parse($options->{dsn})->value,
     map { ($_ => $options->{$_}) }
       grep { defined $options->{$_} }
       qw(http_proxy https_proxy ca_certs http_timeout shutdown_timeout),

@@ -1,21 +1,23 @@
 package Sentry::Options;
 use Sentry::Internal::Base;
 
-use Carp                          ();
-use Cwd                           ();
-use Hash::Util                    qw(lock_hashref);
-use List::Util                    qw(any uniq);
-use Scalar::Util                  qw(blessed looks_like_number refaddr);
-use Sentry::Env                   ();
-use Sentry::DSN                   ();
-use Sentry::Internal::Logger      qw(logger);
-use Sentry::Internal::Release     ();
-use Sentry::Internal::StatusCodes ();
+use Carp                                   ();
+use Cwd                                    ();
+use Hash::Util                             qw(lock_hashref);
+use Hash::Util::FieldHash                  qw(fieldhash);
+use List::Util                             qw(any uniq);
+use Scalar::Util                           qw(blessed refaddr);
+use Sentry::Env                            ();
+use Sentry::DSN                            ();
+use Sentry::Internal::ApiAttribute         qw(parse_environment parse_release);
+use Sentry::Internal::Logger               qw(logger);
+use Sentry::Internal::Release              ();
+use Sentry::Internal::StatusCodes          ();
 use Sentry::Internal::Tracing::IgnoreSpans ();
 use Sys::Hostname                          ();
 use Sentry::Internal::Try                  qw(try_catch);
-use Sentry::Internal::Value                qw(described is_finite_number);
-use Sub::Util                              qw(set_subname);
+use Sentry::Internal::Value qw(described is_finite_number is_fraction);
+use Sub::Util               qw(set_subname);
 
 # Unknown options die (with debug) where init was called
 our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
@@ -45,12 +47,13 @@ my %VALIDATORS = (
       strict_trace_continuation
       trace_health_checks trace_options_requests trust_incoming_sampling)
   ),
-  (map { ($_ => \&_string) } qw(dist environment project_root server_name)),
+  (map { ($_ => \&_string) } qw(dist project_root server_name)),
   (map { ($_ => \&_strings) } qw(context_tags in_app_include in_app_exclude)),
   (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
   batch_flush_interval        => \&_batch_flush_interval,
   ca_certs                    => \&_readable_file,
   release                     => \&_release,
+  environment                 => \&_environment,
   http_timeout                => \&_positive_number,
   denylist                    => \&_patterns,
   disabled_integrations       => \&_integration_classes,
@@ -332,6 +335,15 @@ sub default ($package, $name) {
   return $default->();
 }
 
+# The DSN option as Sentry::DSN, undef without one. Kept beside the
+# options, which are the application's to read as given.
+fieldhash my %Parsed_dsn;
+
+sub parsed_dsn ($self) {
+  my $dsn = $self->{dsn} or return undef;
+  return $Parsed_dsn{$self} //= Sentry::DSN->parse($dsn)->value;
+}
+
 # The sdk metadata of events and envelopes, set by Sentry::SDK->init
 sub sdk_metadata ($self) {
   my $metadata = $self->{_metadata};
@@ -394,8 +406,7 @@ sub _own_logging_integrations ($given) {
 }
 
 sub _rate ($value) {
-  die "not a number between 0 and 1\n"
-    if !(looks_like_number($value) && $value >= 0 && $value <= 1);    # NaN
+  die "not a number between 0 and 1\n" if !is_fraction($value);
   return 0+ $value;
 }
 
@@ -447,7 +458,20 @@ sub _string ($value) {
 # Empty: none, and none detected either (see for_init)
 sub _release ($value) {
   my $release = _string($value);
-  return length $release ? $release : undef;
+  return undef if !length $release;
+  return parse_release($release)->value_or(
+    sub ($reason, $) {
+      die "not a release Sentry takes: $reason\n";
+    }
+  );
+}
+
+sub _environment ($value) {
+  return parse_environment(_string($value))->value_or(
+    sub ($reason, $) {
+      die "not an environment Sentry takes: $reason\n";
+    }
+  );
 }
 
 # Copied as a whole by new, which a cycle would never end
@@ -493,13 +517,11 @@ sub _status_codes ($value) {
 # An empty DSN turns the SDK off on purpose
 sub _dsn ($value) {
   return undef if !ref $value && $value eq '';
-  my $dsn = Sentry::DSN->parse(_string($value));
-  die "not a DSN (https://<key>\@<host>/<project id>)\n"
-    if !$dsn
-    || ($dsn->protocol // '') !~ /\Ahttps?\z/
-    || !$dsn->host
-    || !$dsn->user
-    || !defined $dsn->project_id;
+  Sentry::DSN->parse(_string($value))->value_or(
+    sub ($reason, $) {
+      die "not a DSN (https://<key>\@<host>/<project id>): $reason\n";
+    }
+  );
   return $value;
 }
 
@@ -642,6 +664,11 @@ The options given to L<Sentry::SDK/"init"> with the C<SENTRY_*>
 environment variables applied for those not given; dies on invalid values
 of the variables it applies, e.g. C<Invalid SENTRY_TRACES_SAMPLE_RATE
 'often': not a number between 0 and 1>.
+
+=head2 parsed_dsn
+
+The C<dsn> option as L<Sentry::DSN>, C<undef> without one. The option
+itself stays the string the application gave.
 
 =head2 sdk_metadata
 
