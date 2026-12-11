@@ -191,6 +191,7 @@ sub _without_trace_headers ($headers) {
 # request and the response context. Unlike the spec, on by default: the
 # headers and the values of the query come only with send_default_pii.
 sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
+  my ($grouped_by, $fingerprint) = _failure($request, $status);
   my %details    = $for_event ? $for_event->() : ();
   my $scrubber   = $self->scrubber;
   my $stacktrace = Sentry::Scope->get_client->current_stacktrace;
@@ -210,8 +211,10 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
       level     => 'error',
       exception => {
         values => [{
-          type       => 'HTTPClientError',
-          value      => "HTTP Client Error with status code: $status",
+          type => 'HTTPClientError',
+          # The spec's message names no server: issues of different
+          # backends would look the same. It gets what the issue groups.
+          value => "HTTP Client Error with status code: $status $grouped_by",
           mechanism  => { type => $self->origin, handled => true },
           stacktrace => $stacktrace,
         }]
@@ -230,31 +233,33 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
           $response_headers  ? (headers   => $response_headers) : (),
         }
       },
-      fingerprint => _fingerprint($request, $status),
+      fingerprint => $fingerprint,
     },
     $details{hint} // {}
   );
   return;
 }
 
-# The spec leaves grouping open. By the stack, a backend failing would make
-# an issue per place calling it (and per retry), each with the same cause:
-# grouped instead by what was asked and the status, the ids of the path as
-# "*" also with send_default_pii. The exact status, not its class: a 500
-# of a bug must not hide in the issue of the 502 of a deploy.
-sub _fingerprint ($request, $status) {
-  my $url    = $request->url;
-  my $origin = $url->clone(
-    userinfo => undef,
-    path     => undef,
-    query    => undef,
-    fragment => undef
-  )->to_string;
-  my $path = $url->path;
-  return [
-    'HTTPClientError', $request->method, $origin,
-    parameterize_key(defined $path && length $path ? $path : '/'), "$status",
-  ];
+# Throttling is the server's, like its errors
+use constant _TOO_MANY_REQUESTS => 429;
+
+# The spec leaves grouping open. By the stack, a failing backend would make
+# an issue per place calling it and per retry. Server errors and
+# throttling are the backend's, the same on each endpoint: by server and
+# status, as names in paths (e.g. /articles/news/) are no ids to mask.
+# Other statuses are mostly the caller's mistake with an endpoint: by
+# method and path, too, as up to 2.1.3. Returns what the message names
+# (what the issue groups) and the fingerprint.
+sub _failure ($request, $status) {
+  my $server = $request->server;
+  return ("from $server", ['HTTPClientError', $server, "$status"])
+    if $status >= _FIRST_ERROR_STATUS || $status == _TOO_MANY_REQUESTS;
+
+  my $path   = $request->url->path;
+  my $method = uc $request->method;
+  $path = parameterize_key(defined $path && length $path ? $path : '/');
+  return ("for $method $server$path",
+    ['HTTPClientError', $method, $server, $path, "$status"]);
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

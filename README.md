@@ -1751,15 +1751,23 @@ Capture responses of outgoing HTTP requests with a status of
 errors, as
 [HTTP client errors](https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors):
 with the exception `HTTPClientError` (`HTTP Client Error with status
-code: 503`, with the stack of the call), the request (method, URL as
-spans record it, query) and the `response` context (status code, body
-size).
+code: 503 from https://api.example.com`, with the stack of the call),
+the request (method, URL as spans record it, query) and the `response`
+context (status code, body size).
 
-Such events group by method, server (scheme, host, port), path with ids as
-`*` and status code: one issue per backend and status, rather than one
-per place calling it and per retry. A 500 stays apart from the 502 of a
-deploy. The spec leaves
-grouping open; a fingerprint set in ["before\_send"](#before_send) wins.
+Server errors and throttling (5xx, 429), the backend's, group by server
+(scheme, host in lower case, port unless the scheme's) and status code:
+one issue per backend and status, rather than one per place calling it,
+per retry or per path (names in paths, e.g. `/articles/news/`, would
+make one per name). A 500 stays apart from the 502 of a deploy; the
+events have the URLs. Other statuses (e.g. a 404 in
+["failed\_request\_status\_codes"](#failed_request_status_codes)),
+mostly the caller's mistake with an endpoint, group by method and path
+with ids as `*`, too. The spec's message gets what the issue groups, so
+that issues of different backends do not look the same: `... 502 from
+https://api.example.com`, `... 404 for GET
+https://api.example.com/items/*`. The spec leaves grouping open; a
+fingerprint set in ["before\_send"](#before_send) wins.
 
 Only responses of a server count: a request that got none (connection,
 TLS, timeout) is a span with status `error`, not an event, even if its

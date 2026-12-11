@@ -13,9 +13,6 @@ has records_failure => !!1;
 # with enable_http_request_source
 has caller_frames => undef;
 
-# Ports of the schemes HTTP clients speak, where the URL names none
-use constant _DEFAULT_PORTS => { http => 80, https => 443 };
-
 # https://develop.sentry.dev/sdk/telemetry/traces/structuring-data/: the
 # URL without query and fragment, as in names of spans and the url of
 # breadcrumbs
@@ -36,11 +33,16 @@ sub server_address ($self) {
   return $host =~ s/\A\[(.*)\]\z/$1/sr;    # an IPv6 address
 }
 
+# One server however URLs name it (see Sentry::Internal::URL->origin)
+sub server ($self) {
+  return $self->url->origin;
+}
+
 sub server_port ($self) {
   my $url = $self->url;
   return undef         if !defined $self->server_address;
   return 0+ $url->port if defined $url->port;
-  return _DEFAULT_PORTS->{ $url->protocol };
+  return $url->default_port;
 }
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#spec-http-spans:
@@ -135,6 +137,13 @@ Code taking the request's breadcrumb instead of adding it, see
 L<Sentry::Instrumentation::HttpClient/"with_request_details">.
 
 =head1 METHODS
+
+=head2 server
+
+  my $server = $request->server;    # https://api.example.com
+
+Scheme, host and port of the URL: in lower case, without userinfo and
+without the default port of the scheme.
 
 =head2 bare_url
 

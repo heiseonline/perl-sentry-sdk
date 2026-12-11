@@ -570,7 +570,9 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
           ];
       };
 
-      # GraphQL::Client reports any other status as errors of the response
+      # GraphQL::Client reports any other status as errors of the response.
+      # The title tells such a failure of the transport from errors of a
+      # response with success, which group apart.
       it 'captures one event of a request answered with a 5xx' => sub {
         $init->(capture_failed_requests => 1);
         my $failing
@@ -582,10 +584,13 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
 
         is_deeply $events->(),
           [{
-            exception => $graphql_error,
-            request   => $graphql_request->(url => $failing->url('/graphql')),
-            response  => { type => 'response', status_code => 500 },
-            graphql   => undef,
+            exception => {
+              $graphql_error->%*,
+              value => 'GraphQL request failed: query GetUser (HTTP 500)'
+            },
+            request  => $graphql_request->(url => $failing->url('/graphql')),
+            response => { type => 'response', status_code => 500 },
+            graphql  => undef,
           }];
       };
 
@@ -611,8 +616,9 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
             },
             {
               exception => {
-                type      => 'HTTPClientError',
-                value     => 'HTTP Client Error with status code: 503',
+                type  => 'HTTPClientError',
+                value => 'HTTP Client Error with status code: 503 from '
+                . ($other->url('') =~ s{/\z}{}r),
                 mechanism => { type => 'auto.http.http_tiny', handled => true },
               },
               request  => { method => 'GET', url => $other->url('/other') },

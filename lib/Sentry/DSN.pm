@@ -51,8 +51,6 @@ sub to_public_string ($self) {
     ->to_string;
 }
 
-use constant _DEFAULT_PORTS => { http => 80, https => 443 };
-
 # Below /api/<project id>/: envelope, store, security, minidump ...
 sub is_endpoint ($self, $url) {
   my $project_id = $self->project_id // return !!0;
@@ -64,7 +62,7 @@ sub is_endpoint ($self, $url) {
 }
 
 sub _port ($url) {
-  return $url->port // _DEFAULT_PORTS->{ $url->protocol } // '';
+  return $url->port // $url->default_port // '';
 }
 
 sub is_on_private_network ($self) {
