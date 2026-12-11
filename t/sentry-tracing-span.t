@@ -5,7 +5,7 @@ use Local::Spec;
 use Local::Capture         qw(debug_log_of stderr_of);
 use Local::Fork            qw(in_child);
 use Scalar::Util           qw(weaken);
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(encode_json false true);
 use Sentry::SDK;
 use Sentry::Client::NoOp;
 use Sentry::Scope;
@@ -13,6 +13,7 @@ use Sentry::Test;
 use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 use Sentry::Tracing::NoopSpan;
+use Time::Piece ();
 
 # Spans (span streaming, https://develop.sentry.dev/sdk/telemetry/spans/):
 # starting them, their interface, what is sent of them and when
@@ -342,6 +343,31 @@ describe 'Spans' => sub {
 
       is_deeply [$root->start_timestamp, $root->end_timestamp],
         [EPOCH - 5, EPOCH + 1];
+    };
+
+    # Relay takes text only as RFC 3339: the bytes tell
+    it 'sends times given as text or date and time objects as numbers' =>
+      sub {
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        $root->start_timestamp('' . EPOCH);
+        $root->end(scalar Time::Piece->gmtime(EPOCH + 1));
+        my $made = Sentry::Tracing::Span->new(start_timestamp => '' . EPOCH)
+        ->end_timestamp('' . (EPOCH + 1));
+        is encode_json([sent(), $made->start_timestamp, $made->end_timestamp]),
+        encode_json([[root()], EPOCH, EPOCH + 1]);
+      };
+
+    it 'ignores times that are none, with a warning' => sub {
+      my $root   = Sentry::SDK->start_span({ name => 'job' });
+      my $stderr = stderr_of {
+        $root->start_timestamp('yesterday');
+        $clock->advance(1);
+        $root->end('2026-01-01T00:00:09Z');
+        Sentry::Tracing::Span->new(start_timestamp => 'now');
+      };
+      is_deeply [encode_json(sent()),
+        [$stderr =~ /Ignoring the (\w+) of the span/g]],
+        [encode_json([root()]), [qw(start end start)]];
     };
 
     it 'root_span() and name_source tell what the request is called' => sub {

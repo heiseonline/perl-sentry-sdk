@@ -1,9 +1,11 @@
 package Sentry::Internal::Clock;
 use Sentry::Internal::Base;
 
-use POSIX        ();
-use Scalar::Util qw(weaken);
-use Time::HiRes  ();
+use POSIX                   ();
+use Scalar::Util            qw(blessed weaken);
+use Sentry::Internal::Try   qw(try_catch);
+use Sentry::Internal::Value qw(is_finite_number);
+use Time::HiRes             ();
 
 # The clocks of the SDK: the wall clock for the timestamps Sentry shows, a
 # monotonic one for durations, intervals and deadlines (see
@@ -50,6 +52,26 @@ sub rfc3339 ($epoch) {
   my $milliseconds = int(($epoch - int $epoch) * _MILLISECONDS_PER_SECOND);
   return POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $epoch)
     . sprintf('.%03dZ', $milliseconds);
+}
+
+# https://develop.sentry.dev/sdk/telemetry/metrics/#metrics-module: the
+# language's date and time type, epoch seconds without one. Perl has none
+# of its own; DateTime has hires_epoch, Time::Piece and Time::Moment have
+# epoch. Numbers as text (e.g. of a database) become numbers: Relay takes
+# text only as RFC 3339, which the SDK cannot compute durations with.
+sub epoch_of ($timestamp) {
+  my $method
+    = !blessed $timestamp            ? undef
+    : $timestamp->can('hires_epoch') ? 'hires_epoch'
+    : $timestamp->can('epoch')       ? 'epoch'
+    :                                  return undef;
+
+  # A class of its own may die, recording telemetry must not
+  my $epoch
+    = defined $method
+    ? try_catch(sub { scalar $timestamp->$method }, sub (@) {undef})
+    : $timestamp;
+  return is_finite_number($epoch) && $epoch >= 0 ? 0+ $epoch : undef;
 }
 
 sub source () {
@@ -113,6 +135,15 @@ frozen clock must not make it wait for good.
 
 An epoch as Sentry's timestamps write it: RFC 3339 in UTC with
 milliseconds, e.g. C<2026-01-01T00:00:00.250Z>.
+
+=head2 epoch_of
+
+  my $epoch = Sentry::Internal::Clock::epoch_of($timestamp);
+
+Seconds since the epoch, as number, of a timestamp given as such (also as
+text) or as object of L<DateTime>, L<Time::Piece>, L<Time::Moment> or
+another class with a C<hires_epoch> or C<epoch> method; C<undef> for anything else, also
+times before 1970.
 
 =head2 source
 

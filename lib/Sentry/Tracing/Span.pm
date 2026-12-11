@@ -10,6 +10,7 @@ use Sentry::Internal::JSON                     qw(false true);
 use Sentry::Internal::Logger                   qw(logger);
 use Sentry::Internal::Process                  ();
 use Sentry::Internal::Transport::ClientReports ();
+use Sentry::Internal::Value                    qw(described);
 
 # https://develop.sentry.dev/sdk/telemetry/spans/
 # A span that is recorded and sent to Sentry once it ends, on its own (span
@@ -85,6 +86,8 @@ has _drop_reason => undef;
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
   $self->{_owner} //= Sentry::Internal::Process->id;
+  $self->{start_timestamp} = _epoch(start => $self->{start_timestamp})
+    if defined $self->{start_timestamp};
   if (!defined $self->{start_timestamp}) {
     $self->{start_timestamp} = Sentry::Internal::Clock::now();
     $self->{_started_at}     = Sentry::Internal::Clock::monotonic();
@@ -98,9 +101,26 @@ sub new ($class, @args) {
 # A start set later is no longer the one the duration is measured from
 sub start_timestamp ($self, @value) {
   return $self->{start_timestamp} if !@value;
-  $self->{start_timestamp} = $value[0];
+  $self->{start_timestamp} = _epoch(start => $value[0]) // return $self;
   delete $self->{_started_at};
   return $self;
+}
+
+sub end_timestamp ($self, @value) {
+  return $self->{end_timestamp} if !@value;
+  $self->{end_timestamp} = _epoch(end => $value[0]) // return $self;
+  return $self;
+}
+
+# Epoch seconds as number: the SDK computes with them, and JSON would send
+# numbers as text as such, which Relay rejects
+sub _epoch ($which, $timestamp) {
+  my $epoch = Sentry::Internal::Clock::epoch_of($timestamp);
+  logger->warn("Ignoring the $which of the span "
+      . described($timestamp)
+      . ': neither epoch seconds nor a date and time object')
+    if !defined $epoch;
+  return $epoch;
 }
 
 # The start plus the duration by the monotonic clock if it can
@@ -291,8 +311,9 @@ sub _link ($link) {
 # Ending again changes nothing. The span is sent now, with the data of the
 # scopes it started in.
 sub end ($self, $end_timestamp = undef) {
-  return if defined $self->end_timestamp;
-  $self->end_timestamp($end_timestamp // $self->_now);
+  return                               if defined $self->end_timestamp;
+  $self->end_timestamp($end_timestamp) if defined $end_timestamp;
+  $self->end_timestamp($self->_now)    if !defined $self->end_timestamp;
 
   # Held here: the fork of a child may go once it is no longer in effect
   my $isolation = $self->_isolation_scope;
@@ -479,8 +500,12 @@ have the same methods and do nothing.
 
   $span->end;
   $span->end($epoch_seconds);
+  $span->end($datetime);
 
-Ends the span now or at the given time, and sends it. If it is the active
+Ends the span now or at the given time, and sends it. The time is seconds
+since the epoch (also as text) or an object of L<DateTime>, L<Time::Piece>,
+L<Time::Moment> or another class with an C<epoch> method; anything else is
+ignored with a warning: the span ends now. If it is the active
 span, the span active before becomes active again. Ending it again
 changes nothing.
 
@@ -549,7 +574,8 @@ objects that stringify to them (see C<Sentry::Internal::Id>).
 Epoch seconds with fractions; C<end_timestamp> is C<undef> until the span
 has ended. The start is taken when the span starts; the end is the start
 plus the duration by the monotonic clock, so that setting the system's
-time meanwhile does not stretch, shrink or reverse the span.
+time meanwhile does not stretch, shrink or reverse the span. Both take
+times as L</end> does; they ignore anything else with a warning.
 
 =head2 name_source
 

@@ -2,10 +2,10 @@ package Sentry::Metrics;
 use Sentry::Internal::Base -base;
 
 use Scalar::Util             qw(blessed);
+use Sentry::Internal::Clock  ();
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Scope            ();
-use Sentry::Internal::Try    qw(try_catch);
-use Sentry::Internal::Value  qw(described is_finite_number);
+use Sentry::Internal::Value  qw(described);
 
 # https://develop.sentry.dev/sdk/telemetry/metrics/
 # The trace-connected metrics, not the statsd metrics Sentry has dropped
@@ -50,7 +50,7 @@ sub _capture ($type, $name = undef, $value = undef, $options = {}, @extra) {
 
   if (exists $options{timestamp}) {
     my $timestamp = delete $options{timestamp};
-    my $epoch     = _epoch_of($timestamp);
+    my $epoch     = Sentry::Internal::Clock::epoch_of($timestamp);
     if (defined $epoch) {
       $options{timestamp} = $epoch;
     } elsif (defined $timestamp) {
@@ -65,25 +65,6 @@ sub _capture ($type, $name = undef, $value = undef, $options = {}, @extra) {
     ->capture_metric(
       { %options, type => $type, name => $name, value => $value });
   return;
-}
-
-# https://develop.sentry.dev/sdk/telemetry/metrics/#metrics-module: the
-# language's date and time type, epoch seconds without one. Perl has none
-# of its own; DateTime has hires_epoch, Time::Piece and Time::Moment have
-# epoch.
-sub _epoch_of ($timestamp) {
-  my $method
-    = !blessed $timestamp            ? undef
-    : $timestamp->can('hires_epoch') ? 'hires_epoch'
-    : $timestamp->can('epoch')       ? 'epoch'
-    :                                  return undef;
-
-  # A class of its own may die, recording a metric must not
-  my $epoch
-    = defined $method
-    ? try_catch(sub { scalar $timestamp->$method }, sub (@) {undef})
-    : $timestamp;
-  return is_finite_number($epoch) && $epoch >= 0 ? 0+ $epoch : undef;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

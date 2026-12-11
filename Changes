@@ -3,6 +3,18 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Frames of templates whose line the engine's error message names
+    (compile errors of Mojo::Template, parse errors of Template Toolkit,
+    errors of HTML::Template) send their line as number: Sentry dropped
+    it, as text, with a processing error ("expected an unsigned
+    integer"). A line that is no line number is left out.
+
+  - Span->end, start_timestamp and end_timestamp take times as text (e.g.
+    "1767225600.5") and date and time objects (DateTime, Time::Piece,
+    Time::Moment), like Sentry::Metrics, and send them as numbers: text
+    was sent as such, which Sentry rejects. Anything else is ignored with
+    a warning; the span then ends now, or keeps its time.
+
   - A GraphQL request that failed no longer becomes the request of the
     events captured afterwards in the unit of work, but their context
     graphql_request (method, url, query_string, operation_name,

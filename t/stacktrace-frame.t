@@ -67,6 +67,56 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
       ];
     };
 
+  # Relay rejects lines as text, e.g. one a template engine's message names
+  it 'sends the line as number, also one of text' => sub {
+    my ($line) = 'error at template line 30.' =~ /line ([0-9]+)/;
+    $frame->line($line);
+    is encode_json($frame),
+      encode_json({
+        in_app       => true,
+        abs_path     => '/app/lib/My/Module.pm',
+        filename     => 'lib/My/Module.pm',
+        lineno       => 30,
+        module       => 'My::Module',
+        function     => 'My::Module::run',
+        pre_context  => 'pre context',
+        context_line => 'context line',
+        post_context => 'post context',
+      });
+  };
+
+  # E.g. for code.line.number of spans
+  it 'holds the line as number, also one given as text' => sub {
+    my ($line) = 'error at template line 30.' =~ /line ([0-9]+)/;
+    my $made = Sentry::Internal::Stacktrace::Frame->new(line => $line);
+    is encode_json([
+      $made->line, $frame->line("$line")->line, $frame->line('9' x 20)->line
+    ]), '[30,30,null]';
+  };
+
+  it 'sends neither line nor source context of a line that is none' => sub {
+    $frame = Sentry::Internal::Stacktrace::Frame->new(
+      _source_file_registry => $registry,
+      module                => 'My::Module',
+      abs_path              => '/app/lib/My/Module.pm',
+      filename              => 'lib/My/Module.pm',
+      line                  => '30 or so',
+      function              => 'My::Module::run',
+      in_app                => 1,
+    );
+    is_deeply [encode_json($frame), $registry->requests],
+      [
+        encode_json({
+          in_app   => true,
+          abs_path => '/app/lib/My/Module.pm',
+          filename => 'lib/My/Module.pm',
+          module   => 'My::Module',
+          function => 'My::Module::run',
+        }),
+        []
+      ];
+  };
+
   it 'sends no path and no source context of a frame without a file' => sub {
     $frame->abs_path(undef)
       ->filename('page.tmpl')
