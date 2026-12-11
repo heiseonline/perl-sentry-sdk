@@ -72,10 +72,12 @@ sub in_unit ($name, $code) {
   });
 }
 
-# Runs the loop until $count callbacks were seen, at most 5 seconds
+# Runs the loop until $count callbacks were seen, at most 5 seconds. In
+# short slices: Perl defers signal handlers, so a SIGCHLD arriving just
+# before the loop blocks is passed on to it only when it wakes up.
 sub run_until ($seen, $count) {
   my $timeout = $loop->delay_future(after => 5);
-  $loop->loop_once(5) while $seen->@* < $count && !$timeout->is_ready;
+  $loop->loop_once(0.1) while $seen->@* < $count && !$timeout->is_ready;
   $timeout->cancel;
   return;
 }
