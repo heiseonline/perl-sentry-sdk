@@ -2676,7 +2676,8 @@ issue with its type and value. The type is the class of an object (with
 the type of a L<Template::Exception>, e.g. C<Template::Exception[file]>),
 C<Error> for a string and the reference type (e.g. C<HASH>) for an
 unblessed reference. The value is the message (of objects: their
-C<message> method, else their stringification) without what the frames
+C<message> method, else C<get_message>, else their stringification)
+without what the frames
 show and what differs per call: the place perl appends (C< at FILE line
 N.>, also with C<< , <FH> line N >>, and without the dot as L<autodie>
 appends it), on the last line only, C<...propagated>

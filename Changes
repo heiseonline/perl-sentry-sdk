@@ -69,6 +69,9 @@ Revision history for Sentry-SDK
       Web integrations name requests after a route with set_route of
       Sentry::Instrumentation::Web::Request, or begin's route.
 
+    - Exceptions with a get_message method but no message method have
+      its result as value, not their stringification.
+
     - Sentry::Scope and Sentry::Integration::Base list the methods
       Sentry::Test and the SDK's tests use under FOR TESTS: not for
       applications.
