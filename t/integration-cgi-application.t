@@ -877,6 +877,37 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         ],
         [['GET /articles/:id', 'route', '/articles/:id']];
     };
+
+    # Tables of applications routing by regex: compiled, interpolated into
+    # strings, or keys of a hash (stringified)
+    my $page = qr{(?:/\d)?};
+    it_each 'are named after the pattern of a regex route, %s' => [
+      ['as qr',                      qr{^$page/file/fetch/(name=.+)$}],
+      ['interpolated into a string', "^$page/file/fetch/(name=.+)\$"],
+      ['stringified',                "" . qr{^$page/file/fetch/(name=.+)$}],
+    ] => sub ($, $route) {
+      $init->(sub ($app) {$route});
+      run_app('My::Plain', PATH_INFO => '/1/file/fetch/name=a.pdf');
+
+      is_deeply [
+        map { [
+          $_->{name},
+          $_->{attributes}->@{qw(sentry.segment.name.source http.route)}
+        ] } grep { _is_root($_) } sent()->@*
+        ],
+        [[
+          'GET (?:(?:/\d)?)/file/fetch/(name=.+)', 'route',
+          '(?:(?:/\d)?)/file/fetch/(name=.+)'
+        ]];
+    };
+
+    it 'keep alternations and escaped anchors of regex routes' => sub {
+      $init->(sub ($app) {qr{\A/(?:news|blog)/(\d+)\.html\$?|/feed\$\z}});
+      run_app('My::Plain', PATH_INFO => '/news/1.html');
+
+      is_deeply [map { $_->[1] } grep { $_->[0] eq 'root' } named()->@*],
+        ['GET /(?:news|blog)/(\d+)\.html\$?|/feed\$'];
+    };
   };
 
   describe 'front controllers naming requests at run time' => sub {

@@ -1,8 +1,8 @@
 package Sentry::Internal::Integration::CGIApplication::Dispatch;
 use Sentry::Internal::Base;
 
-use re                               qw(regexp_pattern);
 use Sentry::Instrumentation::Patcher ();
+use Sentry::Internal::Route          qw(route_of_pattern);
 
 # CGI::Application::Dispatch does not tell which rule of its table matched.
 # _parse_path, which subclasses override with a syntax of their own (as
@@ -37,7 +37,7 @@ my %Wrappers = (
     _run_app    => \&_run_app,
   },
   'CGI::Application::Dispatch::Regexp' =>
-    { _parse_path => _parse_path_by_rule(\&_route_of_regexp_rule) },
+    { _parse_path => _parse_path_by_rule(\&route_of_pattern) },
 );
 
 sub install ($class, $owner) {
@@ -84,18 +84,6 @@ sub _run_app ($orig, $self, @args) {
 sub _route_of_path_rule ($rule) {
   $rule =~ s/\[[^\]]+\]\z//;
   return $rule =~ m{\A/} ? $rule : "/$rule";
-}
-
-# A rule by its pattern. Without anchors, which Dispatch::Regexp adds
-# anyway, and without the flags perl writes around qr// interpolated into
-# a rule ("(?^u:...)"): they only clutter the name.
-sub _route_of_regexp_rule ($rule) {
-  my $pattern   = (regexp_pattern($rule))[0] // "$rule";
-  my $unescaped = qr/(?<!\\)((?:\\\\)*)/;
-  $pattern =~ s/$unescaped\(\?\^[a-z]*:/$1(?:/g;
-  $pattern =~ s/\A(?:\^|\\A)//;
-  $pattern =~ s/$unescaped(?:\$|\\[zZ])\z/$1/;
-  return $pattern;
 }
 
 1;

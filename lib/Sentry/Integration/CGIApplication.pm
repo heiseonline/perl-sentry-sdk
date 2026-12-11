@@ -7,12 +7,13 @@ use Sentry::Internal::Guard         ();
 use Sentry::Internal::Integration::CGIApplication::Dispatch ();
 use Sentry::Instrumentation::Patcher                        ();
 use Sentry::Internal::Logger                                qw(logger);
-use Sentry::Internal::Runtime                               qw(PSGI);
-use Sentry::Scope                                           ();
-use Sentry::Internal::Stacktrace                            ();
-use Sentry::Internal::Stacktrace::Registry                  ();
-use Sentry::Internal::Try                                   qw(try_catch);
-use Sentry::Instrumentation                                 qw(guarded);
+use Sentry::Internal::Route                        qw(route_of_pattern);
+use Sentry::Internal::Runtime                      qw(PSGI);
+use Sentry::Scope                                  ();
+use Sentry::Internal::Stacktrace                   ();
+use Sentry::Internal::Stacktrace::Registry         ();
+use Sentry::Internal::Try                          qw(try_catch);
+use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::CGI ();
 
@@ -319,7 +320,7 @@ sub _resolved_route ($c) {
       return undef;
     }
   );
-  return defined $route && length $route ? "$route" : undef;
+  return defined $route && length $route ? route_of_pattern($route) : undef;
 }
 
 # Prerun may choose another run mode (prerun_mode, e.g. a login page) or
@@ -661,7 +662,8 @@ them in alphabetical order.
 =head2 route
 
 A code reference returning the route of a request (e.g.
-C<'/articles/:id'>) or C<undef>, called with the application object as
+C<'/articles/:id'>, or a regex, named after its pattern like the rules of
+L<CGI::Application::Dispatch::Regexp>) or C<undef>, called with the application object as
 the request begins: before its root span starts, unless a server
 integration (FastCGI, mod_perl, CGI, Plack, also the middleware serving
 C<psgi_app>) started it already (see

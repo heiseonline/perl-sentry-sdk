@@ -297,7 +297,8 @@ Dispatched by L<CGI::Application::Dispatch> (also its C<::Regexp> and
 C<::PSGI> variants), the request is named after the method and the
 rule of the dispatch table that matched, source C<route>, e.g.
 C<GET /:app/:rm/:id> (without the C<[post]> a rule may be restricted to;
-the rules of C<::Regexp> as written, C<qr//> ones by their pattern). The
+the rules of C<::Regexp> by their pattern, without anchors and the flags
+of interpolated C<qr//>). The
 rule is the root span's C<http.route>.
 Requests of a subclass with a C<_parse_path> of its own that doesn't call
 the inherited one are named after the run mode. The SDK has to be loaded
@@ -307,7 +308,8 @@ applications there when only this plugin sets it up.
 An application with a dispatch table of its own names the request after
 the route that matched with a route resolver: a code reference given to
 the integration, called with the application object as the request
-begins (source C<route>, the route as C<http.route>); the SDK's names
+begins (source C<route>, the route as C<http.route>, a regex by its
+pattern like the rules of C<::Regexp>); the SDK's names
 after the run mode don't replace it. Where the application starts the
 request, as a CGI script without the CGI integration or a PSGI
 application of its own without middleware,

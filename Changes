@@ -53,6 +53,10 @@ Revision history for Sentry-SDK
       Sentry::Test and the SDK's tests use under FOR TESTS: not for
       applications.
 
+    - CGI::Application: a regex the route resolver returns names the
+      request like the rules of CGI::Application::Dispatch::Regexp, without
+      anchors and the flags of qr//. Such transactions get new names once.
+
 2.1.4 2026-12-11T10:54:44Z
 
   Security
