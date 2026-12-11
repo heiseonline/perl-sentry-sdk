@@ -89,6 +89,34 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
   sub frames  { [['My::App', 'app.pl', 3, 'My::App::go']] }
   sub cause   {"own cause\n"}
 
+  # Names the place of its throw itself, without the final dot (e.g.
+  # DBIx::Class::Exception via DBIx::Class::Carp)
+  package My::Placed;
+  use overload
+    '""'     => sub ($self, @) {"placed at $self->{file} line $self->{line}\n"},
+    fallback => 1;
+
+  sub throw ($class, $line_offset = 0) {
+    my (undef, $file, $line) = caller;
+    die bless {
+      file        => $file,
+      line        => $line + $line_offset,
+      stack_trace => Devel::StackTrace->new,
+    }, $class;
+  }
+  sub stack_trace ($self) { $self->{stack_trace} }
+
+  # Counts how often its frames are asked for
+  package My::Counted;
+  use overload '""' => sub {"counted at x line 3\n"}, fallback => 1;
+  our $Frames_asked = 0;
+  sub new ($class) { bless {}, $class }
+
+  sub frames ($self) {
+    $Frames_asked++;
+    return [['main', 'x', 3, 'f']];
+  }
+
   package My::Broken;
   sub new     { bless {}, shift }
   sub message { die "broken message\n" }
@@ -192,6 +220,81 @@ describe 'Sentry::Internal::Exception' => sub {
         my $exception = My::Chained->new(message => "chained at x line 1.\n");
         is(Sentry::Internal::Exception->new(thrown => $exception)->value,
           'chained');
+      };
+    };
+
+    # Text of the application may end like a place, too: only one of the
+    # stack it was thrown with is known to be the place
+    describe 'without a place without dot of its frames' => sub {
+      before each => sub { Sentry::Internal::Stacktrace::Registry->clear };
+
+      # The value of the string thrown with the frames
+      my $value_of = sub ($thrown, $frames) {
+        Sentry::Internal::Stacktrace::Registry->record($thrown, $frames)
+          if $frames;
+        return Sentry::Internal::Exception->new(thrown => $thrown)->value;
+      };
+
+      it 'of the innermost frame' => sub {
+        is $value_of->("denied at x line 3\n", [['main', 'x', 3, 'f']]),
+          'denied';
+      };
+
+      it 'of an outer frame' => sub {
+        is $value_of->(
+          "denied at x line 3\n",
+          [['main', 'y', 9, 'g'], ['main', 'x', 3, 'f']]
+          ),
+          'denied';
+      };
+
+      it 'of a frame, after reading from a file handle' => sub {
+        is $value_of->(
+          "read failed at x line 3, <STDIN> line 5\n",
+          [['main', 'x', 3, 'f']]
+          ),
+          'read failed';
+      };
+
+      it 'but not of another line' => sub {
+        is $value_of->("denied at x line 3\n", [['main', 'x', 4, 'f']]),
+          'denied at x line 3';
+      };
+
+      it 'but not of another file' => sub {
+        is $value_of->("denied at x line 3\n", [['main', 'y', 3, 'f']]),
+          'denied at x line 3';
+      };
+
+      it 'but not without frames' => sub {
+        is $value_of->("denied at x line 3\n", undef), 'denied at x line 3';
+      };
+
+      # Finding them runs foreign code
+      it 'asking for the frames once' => sub {
+        local $My::Counted::Frames_asked = 0;
+        my $exception
+          = Sentry::Internal::Exception->new(thrown => My::Counted->new);
+        is_deeply [
+          $exception->value, $exception->caller_frames,
+          $My::Counted::Frames_asked
+          ],
+          ['counted', [['main', 'x', 3, 'f']], 1];
+      };
+
+      it 'of an object naming the place of its throw' => sub {
+        my $line      = __LINE__ + 1;
+        my $exception = thrown(sub { My::Placed->throw });
+        is_deeply [$exception->value, $exception->message],
+          ['placed', "placed at ${\ __FILE__} line $line"];
+      };
+
+      it 'of an object naming a place it was not thrown at' => sub {
+        my $line      = __LINE__ + 1;
+        my $exception = thrown(sub { My::Placed->throw(1) });
+        my $message   = "placed at ${\ __FILE__} line ${\ ($line + 1)}";
+        is_deeply [$exception->value, $exception->message],
+          [$message, $message];
       };
     };
 

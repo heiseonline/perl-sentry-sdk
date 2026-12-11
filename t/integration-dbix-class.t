@@ -286,6 +286,19 @@ describe 'Sentry::Integration::DBIxClass' => sub {
         [('DBIx::Class::Exception') x 3];
     };
 
+    # DBIx::Class names the place outside of it without the final dot
+    it 'are titled without the place they name' => sub {
+      my ($exception)
+        = reverse Sentry::Scope->get_client->event_from_exception(
+          $error_of->($duplicate))->{exception}{values}->@*;
+
+      is $exception->{value},
+          'DBIx::Class::Storage::DBI::_dbh_execute(): DBI Exception: '
+        . 'DBD::SQLite::st execute failed: UNIQUE constraint failed: '
+        . 'users.id [for Statement "INSERT INTO users ( id, name) VALUES '
+        . q{( ?, ? )" with ParamValues: 1=1, 2='john']};
+    };
+
     it 'leave the exception the application gets as it was' => sub {
       my $error = $error_of->($duplicate);
 

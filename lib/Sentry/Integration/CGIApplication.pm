@@ -465,7 +465,10 @@ Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
 or L<Plack::Middleware::SentrySDK>) the application adopts that request:
 its span is renamed after the class and run mode and no second one is
 started. Requests L<CGI::Application::Dispatch> dispatches are named after
-the rule that matched, those of applications routing requests themselves
+the rule that matched (the pattern of a rule of
+L<CGI::Application::Dispatch::Regexp> without anchors, and without the
+flags of qr// interpolated into it), those of applications routing
+requests themselves
 after the route a resolver returns (see
 L<CGI::Application::Plugin::Sentry/Routes>):
 
