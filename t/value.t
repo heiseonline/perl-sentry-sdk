@@ -3,7 +3,22 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Internal::Value
-  qw(described is_finite_number is_number without_empty);
+  qw(deep_copy described is_finite_number is_number without_empty);
+
+it 'deep_copy()' => sub {
+  my $object = bless {}, 'My::Thing';
+  my $data   = { list => [{ a => 1 }], object => $object };
+  my $copy   = deep_copy($data);
+  $copy->{list}[0]{a} = 2;
+  push $copy->{list}->@*, 3;
+
+  is_deeply [$data, $copy, $copy->{object} == $object],
+    [
+      { list => [{ a => 1 }],    object => $object },
+      { list => [{ a => 2 }, 3], object => $object },
+      !!1
+    ];
+};
 
 it 'described()' => sub {
   is_deeply [
