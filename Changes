@@ -3,6 +3,13 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  - Exceptions of CGI::Application callbacks (e.g. in cgiapp_prerun) are
+    reported as the callback threw them, with its stack, no longer as
+    CGI::Application's "Error executing class callback in prerun stage:
+    ...", whose stack is that of call_hook: Sentry grouped all failures of
+    a stage of an application as one issue, now each failure gets its own.
+    Exception objects keep that message, being known by identity only.
+
 2.1.3 2026-12-09T08:10:34Z
 
   - Failed requests (HTTPClientError) group by method, server, path with

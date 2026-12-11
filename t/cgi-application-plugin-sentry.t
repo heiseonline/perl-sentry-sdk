@@ -195,8 +195,46 @@ sub in_process_scopes () {
   package My::ApplicationDyingInPrerun;
   use Sentry::Internal::Base 'My::Application';
 
+  use constant PRERUN_LINE => __LINE__ + 3;
+
   sub cgiapp_prerun ($self, $rm) {
     die "prerun failed\n";
+  }
+}
+
+{
+
+  # A callback running a hook of its own: call_hook in call_hook
+  package My::ApplicationDyingInNestedHook;
+  use Sentry::Internal::Base 'My::Application';
+
+  __PACKAGE__->new_hook('nested');
+  __PACKAGE__->add_callback(nested => sub ($self) { die "nested failed\n" });
+
+  sub cgiapp_prerun ($self, $rm) {
+    $self->call_hook('nested');
+  }
+}
+
+{
+
+  # Throws without the die handler, which records the stack of throws
+  package My::ApplicationDyingInPrerunUnseen;
+  use Sentry::Internal::Base 'My::Application';
+
+  sub cgiapp_prerun ($self, $rm) {
+    local $SIG{__DIE__};
+    die "unseen prerun failure\n";
+  }
+}
+
+{
+
+  package My::ApplicationDyingInPrerunWithObject;
+  use Sentry::Internal::Base 'My::Application';
+
+  sub cgiapp_prerun ($self, $rm) {
+    die bless {}, 'My::PrerunError';
   }
 }
 
@@ -708,9 +746,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
               user        => 'remembered'
             },
             {
-              type    => 'event',
-              message =>
-              'Error executing class callback in prerun stage: prerun failed',
+              type        => 'event',
+              message     => 'prerun failed',
               transaction => 'GET My::ApplicationReused#mode1',
               status      => undef,
               user        => undef
@@ -919,13 +956,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
           ($_->{exception} || { values => [{}] })->{values}[-1]{value},
         ] } events->@*
         ],
-        [
-          [
-            'event',
-            'Error executing class callback in postrun stage: postrun failed'
-          ],
-          ['root', undef]
-        ];
+        [['event', 'postrun failed'], ['root', undef]];
     };
 
     it 'fail requests whose error_mode sets no status' => sub {
@@ -959,13 +990,56 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         ],
         [
           ['event', 'root'],
-          'Error executing class callback in prerun stage: prerun failed',
-          $mechanism,
-          'error',
-          'GET My::ApplicationDyingInPrerun#mode1',
-          1
+          'prerun failed',
+          $mechanism, 'error', 'GET My::ApplicationDyingInPrerun#mode1', 1
         ];
     };
+
+    # CGI::Application dies with "Error executing class callback in prerun
+    # stage: $@" from call_hook, the same place for every callback
+    it 'in callbacks are reported where the callback threw them' => sub {
+      eval { run_app('My::ApplicationDyingInPrerun'); 1 }
+        and fail 'run must die';
+
+      my $exception = events->[0]{exception}{values}[-1];
+      is_deeply {
+        value => $exception->{value},
+        frame =>
+          { $exception->{stacktrace}{frames}[-1]->%{qw(function lineno)} },
+        },
+        {
+          value => 'prerun failed',
+          frame => {
+            function => 'My::ApplicationDyingInPrerun::cgiapp_prerun',
+            lineno   => My::ApplicationDyingInPrerun::PRERUN_LINE
+          }
+        };
+    };
+
+    it 'in callbacks of nested hooks are reported as thrown' => sub {
+      eval { run_app('My::ApplicationDyingInNestedHook'); 1 }
+        and fail 'run must die';
+
+      is events->[0]{exception}{values}[-1]{value}, 'nested failed';
+    };
+
+    it 'in callbacks keep the message of CGI::Application if unseen' => sub {
+      eval { run_app('My::ApplicationDyingInPrerunUnseen'); 1 }
+        and fail 'run must die';
+
+      is events->[0]{exception}{values}[-1]{value},
+        "Error executing class callback in prerun stage: unseen prerun failure";
+    };
+
+    # The message tells nothing to find the object by
+    it 'in callbacks keep the message of CGI::Application for objects' =>
+      sub {
+        eval { run_app('My::ApplicationDyingInPrerunWithObject'); 1 }
+        and fail 'run must die';
+
+        like events->[0]{exception}{values}[-1]{value},
+        qr/\AError executing class callback in prerun stage: My::PrerunError=/;
+      };
   };
 
   describe 'request data' => sub {
