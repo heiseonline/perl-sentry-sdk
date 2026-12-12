@@ -140,16 +140,15 @@ sub _started ($self, $spans, $event) {
     = ($event->{connectionId} // '') =~ /\A\[?(.*?)\]?:([0-9]+)\z/;
 
   my $db   = $self->instrumentation;
-  my %data = (
-    'db.system.name'    => 'mongodb',
-    'db.driver.name'    => 'MongoDB',
-    'db.operation.name' => $name,
-    defined $event->{databaseName}
-    ? ('db.namespace' => $event->{databaseName})
-    : (), defined $collection ? ('db.collection.name' => $collection) : (),
-    defined $host ? ('server.address' => $host, 'server.port' => 0+ $port)
-    : (),
-  );
+  my %data = $db->span_data(
+    system     => 'mongodb',
+    driver     => 'MongoDB',
+    operation  => $name,
+    namespace  => $event->{databaseName},
+    collection => $collection,
+    address    => $host,
+    port       => $port,
+  )->%*;
 
   # The driver redacts commands of user management to an empty one
   my ($parameterized, $text, $text_parameterized, %text);

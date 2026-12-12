@@ -209,7 +209,7 @@ describe 'Sentry::Integration::DBI' => sub {
       sub ($size) {
         my $source
           = 'dbname=x' . (' ' x $size) . 'y host=db' . (' ' x $size) . 'z';
-        sub { Sentry::Integration::DBI::_connection_data($source) }
+        sub { Sentry::Integration::DBI->handle_data({ Name => $source }) }
       },
       128
     );
