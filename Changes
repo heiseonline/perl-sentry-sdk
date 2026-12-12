@@ -56,10 +56,6 @@ Revision history for Sentry-SDK
     - DBI: db.response.returned_rows of selectcol_arrayref with Columns
       was sent as a double; the conventions of Sentry make it an integer.
 
-    - Timestamps keep their microseconds. They were sent with 15
-      significant digits, which rounded them to 10 microseconds: spans
-      lost time from their durations and could swap their order.
-
   Grouping
 
     - GraphQL::Client: a request that got no response (a timeout, a
