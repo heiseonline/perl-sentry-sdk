@@ -3,7 +3,7 @@ use Sentry::Internal::Base;
 
 # Counts the changes that may change the client in effect: init,
 # set_client, a replaced global scope. A context resolved before one of
-# them is resolved again (see Sentry::Internal::CallContext->fresh); one
+# them is resolved again (e.g. by a request, see Sentry::Instrumentation::Web::Request); one
 # integer to compare instead of the scopes to walk. A leaf: Sentry::Scope
 # advances it.
 my $Epoch = 0;

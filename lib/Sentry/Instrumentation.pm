@@ -3,6 +3,8 @@ use Sentry::Internal::Base -base;
 
 use Exporter                                   qw(import);
 use List::Util                                 qw(first);
+use Scalar::Util                               qw(weaken);
+use Sentry::Internal::Scope::Breadcrumbs       ();
 use Sentry::Internal::CallContext              ();
 use Sentry::Internal::Guard                    ();
 use Sentry::Internal::Logger                   qw(logger);
@@ -28,18 +30,21 @@ has origin      => (default => 'auto');
 has tracing     => (default => !!1);
 has breadcrumbs => (default => !!1);
 
-# The call recorded (a Sentry::Internal::CallContext): its client's options
-# apply. Without, the call in effect when asked.
-has _context => (is => 'ro');
-
+# The context it is bound to (see for_call), whose client's options apply;
+# unbound, the one in effect when asked
 sub context ($self) {
-  return $self->_context // Sentry::Internal::CallContext->current;
+  return Sentry::Internal::CallContext->current if !$self->{_bound};
+  return $self->{_context} // Sentry::Internal::CallContext->of_no_client;
 }
 
-# A copy recording the call of $context. A copy per call: the integration's
-# instrumentation is shared by the clients using it.
+# A copy recording the calls of $context: the integration's
+# instrumentation is shared by the clients using it
 sub for_call ($self, $context) {
-  return bless { %$self, _context => $context }, ref $self;
+  my $bound = bless { %$self, _bound => !!1, _context => $context }, ref $self;
+
+  # The context keeps what it bound (see Sentry::Internal::CallContext)
+  weaken $bound->{_context};
+  return $bound;
 }
 
 # Runs SDK code on behalf of the application: an error is logged, not thrown
@@ -194,7 +199,7 @@ sub _start_span ($self, $parent, $span_context, $active) {
   # A span of a parent not recorded is not either (e.g. of a trace sampled
   # out): nothing of the call needs describing
   return Sentry::Internal::Tracing::SpanStart::start_unrecorded($scope,
-    $parent, $active)
+    $parent, $active, $self->context->client)
     if !Sentry::Internal::Tracing::SpanStart::standing_parent($parent)
     ->is_recording;
 
@@ -206,12 +211,16 @@ sub _start_span ($self, $parent, $span_context, $active) {
     'sentry.origin' => $span_context->{origin} // $self->origin,
     defined $span_context->{op} ? ('sentry.op' => $span_context->{op}) : (),
   );
-  return $scope->start_span({
-    name        => $span_context->{description} // $span_context->{op} // '',
-    parent_span => $parent,
-    active      => $active,
-    attributes  => \%attributes,
-  });
+  return Sentry::Internal::Tracing::SpanStart::start(
+    $scope,
+    {
+      name        => $span_context->{description} // $span_context->{op} // '',
+      parent_span => $parent,
+      active      => $active,
+      attributes  => \%attributes,
+    },
+    $self->context->client
+  );
 }
 
 sub _unwound ($failed, $error, $span, $on_finish) {
@@ -264,7 +273,10 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
       = { ($scrubbed->{data} // {})->%*, $parameterized->{data}->%* }
       if $parameterized->{data};
   }
-  Sentry::Scope->get_isolation_scope->add_breadcrumb($scrubbed, $hint);
+  # By the options of the call's client (before_breadcrumb,
+  # max_breadcrumbs), even if a later part of it runs under another
+  Sentry::Internal::Scope::Breadcrumbs::add(Sentry::Scope->get_isolation_scope,
+    $scrubbed, $hint, $self->context->client);
   return;
 }
 

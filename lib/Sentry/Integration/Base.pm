@@ -86,7 +86,7 @@ sub instrumentation ($self, $context = Sentry::Internal::CallContext->current) {
       breadcrumbs => !!$self->breadcrumbs,
     );
   };
-  return $configured->for_call($context);
+  return $context->instrumentation($configured);
 }
 
 # Integrations whose preconditions failed, with the reason: their wrappers

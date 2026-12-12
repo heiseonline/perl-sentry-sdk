@@ -288,6 +288,34 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       ];
   };
 
+  # E.g. a test switching clients while a request is under way
+  it 'records the response by the client that sent the request' => sub {
+    my $own   = with_options(Sentry::Scope->get_client, max_breadcrumbs => 0);
+    my $other = Sentry::Client->new(
+      options => {
+        dsn       => 'https://public@o42.ingest.example.com/2',
+        transport => Sentry::Transport::Memory->new,
+      }
+    );
+    my $server = Local::HttpServer->start("HTTP/1.1 500 Oops\r\n"
+        . "Content-Length: 2\r\nConnection: close\r\n\r\nno");
+    my $done = AE::cv;
+    http_request GET => $server->url('/a'), sub { $done->send };
+    Sentry::Scope->get_global_scope->set_client($other);
+
+    wait_for($done);
+    $server->requests;
+
+    is_deeply [
+      map {
+        scalar Sentry::Internal::Client::Cores->of($_)->transport->events->@*
+      } $own,
+      $other
+      ],
+      [1, 0], 'captured by the client of the request';
+    is_deeply breadcrumbs(), [], 'with its max_breadcrumbs';
+  };
+
   # The response arrives in the event loop, whose stack says nothing of the
   # request: its event has the stack of the code that sent it
   it 'captures a failed request with the stack that sent it' => sub {

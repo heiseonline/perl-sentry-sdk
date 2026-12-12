@@ -28,6 +28,11 @@ sub current ($class) {
   return $class->of(Sentry::Scope->get_client);
 }
 
+# The client in effect, for modules Sentry::Scope loads (e.g. spans)
+sub current_client ($class) {
+  return Sentry::Scope->get_client;
+}
+
 1;
 
 =encoding utf8

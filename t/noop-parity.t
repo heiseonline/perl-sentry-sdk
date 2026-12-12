@@ -234,6 +234,13 @@ my %API = (
       [sub { $scope->()->capture_exception('e') }, [undef]],
     capture_event =>
       [sub { $scope->()->capture_event({ message => 'm' }) }, [undef]],
+    capture_event_by => [
+      sub {
+        $scope->()
+          ->capture_event_by(Sentry::Client::NoOp->new, { message => 'm' });
+      },
+      [undef]
+    ],
     capture_feedback =>
       [sub { $scope->()->capture_feedback({ message => 'm' }) }, [undef]],
     capture_log =>

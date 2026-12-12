@@ -22,9 +22,13 @@ use Sentry::Tracing::Span                         ();
 # and those of traces not sampled are not recorded.
 #
 # Sentry::Scope is loaded already: it calls this.
-sub start ($scope, $options) {
+#
+# $client: of the call starting it (an integration's, see
+# Sentry::Internal::CallContext), whose options decide (e.g. ignore_spans)
+# and which sends it, even if it ends after the application changed
+# clients
+sub start ($scope, $options, $client = Sentry::Scope->get_client) {
   my %options = $options->%*;
-  my $client  = Sentry::Scope->get_client;
   my $parent
     = exists $options{parent_span}
     ? delete $options{parent_span}
@@ -44,7 +48,8 @@ sub start ($scope, $options) {
     ? _child_span($client, $parent, $name, $attributes)
     : _root_span($client, $name, $attributes, %internal);
   $span->set_attributes($attributes)->add_links($links) if $span->is_recording;
-  return $span->start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
+  return $span->started_by($client)
+    ->start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
 }
 
 # A span ignored stands in for its parent
@@ -57,8 +62,10 @@ sub standing_parent ($parent) {
 # $parent (whose standing_parent does not record), started without
 # describing it. It records nothing, counts as discarded when it ends and
 # passes the trace on, as any span of the tree.
-sub start_unrecorded ($scope, $parent, $active) {
+sub start_unrecorded ($scope, $parent, $active,
+  $client = Sentry::Scope->get_client) {
   return _unrecorded_child($parent)
+    ->started_by($client)
     ->start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
 }
 

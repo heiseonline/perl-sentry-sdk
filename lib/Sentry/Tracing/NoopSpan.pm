@@ -53,10 +53,11 @@ sub drop_reason ($self) {
 # request, see Sentry::SDK/trace_options_requests), started and active in
 # the scopes given: nothing in it is recorded or counted as discarded.
 # Outgoing requests pass on the caller's decision, if any. %args: name,
-# propagation_context, scopes (isolation and current).
-sub start_untraced ($class, %args) {
+# propagation_context, scopes (isolation and current). $core: of the client
+# the unit of work runs under.
+sub start_untraced ($class, $core, %args) {
   my ($isolation, $current) = (delete $args{scopes})->@*;
-  Sentry::Internal::Client::Cores->current->before_start_root_span;
+  $core->before_start_root_span;
   return $class->new(%args)->start_in($isolation, $current, !!1);
 }
 # A span of the tree of $root that is not recorded
@@ -109,9 +110,8 @@ sub end ($self, @) {
   my $reason = $self->reason // return;
   return if !$self->is_own;
 
-  require Sentry::Scope;
-  Sentry::Internal::Client::Cores->current->record_lost_event($reason,
-    Sentry::Internal::DataCategory::SPAN, 1);
+  Sentry::Internal::Client::Cores->of($self->client)
+    ->record_lost_event($reason, Sentry::Internal::DataCategory::SPAN, 1);
   return;
 }
 
@@ -125,7 +125,7 @@ sub to_trace_parent ($self, $core = undef) {
   return $trace->to_trace_parent($core) if $self->parent;
   my $sampled = $self->root_span->propagated_sampled;
   return $trace->to_trace_parent($core
-      // Sentry::Internal::Client::Cores->current)
+      // Sentry::Internal::Client::Cores->of($self->client))
     if !defined $sampled;
   return join '-', $trace->trace_id, $trace->span_id, $sampled ? 1 : 0;
 }
@@ -200,6 +200,7 @@ reason.
 =head2 start_untraced
 
   my $root = Sentry::Tracing::NoopSpan->start_untraced(
+    $core,
     name                => 'OPTIONS /',
     propagation_context => $propagation_context,
     scopes              => [$isolation_scope, $current_scope],

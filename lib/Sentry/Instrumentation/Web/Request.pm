@@ -6,6 +6,7 @@ use Sentry::Internal::StatusCodes                      ();
 use Scalar::Util                                       qw(weaken);
 use Sentry::Instrumentation                            qw(guarded);
 use Sentry::Internal::CallContext                      ();
+use Sentry::Internal::CallContext::Epoch               ();
 use Sentry::Internal::Init                             ();
 use Sentry::Internal::Logger                           qw(logger);
 use Sentry::Internal::Runtime                          ();
@@ -51,12 +52,15 @@ has _isolation => (is => 'rw');
 # What its phases work with (see Sentry::Internal::CallContext): resolved as
 # it begins, again in a later phase if the application called init or
 # set_client in between (e.g. CGI::Application's plugin in the first
-# request)
-has _context =>
-  (is => 'rw', default => sub { Sentry::Internal::CallContext->current });
+# request); the epoch it was resolved in tells with one comparison
+has _context => (is => 'ro');
+has _epoch   => (is => 'ro', default => -1);
 
 sub _call_context ($self) {
-  return $self->_context($self->_context->fresh)->_context;
+  my $epoch = Sentry::Internal::CallContext::Epoch::current();
+  return $self->{_context} if $self->{_epoch} == $epoch;
+  $self->{_epoch} = $epoch;
+  return $self->{_context} = Sentry::Internal::CallContext->current;
 }
 
 # Began without client: its trace and id are read once init gives it one
@@ -96,13 +100,12 @@ sub begin ($class, %args) {
       request => $outer);
   }
 
-  my $context = Sentry::Internal::CallContext->current;
-  my $self    = $class->new(
+  my $self = $class->new(
     data                    => $args{data},
     response_header         => $args{response_header},
     sends_due_while_waiting => !!$args{sends_due_while_waiting},
-    _context                => $context,
   );
+  my $context = $self->_call_context;
   Sentry::Internal::Runtime->runs_web_application;
 
   # Without a client nothing of the request is sent, and most such
@@ -144,8 +147,7 @@ sub begin ($class, %args) {
   $self->span(
     $has_client
     ? $self->_start_span(
-      $context->options,
-      $current,
+      $context, $current,
       $isolation,
       {
         name   => $name,
@@ -154,7 +156,7 @@ sub begin ($class, %args) {
         origin => $args{origin} // 'auto.http',
       }
       )
-    : _start_untraced($current, $isolation, $name)
+    : _start_untraced($context, $current, $isolation, $name)
   );
 
   # The hold stays with the adapter: the scope and the span refer to each
@@ -198,8 +200,9 @@ sub _read_trace_and_id ($self) {
   return;
 }
 
-sub _start_untraced ($current, $isolation, $name) {
+sub _start_untraced ($context, $current, $isolation, $name) {
   return Sentry::Tracing::NoopSpan->start_untraced(
+    $context->core,
     name                => $name,
     propagation_context => $isolation->propagation_context,
     scopes              => [$isolation, $current],
@@ -210,23 +213,28 @@ sub _start_untraced ($current, $isolation, $name) {
 # request as known at its start, which ignore_spans and traces_sampler
 # see. OPTIONS requests (CORS preflights) get none unless asked for:
 # https://develop.sentry.dev/sdk/telemetry/traces/#traceoptionsrequests
-sub _start_span ($self, $options, $current, $isolation, $start) {
-  return _start_untraced($current, $isolation, $start->{name})
+sub _start_span ($self, $context, $current, $isolation, $start) {
+  my $options = $context->options;
+  return _start_untraced($context, $current, $isolation, $start->{name})
     if !$options->trace_options_requests && $self->_method eq 'OPTIONS';
 
-  return $current->start_span({
-    name        => $start->{name},
-    parent_span => undef,
-    attributes  => {
-      $self->_start_attributes($options)->%*,
-      'sentry.op'                                      => 'http.server',
-      'sentry.origin'                                  => $start->{origin},
-      Sentry::Internal::TransactionSource::ATTRIBUTE() => $start->{source},
-      defined $start->{route} ? ('http.route' => $start->{route}) : (),
+  return Sentry::Internal::Tracing::SpanStart::start(
+    $current,
+    {
+      name        => $start->{name},
+      parent_span => undef,
+      attributes  => {
+        $self->_start_attributes($options)->%*,
+        'sentry.op'                                      => 'http.server',
+        'sentry.origin'                                  => $start->{origin},
+        Sentry::Internal::TransactionSource::ATTRIBUTE() => $start->{source},
+        defined $start->{route} ? ('http.route' => $start->{route}) : (),
+      },
+      propagation_context => $isolation->propagation_context,
+      sampling_context    => _sampling_context($options, $self->data),
     },
-    propagation_context => $isolation->propagation_context,
-    sampling_context    => _sampling_context($options, $self->data),
-  });
+    $context->client
+  );
 }
 
 sub _method ($self) {

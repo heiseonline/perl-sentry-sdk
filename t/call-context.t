@@ -3,14 +3,17 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Scopes                   qw(fresh_scopes);
-use Scalar::Util                    qw(refaddr);
+use Scalar::Util                    qw(refaddr weaken);
 use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
+use Sentry::Instrumentation;
+use Sentry::Instrumentation::HttpClient;
 use Sentry::Instrumentation::Web::Request;
 use Sentry::Instrumentation::Web::RequestData::Env;
 use Sentry::Integration::Base;
 use Sentry::Internal::CallContext;
-use Sentry::Internal::Process ();
+use Sentry::Internal::CallContext::Epoch ();
+use Sentry::Internal::Process            ();
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
@@ -96,37 +99,103 @@ describe 'A call context' => sub {
       [map { refaddr $_ } $client, $client->get_options];
   };
 
-  it 'stays itself while neither init nor set_client came' => sub {
-    my $context = Sentry::Internal::CallContext->current;
-    Sentry::SDK->with_scope(sub ($) { Sentry::SDK->add_breadcrumb({}) });
-
-    is refaddr($context->fresh), refaddr($context);
-  };
-
-  it 'is resolved again once set_client changed the client' => sub {
-    my $context = Sentry::Internal::CallContext->current;
+  it 'is made once per client' => sub {
+    my @contexts = map { Sentry::Internal::CallContext->current } 1, 2;
     Sentry::Scope->get_global_scope->set_client($other);
+    push @contexts, Sentry::Internal::CallContext->current;
 
-    is refaddr($context->fresh->client), refaddr($other);
+    is_deeply [
+      (map { refaddr $_ } @contexts),
+      (map { refaddr $_->client } @contexts)
+      ],
+      [
+        (map { refaddr $_ } @contexts[0, 0, 2]),
+        (map { refaddr $_ } $client, $client, $other)
+      ];
   };
 
-  it 'is resolved again once init made a client' => sub {
-    my $context = Sentry::Internal::CallContext->current;
-    Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+  it 'binds an instrumentation once' => sub {
+    my $context    = Sentry::Internal::CallContext->current;
+    my $configured = Sentry::Instrumentation->new;
+    my @bound      = map { $context->instrumentation($configured) } 1, 2;
 
-    is refaddr($context->fresh->client), refaddr(Sentry::SDK->get_client);
+    is_deeply [map { refaddr $_ } @bound, $bound[0]->context],
+      [refaddr $bound[0], refaddr $bound[0], refaddr $context];
   };
 
-  it 'is resolved again after a scope with a client of its own' => sub {
-    my $context = Sentry::Internal::CallContext->current;
-    my $inside  = Sentry::SDK->with_isolation_scope(sub ($isolation) {
-      $isolation->set_client($other);
-      return $context->fresh;
+  it 'records nothing once its client is gone' => sub {
+    my $gone    = new_client();
+    my $context = Sentry::SDK->with_isolation_scope(sub ($isolation) {
+      $isolation->set_client($gone);
+      return Sentry::Internal::CallContext->current;
     });
+    undef $gone;
 
-    is_deeply [map { refaddr $_->client } $inside, $context->fresh],
-      [map { refaddr $_ } $other, $client];
+    is_deeply [
+      $context->client->is_active,
+      $context->core->is_active,
+      $context->integration('My::StoreIntegration')
+      ],
+      [!!0, !!0, undef];
   };
+
+  # E.g. the response of a request sent before init replaced the client
+  it 'lets go of its client, also bound to an instrumentation' => sub {
+    my $gone = new_client(integrations => [My::StoreIntegration->new]);
+    my $instrumentation = Sentry::SDK->with_isolation_scope(sub ($isolation) {
+      $isolation->set_client($gone);
+      my $context = Sentry::Internal::CallContext->current;
+      return $context->integration('My::StoreIntegration')
+        ->instrumentation($context);
+    });
+    my $client = $gone;
+    weaken $client;
+    undef $gone;
+
+    is_deeply [$client, $instrumentation->context->client->is_active],
+      [undef, !!0];
+  };
+};
+
+describe 'The epoch of call contexts' => sub {
+  my $other;
+  before each => sub {
+    Sentry::Internal::Process->reset_for_tests;
+    fresh_scopes(new_client());
+    $other = new_client();
+  };
+
+  # One advance more than these, at most: a context resolved before is
+  # resolved again
+  my sub advances ($code) {
+    my $before = Sentry::Internal::CallContext::Epoch::current();
+    $code->();
+    return Sentry::Internal::CallContext::Epoch::current() != $before;
+  }
+
+  it 'stays while neither init nor set_client came' => sub {
+    is_deeply [
+      advances(sub {
+        Sentry::SDK->with_scope(sub ($) { Sentry::SDK->add_breadcrumb({}) });
+      })
+      ],
+      [!!0];
+  };
+
+  it 'advances with init, set_client and a scope with a client of its own' =>
+    sub {
+      is_deeply [
+        advances(sub {
+          Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+        }),
+        advances(sub { Sentry::Scope->get_global_scope->set_client($other) }),
+        advances(sub {
+          Sentry::SDK->with_isolation_scope(
+            sub ($isolation) { $isolation->set_client($other) });
+        }),
+      ],
+      [!!1, !!1, !!1];
+    };
 };
 
 describe 'An integration two clients use' => sub {
@@ -156,8 +225,8 @@ describe 'An instrumentation bound to a call' => sub {
   # E.g. the response of a non-blocking request, handled after the
   # application switched clients
   it 'records later parts of the call under the client that made it' => sub {
-    my $integration = My::StoreIntegration->new;
-    fresh_scopes(new_client(denylist => ['order_note']));
+    my $integration     = My::StoreIntegration->new;
+    my $own             = fresh_scopes(new_client(denylist => ['order_note']));
     my $context         = Sentry::Internal::CallContext->current;
     my $instrumentation = $integration->instrumentation($context);
     Sentry::Scope->get_global_scope->set_client(new_client());
@@ -170,6 +239,103 @@ describe 'An instrumentation bound to a call' => sub {
       Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data}
       ],
       [refaddr $context, { order_note => '[Filtered]' }];
+  };
+
+  it
+    'adds the breadcrumbs of a later part by the options of the client of the call'
+    => sub {
+      my $own
+      = fresh_scopes(new_client(before_breadcrumb => sub ($crumb, $) {undef}));
+      my $http = Sentry::Internal::CallContext->current->instrumentation(
+        Sentry::Instrumentation->new);
+      Sentry::Scope->get_global_scope->set_client(new_client());
+
+      $http->add_breadcrumb({ category => 'http', message => 'GET /items' });
+
+      is_deeply(Sentry::Scope->get_isolation_scope->breadcrumbs, []);
+    };
+
+  it 'captures what a later part fails with by the client of the call' =>
+    sub {
+      my $own  = fresh_scopes(new_client());
+      my $http = Sentry::Internal::CallContext->current->instrumentation(
+        Sentry::Instrumentation::HttpClient->new);
+      my $request = $http->request(GET => 'https://api.example.com/items');
+      my $other   = new_client();
+      Sentry::Scope->get_global_scope->set_client($other);
+
+      $http->record_response(undef, $request, status => 503);
+
+      is_deeply [map { scalar messages($_)->@* } $own, $other], [1, 0];
+    };
+
+  it
+    'starts the spans of a later part by the options of the client of the call'
+    => sub {
+      my $own = fresh_scopes(
+        new_client(traces_sample_rate => 1, ignore_spans => ['GET /items']));
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      my $http = Sentry::Internal::CallContext->current->instrumentation(
+        Sentry::Instrumentation::HttpClient->new);
+      Sentry::Scope->get_global_scope->set_client(
+        new_client(traces_sample_rate => 1));
+
+      my $recording
+      = $http->in_span({ op => 'http.client', description => 'GET /items' },
+        sub ($span) { $span->is_recording });
+      $root->end;
+
+      is_deeply [$recording], [!!0];
+    };
+  # E.g. a redirect the response of a non-blocking request asks for
+  it 'propagates the trace of a later part under the options of its client' =>
+    sub {
+      my $own = fresh_scopes(new_client(
+        dsn     => 'https://public@o42.ingest.example.com/1',
+        release => '1.0'
+      ));
+      my $http = Sentry::Internal::CallContext->current->instrumentation(
+        Sentry::Instrumentation::HttpClient->new);
+      Sentry::Scope->get_global_scope->set_client(new_client(
+        dsn     => 'https://public@o42.ingest.example.com/1',
+        release => '2.0'
+      ));
+
+      my %headers;
+      $http->propagate_trace(
+        undef,
+        'https://api.example.com/items',
+        sub ($name, @value) {
+          @value ? $headers{$name} = $value[0] : $headers{$name};
+        }
+      );
+
+      is_deeply [$headers{baggage} =~ /sentry-release=([^,]+)/], ['1.0'];
+    };
+
+  # The span sent by streaming as it ends, its root by the client of the
+  # call that started it, too
+  it 'sends the spans of a later part by the client of the call' => sub {
+    my $own  = fresh_scopes(new_client(traces_sample_rate => 1));
+    my $root = Sentry::SDK->start_span({ name => 'job' });
+    my $http = Sentry::Internal::CallContext->current->instrumentation(
+      Sentry::Instrumentation::HttpClient->new);
+    my $span = $http->start_child_span($root,
+      { op => 'http.client', description => 'GET /items' });
+    my $other = new_client(traces_sample_rate => 1);
+    Sentry::Scope->get_global_scope->set_client($other);
+
+    $span->end;
+    $root->end;
+
+    is_deeply [
+      map { [
+        sort map { $_->{name} }
+          Sentry::Internal::Client::Cores->of($_)->transport->spans->@*
+      ] } $own,
+      $other
+      ],
+      [['GET /items', 'job'], []];
   };
 };
 

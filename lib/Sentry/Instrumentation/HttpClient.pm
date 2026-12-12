@@ -96,7 +96,7 @@ sub propagate_trace ($self, $span, $url, $header) {
     return if !$context->core->should_propagate_trace($url);
 
     my ($trace_parent, $sampling_context)
-      = Sentry::Scope->trace_propagation($span);
+      = Sentry::Scope->trace_propagation($span, $context->core);
     $header->(SENTRY_TRACE_HEADER, $trace_parent);
     $header->(
       BAGGAGE_HEADER,
@@ -231,7 +231,8 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
         : ();
       my $query = $request->url->query;
 
-      Sentry::Scope->get_current_scope->capture_event(
+      Sentry::Scope->get_current_scope->capture_event_by(
+        $self->context->client,
         {
           level     => Sentry::Severity::ERROR,
           exception => {

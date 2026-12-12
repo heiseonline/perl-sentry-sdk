@@ -174,7 +174,8 @@ sub _capture ($self, $instrumentation, $logger, $severity, $message, $parts,
     if defined $exception;
 
   my $scrubber = $instrumentation->scrubber;
-  Sentry::Scope->get_current_scope->capture_event(
+  Sentry::Scope->get_current_scope->capture_event_by(
+    $instrumentation->context->client,
     {
       $event->%*,
       level    => $severity->value,

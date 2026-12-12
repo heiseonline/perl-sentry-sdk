@@ -214,6 +214,24 @@ sub ignore ($self) {
   return $self->drop(Sentry::Internal::Transport::ClientReports::IGNORED);
 }
 
+# The client of the call that started it: it sends the span or counts it
+# as discarded, also if the span ends after the application changed
+# clients. Not weakly: a weak reference per span costs more than the
+# span's own bookkeeping, and spans end. Once that client is closed (e.g.
+# by init again during a request), or if it was none (without DSN, before
+# init), the client in effect: a request spanning init ends with the
+# client init made.
+sub started_by ($self, $client) {
+  $self->{_client} = $client;
+  return $self;
+}
+
+sub client ($self) {
+  my $client = $self->{_client};
+  return $client if $client && $client->is_active;
+  return Sentry::Internal::Client::Cores->current_client;
+}
+
 # Of a root span: it and its children are not sent, which the client
 # reports count under $reason. Before it ends, while they wait in the
 # buffer. Of another span: it alone, if nothing refers to it.
@@ -229,7 +247,8 @@ sub drop ($self, $reason) {
   $self->_drop_reason($reason);
 
   # A forked child drops what it buffered: the spans it started in it
-  Sentry::Internal::Client::Cores->current->drop_buffered_spans_of($self);
+  Sentry::Internal::Client::Cores->of($self->client)
+    ->drop_buffered_spans_of($self);
   return $self;
 }
 
@@ -711,6 +730,15 @@ Used by the SDK; not part of the public API, may change without notice.
 =head2 new
 
 Spans are started with L<Sentry::SDK/"start_span">.
+
+=head2 started_by, client
+
+  $span->started_by($client);
+  my $client = $span->client;
+
+The client of the call that started the span, which sends it (see
+C<Sentry::Internal::Tracing::SpanStart>); the client in effect for a span
+started otherwise.
 
 =head2 new_child, has_dependents
 

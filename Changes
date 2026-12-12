@@ -54,11 +54,13 @@ Revision history for Sentry-SDK
     - get_options: options that turn something on or off hold native
       booleans; an empty dsn stays an empty string.
 
-    - Custom integrations: wrappers of patch get the context of the call,
+    - Custom integrations: wrappers of patch get the context of the
+      client in effect (one per client, bound once),
       sub ($integration, $context, $orig, @args), and pass it to
-      instrumentation($context). What a call records later (e.g. the
-      response of a non-blocking request) follows the client that made
-      it. With it: Sentry::DataScrubber->from_current_client is gone
+      instrumentation($context). What a call does later (for the
+      response of a non-blocking request: its span, breadcrumb, trace
+      headers and failed-request event) follows the client that made it.
+      With it: Sentry::DataScrubber->from_current_client is gone
       (from_options, of_options), cache_span_context takes the scrubber
       first, RequestData's full, reduced and span_attributes take the
       options, the DBI integration's record_operation takes the context

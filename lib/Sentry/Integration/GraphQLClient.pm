@@ -279,7 +279,8 @@ sub _capture ($client, $request, $response, $graphql, $data) {
     sub {
       my $stacktrace = $context->core->current_stacktrace;
       $stacktrace->snapshot(!!1);
-      Sentry::Scope->get_current_scope->capture_event(
+      Sentry::Scope->get_current_scope->capture_event_by(
+        $context->client,
         {
           level     => Sentry::Severity::ERROR,
           exception => {
