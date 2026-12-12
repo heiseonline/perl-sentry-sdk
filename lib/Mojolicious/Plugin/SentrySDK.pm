@@ -523,14 +523,16 @@ The request data (URL, headers, form parameters) is collected and scrubbed
 only when an event or a recorded root span needs it; root spans carry
 method, URL, query and the headers that describe the request.
 
-Anonymous route callbacks (those of L<Mojolicious::Lite> applications) are
-named after their route with L<Sub::Util/set_subname>, e.g.
-C<main::GET /users/:id> (C<ANY> for routes of any method), when the first of
+In Sentry's stack frames, anonymous route callbacks (those of
+L<Mojolicious::Lite> applications) are named after their route, e.g.
+C<main::GET /users/:id> (C<ANY> for routes of any method), once the first of
 them runs: Sentry groups stack frames by function, and those of all
 anonymous subroutines of a package look alike. A callback of several routes
 is named after the first one, other anonymous actions (e.g. methods
-installed as anonymous subroutines) keep theirs. The name shows in L<Carp>
-messages as well.
+installed as anonymous subroutines) keep theirs. The callbacks themselves
+keep their names (C<caller>, L<Carp>). A frame of another anonymous
+subroutine declared on a line of a route callback's statements (e.g.
+C<< ->then(sub {...}) >>) is named after that route, too.
 
 =head2 Plugin order
 

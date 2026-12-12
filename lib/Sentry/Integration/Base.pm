@@ -581,9 +581,11 @@ after C<$orig> are aliased to the caller's variables.
 
   $self->patch($module, $package, $method, \%phases, relocate_messages => 0);
 
-Messages of C code (XS methods) that name the SDK's line are changed to
-name the caller's, as without the SDK, at some cost per call. Hot XS methods
-whose messages do not matter turn that off with C<relocate_messages =E<gt> 0>.
+XS methods are called from the caller's statement, as without the SDK:
+messages of their C code name it, follow its warning pragmas, and reach the
+application's handlers from it. Hot XS methods whose messages do not matter
+skip that (a C<caller> and a lookup per call) with
+C<relocate_messages =E<gt> 0>.
 
   $self->patch($module, $package, $function, \%phases, imported => 1);
 

@@ -24,10 +24,16 @@ our $VERSION = version->declare('2.1.4');
 
 # A facade: each function checks its arguments and hands the call to the
 # scopes, the client or the internal module doing it. New logic goes there.
+# Calls that may run hooks, read files or send leave the application's
+# $!, $?, $@ and $. (with the handle read last) as they were: an uncaught
+# die exits with $!, messages name the line read. Its hooks see them.
+# Copied first: local would clear them before the copy. $^E is $! on Unix.
 # Applications mock these class methods in their tests; code of the SDK
 # therefore uses Sentry::Scope, never Sentry::SDK.
 
 sub init ($package, $given_options = {}) {
+  my @application = ($!, $?, $@);
+  local ($!, $?, $@, $.) = (@application, $.);
   $given_options //= {};
   Carp::croak('init takes a hash reference of options')
     if ref $given_options ne 'HASH';
@@ -67,6 +73,8 @@ sub _capture_context ($capture_context) {
 # parameters of a template (as for Sentry::SDK->logger), text the level, a
 # hash the capture context
 sub capture_message ($package, $message, @arguments) {
+  my @application = ($!, $?, $@);
+  local ($!, $?, $@, $.) = (@application, $.);
   my $parameters = ref $arguments[0] eq 'ARRAY'     ? shift @arguments : undef;
   my $level      = @arguments && !ref $arguments[0] ? shift @arguments : undef;
   my ($capture_context, @ignored) = @arguments;
@@ -83,17 +91,23 @@ sub capture_message ($package, $message, @arguments) {
 }
 
 sub capture_event ($package, $event, $capture_context = undef) {
+  my @application = ($!, $?, $@);
+  local ($!, $?, $@, $.) = (@application, $.);
   return Sentry::Scope->get_current_scope->capture_event($event,
     _capture_context($capture_context));
 }
 
 sub capture_exception ($package, $exception, $capture_context = undef) {
+  my @application = ($!, $?, $@);
+  local ($!, $?, $@, $.) = (@application, $.);
   return Sentry::Scope->get_current_scope->capture_exception($exception,
     _capture_context($capture_context));
 }
 
 # Not the last event: feedback refers to one
 sub capture_feedback ($package, $feedback, $hint = undef) {
+  my @application = ($!, $?, $@);
+  local ($!, $?, $@, $.) = (@application, $.);
   return Sentry::Scope->get_current_scope->capture_feedback($feedback, $hint);
 }
 
@@ -118,6 +132,8 @@ sub configure_scope ($package, $cb) {
 }
 
 sub add_breadcrumb ($package, $crumb, $hint = undef) {
+  my @application = ($!, $?, $@);
+  local ($!, $?, $@, $.) = (@application, $.);
   Sentry::Scope->get_isolation_scope->add_breadcrumb($crumb, $hint);
   return;
 }
@@ -191,7 +207,11 @@ sub ignore_current_request ($package) {
 sub start_span ($package, $options, $code = undef) {
   Carp::croak('start_span takes a code reference as block')
     if defined $code && ref $code ne 'CODE';
-  my $span = Sentry::Scope->get_current_scope->start_span($options);
+  my $span = do {
+    my @application = ($!, $?, $@);
+    local ($!, $?, $@, $.) = (@application, $.);
+    Sentry::Scope->get_current_scope->start_span($options);
+  };
   return $code ? Sentry::Instrumentation::run_in_span($span, $code) : $span;
 }
 
@@ -212,6 +232,8 @@ sub get_baggage ($package) {
 }
 
 sub capture_check_in ($package, $check_in, $monitor_config = undef) {
+  my @application = ($!, $?, $@);
+  local ($!, $?, $@, $.) = (@application, $.);
   return Sentry::Internal::CheckIn::Capture->capture($check_in,
     $monitor_config);
 }
@@ -224,21 +246,29 @@ sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
 
 # The session of the program, see "RELEASE HEALTH"
 sub start_session ($package) {
+  my @application = ($!, $?, $@);
+  local ($!, $?, $@, $.) = (@application, $.);
   Sentry::Internal::Client::Cores->current->start_application_session(
     Sentry::Scope->get_isolation_scope);
   return;
 }
 
 sub end_session ($package) {
+  my @application = ($!, $?, $@);
+  local ($!, $?, $@, $.) = (@application, $.);
   Sentry::Internal::Client::Cores->current->end_application_session;
   return;
 }
 
 sub flush ($package, $timeout = undef) {
+  my @application = ($!, $?, $@);
+  local ($!, $?, $@, $.) = (@application, $.);
   return Sentry::Scope->get_client->flush($timeout);
 }
 
 sub close ($package, $timeout = undef) {
+  my @application = ($!, $?, $@);
+  local ($!, $?, $@, $.) = (@application, $.);
   return Sentry::Scope->get_client->close($timeout);
 }
 

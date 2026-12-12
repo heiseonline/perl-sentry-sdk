@@ -3,6 +3,8 @@ use lib "$FindBin::RealBin/lib";
 use Local::Event qw(throw_frames throw_frame);
 use Local::Spec;
 
+use Sentry::Internal::Stacktrace ();
+
 use Fixture::Grouping::App;
 use Local::Mock qw(spy);
 use Sentry::SDK;
@@ -280,14 +282,31 @@ describe 'Grouping' => sub {
         [!!1, 'main::__ANON__'];
     };
 
+    # For the SDK's frames only: the application's keep __ANON__
     it 'names callbacks of under after their route' => sub {
       return pass 'Mojolicious is not installed' if !has_mojolicious();
       $t->get_ok('/admin/users')->status_is(500);
 
+      # A frame in the callback, at its statement
+      my $app_file = $INC{'Fixture/Grouping/App.pm'};
+      my $frames   = Sentry::Internal::Stacktrace->new(
+        caller_frames => [
+          ['Fixture::Grouping::App', $app_file, 77, 'main::inner'],
+          [
+            'Mojolicious::Routes', 'Routes.pm',
+            1,                     'Fixture::Grouping::App::__ANON__'
+          ],
+        ]
+      )->frames;
       my ($under)
         = grep { $_->to_string eq '/admin' } $t->app->routes->children->@*;
-      is Sub::Util::subname($under->to->{cb}),
-        'Fixture::Grouping::App::ANY /admin';
+
+      is_deeply [Sub::Util::subname($under->to->{cb}),
+        $frames->[-1]->function],
+        [
+          'Fixture::Grouping::App::__ANON__',
+          'Fixture::Grouping::App::ANY /admin'
+        ];
     };
   };
 };

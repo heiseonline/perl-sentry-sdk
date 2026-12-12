@@ -213,17 +213,18 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
         ['My::Caller::__ANON__', 'My::Caller::call', undef];
     };
 
-    # Relocating sets die and warn handlers around each call of XS code
-    it 'relocates messages of XS methods unless told not to' => sub {
+    # The original is called from a relay at the caller's statement
+    it 'calls XS methods from the statement unless told not to' => sub {
       no strict 'refs';
       *{"My::Counter::$_"} = \&Scalar::Util::reftype for qw(moved kept);
-      my %handler;
+      my %relayed;
       for my $method (qw(moved kept)) {
         patch_around(
           'My::Counter',
           $method,
           sub ($orig, @args) {
-            $handler{$method} = ref $SIG{__DIE__};
+            $relayed{$method} = Sentry::Instrumentation::Patcher::is_relay(
+              Sub::Util::subname($orig));
             return $orig->(@args);
           },
           '',
@@ -232,30 +233,31 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
         My::Counter::->can($method)->([]);
       }
 
-      is_deeply \%handler, { moved => 'CODE', kept => '' };
+      is_deeply \%relayed, { moved => !!1, kept => !!0 };
     };
 
-    it 'relocates messages of wrapped calls inside wrapped calls' => sub {
-      no strict 'refs';
-      *{"My::Counter::$_"} = \&List::Util::first for qw(outer inner);
-      patch_around('My::Counter', $_, sub ($orig, @args) { $orig->(@args) })
+    it 'names the caller in messages of wrapped calls inside wrapped calls' =>
+      sub {
+        no strict 'refs';
+        *{"My::Counter::$_"} = \&List::Util::first for qw(outer inner);
+        patch_around('My::Counter', $_, sub ($orig, @args) { $orig->(@args) })
         for qw(outer inner);
-      my (@handled, @warned);
-      local $SIG{__DIE__}  = sub ($message) { push @handled, $message };
-      local $SIG{__WARN__} = sub ($message) { push @warned,  $message };
-      my $error = eval {
-        My::Counter::outer(
-          sub {
-            My::Counter::inner(sub { warn "careful\n"; die "inner\n" }, 1);
-          },
-          1
-        );
-        1;
-      } ? undef : $@;
+        my (@handled, @warned);
+        local $SIG{__DIE__}  = sub ($message) { push @handled, $message };
+        local $SIG{__WARN__} = sub ($message) { push @warned,  $message };
+        my $error = eval {
+          My::Counter::outer(
+            sub {
+              My::Counter::inner(sub { warn "careful\n"; die "inner\n" }, 1);
+            },
+            1
+          );
+          1;
+        } ? undef : $@;
 
-      is_deeply [$error, \@handled, \@warned],
+        is_deeply [$error, \@handled, \@warned],
         ["inner\n", ["inner\n"], ["careful\n"]];
-    };
+      };
 
     # As perl calls them without the SDK: caller() names the place the
     # message does, e.g. for Plack::Middleware::StackTrace
@@ -276,6 +278,40 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
         *{'My::Counter::first'} = \&List::Util::first;
         patch_around('My::Counter', $_, sub ($orig, @args) { $orig->(@args) })
           for qw(floor sum first);
+      };
+
+      it 'with their own handlers in %SIG during the call' => sub {
+        my ($die, $warn) = (sub { }, sub { });
+        local ($SIG{__DIE__}, $SIG{__WARN__}) = ($die, $warn);
+        my @seen;
+        My::Counter::first(
+          sub { push @seen, $SIG{__DIE__}, $SIG{__WARN__}; 0 }, 1);
+
+        is_deeply \@seen, [$die, $warn];
+      };
+
+      it 'with the warnings the statement that called has on' => sub {
+        my @warned;
+        local $SIG{__WARN__} = sub ($message) { push @warned, $message };
+        { no warnings; My::Counter::sum('quiet') }
+        My::Counter::sum('loud');
+
+        is_deeply [map {/"(\w+)"/} @warned], ['loud'];
+      };
+
+      # Per statement and its pragmas, e.g. calls per row
+      it 'from one relay per statement' => sub {
+        my @relays;
+        {
+          no strict 'refs';
+          *{'My::Counter::reftype'} = \&Scalar::Util::reftype;
+        }
+        patch_around('My::Counter', 'reftype',
+          sub ($orig, @args) { push @relays, $orig; $orig->(@args) });
+        My::Counter::reftype([]) for 1 .. 2;
+        My::Counter::reftype([]);
+
+        is_deeply [map { $_ == $relays[0] } @relays], [!!1, !!1, !!0];
       };
 
       it 'with relocated errors from the statement that called' => sub {

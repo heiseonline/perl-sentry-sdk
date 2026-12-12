@@ -1175,27 +1175,69 @@ describe 'Sentry::Internal::Stacktrace' => sub {
     };
   };
 
+  # The name is the SDK's: caller() and the application keep __ANON__
   describe 'name_anonymous_sub()' => sub {
-    it 'names anonymous subroutines in their package' => sub {
-      my $anonymous = sub {1};
+    my $file = $INC{'Fixture/Stacktrace.pm'};
+    before each => sub { Sentry::Internal::Process->reset_for_tests };
+
+    # The function of a frame at the statement of the subroutine
+    my $function = sub ($subroutine, $line = 22) {
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
+        caller_frames => [
+          ['Fixture::Stacktrace', $file,    $line, 'main::inner'],
+          ['main',                'app.pl', 1,     $subroutine],
+        ]
+      );
+      return $stacktrace->frames->[-1]->function;
+    };
+
+    it 'names anonymous subroutines in their package for frames' => sub {
+      my $anonymous = Fixture::Stacktrace::anonymous();
       Sentry::Internal::Stacktrace->name_anonymous_sub($anonymous,
         'GET /users/:id');
       my $named = \&Fixture::Stacktrace::outer_sub;
       Sentry::Internal::Stacktrace->name_anonymous_sub($named, 'GET /');
-      Sentry::Internal::Stacktrace->name_anonymous_sub(
-        'Fixture::Stacktrace::outer_sub',
-        'GET /');
 
-      is_deeply [map { Sub::Util::subname($_) } $anonymous, $named],
-        ['main::GET /users/:id', 'Fixture::Stacktrace::outer_sub'];
+      is_deeply [
+        (map { Sub::Util::subname($_) } $anonymous, $named),
+        $function->('Fixture::Stacktrace::__ANON__'),
+        $function->('main::__ANON__'),
+        ],
+        [
+          'Fixture::Stacktrace::__ANON__',
+          'Fixture::Stacktrace::outer_sub',
+          'Fixture::Stacktrace::GET /users/:id',
+          'main::__ANON__',
+        ];
     };
 
     it 'keeps the first name' => sub {
-      my $anonymous = sub {1};
+      my $anonymous = Fixture::Stacktrace::anonymous();
       Sentry::Internal::Stacktrace->name_anonymous_sub($anonymous, $_)
         for qw(a b);
 
-      is Sub::Util::subname($anonymous), 'main::a';
+      is $function->('Fixture::Stacktrace::__ANON__'),
+        'Fixture::Stacktrace::a';
+    };
+
+    # E.g. two routes with callbacks on one line
+    it 'names no frame several subroutines could be in' => sub {
+      my @anonymous = Fixture::Stacktrace::two_anonymous();
+      Sentry::Internal::Stacktrace->name_anonymous_sub($anonymous[$_], "r$_")
+        for 0, 1;
+
+      is $function->('Fixture::Stacktrace::__ANON__', 27),
+        'Fixture::Stacktrace::__ANON__';
+    };
+
+    # A closure of each request, e.g. run modes made in setup
+    it 'names the closures of a subroutine once' => sub {
+      Sentry::Internal::Stacktrace->name_anonymous_sub(
+        Fixture::Stacktrace::anonymous(), $_)
+        for qw(a b);
+
+      is $function->('Fixture::Stacktrace::__ANON__'),
+        'Fixture::Stacktrace::a';
     };
   };
 
