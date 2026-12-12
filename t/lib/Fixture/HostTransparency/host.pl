@@ -15,6 +15,10 @@
 #                `no warnings`, also both on one line
 #   dash-w       the same in a classic script, by $^W
 #   input-line   the place of a die after reading a file and capturing
+#   monitor      $!, $?, $@ and $. a job left, run by monitor, whose
+#                check-ins the SDK fails to send
+#   span-block   the same for a block run in a span
+#   monitor-fails, span-block-fails  the same for a job that dies
 #   named        the name of an anonymous Mojolicious route callback
 use strict;
 use warnings;
@@ -48,8 +52,22 @@ if ($with_sdk) {
   ($!, $@) = (2, "earlier\n");    # e.g. a failed open, before init
   Sentry::SDK->init({
     release => 'my-app@1',
-    $scenario eq 'end-sees'
-    ? (dsn => "http://key\@127.0.0.1:$port/1", shutdown_timeout => 1)
+    $scenario =~ /\A(?:end-sees|monitor|span-block)/
+    ? (
+      dsn                => "http://key\@127.0.0.1:$port/1",
+      shutdown_timeout   => 1,
+      traces_sample_rate => 1,
+
+      # Hooks of the SDK's own run while it sends, e.g. reading a file
+      before_send_span => sub {
+        my ($span) = @_;
+        open my $config, '<', __FILE__ or die $!;
+        readline $config;
+        eval { die "hook\n" };
+        $! = 9;
+        return $span;
+      },
+      )
     : (
       dsn       => 'https://key@example.com/1',
       transport => Sentry::Transport::Memory->new
@@ -117,6 +135,25 @@ if ($scenario eq 'no-warnings') {
     $dbh->selectall_arrayref('SELECT 1', { MaxRows => 'many' });
   }
   print $json->encode(\%seen);
+  exit;
+}
+
+# A job leaves them for the application to check, also when it fails
+my $job = sub (@) {
+  open my $in, '<', __FILE__ or die $!;
+  readline $in for 1 .. 3;
+  ($!, $?, $@) = (5, 256, "job\n");
+  die "job failed\n" if $scenario =~ /fails/;
+  return $in;
+};
+my %blocks = (
+  monitor      => sub { Sentry::SDK->monitor('nightly', $job) },
+  'span-block' => sub { Sentry::SDK->start_span({ name => 'job' }, $job) },
+);
+if (my ($block) = $scenario =~ /\A(monitor|span-block)/) {
+  my $run = sub { $with_sdk ? $blocks{$block}->() : $job->() };
+  my $in  = $scenario =~ /fails/ ? eval { $run->() } : $run->();
+  print $json->encode({ seen => [0+ $!, $?, $@, $.] });
   exit;
 }
 

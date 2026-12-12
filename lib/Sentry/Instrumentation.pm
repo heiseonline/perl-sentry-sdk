@@ -179,11 +179,14 @@ sub run_in_span ($span, $code, $on_finish = undef) {
   return $want ? @result : $result[0] if !$guard;
   $guard->dismiss;
 
-  # What the code left in $! and $? (e.g. a failed connect, the status of a
-  # command) is what the application checks, not what the SDK leaves
-  my ($errno, $child_error) = (0+ $!, $?);
-  _finish($span, $on_finish, !!0, undef, @result);
-  ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
+  # What the code left in $!, $?, $@ and $. (e.g. a failed connect, the
+  # status of a command) is what the application checks, not what the SDK
+  # or its hooks leave
+  {
+    my @code = ($!, $?, $@);
+    local ($!, $?, $@, $.) = (@code, $.);
+    _finish($span, $on_finish, !!0, undef, @result);
+  }
   return $want ? @result : $result[0];
 }
 
