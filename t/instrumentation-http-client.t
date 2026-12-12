@@ -7,6 +7,7 @@ use Local::Match         qw(is_matching anything);
 use Sentry::Client::NoOp ();
 use Sentry::Instrumentation::HttpClient          ();
 use Sentry::Instrumentation::HttpClient::Request ();
+use Sentry::Internal::TransactionSource          ();
 use Sentry::Internal::URL                        ();
 use Sentry::Instrumentation::Web::Request        ();
 use Sentry::Internal::JSON                       qw(true);
@@ -600,7 +601,7 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
       Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
         my $request = Sentry::Instrumentation::Web::Request->begin(
           name   => 'GET /items',
-          source => 'route'
+          source => Sentry::Internal::TransactionSource::ROUTE
         );
         respond(502, 'https://api.example.com/v1/items/1');
         $request->finish(502);

@@ -19,7 +19,9 @@ use Sentry::SDK;
 use Sentry::Test::Clock;
 use Sentry::Transport::Http;
 use Sentry::Internal::Transport::Response;
-use Sentry::Internal::Transport::ClientReports;
+use Sentry::Internal::DataCategory;
+use Sentry::Internal::ItemType;
+use Sentry::Internal::Transport::ClientReports qw(BEFORE_SEND SAMPLE_RATE);
 use Sentry::Internal::Transport::Queue;
 use Sentry::Internal::Transport::State;
 use Sentry::Internal::JSON    qw(encode_json);
@@ -118,8 +120,12 @@ sub log_batch ($count) {
 # An envelope of $count logs
 sub send_logs ($transport, $count) {
   return $transport->send_envelope(Sentry::Envelope->for_items(
-    $transport->dsn, undef,
-    Sentry::Envelope::Item->for_batch(log => log_batch($count)->{items})
+    $transport->dsn,
+    undef,
+    Sentry::Envelope::Item->for_batch(
+      Sentry::Internal::ItemType::LOG,
+      log_batch($count)->{items}
+    )
   ));
 }
 
@@ -489,7 +495,9 @@ describe 'Sentry::Transport::Http' => sub {
         $transport->dsn,
         undef,
         map { Sentry::Envelope::Item->new(type => $_, payload => {}) }
-          qw(session sessions check_in)
+          Sentry::Internal::ItemType::SESSION,
+        Sentry::Internal::ItemType::SESSIONS,
+        Sentry::Internal::ItemType::CHECK_IN
       ));
       send_event($transport, {});
 
@@ -515,9 +523,9 @@ describe 'Sentry::Transport::Http' => sub {
       $http->next_response(response(rate_limits => '3600:error:key'));
       send_event($transport, {});
       my $attachment = Sentry::Envelope::Item->new(
-        type    => 'attachment',
+        type    => Sentry::Internal::ItemType::ATTACHMENT,
         headers => { filename => 'a.txt' },
-        payload => '{}'                       # the mock server parses JSON
+        payload => '{}'    # the mock server parses JSON
       );
       $transport->send_envelope(Sentry::Internal::Event->from_hash({})
           ->to_envelope($transport->dsn, undef, $attachment));
@@ -556,7 +564,8 @@ describe 'Sentry::Transport::Http' => sub {
     it 'keeps rate limits and discards of another key apart' => sub {
       $http->next_response(response(status => 429));
       stderr_of { send_event($transport, {}) };
-      $transport->record_lost_event(sample_rate => 'error');
+      $transport->record_lost_event(SAMPLE_RATE,
+        Sentry::Internal::DataCategory::ERROR->value);
 
       my $other_http = Mock::Sentry::Delivery->new;
       my $other      = Sentry::Transport::Http->new(
@@ -748,7 +757,8 @@ describe 'Sentry::Transport::Http' => sub {
 
     before each => sub {
       $clock = Sentry::Test::Clock->freeze(EPOCH);
-      $transport->record_lost_event(sample_rate => 'error', 2);
+      $transport->record_lost_event(SAMPLE_RATE,
+        Sentry::Internal::DataCategory::ERROR->value, 2);
     };
 
     after each => sub { $clock->unfreeze };
@@ -758,7 +768,8 @@ describe 'Sentry::Transport::Http' => sub {
     # its own for them
     it 'travel with the next envelope, then at most every 30 seconds' => sub {
       send_event($transport, {});
-      $transport->record_lost_event(before_send => 'error');
+      $transport->record_lost_event(BEFORE_SEND,
+        Sentry::Internal::DataCategory::ERROR->value);
       send_event($transport, {});
       $clock->advance(30);
       send_event($transport, {});
@@ -799,7 +810,8 @@ describe 'Sentry::Transport::Http' => sub {
     # Setting the system's time back must not hold them back for that long
     it 'go by the monotonic clock, with timestamps of the wall clock' => sub {
       send_event($transport, {});
-      $transport->record_lost_event(sample_rate => 'error', 2);
+      $transport->record_lost_event(SAMPLE_RATE,
+        Sentry::Internal::DataCategory::ERROR->value, 2);
       $clock->set_wall_clock(EPOCH - 3600)->advance(30);
       send_event($transport, {});
 
@@ -817,7 +829,8 @@ describe 'Sentry::Transport::Http' => sub {
     it 'are sent on their own by flush, also while rate limited' => sub {
       $http->next_response(response(rate_limits => '60::organization'));
       send_event($transport, {});
-      $transport->record_lost_event(before_send => 'error');
+      $transport->record_lost_event(BEFORE_SEND,
+        Sentry::Internal::DataCategory::ERROR->value);
       $transport->flush;
       $transport->flush;
 
@@ -851,13 +864,26 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     # client-reports.mdx, aggregation: a no-op without client reports
+    # Sentry's state is the DSN's: with them on, those of the group, too
     it 'are not even recorded with send_client_reports off' => sub {
-      my $transport = transport_with($http, send_client_reports => 0);
-      $transport->record_lost_event(before_send => 'error');
-      $http->next_response(network_error());
-      stderr_of { send_event($transport, {}) };
+      my @discarded = map {
+        my $transport = transport_with($http, send_client_reports => $_);
+        $transport->record_lost_event(BEFORE_SEND,
+          Sentry::Internal::DataCategory::ERROR->value);
+        $http->next_response(network_error());
+        stderr_of { send_event($transport, {}) };
+        $transport->client_reports->discarded_events;
+      } 1, 0;
 
-      is_deeply $transport->client_reports->discarded_events, [];
+      is_deeply \@discarded,
+        [
+          [
+            { reason => 'before_send',   category => 'error', quantity => 1 },
+            { reason => 'network_error', category => 'error', quantity => 1 },
+            { reason => 'sample_rate',   category => 'error', quantity => 2 },
+          ],
+          []
+        ];
     };
 
     it 'are not sent with send_client_reports off' => sub {

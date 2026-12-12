@@ -5,6 +5,7 @@ use Local::Spec;
 use Local::Match  qw(is_matching hex_id number of_type uuid);
 use Local::Scopes qw(fresh_scopes);
 use Scalar::Util  qw(refaddr);
+use Sentry::Internal::SpanStatus;
 use Sentry::SDK;
 use Sentry::Test;
 
@@ -131,7 +132,7 @@ describe 'Sentry::SDK->start_span with a block' => sub {
         Sentry::SDK->start_span(
           { name => 'work' },
           sub ($span) {
-            $span->set_status('ok');
+            $span->set_status(Sentry::Internal::SpanStatus::OK);
             die "Failed\n";
           }
         );

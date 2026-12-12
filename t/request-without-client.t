@@ -7,6 +7,7 @@ use Local::Scopes        qw(fresh_scopes);
 use Sentry::SDK;
 use Sentry::Instrumentation::Web::Request;
 use Sentry::Instrumentation::Web::RequestData::Env;
+use Sentry::Internal::TransactionSource;
 use Sentry::Internal::Transport::Queue;
 use Sentry::Transport::Memory;
 use Sentry::Internal::Process ();
@@ -38,7 +39,7 @@ sub in_request ($cb) {
         environment => {%Env}
       ),
       name   => 'GET /hello',
-      source => 'url',
+      source => Sentry::Internal::TransactionSource::URL,
     );
     my @result = $cb->($request);
     $request->finish(200)->release;

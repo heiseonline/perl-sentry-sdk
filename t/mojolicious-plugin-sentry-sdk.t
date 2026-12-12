@@ -468,10 +468,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       thrown_exception($http->requests->[0]{body})->{mechanism},
       $http->requests->[0]{body}{level}
       ],
-      [
-        { type => 'auto.http.mojolicious', handled => false },
-        Sentry::Severity::ERROR
-      ];
+      [{ type => 'auto.http.mojolicious', handled => false }, 'error'];
   };
 
   it 'sends the variables of the frames of an action' => sub {

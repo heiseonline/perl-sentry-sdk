@@ -3,7 +3,10 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Internal::Process ();
+use Sentry::Internal::SpanStatus;
+use Sentry::Internal::TransactionSource;
 use Sentry::SDK;
+use Sentry::Severity;
 use Sentry::Test;
 use Sentry::Test::Clock;
 use Sentry::Test::Ids;
@@ -99,7 +102,7 @@ describe 'The envelope of' => sub {
           Sentry::SDK->add_breadcrumb({ message => 'Cart opened' });
           $clock->advance(0.5);
           Sentry::SDK->capture_message("Bestellung \x{fc}ber 42 \x{20ac}",
-            'warning');
+            Sentry::Severity::WARNING);
         }
       )
     );
@@ -141,7 +144,7 @@ describe 'The envelope of' => sub {
               { 'sentry.op' => 'db', 'db.system.name' => 'sqlite' },
           });
           $clock->advance(0.5);
-          $query->set_status('error');
+          $query->set_status(Sentry::Internal::SpanStatus::ERROR);
           $query->end;
           $job->end;
         }
@@ -156,7 +159,7 @@ describe 'The envelope of' => sub {
           Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
             my $request = Sentry::Instrumentation::Web::Request->begin(
               name   => 'GET /cart',
-              source => 'route',
+              source => Sentry::Internal::TransactionSource::ROUTE,
               data   => Sentry::Instrumentation::Web::RequestData::Env->new(
                 environment => {
                   REQUEST_METHOD  => 'GET',
@@ -205,7 +208,7 @@ describe 'The envelope of' => sub {
           Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
             my $request = Sentry::Instrumentation::Web::Request->begin(
               name   => 'GET /',
-              source => 'url'
+              source => Sentry::Internal::TransactionSource::URL
             );
             $request->finish(200);
             $request->release;

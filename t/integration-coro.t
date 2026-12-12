@@ -12,6 +12,7 @@ use Local::Match qw(hex_id is_matching of_type timestamp);
 use Sentry::Instrumentation::HttpClient;
 use Sentry::Instrumentation::Web::Request;
 use Sentry::Scope;
+use Sentry::Internal::TransactionSource;
 use Sentry::SDK;
 use Sentry::Test;
 
@@ -254,7 +255,7 @@ describe 'Sentry::Integration::Coro' => sub {
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = Sentry::Instrumentation::Web::Request->begin(
         name   => 'GET /items',
-        source => 'route'
+        source => Sentry::Internal::TransactionSource::ROUTE
       );
       my ($first, $second) = (
         async { fail_at('https://api.example.com/items/1') },

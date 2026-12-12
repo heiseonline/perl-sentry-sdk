@@ -6,7 +6,8 @@ use Local::Fork            qw(in_child);
 use Local::Mock            qw(stub);
 use Sentry::Internal::JSON qw(decode_json encode_json false true);
 use Sentry::Internal::Event;
-use Sentry::Internal::ReleaseHealth::Session qw(APPLICATION REQUEST);
+use Sentry::Internal::ReleaseHealth::Session
+  qw(ABNORMAL APPLICATION CRASHED EXITED REQUEST UNHANDLED);
 use Sentry::Internal::Client::Buffer::Sessions;
 use Sentry::Internal::Process;
 use Sentry::Internal::Runtime;
@@ -237,7 +238,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     };
 
     it 'as crashed, counting the crash as error' => sub {
-      is_deeply [counted(session()->end('crashed')), session()->end->outcome],
+      is_deeply [counted(session()->end(CRASHED)), session()->end->outcome],
         [['crashed', 1], 'exited'];
     };
 
@@ -245,7 +246,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
       dying();
       my $session = session();
       record($session, exception(handled => false));
-      $session->end('crashed');
+      $session->end(CRASHED);
 
       is_deeply [counted($session), $session->outcome],
         [['crashed', 1], 'crashed'];
@@ -256,7 +257,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
       sub {
         my $session = session();
         record($session, exception(handled => false));
-        $session->end('exited');
+        $session->end(EXITED);
 
         is_deeply [counted($session), $session->outcome],
         [['unhandled', 1], 'unhandled'];
@@ -266,7 +267,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     it 'as crashed after an unhandled exception if told so' => sub {
       my $session = session();
       record($session, exception(handled => false));
-      $session->end('crashed');
+      $session->end(CRASHED);
 
       is_deeply counted($session), ['crashed', 2];
     };
@@ -275,7 +276,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
       dying();
       my $session = session();
       record($session, exception(handled => false));
-      $session->end('exited');
+      $session->end(EXITED);
 
       is_deeply counted($session), ['crashed', 1];
     };
@@ -283,7 +284,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     it 'once' => sub {
       my $session = session()->end;
       my $ended   = $session->ended;
-      $session->end('crashed');
+      $session->end(CRASHED);
 
       is_deeply [counted($session), $session->ended], [['exited', 0], $ended];
     };
@@ -469,10 +470,10 @@ describe 'Sentry::Internal::Client::Buffer::Sessions' => sub {
     $buffer->add($request->());
     $buffer->add($request->(started => STARTED + 29));
     $buffer->add($request->(errors  => 1));
-    $buffer->add($request->(status  => 'crashed'));
-    $buffer->add($request->(status  => 'unhandled', errors => 1));
+    $buffer->add($request->(status  => CRASHED));
+    $buffer->add($request->(status  => UNHANDLED, errors => 1));
     $buffer->add($request->(started => STARTED + 30));
-    $buffer->add($request->(release => 'app@2.0', status => 'abnormal'));
+    $buffer->add($request->(release => 'app@2.0', status => ABNORMAL));
 
     is_deeply [$payloads->(), $payloads->()],
       [

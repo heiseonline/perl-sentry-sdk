@@ -10,6 +10,7 @@ use Sentry::Logs;
 use Sentry::Metrics;
 use Sentry::Scope;
 use Sentry::SDK;
+use Sentry::Severity;
 use Sentry::Tracing::Span;
 use Sentry::Transport::Memory;
 
@@ -109,7 +110,7 @@ my %API = (
     set_attributes   => [sub { $sdk->set_attributes({ a => 1 }) },         []],
     set_context      => [sub { $sdk->set_context(a => { b => 1 }) },       []],
     set_user         => [sub { $sdk->set_user({ id => 1 }) },              []],
-    set_level        => [sub { $sdk->set_level('warning') },               []],
+    set_level => [sub { $sdk->set_level(Sentry::Severity::WARNING) }, []],
     set_transaction_name  => [sub { $sdk->set_transaction_name('work') }, []],
     http_transaction_name =>
       [sub { $sdk->http_transaction_name(GET => '/a') }, ['GET /a']],
@@ -187,7 +188,7 @@ my %API = (
         [remove_attribute            => 'a'],
         [set_context                 => a => { b => 1 }],
         [set_user                    => { id => 1 }],
-        [set_level                   => 'warning'],
+        [set_level                   => Sentry::Severity::WARNING],
         [set_fingerprint             => ['{{ default }}']],
         [set_span                    => undef],
         [set_client                  => undef],

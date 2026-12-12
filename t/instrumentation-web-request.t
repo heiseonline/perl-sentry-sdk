@@ -5,6 +5,7 @@ use Local::Spec;
 use Local::Capture qw(stderr_of);
 use Local::Mock    qw(stub);
 use Sentry::SDK;
+use Sentry::Internal::TransactionSource;
 use Sentry::Transport::Memory;
 use Sentry::Internal::Transport::Queue;
 use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
@@ -87,7 +88,7 @@ sub begin (%args) {
   return Sentry::Instrumentation::Web::Request->begin(
     data   => Local::RequestData->new,
     name   => 'POST /users/1',
-    source => 'url',
+    source => Sentry::Internal::TransactionSource::URL,
     %args
   );
 }
@@ -130,7 +131,8 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
 
   it 'sends its root span with name, source and HTTP status' => sub {
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
-      begin()->set_name('POST /users/:id', 'route')->finish(201);
+      begin()->set_name('POST /users/:id',
+        Sentry::Internal::TransactionSource::ROUTE)->finish(201);
     });
 
     is_deeply summaries,
@@ -372,7 +374,8 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
         my $request = begin();
         Sentry::SDK->start_span({ name => 'before' })->end;
-        $request->set_name("POST $route", 'route');
+        $request->set_name("POST $route",
+          Sentry::Internal::TransactionSource::ROUTE);
         Sentry::SDK->start_span({ name => 'after' })->end;
         $request->finish(200);
       });
@@ -456,7 +459,7 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
         for sub ($) { begin(route => '/users/:id')->finish(200) },
         sub ($) { begin()->set_route('/users/:id')->finish(200) }, sub ($) {
           begin()
-          ->set_name('Signup', 'custom')
+          ->set_name('Signup', Sentry::Internal::TransactionSource::CUSTOM)
           ->set_route('/users/:id')
           ->finish(200);
         };
@@ -526,7 +529,9 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       });
     }
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
-      begin()->set_name('/users/:id/42', 'route')->finish(200);
+      begin()
+        ->set_name('/users/:id/42', Sentry::Internal::TransactionSource::ROUTE)
+        ->finish(200);
     });
 
     is_deeply [map { $_->{name} } summaries->@*],
@@ -579,7 +584,8 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
     Sentry::SDK->init({ transport => $transport, traces_sample_rate => 0 });
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();
-      $request->set_name('POST /users/:id', 'route');
+      $request->set_name('POST /users/:id',
+        Sentry::Internal::TransactionSource::ROUTE);
       Sentry::SDK->capture_message('oops');
       $request->finish(200);
     });
@@ -966,7 +972,10 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
         my $outer = begin();
         Sentry::Instrumentation::Web::Request->in_scopes(sub ($inner_scope) {
           push @scopes, $inner_scope == $outer_scope;
-          my $inner = begin(name => 'GET show', source => 'component');
+          my $inner = begin(
+            name   => 'GET show',
+            source => Sentry::Internal::TransactionSource::COMPONENT
+          );
           $inner->fail->finish(200)->release;
           %state = (
             held_after_inner    => Sentry::Internal::Transport::Queue->is_held,

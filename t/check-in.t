@@ -2,11 +2,12 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture           qw(stderr_of);
-use Local::Scopes            qw(fresh_scopes);
-use Local::IncomingTrace     qw(HEAD_PUBLIC_KEY);
-use Sentry::Internal::JSON   qw(decode_json encode_json);
-use Sentry::Internal::Logger qw(logger);
+use Local::Capture            qw(stderr_of);
+use Local::Scopes             qw(fresh_scopes);
+use Local::IncomingTrace      qw(HEAD_PUBLIC_KEY);
+use Sentry::Internal::JSON    qw(decode_json encode_json);
+use Sentry::Internal::CheckIn ();
+use Sentry::Internal::Logger  qw(logger);
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test::Clock;
@@ -61,8 +62,10 @@ describe 'Cron monitoring' => sub {
 
   describe 'capture_check_in' => sub {
     it 'sends a check-in and returns its id' => sub {
-      my $id = Sentry::SDK->capture_check_in(
-        { monitor_slug => 'nightly', status => 'in_progress' });
+      my $id = Sentry::SDK->capture_check_in({
+        monitor_slug => 'nightly',
+        status       => Sentry::Internal::CheckIn::IN_PROGRESS
+      });
 
       is_deeply sent, [check_in(check_in_id => $id, status => 'in_progress')];
     };
@@ -71,7 +74,7 @@ describe 'Cron monitoring' => sub {
       my $id = Sentry::SDK->capture_check_in(
         {
           monitor_slug => 'nightly',
-          status       => 'ok',
+          status       => Sentry::Internal::CheckIn::OK,
           check_in_id  => '83A7C03E-D0A0-4E1B-97E2-E3B18D38F244',
           duration     => '10.5',
         },
@@ -108,8 +111,11 @@ describe 'Cron monitoring' => sub {
 
     it 'takes an interval as schedule' => sub {
       Sentry::SDK->capture_check_in(
-        { monitor_slug => 'nightly', status => 'error' },
-        { schedule     => { type => 'interval', value => '2', unit => 'hour' } }
+        {
+          monitor_slug => 'nightly',
+          status       => Sentry::Internal::CheckIn::ERROR
+        },
+        { schedule => { type => 'interval', value => '2', unit => 'hour' } }
       );
 
       is_deeply sent->[0][0][1]{monitor_config},
@@ -122,8 +128,8 @@ describe 'Cron monitoring' => sub {
         auto_session_tracking => 0,
         before_send           => sub {undef},
       });
-      Sentry::SDK->capture_check_in(
-        { monitor_slug => 'nightly', status => 'ok' });
+      Sentry::SDK->capture_check_in({
+        monitor_slug => 'nightly', status => Sentry::Internal::CheckIn::OK });
 
       is_deeply [map { $_->headers } $transport->envelopes->@*],
         [{
@@ -151,8 +157,10 @@ describe 'Cron monitoring' => sub {
           ],
         },
         sub ($) {
-          Sentry::SDK->capture_check_in(
-            { monitor_slug => 'nightly', status => 'ok' });
+          Sentry::SDK->capture_check_in({
+            monitor_slug => 'nightly',
+            status       => Sentry::Internal::CheckIn::OK
+          });
         }
       );
 
@@ -174,8 +182,8 @@ describe 'Cron monitoring' => sub {
         environment           => 'production',
         auto_session_tracking => 0,
       });
-      Sentry::SDK->capture_check_in(
-        { monitor_slug => 'nightly', status => 'ok' });
+      Sentry::SDK->capture_check_in({
+        monitor_slug => 'nightly', status => Sentry::Internal::CheckIn::OK });
 
       is_deeply $transport->envelopes->[0]->headers->{trace},
         (Sentry::Scope->trace_propagation)[1];
@@ -185,9 +193,10 @@ describe 'Cron monitoring' => sub {
       Sentry::SDK->init({ dsn => '' });
 
       is_deeply [
-        Sentry::SDK->capture_check_in(
-          { monitor_slug => 'nightly', status => 'ok' }
-        ),
+        Sentry::SDK->capture_check_in({
+          monitor_slug => 'nightly',
+          status       => Sentry::Internal::CheckIn::OK
+        }),
         $transport->envelopes
         ],
         [undef, []];
@@ -197,18 +206,28 @@ describe 'Cron monitoring' => sub {
       my %cases = (
         'no hash' => [['nightly'], 'capture_check_in takes a hash reference'],
         'a trace id' => [
-          [{ monitor_slug => 'a', status => 'ok', trace_id => 'f' x 32 }],
+          [{
+            monitor_slug => 'a',
+            status       => Sentry::Internal::CheckIn::OK,
+            trace_id     => 'f' x 32
+          }],
           'trace_id is set by the SDK'
         ],
         'two monitor configurations' => [
           [
-            { monitor_slug => 'a', status => 'ok', monitor_config => {} },
-            { schedule     => { type => 'crontab', value => '* * * * *' } }
+            {
+              monitor_slug   => 'a',
+              status         => Sentry::Internal::CheckIn::OK,
+              monitor_config => {}
+            },
+            { schedule => { type => 'crontab', value => '* * * * *' } }
           ],
           'monitor_config is given twice'
         ],
-        'no slug' =>
-          [[{ status => 'ok' }], 'A check-in needs a monitor_slug'],
+        'no slug' => [
+          [{ status => Sentry::Internal::CheckIn::OK }],
+          'A check-in needs a monitor_slug'
+        ],
         'an unknown status, whatever the configuration' => [
           [{ monitor_slug => 'a', status => 'done' }, { margin => 1 }],
           "Invalid check-in status 'done': one of in_progress, ok, error"
@@ -218,23 +237,43 @@ describe 'Cron monitoring' => sub {
           "Invalid check-in status 'done': one of in_progress, ok, error"
         ],
         'an invalid id' => [
-          [{ monitor_slug => 'a', status => 'ok', check_in_id => 'x' }],
+          [{
+            monitor_slug => 'a',
+            status       => Sentry::Internal::CheckIn::OK,
+            check_in_id  => 'x'
+          }],
           "Invalid check_in_id 'x': not a UUID"
         ],
         'a negative duration' => [
-          [{ monitor_slug => 'a', status => 'ok', duration => -1 }],
+          [{
+            monitor_slug => 'a',
+            status       => Sentry::Internal::CheckIn::OK,
+            duration     => -1
+          }],
           'The duration of a check-in is a number of seconds'
         ],
         'an infinite duration' => [
-          [{ monitor_slug => 'a', status => 'ok', duration => 'inf' }],
+          [{
+            monitor_slug => 'a',
+            status       => Sentry::Internal::CheckIn::OK,
+            duration     => 'inf'
+          }],
           'The duration of a check-in is a number of seconds'
         ],
         'an infinite duration as number' => [
-          [{ monitor_slug => 'a', status => 'ok', duration => 9**9**9 }],
+          [{
+            monitor_slug => 'a',
+            status       => Sentry::Internal::CheckIn::OK,
+            duration     => 9**9**9
+          }],
           'The duration of a check-in is a number of seconds'
         ],
         'unknown arguments' => [
-          [{ monitor_slug => 'a', status => 'ok', slug => 'a' }],
+          [{
+            monitor_slug => 'a',
+            status       => Sentry::Internal::CheckIn::OK,
+            slug         => 'a'
+          }],
           'Unknown check-in arguments: slug'
         ],
       );
@@ -265,8 +304,10 @@ describe 'Cron monitoring' => sub {
         my $id;
         my $line   = __LINE__ + 2;
         my $stderr = stderr_of {
-          $id = Sentry::SDK->capture_check_in(
-            { monitor_slug => 'a', status => 'ok' }, $config)
+          $id
+          = Sentry::SDK->capture_check_in(
+            { monitor_slug => 'a', status => Sentry::Internal::CheckIn::OK },
+            $config)
         };
         my $check_ins = sent;
         return [

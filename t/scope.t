@@ -16,6 +16,7 @@ use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Scope;
+use Sentry::Internal::TransactionSource;
 use Sentry::Internal::Scope::Attributes;
 use Sentry::Severity;
 use Local::Fork qw(in_child);
@@ -108,13 +109,13 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'names events after the root of the span' => sub {
-      $tx->set_name('job', 'task');
+      $tx->set_name('job', Sentry::Internal::TransactionSource::TASK);
 
       is $scope->apply_to_event({})->{transaction}, 'job';
     };
 
     it 'keeps the name the event has' => sub {
-      $tx->set_name('job', 'task');
+      $tx->set_name('job', Sentry::Internal::TransactionSource::TASK);
 
       is $scope->apply_to_event({ transaction => 'mine' })->{transaction},
         'mine';
@@ -138,7 +139,7 @@ describe 'Sentry::Scope' => sub {
         my $event
           = $scope->apply_to_event({ level => Sentry::Severity::FATAL });
 
-        is $event->{level}, Sentry::Severity::WARNING;
+        is $event->{level}, 'warning';
       };
     };
   };
@@ -152,7 +153,8 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'is the one of the span while tracing is enabled' => sub {
-      $tx->sample_rate(1)->set_name('/users', 'route');
+      $tx->sample_rate(1)
+        ->set_name('/users', Sentry::Internal::TransactionSource::ROUTE);
       $scope->set_client($tracing);
 
       my $trace = $scope->apply_to_event({})->{contexts}{trace};
@@ -304,7 +306,8 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'takes the source given' => sub {
-      $scope->set_transaction_name('checkout', 'view');
+      $scope->set_transaction_name('checkout',
+        Sentry::Internal::TransactionSource::VIEW);
 
       is_deeply naming($tx), ['checkout', 'view'];
     };
@@ -344,7 +347,7 @@ describe 'Sentry::Scope' => sub {
 
     it 'removes the name of the scope with undef, not the root span\'s' =>
       sub {
-        $tx->set_name('job', 'task');
+        $tx->set_name('job', Sentry::Internal::TransactionSource::TASK);
         $scope->set_transaction_name(undef);
 
         is_deeply [naming($tx), $scope->transaction_name],
@@ -372,7 +375,7 @@ describe 'Sentry::Scope' => sub {
         feature_flags          => $flags,
         fingerprint            => ['{{ default }}', 'import'],
         last_event_id          => 'c0ffee',
-        level                  => 'fatal',
+        level                  => Sentry::Severity::FATAL,
         propagation_context    =>
           Sentry::Internal::Tracing::PropagationContext->new,
         request            => bless({}, 'My::Request'),
@@ -381,7 +384,8 @@ describe 'Sentry::Scope' => sub {
         span               => $span,
         tags               => { tenant => 'acme' },
         transaction_name   => 'import',
-        transaction_source => 'task',
+        transaction_source =>
+          Sentry::Internal::TransactionSource::TASK->value,
         user               => { id => 1 },
         hidden_breadcrumbs => { 1  => { message => 'hidden' } },
         trace_owner        => Sentry::Internal::Process->id,
@@ -570,7 +574,7 @@ describe 'Sentry::Scope' => sub {
       $scope->set_extra(foo => 'bar');
       $scope->set_context(foo => {});
       $scope->set_user({ id => 1 });
-      $scope->set_level('fatal');
+      $scope->set_level(Sentry::Severity::FATAL);
       $scope->set_fingerprint(['fp']);
       $scope->set_transaction_name('tx');
       $scope->add_breadcrumb({ message => 'crumb' });
@@ -650,7 +654,7 @@ describe 'Sentry::Scope' => sub {
           contexts    => { os  => { name => 'Linux' } },
           extra       => { foo => 'bar' },
           fingerprint => ['my-group'],
-          level       => Sentry::Severity::WARNING,
+          level       => 'warning',
           tags        => { tag => 'value' },
           user        => { id  => 1 },
         };
@@ -809,7 +813,9 @@ describe 'Sentry::Scope' => sub {
           $scope->set_tags({ $name => 1, winner => $name });
           $scope->set_extra(winner => $name);
           $scope->set_user({ id => $name });
-          $scope->set_level($name eq 'current' ? 'fatal' : 'debug');
+          $scope->set_level($name eq 'current'
+            ? Sentry::Severity::FATAL
+            : Sentry::Severity::DEBUG);
           $scope->set_transaction_name($name);
           $scope->set_fingerprint([$name]) if $name ne 'current';
           $scope->add_event_processor(

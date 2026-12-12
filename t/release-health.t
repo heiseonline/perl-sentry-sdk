@@ -9,7 +9,10 @@ use Local::Mock            qw(stub);
 use Local::Scopes          qw(fresh_scopes);
 use Sentry::Internal::JSON qw(decode_json encode_json false true);
 use Sentry::Internal::Runtime;
+use Sentry::Internal::TransactionSource;
+use Sentry::Internal::ReleaseHealth::Session qw(CRASHED);
 use Sentry::SDK;
+use Sentry::Severity;
 use Time::HiRes qw(time);
 use Sentry::Scope;
 use Sentry::Test::Clock;
@@ -35,7 +38,7 @@ sub sessions () {
     map { $_->items->@* } $transport->envelopes->@*];
 }
 
-sub capture_unhandled ($exception, $level = 'error') {
+sub capture_unhandled ($exception, $level = Sentry::Severity::ERROR) {
   Sentry::Scope->get_current_scope->capture_exception($exception,
     { mechanism => { type => 'test', handled => 0 }, level => $level });
   return;
@@ -103,7 +106,7 @@ sub request ($cb = sub ($request) { }) {
   Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
     my $request = Sentry::Instrumentation::Web::Request->begin(
       name   => 'GET /',
-      source => 'url'
+      source => Sentry::Internal::TransactionSource::URL
     );
     $cb->($request);
     $request->finish(200);
@@ -132,7 +135,7 @@ describe 'Release health' => sub {
     it 'is one session, sent when the client closes' => sub {
       init();
       Sentry::SDK->capture_exception("handled\n");
-      Sentry::SDK->capture_message('a message', 'error');
+      Sentry::SDK->capture_message('a message', Sentry::Severity::ERROR);
       Sentry::SDK->set_user({ id => 42 });
       my $before = sessions;
       $clock->advance(2.5);
@@ -162,7 +165,7 @@ describe 'Release health' => sub {
         $clock->advance(60);
         Sentry::SDK->capture_exception("handled\n");
         my $first = envelopes;
-        Sentry::SDK->capture_message('a message', 'error');
+        Sentry::SDK->capture_message('a message', Sentry::Severity::ERROR);
         $clock->advance(1);
         Sentry::SDK->capture_exception("again\n");
         $clock->advance(1.5);
@@ -438,15 +441,16 @@ describe 'Release health' => sub {
       my $session = Sentry::Scope->get_isolation_scope->session;
       $client->close;
       $transport->clear;
-      $client->end_session($session, 'crashed');
+      $client->end_session($session, CRASHED);
 
       is_deeply envelopes, [];
     };
 
     it 'does not count errors below level error' => sub {
       init();
-      Sentry::SDK->capture_exception("a warning\n", { level => 'warning' });
-      capture_unhandled("unhandled warning\n", 'warning');
+      Sentry::SDK->capture_exception("a warning\n",
+        { level => Sentry::Severity::WARNING });
+      capture_unhandled("unhandled warning\n", Sentry::Severity::WARNING);
       Sentry::SDK->close;
 
       is_deeply sessions, [application_session(1)];
@@ -527,7 +531,7 @@ describe 'Release health' => sub {
       Sentry::SDK->capture_event(
         { level => 'error', logentry => { message => 'logged' } });
       Sentry::SDK->capture_event({ level => 'error', message => 'an event' });
-      Sentry::SDK->capture_message('a message', 'error');
+      Sentry::SDK->capture_message('a message', Sentry::Severity::ERROR);
       Sentry::SDK->close;
 
       is_deeply sessions, [application_session(1, errors => 2)];

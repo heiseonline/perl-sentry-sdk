@@ -1,5 +1,40 @@
 # Contributing
 
+## Tests
+
+Tests check what users of a module see: its public methods and functions,
+and what the SDK sends. A test never calls a subroutine of another package
+whose name starts with an underscore (`xt/author/private-subs.t` checks
+`lib/`, `t/` and `t/lib/`). Where nothing outside shows a behaviour, the
+module offers a small seam for tests instead, documented under *FOR TESTS*
+in its POD, or takes what the test replaces as a constructor argument.
+
+Module state (file-scope variables that code assigns to) belongs to the
+registry of `Sentry::Internal::Process`: a per-process value, or reset by a
+reset registered there (`xt/author/module-state.t` checks it). Tests start
+from a fresh program with `Sentry::Internal::Process->reset_for_tests`,
+never by resetting single modules.
+
+What a test gives the SDK uses the SDK's constants and enums, so that a
+renamed or misspelled value fails at compile time:
+
+```perl
+Sentry::SDK->capture_message('Disk full', Sentry::Severity::WARNING);
+Sentry::Envelope::Item->for_batch(Sentry::Internal::ItemType::LOG, \@logs);
+```
+
+What a test expects the SDK to send stays a literal, as it is on the wire:
+an assertion made of the constants it checks would pass whatever their
+values.
+
+```perl
+is_deeply $transport->client_reports->discarded_events,
+  [{ reason => 'before_send', category => 'error', quantity => 1 }];
+```
+
+Tests of how the SDK reads strings (e.g. a level given as `'warning'`, a
+value of an environment variable) give strings, as users do.
+
 ## Releasing
 
 Releases are made from `master`, normally by running the **CPAN release**

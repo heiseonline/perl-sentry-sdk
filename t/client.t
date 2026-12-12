@@ -138,7 +138,7 @@ describe 'Sentry::Client' => sub {
 
     it 'sends level info unless given' => sub {
       $client->capture_message('default');
-      $client->capture_message('given', 'warning');
+      $client->capture_message('given', Sentry::Severity::WARNING);
 
       is_deeply [map { $_->{level} } $transport->events_sent->@*],
         ['info', 'warning'];
