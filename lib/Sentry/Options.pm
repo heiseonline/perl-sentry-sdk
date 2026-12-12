@@ -14,6 +14,7 @@ use Sentry::Internal::Logger               qw(logger);
 use Sentry::Internal::Release              ();
 use Sentry::Internal::StatusCodes          ();
 use Sentry::Internal::Tracing::IgnoreSpans ();
+use Sentry::Transport                      ();
 use Sys::Hostname                          ();
 use Sentry::Internal::Try                  qw(try_catch);
 use Sentry::Internal::Value qw(described is_finite_number is_fraction);
@@ -580,10 +581,13 @@ sub _integration_classes ($value) {
   return [map { blessed $_ // $_ } $value->@*];
 }
 
-# A class name or an instance
+# A class name or an instance. One that cannot send would lose every
+# event, the first one being the first sign.
 sub _transport ($value) {
   my $class = blessed $value // _loaded_class($value);
   die "not a Sentry::Transport\n" unless $class->isa('Sentry::Transport');
+  die "does not implement send_envelope\n"
+    if $class->can('send_envelope') == Sentry::Transport->can('send_envelope');
   return $value;
 }
 

@@ -342,8 +342,7 @@ sub send_due ($self) {
 # Closes the connection the transport keeps open, e.g. before a server
 # forks its workers: each would keep a copy of it
 sub disconnect ($self) {
-  my $transport = $self->transport;
-  $transport->disconnect if $transport->can('disconnect');
+  $self->transport->disconnect;
   return;
 }
 
@@ -383,10 +382,7 @@ sub flush ($self, $timeout = undef) {
   my $deadline = Sentry::Internal::Deadline->after(max 0,
     $timeout // $self->_options->{shutdown_timeout});
   my $transport = $self->transport;
-  my $send_all  = sub { $self->buffers->send_all };
-  $transport->can('sending_by')
-    ? $transport->sending_by($deadline, $send_all)
-    : $send_all->();
+  $transport->sending_by($deadline, sub { $self->buffers->send_all });
   return $transport->flush($deadline->remaining);
 }
 

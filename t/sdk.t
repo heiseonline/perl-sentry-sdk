@@ -752,7 +752,8 @@ describe 'Sentry::SDK' => sub {
 package Broken::Transport {
   use parent -norequire, 'Sentry::Transport';
 
-  sub from_options { die 'no queue configured' }
+  sub from_options  { die 'no queue configured' }
+  sub send_envelope { }
 }
 
 runtests;

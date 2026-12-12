@@ -50,6 +50,10 @@ has dsn => undef;
 has [qw(http_proxy https_proxy ca_certs)];
 has http_timeout => 2;
 
+sub request_timeout ($self) {
+  return $self->http_timeout;
+}
+
 # 0 sends envelopes uncompressed
 has transport_compression_level => 6;
 has send_client_reports         => 1;
@@ -477,9 +481,8 @@ C<transport_queue_size> of them.
 
   $transport->sending_by($deadline, sub { ... });
 
-Internal, for L<Sentry::Client/"flush">: what the code sends ends by
-C<$deadline>, a C<Sentry::Internal::Deadline>; what it leaves no time for
-waits for the next flush. Returns what the code returns.
+See L<Sentry::Transport/"sending_by">: what the code sends ends by
+C<$deadline>; what it leaves no time for waits for the next flush.
 
 =head2 send_now
 
@@ -487,6 +490,10 @@ waits for the next flush. Returns what the code returns.
 
 Internal: sends the envelope without holding it back; the request ends by
 C<$deadline>, a C<Sentry::Internal::Deadline>, at the latest, if given.
+
+=head2 request_timeout
+
+L<Sentry::SDK/"http_timeout">, see L<Sentry::Transport/"request_timeout">.
 
 =head2 client_reports
 

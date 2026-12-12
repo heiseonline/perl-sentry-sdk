@@ -38,6 +38,10 @@ Revision history for Sentry-SDK
       says what is wrong; used as boolean it dies. An invalid dsn option
       names the reason at init.
 
+    - init dies with a transport that does not implement send_envelope,
+      instead of losing the first event. Sentry::Transport defines
+      disconnect, sending_by and request_timeout for custom transports.
+
     - Sentry::Integration::HTMLTemplatePro no longer takes fix_stacktrace,
       which did nothing for it: passing it dies like any unknown argument.
 

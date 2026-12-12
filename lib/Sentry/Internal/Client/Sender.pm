@@ -45,11 +45,9 @@ sub send_items_in_trace ($self, $trace, @items) {
 }
 
 # Whether the transport counts request sessions itself and sends them
-# every minute (see Sentry::Transport::Http). Transports need not know.
+# every minute (see Sentry::Transport::Http)
 sub aggregates_sessions ($self) {
-  my $transport = $self->transport;
-  return !!($transport->can('aggregates_sessions')
-    && $transport->aggregates_sessions);
+  return !!$self->transport->aggregates_sessions;
 }
 
 # Never fails: recording a loss must not lose more
