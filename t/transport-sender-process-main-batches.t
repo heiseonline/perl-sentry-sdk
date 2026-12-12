@@ -2,71 +2,30 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use IO::Select ();
-use POSIX      ();
+use Local::SenderMain;
+
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::Internal::Event;
 use Sentry::Internal::ItemType;
 use Sentry::Internal::JSON qw(encode_json);
 use Sentry::Internal::Transport::SenderProcess::Frame
-  qw(BATCHED CONFIG DONE ENVELOPE FLUSH FLUSHED frame take_frames);
-use Sentry::Internal::Transport::SenderProcess::Main;
+  qw(BATCHED CONFIG DONE ENVELOPE FLUSH FLUSHED frame);
 use Sentry::Test::Server;
-use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
 
 # The sender process as a worker speaks to it, frame by frame: how it
 # batches the logs and metrics it gets (Spec: telemetry/logs/#buffering)
 # and accounts for them when something goes wrong
 
-# Runs the sender in a child, which runs $before first (e.g. to make
-# sending fail). Returns subs to write frames, to wait until the sender
-# told something ([type, number]), and to end the socket, returning what
-# it told (batched, done, flushed) and what it logged.
-sub sender ($before = undef) {
-  socketpair my $worker, my $theirs, AF_UNIX, SOCK_STREAM, PF_UNSPEC
-    or die "socketpair: $!";
-  pipe my $stderr, my $their_stderr or die "pipe: $!";
-  my $pid = fork // die "fork: $!";
-  if (!$pid) {
-    close $worker;
-    close $stderr;
-    open STDIN,  '<&', $theirs       or POSIX::_exit(1);
-    open STDERR, '>&', $their_stderr or POSIX::_exit(1);
-    $before->() if $before;
-    Sentry::Internal::Transport::SenderProcess::Main->run;
-    POSIX::_exit(0);
-  }
-  close $theirs;
-  close $their_stderr;
-  my ($in, @told) = ('');
-  my $read = sub ($wait) {
-    IO::Select->new($worker)->can_read($wait) or return !!0;
-    sysread($worker, $in, 65_536, length $in) or return !!0;
-    push @told,
-      map { [$_->[0], 0+ $_->[1]] }
-      grep { $_->[0] =~ /\A[@{[BATCHED, DONE, FLUSHED]}]\z/ } take_frames(\$in);
-    return !!1;
-  };
+# What the sender told about envelopes and flushes, by number, and what it
+# logged
+sub numbered ($told, $logged) {
   return (
-    sub (@frames) {
-      my $bytes = join '', @frames;
-      syswrite($worker, $bytes) == length $bytes or die "syswrite: $!";
-    },
-    sub ($type, $number) {
-      my $until = time + 10;
-      $read->(1)
-        until grep { $_->[0] eq $type && $_->[1] == $number } @told
-        or time > $until;
-      return;
-    },
-    sub {
-      shutdown $worker, 1;
-      waitpid $pid, 0;
-      1 while $read->(0);
-      local $/;
-      return ([@told], scalar <$stderr>);
-    },
+    [
+      map  { [$_->[0], 0+ $_->[1]] }
+      grep { $_->[0] =~ /\A[@{[BATCHED, DONE, FLUSHED]}]\z/ } $told->@*
+    ],
+    $logged
   );
 }
 
@@ -112,9 +71,13 @@ describe 'Sentry::Internal::Transport::SenderProcess::Main' => sub {
   # the worker counts it as lost if the sender dies with the batch
   it 'tells an envelope batched, and done once its logs are sent' => sub {
     my $sentry = Sentry::Test::Server->start;
-    my ($write, $wait_for, $end) = sender();
-    $write->(config($sentry), envelope(logs('a')), frame(FLUSH, 1));
-    my ($told, $logged) = $end->();
+    my $sender = Local::SenderMain->start();
+    $sender->write_frames(
+      config($sentry),
+      envelope(logs('a')),
+      frame(FLUSH, 1)
+    );
+    my ($told, $logged) = numbered($sender->end);
 
     is_deeply [$told, bodies($sentry), $logged],
       [[[BATCHED, 1], [DONE, 1], [FLUSHED, 1]], ['a'], ''];
@@ -123,13 +86,11 @@ describe 'Sentry::Internal::Transport::SenderProcess::Main' => sub {
   # A worker before batching tells no batch_flush_interval
   it 'sends at once for a worker that tells no interval' => sub {
     my $sentry = Sentry::Test::Server->start;
-    my ($write, $wait_for, $end) = sender();
-    $write->(
-      config($sentry, batch_flush_interval => undef),
-      envelope(logs('old worker'))
-    );
+    my $sender = Local::SenderMain->start();
+    $sender->write_frames(config($sentry, batch_flush_interval => undef),
+      envelope(logs('old worker')));
     my $arrived = $sentry->wait_until(sub { bodies($sentry)->@* }, 5);
-    my ($told, $logged) = $end->();
+    my ($told, $logged) = numbered($sender->end);
 
     is_deeply [!!$arrived, $told, $logged],
       [!!1, [[BATCHED, 1], [DONE, 1]], ''];
@@ -139,10 +100,11 @@ describe 'Sentry::Internal::Transport::SenderProcess::Main' => sub {
   # not lose what waits in the batches
   it 'keeps the batch when handling a message fails' => sub {
     my $sentry = Sentry::Test::Server->start;
-    my ($write, $wait_for, $end) = sender();
-    $write->(envelope(logs('early')), config($sentry), frame(FLUSH, 1));
-    $wait_for->(FLUSHED, 1);
-    my ($told, $logged) = $end->();
+    my $sender = Local::SenderMain->start();
+    $sender->write_frames(envelope(logs('early')),
+      config($sentry), frame(FLUSH, 1));
+    $sender->wait_for(FLUSHED, 1);
+    my ($told, $logged) = numbered($sender->end);
 
     is_deeply [
       $told, bodies($sentry),
@@ -154,7 +116,7 @@ describe 'Sentry::Internal::Transport::SenderProcess::Main' => sub {
   it 'sends a full batch also if sending the rest of its envelope fails' =>
     sub {
       my $sentry = Sentry::Test::Server->start;
-      my ($write, $wait_for, $end) = sender(sub {
+      my $sender = Local::SenderMain->start(sub {
         my $send = \&Sentry::Internal::Transport::Protocol::send;
         no warnings 'redefine';
         *Sentry::Internal::Transport::Protocol::send
@@ -166,9 +128,9 @@ describe 'Sentry::Internal::Transport::SenderProcess::Main' => sub {
       my $mixed = logs(map {"log $_"} 1 .. 100);
       $mixed->add_item(Sentry::Internal::Event->from_hash({ message => 'x' })
         ->to_envelope_item);
-      $write->(config($sentry), envelope($mixed));
+      $sender->write_frames(config($sentry), envelope($mixed));
       $sentry->wait_until(sub { bodies($sentry)->@* });
-      my ($told, $logged) = $end->();
+      my ($told, $logged) = numbered($sender->end);
 
       is_deeply [
         $told, bodies($sentry),
@@ -190,12 +152,10 @@ describe 'Sentry::Internal::Transport::SenderProcess::Main' => sub {
       headers => { item_count => 2 },
       payload => '{"items": [',
     ));
-    my ($write, $wait_for, $end) = sender();
-    $write->(
-      config($sentry, send_client_reports => 1),
-      envelope($envelope), frame(FLUSH, 1)
-    );
-    $end->();
+    my $sender = Local::SenderMain->start();
+    $sender->write_frames(config($sentry, send_client_reports => 1),
+      envelope($envelope), frame(FLUSH, 1));
+    $sender->end;
 
     is_deeply [
       bodies($sentry),
@@ -215,18 +175,17 @@ describe 'Sentry::Internal::Transport::SenderProcess::Main' => sub {
   it 'drops what is left once shutdown_timeout passed, once' => sub {
     my $sentry = Sentry::Test::Server->start;
     $sentry->hold;
-    my ($write, $wait_for, $end) = sender();
-    $write->(
+    my $sender = Local::SenderMain->start();
+    $sender->write_frames(
       config($sentry, shutdown_timeout => 0.5, http_timeout => 5),
-      envelope(logs('late'))
-    );
-    $wait_for->(BATCHED, 1);
-    $write->(envelope(Sentry::Envelope->new->add_item(
+      envelope(logs('late')));
+    $sender->wait_for(BATCHED, 1);
+    $sender->write_frames(envelope(Sentry::Envelope->new->add_item(
       Sentry::Internal::Event->from_hash({ message => 'slow' })
         ->to_envelope_item
     )));
     $sentry->wait_until(sub { $sentry->requests->@* });
-    my (undef, $logged) = $end->();
+    my (undef, $logged) = $sender->end;
     $sentry->release;
 
     is_deeply [

@@ -7,9 +7,11 @@ use Exporter qw(import);
 # the length of the payload (32 bit), the payload. Messages travel both
 # ways over one socket.
 
-our @EXPORT_OK
-  = qw(frame take_frames BATCHED CONFIG DONE ENVELOPE FLUSH FLUSHED READY
-  SESSIONS THROTTLED_FOR);
+our @EXPORT_OK = qw(
+  frame read_frames take_frames
+  BATCHED CONFIG DONE ENVELOPE FLUSH FLUSHED READY SESSIONS THROTTLED_FOR
+  READ_SOME READ_NOTHING_YET READ_END READ_FAILED
+);
 
 # To the sender process: the configuration (first), envelopes, flushes, and
 # envelopes of request session counts, which it counts on as they come,
@@ -37,6 +39,15 @@ use constant {
 };
 
 use constant _HEADER_LENGTH => 5;
+use constant _READ_SIZE     => 65_536;
+
+# What came of reading (see read_frames)
+use constant {
+  READ_SOME        => 'some',
+  READ_NOTHING_YET => 'nothing yet',    # a non-blocking socket has none now
+  READ_END         => 'end',            # the other side closed it
+  READ_FAILED      => 'failed',         # $! tells why
+};
 
 sub frame ($type, $payload = '') {
   return pack 'a1 N/a*', $type, $payload;
@@ -53,6 +64,19 @@ sub take_frames ($buffer) {
     substr $$buffer, 0, _HEADER_LENGTH + $length, '';
   }
   return @frames;
+}
+
+# Reads from $socket once into $$buffer, again where a signal interrupted
+# it, and takes the complete frames out (see take_frames). Returns what
+# came of it, then the frames.
+sub read_frames ($socket, $buffer) {
+  while (1) {
+    my $read = sysread $socket, $$buffer, _READ_SIZE, length($$buffer // q{});
+    return (READ_SOME, take_frames($buffer)) if $read;
+    return READ_END                          if defined $read;
+    next                                     if $!{EINTR};
+    return $!{EAGAIN} || $!{EWOULDBLOCK} ? READ_NOTHING_YET : READ_FAILED;
+  }
 }
 
 1;

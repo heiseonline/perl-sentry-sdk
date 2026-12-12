@@ -23,9 +23,12 @@ use Sentry::Internal::Transport::SenderProcess::Frame   qw(
   FLUSH
   FLUSHED
   frame
+  READ_END
+  read_frames
+  READ_NOTHING_YET
+  READ_SOME
   READY
   SESSIONS
-  take_frames
   THROTTLED_FOR
 );
 use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
@@ -41,8 +44,6 @@ use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
 # changes page by page, so in the end each worker would count twice. Forked
 # twice, it is no child of the worker: no zombie, and the application's
 # wait() never sees it. It ends when its socket does, i.e. with the worker.
-
-use constant _READ_SIZE => 65_536;
 
 # Larger socket buffers take bigger envelopes at once (the system may cap
 # them, e.g. Linux at twice net.core.wmem_max)
@@ -460,24 +461,18 @@ use constant _HEARD => {
 # Reads the sender's messages and writes what is pending
 sub _poll ($self) {
   my $socket = $self->_socket or return;
-  my $ended;
+  my ($ended, @frames);
   while (1) {
-    my $read = sysread $socket, my $chunk, _READ_SIZE;
-    if (!defined $read) {
-      next if $!{EINTR};
-      last if $!{EAGAIN} || $!{EWOULDBLOCK};
-      $ended = "reading failed: $!";
-      last;
-    }
-    if (!$read) {
-      $ended = 'it ended';
-      last;
-    }
-    $self->{_in} .= $chunk;
+    my ($read, @read) = read_frames($socket, \$self->{_in});
+    push @frames, @read;
+    next if $read eq READ_SOME;
+    last if $read eq READ_NOTHING_YET;
+    $ended = $read eq READ_END ? 'it ended' : "reading failed: $!";
+    last;
   }
 
   # Also what it told before it ended
-  for my $frame (take_frames(\$self->{_in})) {
+  for my $frame (@frames) {
     my ($type, $payload) = $frame->@*;
     my $heard = _HEARD->{$type} or next;
     $self->$heard($payload);

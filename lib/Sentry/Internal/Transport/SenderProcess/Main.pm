@@ -27,9 +27,11 @@ use Sentry::Internal::Transport::SenderProcess::Frame   qw(
   FLUSH
   FLUSHED
   frame
+  READ_FAILED
+  read_frames
+  READ_SOME
   READY
   SESSIONS
-  take_frames
   THROTTLED_FOR
 );
 use Sentry::Internal::Try qw(try_catch);
@@ -50,8 +52,6 @@ use Sentry::Internal::Try qw(try_catch);
 # its next request inside the server's accept. For the same reason it
 # batches the logs and metrics the worker hands over as its requests end
 # (see Sentry::Internal::Transport::SenderProcess::Batches).
-
-use constant _READ_SIZE => 65_536;
 
 has _socket       => undef;
 has _protocol     => undef;         # once configured
@@ -299,21 +299,17 @@ sub _read ($self, $wait) {
   my $select = IO::Select->new($self->_socket);
   while ($select->can_read($wait)) {
     $wait = 0;
-    my $read = sysread $self->_socket, my $chunk, _READ_SIZE;
-    if (!defined $read) {
-      next if $!{EINTR};
+    my ($read, @frames) = read_frames($self->_socket, \$self->{_in});
+    if ($read ne READ_SOME) {
 
       # The worker ended without reading all acknowledgements: it is gone
       # all the same
       logger->error("Reading envelopes failed: $!", __PACKAGE__)
-        if !$!{ECONNRESET};
-    }
-    if (!$read) {
+        if $read eq READ_FAILED && !$!{ECONNRESET};
       $self->_socket_ended(Sentry::Internal::Deadline->after(0));
       return;
     }
-    $self->{_in} .= $chunk;
-    for my $frame (take_frames(\$self->{_in})) {
+    for my $frame (@frames) {
       my ($type, $payload) = $frame->@*;
       if ($type eq SESSIONS) {
         $self->_take_sessions($payload);
