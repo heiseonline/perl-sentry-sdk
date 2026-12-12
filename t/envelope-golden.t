@@ -24,7 +24,8 @@ use Sentry::Instrumentation::Web::RequestData::Env;
 
 use constant {
   DIR   => "$FindBin::RealBin/golden/envelopes",
-  EPOCH => 1_767_225_600,                          # 2026-01-01T00:00:00Z
+  EPOCH =>
+    1_767_225_600.123456,    # 2026-01-01T00:00:00.123456Z: microseconds stay
 };
 
 my ($sentry, $clock, $ids);
@@ -32,7 +33,7 @@ my ($sentry, $clock, $ids);
 # The envelope of the given item type that $code made the SDK send
 sub envelope_of ($type, $code) {
   $code->();
-  Sentry::SDK->flush;    # what waits for its batch, too
+  Sentry::SDK->flush;        # what waits for its batch, too
   my @envelopes = grep { $_->items->[0]->type eq $type } $sentry->envelopes->@*;
   die "Expected one $type envelope, got " . @envelopes . "\n"
     if @envelopes != 1;

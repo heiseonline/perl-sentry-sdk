@@ -32,9 +32,9 @@ my $cycle = [];
 push @$cycle, $cycle;
 my $payload = {
   booleans  => [Sentry::Internal::JSON::true(), Sentry::Internal::JSON::false(), \1, \0, \'yes', \''],
-  numbers   => [1, -2, 0.5, 1700000000.123456, $used_as_number],
+  numbers   => [1, -2, 0.5, 1700000000.123456, 1700000000.1234567, 0.1 + 0.2, $used_as_number],
   infinite  => [$infinity, -$infinity],
-  strings   => ['42', "caf\x{e9}", "\x{1F600}", "a\n\"b\"/", $numeric_string],
+  strings   => ['42', '1700000000.123456', "caf\x{e9}", "\x{1F600}", "a\n\"b\"/", $numeric_string],
   invalid   => { "\x{D800}" => ["a\x{DFFF}b", "\x{110000}", "\x{7FFFFFFF}"] },
   object    => bless({}, 'My::Id'),
   objects   => [bless({}, 'My::Named'), bless([], 'My::Failing'), version->declare('1.2.3')],
@@ -64,13 +64,45 @@ subtest 'encoding does not depend on Cpanel::JSON::XS' => sub {
     . '"infinite":["Inf","-Inf"],'
     . qq{"invalid":{"\xef\xbf\xbd":["a\xef\xbf\xbdb","\xef\xbf\xbd","\xef\xbf\xbd"]},}
     . '"nested":{"a":{},"b":[{}]},'
-    . '"numbers":[1,-2,0.5,1700000000.12346,42],"object":"abc",'
+    . '"numbers":[1,-2,0.5,1700000000.123456,1700000000.1234567,0.30000000000000004,42],"object":"abc",'
     . '"objects":["named","failing","1.2.3"],'
-    . qq{"strings":["42","caf\xc3\xa9","\xf0\x9f\x98\x80","a\\n\\"b\\"/","12"],}
+    . qq{"strings":["42","1700000000.123456","caf\xc3\xa9","\xf0\x9f\x98\x80","a\\n\\"b\\"/","12"],}
     . '"undefined":null}';
 
   is encode_in_child(1), $expected, 'JSON::PP';
   is encode_in_child(0), $expected, 'with Cpanel::JSON::XS if installed';
+};
+
+subtest 'numbers keep all their digits' => sub {
+  {
+
+    package My::Timestamp;
+    sub TO_JSON {1700000000.123456}
+  }
+  require Tie::Array;
+  tie my @tied, 'Tie::StdArray';
+  @tied = (1700000000.123456);
+  my $data = {
+    start  => 1700000000.123456,
+    text   => '1700000000.123456',
+    list   => [1700000000.123456],
+    object => bless({}, 'My::Timestamp'),
+    tied   => \@tied,
+  };
+  my @flags = map { B::svref_2object(\$_)->FLAGS } $data->{start},
+    $data->{list}[0];
+
+  is encode_json(1700000000.123456), '1700000000.123456', 'alone';
+  is encode_json($data),
+      '{"list":[1700000000.123456],"object":1700000000.123456,'
+    . '"start":1700000000.123456,"text":"1700000000.123456",'
+    . '"tied":[1700000000.123456]}', 'in containers, of objects, as text';
+  is_deeply [
+    (map { B::svref_2object(\$_)->FLAGS } $data->{start}, $data->{list}[0]),
+    $data->{start}, $data->{list},
+    ],
+    [@flags, 1700000000.123456, [1700000000.123456]],
+    'the data encoded stays as it was';
 };
 
 subtest 'other references become strings' => sub {
