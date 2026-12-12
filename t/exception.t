@@ -13,6 +13,7 @@ use Sentry::Scope;
 use Mock::Sentry::Transport::HTTP;
 
 use Exception::Class ('My::Exception::Class');
+use Fixture::Exception        qw(opens_missing_file outer_throw);
 use Local::Capture            qw(stderr_of);
 use Local::Mock               qw(spy);
 use POSIX                     ();
@@ -144,11 +145,6 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
   sub message { die "broken message\n" }
   sub cause   { die "broken cause\n" }
 }
-
-my ($THROW_LINE, $CALL_LINE);
-
-sub inner_throw ($class) { $THROW_LINE = __LINE__; $class->throw('thrown') }
-sub outer_throw ($class) { $CALL_LINE  = __LINE__; inner_throw($class) }
 
 sub thrown ($code) {
   eval { $code->(); 1 } and die 'did not throw';
@@ -331,16 +327,17 @@ describe 'Sentry::Internal::Exception' => sub {
       };
 
       it 'of an object naming the place of its throw' => sub {
-        my $line      = __LINE__ + 1;
-        my $exception = thrown(sub { My::Placed->throw });
+        my $line;
+        my $exception = thrown(sub { $line = __LINE__; My::Placed->throw });
         is_deeply [$exception->value, $exception->message],
           ['placed', "placed at ${\ __FILE__} line $line"];
       };
 
       it 'of an object naming a place it was not thrown at' => sub {
-        my $line      = __LINE__ + 1;
-        my $exception = thrown(sub { My::Placed->throw(1) });
-        my $message   = "placed at ${\ __FILE__} line ${\ ($line + 1)}";
+        my $line;
+        my $exception
+          = thrown(sub { $line = __LINE__; My::Placed->throw(1) });
+        my $message = "placed at ${\ __FILE__} line ${\ ($line + 1)}";
         is_deeply [$exception->value, $exception->message],
           [$message, $message];
       };
@@ -532,7 +529,7 @@ DUMP
       my @frames    = $exception->caller_frames->@*;
 
       ok scalar
-        grep { $_->[2] == $CALL_LINE && $_->[3] eq 'main::inner_throw' }
+        grep { $_->[2] == 12 && $_->[3] eq 'Fixture::Exception::inner_throw' }
         @frames;
     };
 
@@ -540,8 +537,8 @@ DUMP
       my $exception = thrown(sub { outer_throw('My::Exception::Class') });
       is_deeply innermost_frames($exception),
         [
-          [$THROW_LINE, 'Exception::Class::Base::throw'],
-          [$CALL_LINE,  'main::inner_throw'],
+          [11, 'Exception::Class::Base::throw'],
+          [12, 'Fixture::Exception::inner_throw'],
         ];
     };
 
@@ -562,7 +559,7 @@ DUMP
     it 'of a Throwable exception' => sub {
       my $exception = thrown(sub { outer_throw('My::Throwable') });
       is_deeply innermost_frames($exception)->[1],
-        [$THROW_LINE, 'My::Throwable::throw'];
+        [11, 'My::Throwable::throw'];
     };
 
     it 'of a string recorded by the DieHandler integration' => sub {
@@ -988,10 +985,7 @@ DUMP
     };
 
     it 'of the SDK: autodie' => sub {
-      my $line      = __LINE__ + 2;
-      my $exception = thrown(sub {
-        eval q{use autodie; open my $fh, '<', '/nonexistent/x'; 1} or die $@;
-      });
+      my $exception = thrown(\&opens_missing_file);
       my $not_found = do { local $! = POSIX::ENOENT(); "$!" };
       my $value     = "Can't open '/nonexistent/x' for reading: '$not_found'";
       is_deeply described($exception),
@@ -999,7 +993,7 @@ DUMP
           type    => 'autodie::exception',
           module  => 'autodie::exception',
           value   => $value,
-          message => "$value at ${\ __FILE__} line $line",
+          message => "$value at $INC{'Fixture/Exception.pm'} line 15",
           frames  => undef,
           source  => undef,
           cause   => undef,

@@ -216,8 +216,8 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
 
   it 'keeps the croak location of output' => sub {
     my $template = template(filename => 'head.tmpl');
-    my $line     = __LINE__ + 1;
-    my $error    = eval { $template->output('odd'); 1 } ? undef : $@;
+    my ($line, $error)
+      = (__LINE__, eval { $template->output('odd'); 1 } ? undef : $@);
 
     like $error,
       qr/odd number of parameters to output\(\)! at \Q${\ __FILE__}\E line $line\.\n/;

@@ -180,8 +180,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
   it 'names the code that sent a slow request' => sub {
     my $server = Local::HttpServer->start(OK);
     my $done   = AE::cv;
-    my $line   = __LINE__ + 1;
-    http_get $server->url('/a'), sub { $done->send };
+    my $line   = __LINE__, http_get $server->url('/a'), sub { $done->send };
     $clock->advance(1);
     wait_for($done);
     $server->requests;
@@ -288,8 +287,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
     my $server = Local::HttpServer->start("HTTP/1.1 500 Oops\r\n"
         . "Content-Length: 0\r\nConnection: close\r\n\r\n");
     my $done = AE::cv;
-    my $line = __LINE__ + 1;
-    http_get $server->url('/a'), sub (@) { $done->send };
+    my $line = __LINE__, http_get $server->url('/a'), sub (@) { $done->send };
     wait_for($done);
     $server->requests;
 

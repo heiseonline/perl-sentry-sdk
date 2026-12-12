@@ -301,13 +301,13 @@ describe 'Cron monitoring' => sub {
       # The monitor_config sent, and the warnings, naming the caller
       my $sent_with = sub ($config) {
         Sentry::Internal::Process->reset_for_tests;
-        my $id;
-        my $line   = __LINE__ + 2;
+        my @check_in = (
+          { monitor_slug => 'a', status => Sentry::Internal::CheckIn::OK },
+          $config
+        );
+        my ($id, $line);
         my $stderr = stderr_of {
-          $id
-          = Sentry::SDK->capture_check_in(
-            { monitor_slug => 'a', status => Sentry::Internal::CheckIn::OK },
-            $config)
+          $line = __LINE__, $id = Sentry::SDK->capture_check_in(@check_in);
         };
         my $check_ins = sent;
         return [
@@ -523,18 +523,15 @@ describe 'Cron monitoring' => sub {
 
     it 'runs the code without check-ins if they are invalid' => sub {
       my $ran;
-      my $job  = sub { $ran = 1 };
-      my $line = __LINE__ + 2;
-      my $warned
-        = warns_at(sub { Sentry::SDK->monitor('', $job, $config) }, $line);
+      my $job    = sub { $ran = 1 };
+      my $warned = warns_at(sub { Sentry::SDK->monitor('', $job, $config) });
 
       is_deeply [$warned, $ran, sent],
         [[1, 'A check-in needs a monitor_slug'], 1, []];
     };
 
     it 'dies without code to run' => sub {
-      my $line = __LINE__ + 1;
-      eval { Sentry::SDK->monitor('nightly', 'run') };
+      my $line = __LINE__, eval { Sentry::SDK->monitor('nightly', 'run') };
 
       is_deeply [$@, sent],
         ["monitor needs a code reference at ${\ __FILE__} line $line.\n", []];

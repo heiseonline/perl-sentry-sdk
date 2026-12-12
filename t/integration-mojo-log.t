@@ -233,8 +233,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
 
   it 'reports an exception the message carries' => sub {
     my $log  = new_log;
-    my $line = __LINE__ + 1;
-    eval { die 'boom' };
+    my $line = __LINE__, eval { die 'boom' };
     my $boom = "boom at ${\ __FILE__ } line $line.";
     $log->error("Request failed: $@");
 

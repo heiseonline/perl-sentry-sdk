@@ -149,8 +149,7 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
     my $server
       = Local::HttpServer->start(response('200 OK', '{"found":true}'));
     my $es   = $client_of->($server);
-    my $line = __LINE__ + 1;
-    $es->get(index => 'articles', id => '4711');
+    my $line = __LINE__, $es->get(index => 'articles', id => '4711');
     $server->requests;
 
     my %data = children()->[0]{attributes}->%*;

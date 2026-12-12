@@ -341,15 +341,16 @@ describe 'parent_span()' => sub {
       my $instrumentation
       = Sentry::Instrumentation->new(origin => 'auto.test.orphans');
       my @lines;
-      my $log = debug_log_of {
+      my $noop = sub ($) {1};
+      my $log  = debug_log_of {
         for my $span_context (
           { op => 'orphan.a' },
           { op => 'orphan.a' },
           { op => 'orphan.b' },
           { op => 'orphan.a', origin => 'auto.test.b' }
         ) {
-          push @lines, __LINE__ + 1;
-          $instrumentation->in_span($span_context, sub ($) {1});
+          my $line = __LINE__, $instrumentation->in_span($span_context, $noop);
+          push @lines, $line;
         }
       };
 
@@ -525,9 +526,9 @@ describe 'A call in a span of an integration' => sub {
   after each => sub { Sentry::Test->stop };
 
   it "croaks at the application's line, as without the SDK" => sub {
-    my $root  = start_root_span();
-    my $line  = __LINE__ + 1;
-    my $error = eval { My::Remote->new->fetch; 1 } ? undef : $@;
+    my $root = start_root_span();
+    my ($line, $error)
+      = (__LINE__, eval { My::Remote->new->fetch; 1 } ? undef : $@);
     $root->end;
 
     is $error, "no answer at @{[ __FILE__ ]} line $line.\n";

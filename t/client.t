@@ -149,8 +149,7 @@ describe 'Sentry::Client' => sub {
     it 'attaches the stack of the capturing code as synthetic exception' =>
       sub {
         $client = with_options($client, attach_stacktrace => 1);
-        my $capture_line = __LINE__ + 1;
-        $client->capture_message('hello');
+        my $capture_line = __LINE__, $client->capture_message('hello');
 
         my $event = decode_json(encode_json($transport->events_sent->[0]));
         my ($exception) = $event->{exception}{values}->@*;
@@ -353,8 +352,8 @@ describe 'Sentry::Client' => sub {
 
     it 'reports the capture location of exceptions without stack trace' =>
       sub {
-        my $capture_line = __LINE__ + 1;
-        $client->capture_exception(My::Chained->new(message => 'oops'));
+        my $exception    = My::Chained->new(message => 'oops');
+        my $capture_line = __LINE__, $client->capture_exception($exception);
         my $innermost
         = sent_exceptions($transport)->[0]{stacktrace}{frames}[-1];
 

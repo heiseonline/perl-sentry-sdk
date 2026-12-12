@@ -210,13 +210,11 @@ describe 'Sentry::SDK' => sub {
     # A misconfigured SDK must not run on as if configured
     it 'dies on invalid options and environment variables, at the caller' =>
       sub {
-        my %never  = (max_request_body_size => 'never');
-        my $option = dies { Sentry::SDK->init(\%never) };
-        my $line   = __LINE__ - 1;
-        my $valid  = dies { Sentry::SDK->init({}) };
+        my %never = (max_request_body_size => 'never');
+        my ($line, $option) = (__LINE__, dies { Sentry::SDK->init(\%never) });
+        my $valid = dies { Sentry::SDK->init({}) };
         local $ENV{SENTRY_SAMPLE_RATE} = 'often';
-        my $variable = dies { Sentry::SDK->init({}) };
-        my $env_line = __LINE__ - 1;
+        my ($env_line, $variable) = (__LINE__, dies { Sentry::SDK->init({}) });
 
         is_deeply [$option, $valid, $variable],
         [
@@ -262,9 +260,10 @@ describe 'Sentry::SDK' => sub {
 
     # A typo found while debugging is cheap; in production a warning must do
     it 'dies on unknown options with debug, at the call of init' => sub {
-      my $line   = __LINE__ + 2;
+      my %typo = (debug => 1, traces_sample_rat => 1);
+      my $line;
       my $stderr = stderr_of {
-        eval { Sentry::SDK->init({ debug => 1, traces_sample_rat => 1 }); 1 }
+        eval { $line = __LINE__; Sentry::SDK->init(\%typo) }
       };
       my $error = $@;
       logger->active_contexts([]);

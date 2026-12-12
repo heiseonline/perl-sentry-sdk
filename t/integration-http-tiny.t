@@ -116,8 +116,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
     with_options(Sentry::Scope->get_client,
       http_request_source_threshold_ms => 0);
     my $server = Local::HttpServer->start(OK);
-    my $line   = __LINE__ + 1;
-    HTTP::Tiny->new->get($server->url('/a'));
+    my $line   = __LINE__, HTTP::Tiny->new->get($server->url('/a'));
     $server->requests;
     $span->end;
 
@@ -424,8 +423,8 @@ describe 'Sentry::Integration::HttpTiny' => sub {
   };
 
   it 'croaks at the caller on wrong arguments, as without the SDK' => sub {
-    my $line  = __LINE__ + 1;
-    my $error = eval { HTTP::Tiny->new->request('GET'); 1 } ? undef : $@;
+    my ($line, $error)
+      = (__LINE__, eval { HTTP::Tiny->new->request('GET'); 1 } ? undef : $@);
 
     like $error, qr/\AUsage: .* at \Q${\ __FILE__}\E line $line\.\n\z/s;
   };

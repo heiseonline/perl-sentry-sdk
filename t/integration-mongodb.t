@@ -58,8 +58,8 @@ describe 'Sentry::Integration::MongoDB' => sub {
     );
     my $callback = $client->monitoring_callback;
     $callback->({ %event, type => 'command_started', command => $command });
-    $outcome_line = __LINE__ + 1;
-    $callback->({ %event, type => $outcome, durationSecs => 0.001 });
+    my %outcome = (%event, type => $outcome, durationSecs => 0.001);
+    do { $outcome_line = __LINE__; $callback->({%outcome}) };
   };
 
   before each => sub {

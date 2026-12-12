@@ -15,6 +15,30 @@ reset registered there (`xt/author/module-state.t` checks it). Tests start
 from a fresh program with `Sentry::Internal::Process->reset_for_tests`,
 never by resetting single modules.
 
+Code whose lines or source a test asserts (what dies, warns or captures,
+and the frames and source lines around it) lives in a fixture file under
+`t/lib/Fixture/` (`Fixture::<Topic>`, templates and other files below
+`t/lib/Fixture/<Topic>/`). Tests assert its lines and source literally;
+whoever changes a fixture adjusts the tests asserting it. Fixtures keep
+their layout (`xt/author/tidy.t` skips them), so adding a line to a test
+or reformatting it shifts nothing asserted.
+
+Only where the test file itself is the subject, e.g. the place of its own
+call that a croak or a span's code location names, the code stays in the
+test, with `__LINE__` on the same line as the call: in its statement, or
+just before it in a one-line block. Keep that line short enough that
+`perltidy` leaves it whole: which line Perl reports for a statement it
+breaks depends on the code in it.
+
+```perl
+my $line = __LINE__, $client->capture_message('hello');
+my ($line, $error) = (__LINE__, eval { $ftp->cwd(1, 2); 1 } ? undef : $@);
+eval { $line = __LINE__; $dbh->do('SELECT * FROM nope') };
+```
+
+A line counted from another (`__LINE__ + 1`) breaks on the next line added
+in between; `xt/author/line-numbers.t` forbids it.
+
 What a test gives the SDK uses the SDK's constants and enums, so that a
 renamed or misspelled value fails at compile time:
 

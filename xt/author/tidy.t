@@ -17,9 +17,11 @@ sub files_below ($pattern, @dirs) {
   return sort @files;
 }
 
+# Fixtures keep their layout: tests assert their lines
 ok Test::PerlTidy::is_file_tidy($_, '.perltidyrc'),
   $_
-  for files_below(qr/\.(?:pm|pl|t|PL)\z/,
+  for grep { !m{\At/lib/Fixture/} }
+  files_below(qr/\.(?:pm|pl|t|PL)\z/,
     qw(lib t schema xt/author xt/bench xt/conformance));
 
 done_testing;
