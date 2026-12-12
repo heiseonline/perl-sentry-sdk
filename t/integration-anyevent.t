@@ -31,13 +31,12 @@ my $integration;
 
 sub with_client () {
   fresh_scopes();
-  $integration = Sentry::Integration::AnyEvent->new;
+  $integration = Sentry::Integration::AnyEvent->new(send_due_interval => 0.1);
   Sentry::Scope->get_global_scope->set_client(
     Sentry::Client->new(options => { integrations => [$integration] }));
   return;
 }
 with_client();
-$integration->send_due_interval(0.1);
 $integration->setup_once;
 
 # The tag "unit" of the isolation scope in effect, e.g. in a callback

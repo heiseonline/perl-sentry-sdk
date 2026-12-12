@@ -76,7 +76,7 @@ has buffers => (
     Scalar::Util::weaken(my $client = $self);
     return Sentry::Internal::Client::Buffers->new(
       sender               => $self->_sender,
-      batch_flush_interval => $self->_options->{batch_flush_interval},
+      batch_flush_interval => $self->_options->batch_flush_interval,
       sampling_context_of  => sub ($root) {
         return $client && $root->dynamic_sampling_context($client);
       },
@@ -169,7 +169,7 @@ sub is_active ($self) {
 has _propagation_targets => (
   default => sub ($self) {
     Sentry::Internal::Tracing::PropagationTargets->new(
-      targets => $self->_options->{trace_propagation_targets});
+      targets => $self->_options->trace_propagation_targets);
   }
 );
 
@@ -185,7 +185,7 @@ sub is_sentry_url ($self, $url) {
 # The organization traces may be continued from, see
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
 sub org_id ($self) {
-  return $self->_options->{org_id} // ($self->_dsn && $self->_dsn->org_id);
+  return $self->_options->org_id // ($self->_dsn && $self->_dsn->org_id);
 }
 
 sub is_tracing_enabled ($self) {
@@ -196,7 +196,7 @@ sub is_tracing_enabled ($self) {
 has _backpressure => (
   is      => 'lazy',
   default => sub ($self) {
-    return undef if !$self->_options->{enable_backpressure_handling};
+    return undef if !$self->_options->enable_backpressure_handling;
     return Sentry::Internal::Client::Backpressure->new(
       transport => $self->transport);
   }
@@ -218,8 +218,8 @@ sub dynamic_sampling_context ($self, %trace) {
   my %context = (
     public_key  => $self->_dsn && $self->_dsn->user,
     org_id      => $self->org_id,
-    release     => $options->{release},
-    environment => $options->{environment},
+    release     => $options->release,
+    environment => $options->environment,
     %trace,
   );
   return { map { defined $context{$_} ? ($_ => "$context{$_}") : () }
@@ -317,7 +317,7 @@ has _origin => (
 has local_variables => (
   is      => 'lazy',
   default => sub ($self) {
-    return undef if !$self->_options->{include_local_variables};
+    return undef if !$self->_options->include_local_variables;
     return Sentry::Internal::Stacktrace::LocalVariables->new(
       origin => $self->_origin);
   }
@@ -425,7 +425,7 @@ sub record_lost_event ($self, $reason, $category, $quantity = 1) {
 sub flush ($self, $timeout = undef) {
   local $@ = $@;
   my $deadline = Sentry::Internal::Deadline->after(max 0,
-    $timeout // $self->_options->{shutdown_timeout});
+    $timeout // $self->_options->shutdown_timeout);
   my $transport = $self->transport;
   $transport->sending_by($deadline, sub { $self->buffers->send_all });
   return $transport->flush($deadline->remaining);
@@ -479,8 +479,8 @@ sub capture_check_in ($self, $check_in, $dynamic_sampling_context = undef) {
   $self->_sender->send_items_in_trace(
     $dynamic_sampling_context,
     $check_in->to_envelope_item(
-      release     => $options->{release},
-      environment => $options->{environment},
+      release     => $options->release,
+      environment => $options->environment,
     )
   );
   return $check_in->check_in_id;

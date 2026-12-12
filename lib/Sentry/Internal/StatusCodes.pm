@@ -82,7 +82,7 @@ reason if it is none.
 
 =head2 of
 
-  my $codes = Sentry::Internal::StatusCodes->of($options->{trace_ignore_status_codes});
+  my $codes = Sentry::Internal::StatusCodes->of($options->trace_ignore_status_codes);
 
 The set of a list already parsed, the same for the same list.
 

@@ -40,8 +40,8 @@ sub continued ($headers, $client) {
   return $class->from_headers(
     $headers,
     org_id         => $client->org_id,
-    strict         => $options->{strict_trace_continuation},
-    trust_sampling => $options->{trust_incoming_sampling},
+    strict         => $options->strict_trace_continuation,
+    trust_sampling => $options->trust_incoming_sampling,
   )->value_or(
     sub ($reason, $detail) {
       logger->log(

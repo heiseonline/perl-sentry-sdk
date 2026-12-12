@@ -28,7 +28,7 @@ describe 'Sentry::Internal::Cache' => sub {
   };
 
   it 'evicts the oldest entries beyond max_entries' => sub {
-    $cache->max_entries(2);
+    $cache = Sentry::Internal::Cache->new(max_entries => 2);
     $cache->set(a => 1);
     $cache->set(b => 2);
     $cache->set(a => 3);
@@ -39,7 +39,7 @@ describe 'Sentry::Internal::Cache' => sub {
 
   it 'evicts the oldest entries beyond max_size, but keeps the newest' =>
     sub {
-      $cache->max_size(10);
+      $cache = Sentry::Internal::Cache->new(max_size => 10);
       $cache->set(a => 1, 4);
       $cache->set(b => 2, 4);
       $cache->set(c => 3, 4);
@@ -51,7 +51,7 @@ describe 'Sentry::Internal::Cache' => sub {
     };
 
   it 'keeps an entry set again, even if it was the oldest' => sub {
-    $cache->max_size(10);
+    $cache = Sentry::Internal::Cache->new(max_size => 10);
     $cache->set(a => 1, 5);
     $cache->set(b => 2, 4);
     $cache->set(a => 3, 8);

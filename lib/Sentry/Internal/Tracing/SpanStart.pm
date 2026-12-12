@@ -145,11 +145,11 @@ sub _root_span ($client, $name, $attributes, %internal) {
 # /users/up for GET /users/:name) is dropped as well.
 sub ignores_root_span ($options, $name, $attributes) {
   return _is_ignored($options, $name, $attributes)
-    || (!$options->{trace_health_checks} && is_health_check($name));
+    || (!$options->trace_health_checks && is_health_check($name));
 }
 
 sub _is_ignored ($options, $name, $attributes) {
-  my $patterns = $options->{ignore_spans};
+  my $patterns = $options->ignore_spans;
   return
        $patterns
     && $patterns->@*

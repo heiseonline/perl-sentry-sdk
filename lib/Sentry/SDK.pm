@@ -53,7 +53,7 @@ sub init ($package, $given_options = {}) {
     },
   });
 
-  my $client = ($options->{dsn} || $options->{transport})
+  my $client = ($options->dsn || $options->transport)
     && !_held_back($options) ? _new_client($options) : undef;
   my $global   = Sentry::Scope->get_global_scope;
   my $previous = $global->client;
@@ -83,7 +83,7 @@ sub init ($package, $given_options = {}) {
   # initialized during a request (e.g. under mod_perl) would replace the
   # session of the request.
   if ( $client
-    && $options->{auto_session_tracking}
+    && $options->auto_session_tracking
     && !Sentry::Internal::Runtime->is_web_application) {
     $client->continue_application_session(Sentry::Scope->get_isolation_scope,
       $previous);
@@ -116,7 +116,7 @@ sub init ($package, $given_options = {}) {
     return Sentry::Internal::Try::try_catch(
       sub { Sentry::Client->new(options => $options) },
       sub ($error) {
-        my $transport = $options->{transport};
+        my $transport = $options->transport;
         chomp(my $message = "Sentry::SDK sends nothing: $error");
         Sentry::Internal::Logger::logger()->warn($message)
           if !$warned{ ref $transport || $transport // '' }++;
@@ -142,7 +142,7 @@ sub init ($package, $given_options = {}) {
 
   sub _held_back ($options) {
     return !!0
-      if $options->{transport}
+      if $options->transport
       || !$options->is_test_run
       || $options->parsed_dsn->is_on_loopback;
     my $logger = Sentry::Internal::Logger::logger();

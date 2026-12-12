@@ -118,8 +118,8 @@ sub _common_attributes ($self, $root, $scope, $request) {
     'sentry.sdk.version'     => $sdk->{version},
     'sentry.origin'          => 'manual',
     'sentry.platform'        => 'perl',
-    'sentry.release'         => $options->{release},
-    'sentry.environment'     => $options->{environment},
+    'sentry.release'         => $options->release,
+    'sentry.environment'     => $options->environment,
     'sentry.is_localhost'    => _is_localhost($scope) ? true : false,
     'os.name'                => _os($scope)->{name},
     'user.id'                => defined $user->{id} ? "$user->{id}" : undef,
@@ -148,8 +148,8 @@ sub _root_attributes ($self, $root, $scope, $request) {
   return (
     Sentry::Internal::TransactionSource::ATTRIBUTE() => $root->name_source
       // Sentry::Internal::TransactionSource::CUSTOM->value,
-    'server.address'            => $options->{server_name},
-    'sentry.dist'               => $options->{dist},
+    'server.address'            => $options->server_name,
+    'sentry.dist'               => $options->dist,
     'sentry.sdk.integrations'   => [map { ref $_ } $self->integrations->active],
     'os.version'                => _os($scope)->{version},
     'process.runtime.name'      => $runtime->{name},
@@ -215,7 +215,7 @@ sub _normalized ($options, $attributes) {
 # The hook gets a deep copy with plain attributes and may change name and
 # attributes; it cannot drop the span. Spec: telemetry/spans/#data-scrubbing
 sub _before_send_span ($options, $payload) {
-  my $hook = $options->{before_send_span} or return $payload;
+  my $hook = $options->before_send_span or return $payload;
   my $copy = deep_copy($payload);
   my ($result, $failed)
     = call_hook(before_send_span => $hook, $copy, {}, 'its changes');

@@ -233,9 +233,9 @@ sub outgoing_sampled ($self, $client) {
   return $sampled if defined $sampled;
   my $options = $client->get_options;
   return !!0
-    if defined $options->{traces_sample_rate}
-    && $options->{traces_sample_rate} == 0
-    && !defined $options->{traces_sampler};
+    if defined $options->traces_sample_rate
+    && $options->traces_sample_rate == 0
+    && !defined $options->traces_sampler;
   return undef;
 }
 
@@ -254,7 +254,7 @@ sub to_trace_parent ($self, $client) {
 sub dynamic_sampling_context ($self, $client) {
   my $sampled = $self->outgoing_sampled($client);
   return $self->freeze_dynamic_sampling_context($client,
-    sample_rate => $client->get_options->{traces_sample_rate})
+    sample_rate => $client->get_options->traces_sample_rate)
     if !defined $sampled;
 
   # Its own decision goes into a context frozen before (e.g. an incoming

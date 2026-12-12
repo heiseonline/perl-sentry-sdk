@@ -180,10 +180,10 @@ sub step_defaults ($self, $event, $capture) {
     event_id => $capture->hint->{event_id}
       // Sentry::Internal::Id::Event->generate->to_string,
     timestamp   => Sentry::Internal::Clock::now(),
-    environment => $options->{environment},
-    dist        => $options->{dist},
-    release     => $options->{release} || undef,
-    server_name => $options->{server_name},
+    environment => $options->environment,
+    dist        => $options->dist,
+    release     => $options->release || undef,
+    server_name => $options->server_name,
   )->fill_contexts(_default_contexts());
 }
 
@@ -320,7 +320,7 @@ sub step_validate ($self, $event, $capture) {
 }
 
 sub _hook ($self, $name, $event, $capture) {
-  my $hook = $self->options->{$name} or return $event;
+  my $hook = $self->options->$name or return $event;
   return $event->through(
     sub ($data) { returned_event(scalar $hook->($data, $capture->hint)) });
 }
@@ -409,7 +409,7 @@ sub _sdk_metadata ($self) {
 has _ignored_errors => (
   is      => 'lazy',
   default => sub ($self) {
-    my @ignored = $self->options->{ignore_errors}->@*;
+    my @ignored = $self->options->ignore_errors->@*;
     return {
       classes  => [grep { ref ne 'Regexp' } @ignored],
       patterns => [grep { ref eq 'Regexp' } @ignored],
@@ -426,10 +426,13 @@ sub _is_ignored_error ($self, $event, $hint) {
   # the string; isa() is also true for the reference type: "HASH" is meant
   # for die {...}. Objects match their full type as well (e.g.
   # DBIx::Class::Exception[40001]).
-  my $reported
-    = defined $original
-    ? Sentry::Internal::Exception->new(thrown => $original)->reported
+  my $thrown = defined $original
+    ? Sentry::Internal::Exception->new(
+      thrown   => $original,
+      scrubber => Sentry::DataScrubber->of_options($self->options)
+    )
     : undef;
+  my $reported = $thrown && $thrown->reported;
   return !!1 if any {
     blessed $reported
       ? ($reported->isa($_) && $_ ne reftype $reported)
@@ -441,12 +444,7 @@ sub _is_ignored_error ($self, $event, $hint) {
   return !!0 if !@patterns;
 
   # Regexes written for messages with the place perl appends still match
-  my @messages = (
-    $exception->{value} // '',
-    defined $original
-    ? Sentry::Internal::Exception->new(thrown => $original)->message
-    : (),
-  );
+  my @messages = ($exception->{value} // q{}, $thrown ? $thrown->message : ());
   return !!any {
     my $message = $_;
     any { $message =~ $_ } @patterns;

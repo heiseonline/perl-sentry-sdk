@@ -120,11 +120,11 @@ sub _default_attributes ($self, $scope) {
   my %attributes = (
     'sentry.sdk.name'     => $sdk->{name},
     'sentry.sdk.version'  => $sdk->{version},
-    'sentry.environment'  => $options->{environment},
-    'sentry.release'      => $options->{release},
+    'sentry.environment'  => $options->environment,
+    'sentry.release'      => $options->release,
     'sentry.is_localhost' => $request
       && $request->is_localhost ? true : false,
-    'server.address' => $options->{server_name},
+    'server.address' => $options->server_name,
     'user.id'        => defined $user->{id} ? "$user->{id}" : undef,
     'user.name'      => $user->{username},
     'user.email'     => $user->{email},
@@ -165,7 +165,7 @@ sub _buffer ($self, $type, $telemetry) {
     logger->log("Dropping a $type captured in $hook_name");
     return $self->_record_lost(IGNORED, $type, $telemetry);
   }
-  if (my $hook = $self->options->{$hook_name}) {
+  if (my $hook = $self->options->$hook_name) {
     local $in_hook->{$type} = !!1;    ## no critic (Variables::ProhibitLocalVars)
     my ($result, $failed) = call_hook($hook_name, $hook, $telemetry, {}, 'it');
     return $self->_discard(CALLBACK_ERROR, $type, $telemetry) if $failed;

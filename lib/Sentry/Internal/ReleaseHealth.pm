@@ -44,12 +44,12 @@ sub close ($self) {
 # undef without one, and once closed.
 sub start_session ($self, $scope, $mode = APPLICATION) {
   my $options = $self->options;
-  return undef if $self->_closed || !defined $options->{release};
+  return undef if $self->_closed || !defined $options->release;
 
   my $session = Sentry::Internal::ReleaseHealth::Session->start(
     mode        => $mode,
-    release     => $options->{release},
-    environment => $options->{environment},
+    release     => $options->release,
+    environment => $options->environment,
     user        => $scope->user,
   );
   if ($mode eq APPLICATION) {
@@ -85,9 +85,9 @@ sub continue_application_session ($self, $scope, $previous) {
   if ( $session
     && !$session->is_ended
     && $session->belongs_to_this_process
-    && defined $options->{release}
-    && $session->release eq $options->{release}
-    && $session->environment eq $options->{environment}) {
+    && defined $options->release
+    && $session->release eq $options->release
+    && $session->environment eq $options->environment) {
     $previous->_hand_over_application_session;
     $self->_application_session($session);
     $self->_send_later($session);

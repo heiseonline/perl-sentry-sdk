@@ -7,12 +7,12 @@ use Sentry::Internal::SourceFileRegistry ();
 
 # abs_path is the file as perl knows it, filename its display name; a
 # template's frame may have no file and no line
-has [qw(module abs_path filename function in_app vars)] => (is => 'rw');
+has [qw(module abs_path filename function in_app vars)];
 has 'line';    # a number, see _line_number
 has include_source_context => (default => 1);
 
 # abs_path is a file a template engine rendered, which may have any name
-has is_template => (is => 'rw', default => 0);
+has is_template => (default => 0);
 has source_file_registry =>
   (is => 'lazy', default => sub { Sentry::Internal::SourceFileRegistry->new });
 

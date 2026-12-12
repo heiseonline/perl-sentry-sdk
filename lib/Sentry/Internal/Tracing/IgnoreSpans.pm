@@ -179,7 +179,7 @@ none.
 
 =head2 of
 
-  my $ignored = Sentry::Internal::Tracing::IgnoreSpans->of($options->{ignore_spans});
+  my $ignored = Sentry::Internal::Tracing::IgnoreSpans->of($options->ignore_spans);
 
 The patterns of a list already parsed, the same for the same list.
 

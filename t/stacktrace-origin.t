@@ -66,8 +66,13 @@ describe 'Sentry::Internal::Stacktrace::Origin' => sub {
 
     it 'overrides the location with in_app_include and in_app_exclude' =>
       sub {
-        $origin->in_app_include(['My::Lib', 'Other']);
-        $origin->in_app_exclude(['My',      'My::Lib::Vendored']);
+        my $origin = Sentry::Internal::Stacktrace::Origin->new(
+          project_root => '/app',
+          library_dirs =>
+          ['/perl/lib/5.40/darwin', '/perl/lib/5.40', '/app/local/lib/perl5'],
+          in_app_include => ['My::Lib', 'Other'],
+          in_app_exclude => ['My',      'My::Lib::Vendored'],
+        );
 
         is_deeply [
           map { !!$origin->is_in_app($_->[0], $_->[1]) }

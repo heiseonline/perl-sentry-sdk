@@ -40,8 +40,8 @@ has _owner => (is => 'rw');
 # Seconds a kept connection may stay unused, like the inactivity_timeout of
 # the Mojo delivery. Sentry closes idle connections itself, after which the
 # socket waits half-closed for the next request.
-has idle_timeout => (is => 'rw', default => 30);
-has _used_at     => (is => 'rw');                  # monotonic
+has idle_timeout => (default => 30);
+has _used_at     => (is      => 'rw');    # monotonic
 
 use constant _MAX_KEPT_BODY => 64 * 1024;
 

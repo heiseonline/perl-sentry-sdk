@@ -9,14 +9,11 @@ use Sentry::Options        ();
 use Sentry::Internal::Text qw(truncate);
 use Sentry::Internal::Try  qw(try_catch);
 
-has depth =>
-  (is => 'rw', default => sub { Sentry::Options->default('normalize_depth') });
-has max_breadth => (
-  is      => 'rw',
-  default => sub { Sentry::Options->default('normalize_max_breadth') }
-);
+has depth => (default => sub { Sentry::Options->default('normalize_depth') });
+has max_breadth =>
+  (default => sub { Sentry::Options->default('normalize_max_breadth') });
 has max_value_length =>
-  (is => 'rw', default => sub { Sentry::Options->default('max_value_length') });
+  (default => sub { Sentry::Options->default('max_value_length') });
 
 # For data the application did not hand over, e.g. the variables of a
 # frame, which normalizing must neither change nor spend much time on: the
@@ -50,9 +47,9 @@ use constant {
 # For the parts of one event
 sub for_event ($class, $options) {
   return $class->new(
-    depth            => $options->{normalize_depth},
-    max_breadth      => $options->{normalize_max_breadth},
-    max_value_length => $options->{max_value_length},
+    depth            => $options->normalize_depth,
+    max_breadth      => $options->normalize_max_breadth,
+    max_value_length => $options->max_value_length,
     node_budget      => MAX_EVENT_NODES,
   );
 }
@@ -69,8 +66,8 @@ use constant MAX_ATTRIBUTE_LENGTH => 100_000;
 # For the attributes of a span, log or metric
 sub for_attributes ($class, $options) {
   return $class->new(
-    depth            => $options->{normalize_depth},
-    max_breadth      => $options->{normalize_max_breadth},
+    depth            => $options->normalize_depth,
+    max_breadth      => $options->normalize_max_breadth,
     max_value_length => MAX_ATTRIBUTE_LENGTH,
     node_budget      => MAX_EVENT_NODES,
   );

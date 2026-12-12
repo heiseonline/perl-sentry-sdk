@@ -14,20 +14,19 @@ use Sentry::Internal::Process     ();
 # application has not loaded is held as its class until it does (see
 # Sentry::Internal::Integration->defer): its code is compiled only then.
 sub from_options ($class, $options) {
-  my $custom = $options->{integrations} // [];
-  my %disabled
-    = map { ($_ => 1) } ($options->{disabled_integrations} // [])->@*;
+  my $custom   = $options->integrations // [];
+  my %disabled = map { ($_ => 1) } ($options->disabled_integrations // [])->@*;
   my %custom_by_class = map { (ref $_ => $_) } $custom->@*;
   _warn_about_unknown_disabled(\%disabled, keys %custom_by_class);
 
   my @defaults
-    = ($options->{default_integrations} // 1)
+    = ($options->default_integrations // 1)
     ? map { delete $custom_by_class{$_} // $_ }
     Sentry::Internal::Integration->default_classes
     : ();
 
   my @tracing;
-  if (my @functions = ($options->{functions_to_trace} // [])->@*) {
+  if (my @functions = ($options->functions_to_trace // [])->@*) {
     require Sentry::Integration::FunctionsToTrace;
     @tracing
       = Sentry::Integration::FunctionsToTrace->new(functions => \@functions);

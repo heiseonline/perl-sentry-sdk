@@ -27,7 +27,7 @@ has max_request_body_size => (default => 'medium');
 # What scrubs events under these options: the option event_scrubber (false
 # scrubs nothing), or one configured by them
 sub in_effect ($package, $options, @sensitive_names) {
-  return $options->{event_scrubber}
+  return $options->event_scrubber
     // $package->of_options($options, @sensitive_names);
 }
 

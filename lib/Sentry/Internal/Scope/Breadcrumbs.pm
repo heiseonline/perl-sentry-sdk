@@ -30,7 +30,7 @@ sub add ($scope, $breadcrumb, $hint, $client) {
   my $timestamp = $breadcrumb->{timestamp};
   $breadcrumb->{timestamp} = 0+ $timestamp if is_finite_number($timestamp);
 
-  if (my $before_breadcrumb = $options->{before_breadcrumb}) {
+  if (my $before_breadcrumb = $options->before_breadcrumb) {
     $breadcrumb = try_catch(
       sub { $before_breadcrumb->($breadcrumb, $hint // {}) },
       sub ($error) {
@@ -46,7 +46,7 @@ sub add ($scope, $breadcrumb, $hint, $client) {
   my $breadcrumbs = $scope->breadcrumbs;
   push $breadcrumbs->@*, $breadcrumb;
   $Added{$breadcrumb} = ++$Added;
-  _keep_last($breadcrumbs, $options->{max_breadcrumbs});
+  _keep_last($breadcrumbs, $options->max_breadcrumbs);
   return;
 }
 

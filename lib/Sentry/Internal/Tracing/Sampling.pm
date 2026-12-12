@@ -32,7 +32,7 @@ sub decide_sampling ($options, %root) {
   my $parent_sampled = $propagation->parent_sampled;
   my $default        = _default_sample_rate($options, $propagation);
   my ($sample_rate, $method, $reason);
-  if (my $sampler = $options->{traces_sampler}) {
+  if (my $sampler = $options->traces_sampler) {
     ($sample_rate, my $failed) = _sampler_rate(
       $sampler,
       {
@@ -92,7 +92,7 @@ sub decide_sampling ($options, %root) {
 # traces_sample_rate, else none
 sub _default_sample_rate ($options, $propagation) {
   my $sampled = $propagation->parent_sampled;
-  return $options->{traces_sample_rate}   // 0 if !defined $sampled;
+  return $options->traces_sample_rate     // 0 if !defined $sampled;
   return $propagation->parent_sample_rate // ($sampled ? 1 : 0);
 }
 

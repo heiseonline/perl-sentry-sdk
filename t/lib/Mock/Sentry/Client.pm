@@ -1,6 +1,8 @@
 package Mock::Sentry::Client;
 use Sentry::Internal::Base -base;
 
+use Sentry::Options ();
+
 has [qw(last_captured)] => (is => 'rw');
 
 # The events of capture_event, oldest first
@@ -18,7 +20,12 @@ has options => (is => 'lazy', default => sub { { max_breadcrumbs => 100 } });
 # The arguments of record_lost_event calls
 has lost_events => (is => 'lazy', default => sub { [] });
 
-sub get_options ($self) { return $self->options }
+# As a client has them: validated, read through accessors
+has _options => (
+  is      => 'lazy',
+  default => sub ($self) { Sentry::Options->new($self->options) }
+);
+sub get_options ($self) { return $self->_options }
 
 sub is_tracing_enabled ($self) {
   return defined $self->options->{traces_sample_rate};
