@@ -1392,10 +1392,17 @@ Logs are not sent one by one but in batches of up to 100, the most the
 L<spec|https://develop.sentry.dev/sdk/telemetry/logs/#buffering> allows
 per envelope. A batch is sent when it is full, when the next log comes
 L</batch_flush_interval> seconds (default 5) or more after the first of the
-batch, when a request ends (the framework
-and server integrations; after the response, like events), at L</flush>
-and L</close>, and when the process exits. Without a thread there is no
-timer: a script that idles keeps what it collected until one of these. A
+batch, at L</flush> and L</close>, and when the process exits. Servers
+that wait for requests send it once due: Mojolicious' event loop checks
+every few seconds, the sender process of FastCGI and PSGI workers (see
+L</SENDING>) gets the logs of each request as it ends and batches those
+of many requests. A killed process (e.g. by SIGKILL) loses its batch: a
+Mojolicious worker the logs of up to one L</batch_flush_interval>, a
+sender process those it holds, which the client reports count. Under other servers (CGI, mod_perl without
+L</background_sender>) a request sends what it collected as it ends,
+after the response, like events: nothing else would until the next
+request. Without a thread there is no timer: a script that idles keeps
+what it collected until one of these. A
 forked child does not send what its parent collected. Batches take the
 same way to Sentry as events (see L</SENDING>); Sentry's rate limits for
 logs apply, discarded logs are counted in the client reports.
@@ -2417,8 +2424,9 @@ suggests: shorter gets them to Sentry sooner, longer sends fewer envelopes.
 A number of seconds above 0, at most 30: longer would trouble Sentry in
 grouping the spans of a trace
 (L<spec|https://develop.sentry.dev/sdk/foundations/processing/batch-processor/>).
-A due batch is sent with the next log or metric value, at the end of a
-request, or when an integration checks while the loop waits (see
+A due batch is sent with the next log or metric value, by the sender
+process, at the end of a request where nothing else would send it, or
+when an integration checks while the loop waits (see
 L<Sentry::Integration::AnyEvent>, L<Mojolicious::Plugin::SentrySDK>); a
 script that idles sends it at exit.
 

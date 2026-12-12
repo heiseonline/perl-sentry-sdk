@@ -12,8 +12,10 @@ BEGIN {
 
 use File::Temp qw(tempdir);
 use IO::Handle ();
+use IO::Select ();
 use IO::Socket::INET;
 use Local::HttpServer;
+use Sentry::Test::Server;
 use Local::Mock qw(stub);
 use Local::Wait qw(wait_until);
 use Mock::Sentry::Delivery;
@@ -1061,6 +1063,159 @@ describe 'Sentry::Integration::FCGI' => sub {
       [map {/"message":"(\w+)"/} $sentry->requests->@*]
       ],
       [[qw(hello hello hello)], 1, [qw(hello hello hello)]];
+  };
+
+  # Without sender process nothing would send them while the worker waits
+  # for its next request
+  it 'sends the logs of each request as it ends without sender process' =>
+    sub {
+      my ($pid, $port) = start_worker(
+        2,
+        sub ($socket, $count) {
+          my $request
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \%ENV, $socket);
+          for my $number (1 .. $count) {
+            $request->Accept >= 0 or last;
+            Sentry::SDK->logger->info("request $number");
+            print "Content-Type: text/plain\r\n\r\nlogged";
+          }
+          $request->Finish;
+        },
+      );
+      my @ends = map { (fastcgi_request($port, %request))[1] } 1 .. 2;
+      waitpid $pid, 0;
+      my @logs = grep { $_->{type} eq 'log' } sent->@*;
+
+      is_deeply [
+        map { [
+          [map { $_->{body} } $logs[$_]{body}{items}->@*],
+          $logs[$_]{time} >= $ends[$_]
+          && ($_ == $#ends || $logs[$_]{time} < $ends[$_ + 1])
+        ] } 0 .. $#logs
+      ],
+      [[['request 1'], !!1], [['request 2'], !!1]];
+    };
+
+  # Spec: telemetry/logs/#buffering. The worker hands over the logs of each
+  # request as it ends; its sender process batches them, also while the
+  # worker waits for the next request, and sends the rest when it ends.
+  it 'sends the logs of its requests in batches from its sender process' =>
+    sub {
+      my $sentry = Sentry::Test::Server->start;
+      my $listen = IO::Socket::INET->new(
+        Listen    => 5,
+        LocalAddr => '127.0.0.1',
+        ReuseAddr => 1
+      ) or die "listen: $!";
+      my $port = $listen->sockport;
+      close $listen;
+
+      # Ends once the worker and its sender process are gone: Sentry must
+      # outlive the sender, which would send again what got no response
+      pipe my $stderr, my $worker_stderr or die "pipe: $!";
+      my $pid = fork // die "fork: $!";
+      if (!$pid) {
+        close $stderr;
+        open STDERR, '>&', $worker_stderr or POSIX::_exit(1);
+        Sentry::SDK->init({
+          dsn                   => $sentry->dsn,
+          batch_flush_interval  => 1,
+          send_client_reports   => 0,
+          auto_session_tracking => 0,
+          shutdown_timeout      => 10,           # without END blocks, see below
+        });
+        my $request = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \%ENV,
+          FCGI::OpenSocket("127.0.0.1:$port", 5));
+        for my $number (1 .. 6) {
+          $request->Accept >= 0 or last;
+          Sentry::SDK->logger->info("request $number");
+          print "Content-Type: text/plain\r\n\r\nlogged";
+        }
+        $request->Finish;
+        POSIX::_exit(0);
+      }
+
+      close $worker_stderr;
+
+      my $batches = sub {
+        return [map { [map { $_->{body} } $_->payload->{items}->@*] }
+        grep { $_->type eq 'log' }
+        map { $_->items->@* } $sentry->envelopes->@*];
+      };
+      my @responses
+      = map { (fastcgi_request($port, %request))[0] =~ /(logged)\z/ } 1 .. 5;
+      $sentry->wait_until(sub { $batches->()->@* });
+      my $while_waiting = $batches->();
+      fastcgi_request($port, %request);
+      waitpid $pid, 0;
+      my $logged = '';
+      while (IO::Select->new($stderr)->can_read(15)) {
+        sysread($stderr, $logged, 4096, length $logged) or last;
+      }
+
+      is_deeply [\@responses, $while_waiting, $batches->(), $logged],
+      [
+        [('logged') x 5],
+        [[map {"request $_"} 1 .. 5]],
+        [[map {"request $_"} 1 .. 5], ['request 6']], '',
+      ];
+    };
+
+  # CGI::Application::Plugin::Sentry initializes the SDK in the first
+  # request: its logs go to the sender process started then, which sends
+  # them once the worker is gone
+  it 'sends the logs of the request that initialized the SDK in it' => sub {
+    my $sentry = Sentry::Test::Server->start;
+    my $port   = do {
+      my $listen = IO::Socket::INET->new(
+        Listen    => 5,
+        LocalAddr => '127.0.0.1',
+        ReuseAddr => 1
+      ) or die "listen: $!";
+      $listen->sockport;
+    };
+    my $code = <<~'PERL';
+      package My::LoggingApp;
+      use parent 'CGI::Application';
+      use CGI::Application::Plugin::Sentry;
+      use POSIX ();
+      sub cgiapp_init {
+        $_[0]->param(sentry_options => {
+          dsn => $ARGV[0], auto_session_tracking => 0,
+          send_client_reports => 0, batch_flush_interval => 30,
+        });
+      }
+      sub setup { $_[0]->run_modes(start => 'logs') }
+      sub logs { Sentry::SDK->logger->info('first request'); 'logged' }
+      package main;
+      require CGI::Fast;
+      My::LoggingApp->new(QUERY => CGI::Fast->new)->run;
+      $CGI::Fast::Ext_Request->Finish;
+      POSIX::_exit(0);    # gone without END blocks: the sender sends
+      PERL
+    pipe my $stderr, my $worker_stderr or die "pipe: $!";
+    my $pid = fork // die "fork: $!";
+    if (!$pid) {
+      close $stderr;
+      open STDERR, '>&', $worker_stderr or POSIX::_exit(1);
+      local $ENV{FCGI_SOCKET_PATH} = "127.0.0.1:$port";
+      exec($^X, (map {"-I$_"} grep { !ref } @INC), q{-e}, $code, $sentry->dsn)
+        or POSIX::_exit(1);
+    }
+    close $worker_stderr;
+    my ($response) = fastcgi_request($port, %request);
+    waitpid $pid, 0;
+    my $logged = '';
+    while (IO::Select->new($stderr)->can_read(15)) {
+      sysread($stderr, $logged, 4096, length $logged) or last;
+    }
+
+    is_deeply [
+      $response =~ /(logged)\z/,
+      [map { $_->{body} } $sentry->logs->@*],
+      $logged
+      ],
+      ['logged', ['first request'], ''];
   };
 
   # As in a service whose SENTRY_* variables are set for the process

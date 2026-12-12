@@ -54,6 +54,7 @@ plugin SentrySDK => {
   traces_sample_rate => 1,
   shutdown_timeout   => 5,
   http_timeout       => 30,
+  batch_flush_interval => $ENV{SENTRY_TEST_BATCH_FLUSH_INTERVAL} // 5,
 };
 Sentry::SDK->get_global_scope->add_event_processor(sub ($event, $hint) {
   $event->{tags}{process} = "$$";
@@ -108,6 +109,10 @@ app->config(
 ) if $ENV{SENTRY_TEST_LISTEN};
 
 get '/die' => sub ($c) { die "boom\n" };
+get '/log/:n' => sub ($c) {
+  Sentry::SDK->logger->info('request ' . $c->param('n'));
+  $c->render(text => 'logged');
+};
 # Tells the test that the worker has the request
 get '/slow' => sub ($c) {
   open my $fh, '>', $ENV{SENTRY_TEST_SLOW} or die $!;
@@ -162,6 +167,17 @@ sub start_server ($sentry, $workers, @options) {
       exec $^X, (map {"-I$_"} grep { !ref } @INC), $app, 'prefork', '-l',
         $listen, '-P', "$Dir/prefork.pid", '-I', 1, '-G', 10, '-w', $workers,
         @options;
+    }
+  );
+}
+
+# As start_server, with Mojo::Server::Daemon, which has no workers
+sub start_daemon ($sentry) {
+  return _start(
+    $sentry, 0,
+    sub ($app, $listen) {
+      exec $^X, (map {"-I$_"} grep { !ref } @INC), $app, 'daemon', '-l',
+        $listen;
     }
   );
 }
@@ -397,6 +413,77 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
       $stderr
       ],
       [!!1, ['manager'], ''];
+  };
+
+  # Spec: telemetry/logs/#buffering. The loop sends them once due, the
+  # requests need not.
+  it 'sends the logs of the requests of its workers in batches' => sub {
+    my $sentry = Sentry::Test::Server->start;
+    my ($pid, $url) = start_server($sentry, 2);
+    my @statuses = map { get("$url/log/$_") } 1 .. 10;
+    my $batches  = sub {
+      return grep { $_->{logs}[0] =~ /\Arequest/ } map {
+        +{
+          logs       => [map { $_->{body} } payload($_)->{items}->@*],
+          connection => $_->{connection},
+        }
+      } received_with($sentry, sub ($payload, $type) { $type eq 'log' });
+    };
+    $sentry->wait_until(
+      sub {
+        (map { $_->{logs}->@* } $batches->()) == 10;
+      },
+      20
+    );
+    my $stderr   = stop_server($pid, 'QUIT');
+    my @received = $batches->();
+
+    # Each batch once, on a connection of its own; fewer than one per
+    # request
+    is_deeply [
+      \@statuses,
+      [sort { $a cmp $b } map { $_->{logs}->@* } @received],
+      scalar(uniq map { $_->{connection} } @received) == @received,
+      @received <= 4,
+      $stderr
+      ],
+      [
+        [(200) x 10],
+        [sort { $a cmp $b } map {"request $_"} 1 .. 10],
+        !!1, !!1, ''
+      ];
+  };
+
+  # Logs not due yet go when a process exits: each once
+  describe 'exiting with logs not yet due' => sub {
+    around sub ($example) {
+      local $ENV{SENTRY_TEST_BATCH_FLUSH_INTERVAL} = 30;
+      $example->();
+    };
+
+    my $logs_of_requests = sub ($sentry) {
+      return [sort grep {/\Arequest/} log_bodies($sentry)->@*];
+    };
+
+    it 'sends those of a worker of a stopped prefork server' => sub {
+      my $sentry = Sentry::Test::Server->start;
+      my ($pid, $url) = start_server($sentry, 1);
+      my @statuses = map { get("$url/log/$_") } 1 .. 3;
+      my $stderr   = stop_server($pid, 'QUIT');
+
+      is_deeply [\@statuses, $logs_of_requests->($sentry), $stderr],
+        [[(200) x 3], [map {"request $_"} 1 .. 3], ''];
+    };
+
+    it 'sends those of a daemon stopped with TERM' => sub {
+      my $sentry = Sentry::Test::Server->start;
+      my ($pid, $url) = start_daemon($sentry);
+      my @statuses = map { get("$url/log/$_") } 1 .. 3;
+      my $stderr   = stop_server($pid, 'TERM');
+
+      is_deeply [\@statuses, $logs_of_requests->($sentry), $stderr],
+        [[(200) x 3], [map {"request $_"} 1 .. 3], ''];
+    };
   };
 
   it 'sends what a worker stopped gracefully has pending, once' => sub {

@@ -53,6 +53,7 @@ use constant SENTRY_MODULES => [
     Internal/Transport/Request
     Internal/Transport/Response
     Internal/Transport/Retry
+    Internal/Transport/SenderProcess/Batches
     Internal/Transport/SenderProcess/Frame
     Internal/Transport/SenderProcess/Main
     Internal/Transport/State

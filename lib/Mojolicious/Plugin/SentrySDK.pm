@@ -19,6 +19,7 @@ use Sentry::Internal::Exception                     ();
 use Sentry::Internal::Guard                         ();
 use Sentry::Internal::Stacktrace                    ();
 use Sentry::Internal::Stacktrace::Registry          ();
+use Sentry::Internal::TransactionSource             ();
 use Sub::Util                                       qw(set_subname subname);
 
 # What init loads, before preforking servers fork their workers: an
@@ -186,15 +187,18 @@ sub _send_due_while_waiting ($loop) {
   return;
 }
 
+# Seconds to the next check while requests to Sentry are pending
+use constant _BUSY_RECHECK_INTERVAL => 1;
+
 # Armed again after each check, as the client and with it its
 # batch_flush_interval may change
-sub _check_due_after ($loop) {
+sub _check_due_after ($loop, $seconds = undef) {
   my $batches = Sentry::SDK->get_client->get_options->{batch_flush_interval};
   $loop->timer(
-    min(_SEND_DUE_INTERVAL, $batches // _SEND_DUE_INTERVAL),
+    $seconds // min(_SEND_DUE_INTERVAL, $batches // _SEND_DUE_INTERVAL),
     sub ($loop, @) {
-      _send_due_when_idle();
-      _check_due_after($loop);
+      my $busy = !_send_due_when_idle();
+      _check_due_after($loop, $busy ? _BUSY_RECHECK_INTERVAL : undef);
     }
   );
   return;
@@ -205,14 +209,15 @@ sub _check_due_after ($loop) {
 # send and keep its connection for good. Not while a request to Sentry is
 # pending: what is due would go out on a second connection, and soon after
 # anyway. What it sends keeps no connection: the next send may be a minute
-# away.
+# away. Returns false while requests are pending.
 sub _send_due_when_idle () {
   my $delivery = 'Sentry::Internal::Transport::Delivery::Mojo';
-  return if !$delivery->is_usable || !$delivery->is_idle;
+  return !!1 if !$delivery->is_usable;
+  return !!0 if !$delivery->is_idle;
   guarded(sub {
     $delivery->without_keep_alive(sub { Sentry::SDK->get_client->send_due });
   });
-  return;
+  return !!1;
 }
 
 # Prefork sets its handlers with local as it runs: in place now for the
@@ -264,9 +269,11 @@ sub _start_request ($c, $isolation) {
     ),
     name =>
       http_transaction_name($req->method, $req->url->path->to_abs_string),
-    source => 'url',
-    origin => __PACKAGE__->origin,
-    hold   => 0,
+    source                  => Sentry::Internal::TransactionSource::URL,
+    origin                  => __PACKAGE__->origin,
+    hold                    => 0,
+    sends_due_while_waiting => !!$Sends_due{ Mojo::IOLoop->singleton }
+      && Sentry::Internal::Transport::Delivery::Mojo->is_usable,
   );
   $c->stash->{'sentry.request'} = $request;
 

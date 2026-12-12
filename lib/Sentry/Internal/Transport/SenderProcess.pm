@@ -1,20 +1,22 @@
 package Sentry::Internal::Transport::SenderProcess;
 use Sentry::Internal::Base -base;
 
-use Config                                            qw(%Config);
-use File::Basename                                    qw(basename);
-use File::Spec                                        ();
-use IO::Select                                        ();
-use List::Util                                        qw(any first min sum0);
-use POSIX                                             ();
-use Sentry::Internal::Clock                           ();
-use Sentry::Internal::JSON                            qw(encode_json);
-use Sentry::Internal::Logger                          qw(logger);
-use Sentry::Internal::Process                         ();
-use Sentry::Internal::Runtime                         ();
-use Sentry::Internal::Transport::ClientReports        qw(INTERNAL_SDK_ERROR);
-use Sentry::Internal::Transport::Protocol             ();
-use Sentry::Internal::Transport::SenderProcess::Frame qw(
+use Config                                              qw(%Config);
+use File::Basename                                      qw(basename);
+use File::Spec                                          ();
+use IO::Select                                          ();
+use List::Util                                          qw(any first min sum0);
+use POSIX                                               ();
+use Sentry::Internal::Clock                             ();
+use Sentry::Internal::JSON                              qw(encode_json);
+use Sentry::Internal::Logger                            qw(logger);
+use Sentry::Internal::Process                           ();
+use Sentry::Internal::Runtime                           ();
+use Sentry::Internal::Transport::ClientReports          qw(INTERNAL_SDK_ERROR);
+use Sentry::Internal::Transport::Protocol               ();
+use Sentry::Internal::Transport::SenderProcess::Batches ();
+use Sentry::Internal::Transport::SenderProcess::Frame   qw(
+  BATCHED
   CONFIG
   DONE
   ENVELOPE
@@ -74,6 +76,11 @@ has _out        => sub { [] };    # messages not (completely) written yet
 has _offset     => 0;             # of the first of them written
 has _inflight =>
   sub { [] };    # [number, envelope, logs] handed over, oldest first
+
+# Of those, the ones whose logs or metrics wait in the sender's batches,
+# with only these: lost if it dies, but no longer in its queue; it sent
+# the rest
+has _batched => sub { [] };
 has _handed  => 0;             # envelopes handed to this sender
 has _flushes => 0;
 has _flushed => 0;
@@ -163,10 +170,11 @@ sub send_sessions ($self, $envelope) {
   return !!1;
 }
 
-# The logs in the envelopes handed over and not yet done
+# The logs in the envelopes handed over and not yet done, also those the
+# sender holds in its batch
 sub logs ($self) {
   $self->_poll;
-  return sum0 map { $_->[2] } $self->_inflight->@*;
+  return sum0 map { $_->[2] } $self->_inflight->@*, $self->_batched->@*;
 }
 
 # Whether it takes envelopes now. One that ended unexpectedly is started
@@ -413,6 +421,7 @@ sub _fail ($self, $reason) {
 use constant _HEARD => {
   READY()   => sub ($self, $pid) { $self->_ready(1)->_child($pid) },
   DONE()    => sub ($self, $number) { $self->_done($number) },
+  BATCHED() => sub ($self, $number) { $self->_batch($number) },
   FLUSHED() => sub ($self, $flush) { $self->_flushed($flush) },
 
   # In seconds from now: the clocks of the two processes need not agree
@@ -454,6 +463,18 @@ sub _poll ($self) {
 
 sub _done ($self, $number) {
   $self->_inflight([grep { $_->[0] != $number } $self->_inflight->@*]);
+  $self->_batched([grep { $_->[0] != $number } $self->_batched->@*]);
+  return;
+}
+
+sub _batch ($self, $number) {
+  my @inflight = $self->_inflight->@*;
+  push $self->_batched->@*, map { [
+    $number,
+    Sentry::Internal::Transport::SenderProcess::Batches->batched_of($_->[1]),
+    $_->[2]
+  ] } grep { $_->[0] == $number } @inflight;
+  $self->_inflight([grep { $_->[0] != $number } @inflight]);
   return;
 }
 
@@ -486,13 +507,16 @@ sub _write ($self) {
 # (e.g. perl cannot load the SDK): the caller sends what it had. Else the
 # caller sends what it did not get, its last envelopes, whose frames are not
 # (completely) written. What it got, it sent unless it ended unexpectedly:
-# possibly not, but sending again could send twice. A new one starts with
+# possibly not, but sending again could send twice; what it batched it
+# had not sent. A new one starts with
 # the next envelope (see _RESTART_INTERVAL).
 sub _ended ($self, $why, $stopped = 0) {
   $self->_close;
   my @inflight  = map  { $_->[1] } $self->_inflight->@*;
+  my @batched   = map  { $_->[1] } $self->_batched->@*;
   my $unwritten = grep { substr($_, 0, 1) eq ENVELOPE } $self->_out->@*;
-  $self->_inflight([])->_out([])->_offset(0);
+  $self->_inflight([])->_batched([]);
+  $self->_out([])->_offset(0);
   $self->_in('')->_flushed($self->_flushes);
 
   if (!$self->_ready && !$stopped) {
@@ -505,7 +529,7 @@ sub _ended ($self, $why, $stopped = 0) {
   return if $stopped;
 
   logger->warn("The sender process ended ($why)", __PACKAGE__);
-  push $self->_lost->@*, map { [INTERNAL_SDK_ERROR, $_] } @got;
+  push $self->_lost->@*, map { [INTERNAL_SDK_ERROR, $_] } @batched, @got;
   return;
 }
 

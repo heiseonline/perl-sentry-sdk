@@ -8,8 +8,8 @@ use Exporter qw(import);
 # ways over one socket.
 
 our @EXPORT_OK
-  = qw(frame take_frames CONFIG DONE ENVELOPE FLUSH FLUSHED READY SESSIONS
-  THROTTLED_FOR);
+  = qw(frame take_frames BATCHED CONFIG DONE ENVELOPE FLUSH FLUSHED READY
+  SESSIONS THROTTLED_FOR);
 
 # To the sender process: the configuration (first), envelopes, flushes, and
 # envelopes of request session counts, which it counts on as they come,
@@ -18,6 +18,9 @@ our @EXPORT_OK
 # number (the first is 1; events go first, see
 # Sentry::Internal::Transport::SenderProcess::Main), each flush done, and for how many
 # seconds from now it drops envelopes on its own, whenever that changes.
+# An envelope whose logs or metrics wait in a batch is batched first, done
+# once they are sent: the worker counts them as lost if the sender dies.
+# A worker before batching ignores it.
 # The sender runs the modules on disk, which may be newer or older than the
 # worker's: a message whose meaning changes gets a type of its own ('T'
 # carried an epoch).
@@ -28,6 +31,7 @@ use constant {
   SESSIONS      => 'N',
   READY         => 'R',
   DONE          => 'D',
+  BATCHED       => 'B',
   FLUSHED       => 'A',
   THROTTLED_FOR => 'S',
 };

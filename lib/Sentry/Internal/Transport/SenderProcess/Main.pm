@@ -1,23 +1,26 @@
 package Sentry::Internal::Transport::SenderProcess::Main;
 use Sentry::Internal::Base -base;
 
-use IO::Select                                        ();
-use List::Util                                        qw(max min);
-use Scalar::Util                                      qw(weaken);
-use Time::HiRes                                       ();
-use Sentry::Internal::Clock                           ();
-use Sentry::Internal::Deadline                        ();
-use Sentry::DSN                                       ();
-use Sentry::Envelope                                  ();
-use Sentry::Envelope::Item                            ();
-use Sentry::Internal::JSON                            qw(decode_json);
-use Sentry::Internal::Logger                          qw(logger);
-use Sentry::Internal::ReleaseHealth::Aggregates       ();
-use Sentry::Internal::Transport::Connection           ();
-use Sentry::Internal::Transport::Delivery::HttpTiny   ();
-use Sentry::Internal::Transport::Protocol             ();
-use Sentry::Internal::Transport::Retry                ();
-use Sentry::Internal::Transport::SenderProcess::Frame qw(
+use IO::Select                                          ();
+use List::Util                                          qw(max min);
+use Scalar::Util                                        qw(weaken);
+use Time::HiRes                                         ();
+use Sentry::Internal::Clock                             ();
+use Sentry::Internal::Deadline                          ();
+use Sentry::DSN                                         ();
+use Sentry::Envelope                                    ();
+use Sentry::Envelope::Item                              ();
+use Sentry::Internal::JSON                              qw(decode_json);
+use Sentry::Internal::Logger                            qw(logger);
+use Sentry::Internal::ReleaseHealth::Aggregates         ();
+use Sentry::Internal::Transport::Connection             ();
+use Sentry::Internal::Transport::Delivery::HttpTiny     ();
+use Sentry::Internal::Transport::Protocol               ();
+use Sentry::Internal::Transport::Retry                  ();
+use Sentry::Internal::Transport::SenderProcess::Batches ();
+use Sentry::Internal::Transport::ClientReports          qw(INTERNAL_SDK_ERROR);
+use Sentry::Internal::Transport::SenderProcess::Frame   qw(
+  BATCHED
   CONFIG
   DONE
   ENVELOPE
@@ -44,7 +47,9 @@ use Sentry::Internal::Try qw(try_catch);
 # messages, see Sentry::Internal::Transport::SenderProcess::Frame), this
 # process counts them on and sends them once a minute, at a flush and when
 # it ends. A worker without thread or event loop could not: it waits for
-# its next request inside the server's accept.
+# its next request inside the server's accept. For the same reason it
+# batches the logs and metrics the worker hands over as its requests end
+# (see Sentry::Internal::Transport::SenderProcess::Batches).
 
 use constant _READ_SIZE => 65_536;
 
@@ -65,6 +70,16 @@ has _sessions       => sub { Sentry::Internal::ReleaseHealth::Aggregates->new };
 has _sessions_since => undef;
 has _sessions_headers => sub { {} };
 
+# Until configured with the worker's batch_flush_interval. A worker of a
+# version before batching tells none: what it hands over goes right away.
+has _batches => sub {
+  Sentry::Internal::Transport::SenderProcess::Batches->new(interval => 0);
+};
+
+# Envelope number => its items waiting in a batch: it is done once they
+# are sent
+has _awaiting => sub { {} };
+
 sub run ($class, $worker = undef) {
 
   # Servers signal their process group (Apache) or terminal (Ctrl-C) to
@@ -80,8 +95,16 @@ sub run ($class, $worker = undef) {
   ## use critic
   binmode $socket;
   my $self = $class->new(_socket => $socket);
-  try_catch(sub { $self->_serve },
-    sub ($error) { logger->error("The sender process failed: $error") });
+  try_catch(
+    sub { $self->_serve },
+    sub ($error) {
+      logger->error("The sender process failed: $error");
+
+      # Sent: the worker counts batched envelopes as lost when this ends
+      $self->_send_batches($self->_batches->take_all)
+        if $self->_protocol && !$self->_is_late;
+    }
+  );
   return;
 }
 
@@ -89,20 +112,34 @@ sub _serve ($self) {
   while (1) {
     $self->_read($self->_wait);
     $self->_send_due_sessions if $self->_sessions_are_due && !$self->_is_late;
+    $self->_send_batches($self->_batches->take_due)
+      if $self->_protocol && !$self->_is_late;
     my $message = $self->_next;
     if (!$message) {
       last                         if $self->_until;
       $self->_delivery->close_idle if $self->_delivery;
       next;
     }
-    $self->_handle($message);
+    try_catch(
+      sub { $self->_handle($message) },
+      sub ($error) {
+        logger->error("Handling a message failed: $error");
+        $self->_tell(DONE, $message->{number})
+          if $message->{type} eq ENVELOPE
+          && !$self->_awaiting->{ $message->{number} };
+      }
+    );
   }
   if ($self->_protocol && !$self->_until->has_passed) {
     $self->_send_sessions;
+    $self->_send_batches($self->_batches->take_all);
     $self->_protocol->send_client_report($self->_until);
   }
   logger->warn('Dropping session counts: shutdown_timeout passed', __PACKAGE__)
     if !$self->_sessions->is_empty;
+  logger->warn('Dropping logs and metrics: shutdown_timeout passed',
+    __PACKAGE__)
+    if !$self->_batches->is_empty;
 
   # Only logged: with the worker gone, nobody is left to send a client
   # report about them
@@ -137,11 +174,12 @@ sub _has_event ($message) {
 }
 
 # Seconds to wait for messages: none while some are queued, else until the
-# kept connection is due to be closed or the sessions are due, or for good
+# kept connection is due to be closed or the sessions or a batch are due,
+# or for good
 sub _wait ($self) {
   return 0 if $self->_queue->@* || $self->_until;
   my @due = grep {defined} ($self->_delivery && $self->_delivery->closes_at),
-    $self->_sessions_due_at;
+    $self->_sessions_due_at, $self->_batches->due_at;
   return undef if !@due;
   return max(0, min(@due) - Sentry::Internal::Clock::monotonic());
 }
@@ -214,6 +252,50 @@ sub _send_sessions ($self) {
   return;
 }
 
+# Sends the envelope of the message, keeping its logs and metrics in
+# their batches, then the full batches. Returns how many it kept.
+sub _take ($self, $message) {
+  my $number = $message->{number};
+  my ($envelope, $kept, @broken) = (undef, 0);
+  try_catch(
+    sub {
+      $envelope
+        = $message->{envelope} || Sentry::Envelope->parse($message->{payload});
+      $self->_keep_sessions($envelope);
+      ($kept, @broken) = $self->_batches->take_from($envelope, $number);
+    },
+    sub ($error) { logger->error("Reading an envelope failed: $error") }
+  );
+  $self->_awaiting->{$number} += $kept if $kept;
+  $self->_protocol->record_lost(INTERNAL_SDK_ERROR,
+    Sentry::Envelope->new(items => \@broken))
+    if @broken;
+  try_catch(
+    sub { $self->_protocol->send($envelope, $self->_until) },
+    sub ($error) { logger->error("Sending an envelope failed: $error") }
+  ) if $envelope && $envelope->items->@*;
+  $self->_send_batches($self->_batches->take_full);
+  return $kept;
+}
+
+# Each batch on its own: one failing loses no other. The envelopes whose
+# items it held are done once none waits anymore.
+sub _send_batches ($self, @batches) {
+  my $awaiting = $self->_awaiting;
+  for my $batch (@batches) {
+    try_catch(
+      sub { $self->_protocol->send($batch->{envelope}, $self->_until) },
+      sub ($error) { logger->error("Sending a batch failed: $error") }
+    );
+    for my $number ($batch->{numbers}->@*) {
+      next if --$awaiting->{$number} > 0;
+      delete $awaiting->{$number};
+      $self->_tell(DONE, $number);
+    }
+  }
+  return;
+}
+
 # Reads what is there, waiting $wait seconds (undef: for good) for the first
 sub _read ($self, $wait) {
   return if $self->_until;
@@ -260,22 +342,15 @@ sub _handle ($self, $message) {
   }
 
   if ($type eq ENVELOPE) {
-    if ($self->_is_late) {
-      $self->{_dropped}++;
-    } else {
-      try_catch(
-        sub {
-          my $envelope
-            = $message->{envelope} || Sentry::Envelope->parse($payload);
-          $self->_keep_sessions($envelope);
-          $self->_protocol->send($envelope, $self->_until)
-            if $envelope->items->@*;
-        },
-        sub ($error) { logger->error("Sending an envelope failed: $error") }
-      );
-    }
+    my $number = $message->{number};
+    my $late   = $self->_is_late;
+    $self->{_dropped}++ if $late;
+    my $kept = $late ? 0 : $self->_take($message);
     $self->_tell_throttling;
-    $self->_tell(DONE, $message->{number});
+
+    # Done already if full batches took all it kept
+    $self->_tell($self->_awaiting->{$number} ? BATCHED : DONE, $number)
+      if !$kept || $self->_awaiting->{$number};
     return;
   }
 
@@ -284,6 +359,7 @@ sub _handle ($self, $message) {
   if ($type eq FLUSH) {
     if (!$self->_is_late) {
       $self->_send_sessions;
+      $self->_send_batches($self->_batches->take_all);
       $self->_protocol->send_client_report($self->_until);
     }
     $self->_tell_throttling;
@@ -325,6 +401,8 @@ sub _configure ($self, $config) {
     ->_protocol(
       Sentry::Internal::Transport::Protocol->from_config($config, $delivery));
   $self->_shutdown($config->{shutdown_timeout});
+  $self->_batches->interval($config->{batch_flush_interval})
+    if defined $config->{batch_flush_interval};
   return;
 }
 
