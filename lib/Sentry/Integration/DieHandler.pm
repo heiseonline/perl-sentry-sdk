@@ -6,6 +6,8 @@ use Sentry::Instrumentation qw(guarded);
 use B                                        ();
 use Carp                                     qw(croak);
 use Hash::Util::FieldHash                    qw(fieldhash);
+use Scalar::Util                             qw(weaken);
+use Sub::Util                                ();
 use List::Util                               qw(any);
 use Sentry::Internal::Client::Cores          ();
 use Sentry::Internal::Exception              ();
@@ -17,9 +19,9 @@ use Sentry::Internal::Stacktrace             ();
 use Sentry::Internal::ReportedExceptions     ();
 use Sentry::Internal::Unhandled              ();
 use Sentry::Internal::Stacktrace::Registry   ();
-use Sentry::Internal::Signal                 qw(signal_handler);
-use Sentry::Internal::Try                    qw(try_catch);
-use Sentry::Instrumentation::Web::Request    ();
+use Sentry::Internal::Signal              qw(is_skipped_running signal_handler);
+use Sentry::Internal::Try                 qw(try_catch);
+use Sentry::Instrumentation::Web::Request ();
 
 has capture_uncaught => (default => 1);
 
@@ -85,26 +87,66 @@ sub setup_once ($self) {
 }
 
 sub _handler_before ($previous) {
+  my $handed_over;    # weak: the exception, kept while the handler has it
   my $handler = sub {
     my ($exception) = @_;
+    my $previous_code = signal_handler($previous);
+
+    # The handler runs in place of this one (see below): perl before 5.42
+    # calls this one for the handler's own dies, which reach no handler
+    # from 5.42 on, nor without the SDK
+    return
+         if defined $handed_over
+      && $previous_code
+      && B::svref_2object($previous_code)->DEPTH
+      && _is_handed_over($previous_code, $handed_over);
 
     # The innermost frame is the die itself
     _on_die($exception, Sentry::Internal::Stacktrace->frames_from_caller)
       if defined $exception;
 
-    # perl calls no die handler that is running already, e.g. CGI::Carp's
-    # die dying with the message it decorated: neither does this one, or
-    # the message would be decorated twice
-    my $previous_code = signal_handler($previous) or return;
-    return if B::svref_2object($previous_code)->DEPTH;
+    # As perl: before 5.42 it calls no die handler that is running
+    # already, e.g. CGI::Carp's die dying with the message it decorated,
+    # which would be decorated twice; from 5.42 on it does
+    return if !$previous_code || is_skipped_running($previous_code);
     return _wrapping_by_mojolicious($previous_code, @_)
       if defined $exception
       && !ref $exception
       && _is_mojolicious($previous_code);
-    return $previous_code->(@_);
+
+    # In place of this one: the handler sees the stack (caller) and $^S as
+    # if perl called it, e.g. Plack::Middleware::StackTrace takes the place
+    # off the message by caller(). Perl (or the SDK's relay) frees the
+    # exception passed once the handler returned.
+    weaken($handed_over = \$_[0]) if @_;
+    goto &$previous_code;
   };
   $Ours{$handler} = 1;
   return $handler;
+}
+
+use constant _CALLER_HAS_ARGS => 4;
+
+# Whether $code runs with the exception it was handed over as its first
+# argument: kept alive elsewhere, e.g. by the handler, the exception is no
+# longer handed over once the handler returned, and CGI::Carp's die called
+# directly again is the application's die. @DB::args keeps arguments
+# shifted off.
+sub _is_handed_over ($code, $exception_ref) {
+  my $name = Sub::Util::subname($code);
+  for (my $level = 1;; $level++) {    ## no critic (ControlStructures::ProhibitCStyleForLoops)
+    my @frame = do {
+
+      package DB;                     ## no critic (Modules::ProhibitMultiplePackages)
+      caller $level;
+    };
+    return !!0 if !@frame;
+    next
+      if $frame[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] ne $name
+      || !$frame[_CALLER_HAS_ARGS];
+    ## no critic (Variables::ProhibitPackageVars)
+    return !!1 if @DB::args && \$DB::args[0] == $exception_ref;
+  }
 }
 
 # Mojolicious's handler wraps every string exception in a Mojo::Exception,

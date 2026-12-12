@@ -2,7 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Mock qw(spy);
+use JSON::PP       ();
+use Local::Capture qw(capture);
+use Local::Mock    qw(spy);
 
 use Carp qw(croak);
 use Fixture::DieHandler
@@ -106,6 +108,28 @@ describe 'Sentry::Integration::DieHandler' => sub {
       is_deeply [\@seen, $@], [["boom\n"], "boom\n"];
     };
 
+    # E.g. Plack::Middleware::StackTrace takes the place off the message
+    # by caller()
+    it 'calls the handler installed before as perl would' => sub {
+      my @seen;
+      install_handler(sub (@) { push @seen, [(caller 0)[0 .. 2], $^S] });
+
+      eval { throws_string() };
+      is_deeply \@seen, [['Fixture::DieHandler', $FIXTURE, 17, 1]];
+    };
+
+    # Before perl 5.42, perl calls this handler for them, which no longer
+    # runs while that one does
+    it 'leaves the dies of the handler before alone, as perl' => sub {
+      install_handler(sub (@) {
+        eval { die "inside\n" }
+      });
+      my $records = spy('Sentry::Internal::Stacktrace::Registry', 'record');
+
+      eval { die "boom\n" };
+      is_deeply [map { $_->[1] } $records->calls->@*], ["boom\n"];
+    };
+
     # E.g. Mojolicious::Plugin::SentrySDK around a request and around an
     # exception page rendered in it
     it 'records each die once when put in front again' => sub {
@@ -196,17 +220,48 @@ describe 'Sentry::Integration::DieHandler' => sub {
     };
 
     # Like CGI::Carp's die, which is also called directly (as CORE::GLOBAL::die)
-    it 'does not call the handler before while it runs, as perl' => sub {
-      my @seen;
-      my $handler;
-      $handler = sub ($message) {
-        push @seen, $message;
-        CORE::die "decorated: $message";
+    # Before 5.42, perl calls no handler that is running already; from 5.42
+    # on, it calls none while it runs one as a handler
+    it 'calls the handler before while it runs as perl' => sub {
+      my $run = sub ($with_sdk) {
+        my @seen;
+        my $handler = sub ($message) {
+          push @seen, $message;
+          CORE::die "decorated: $message";
+        };
+        $with_sdk ? install_handler($handler) : ($SIG{__DIE__} = $handler);
+        eval { die "first\n" };
+        eval { $handler->("boom\n") };
+        return [\@seen, $@];
+      };
+      my $without = $run->(0);
+      my $records = spy('Sentry::Internal::Stacktrace::Registry', 'record');
+
+      is_deeply [$run->(1), [map { $_->[1] } $records->calls->@*]],
+        [$without, ["first\n", "decorated: boom\n"]];
+    };
+
+    # Kept alive, the exception it was handed is no longer handed over
+    it 'records the dies of a handler called directly that kept one' => sub {
+      my @kept;
+      my $handler = sub {    ## no critic (Subroutines::RequireArgUnpacking)
+        push @kept, \$_[0];
+        CORE::die "decorated: $_[0]";
       };
       install_handler($handler);
+      my $records = spy('Sentry::Internal::Stacktrace::Registry', 'record');
 
+      eval { die "first\n" };
       eval { $handler->("boom\n") };
-      is_deeply [\@seen, $@], [["boom\n"], "decorated: boom\n"];
+      is_deeply [map { $_->[1] } $records->calls->@*],
+        ["first\n", "decorated: boom\n"];
+    };
+
+    it 'leaves a handler called without arguments without them' => sub {
+      my @counts;
+      install_handler(sub { push @counts, scalar @_ });
+      $SIG{__DIE__}->();
+      is_deeply \@counts, [0];
     };
 
     it 'ignores DEFAULT and IGNORE' => sub {
@@ -498,5 +553,48 @@ describe 'Sentry::Integration::DieHandler' => sub {
     };
   };
 };
+
+# Runs t/lib/Fixture/DieHandler/host-handler.pl with or without the SDK:
+# what the application's die handler, CGI::Carp or Mojolicious saw
+sub host_handler ($with_sdk, $scenario) {
+  my ($stdout, $stderr) = capture {
+    system $^X, (map {"-I$_"} grep { !ref } @INC),
+      "$FindBin::RealBin/lib/Fixture/DieHandler/host-handler.pl",
+      $with_sdk ? 1 : 0, $scenario;
+  };
+  return {
+    seen   => $stdout =~ /\A\{/ ? JSON::PP->new->decode($stdout) : $stdout,
+    stderr => $stderr =~ s/\[\w{3} \w{3} [^\]]+\]/[time]/gr,
+  };
+}
+
+my $Host_missing = eval {
+  require DBD::SQLite;
+  require CGI::Carp;
+  1;
+} ? undef : 'DBD::SQLite or CGI::Carp not installed';
+
+describe 'The application\'s die handler, with the SDK in front' =>
+  { skip => $Host_missing } => sub {
+    it_each 'sees the die as without the SDK: %s',
+    [qw(string object xs uncaught cgi-carp cgi-carp-xs)] => sub ($scenario) {
+      is_deeply host_handler(1, $scenario), host_handler(0, $scenario);
+    };
+
+    # The SDK's wrapper is on the stack, as are its frames
+    it 'sees an error of C code in a wrapped method as from its statement' =>
+    sub {
+      my ($with, $without) = map {
+        my ($seen) = host_handler($_, 'dbi')->{seen}{seen}->@*;
+        [$seen->@{qw(message in_eval)}, $seen->{stack}[0]];
+      } 1, 0;
+      is_deeply $with, $without;
+    };
+
+    it 'leaves Mojolicious the exception it makes as without the SDK' => sub {
+      return pass 'needs Mojolicious' unless $Has_mojolicious;
+      is_deeply host_handler(1, 'mojolicious'), host_handler(0, 'mojolicious');
+    };
+  };
 
 runtests;

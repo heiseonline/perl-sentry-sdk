@@ -94,6 +94,11 @@ Revision history for Sentry-SDK
     - With CGI::Carp, an exception of an instrumented C method (e.g. a
       failing DBI query) ending the program was stamped twice.
 
+    - The application's $SIG{__DIE__} and $SIG{__WARN__} handlers were
+      called from the SDK's code, so caller() in them did not name the
+      place of the message: Plack::Middleware::StackTrace showed it in
+      every error. caller() now names it, as without the SDK.
+
     - Failed requests of non-blocking Mojo::UserAgent and AnyEvent::HTTP
       were captured with the event loop's stack, which showed no code of
       the application. They now have the stack where the request was sent.
