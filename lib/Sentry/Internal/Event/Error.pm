@@ -22,7 +22,7 @@ sub fields ($class) {
   );
 }
 
-has [qw(type message logentry stacktrace exception threads)] => (is => 'rw');
+has [qw(type message logentry stacktrace exception threads)] => (is => 'ro');
 
 sub item_type ($self) {Sentry::Internal::ItemType::EVENT}
 
@@ -81,11 +81,13 @@ sub lacks_stacktrace ($self) {
 # (https://develop.sentry.dev/sdk/telemetry/errors/#synthetic-exceptions).
 # The message stays the message of the event.
 sub with_synthetic_exception ($self, $stacktrace) {
-  return $self->exception([{
-    value      => $self->message_text,
-    stacktrace => $stacktrace,
-    mechanism  => { type => 'generic', handled => true, synthetic => true },
-  }]);
+  return $self->update(
+    exception => [{
+      value      => $self->message_text,
+      stacktrace => $stacktrace,
+      mechanism  => { type => 'generic', handled => true, synthetic => true },
+    }]
+  );
 }
 
 # The source lines of the frames that group the event, as fingerprint,
@@ -95,7 +97,7 @@ sub group_by_context_lines ($self) {
   return $self if defined $self->fingerprint || defined $self->type;
   my @lines = Sentry::Internal::Grouping->context_lines($self->to_hash)
     or return $self;
-  return $self->fingerprint(['{{ default }}', @lines]);
+  return $self->update(fingerprint => ['{{ default }}', @lines]);
 }
 
 # https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/:
@@ -104,8 +106,8 @@ sub group_by_context_lines ($self) {
 sub normalize ($self, $normalizer) {
   $self->SUPER::normalize($normalizer);
   my $logentry = $self->logentry;
-  $self->logentry({
-    $logentry->%*, params => $normalizer->normalize($logentry->{params}) })
+  $self->update(logentry =>
+      { $logentry->%*, params => $normalizer->normalize($logentry->{params}) })
     if $logentry && defined $logentry->{params};
   return $self;
 }

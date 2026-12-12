@@ -56,7 +56,8 @@ my %EXEMPT = (
   'lib/Sentry/Internal/Cache.pm'             => { '$Instance' => CACHE },
   'lib/Sentry/Internal/Clock.pm'             =>
     { '$Source' => 'set by Sentry::Test::Clock, held weakly: gone with it' },
-  'lib/Sentry/Internal/Enum.pm' =>
+  'lib/Sentry/Internal/Event.pm' => { '%Kinds' => CACHE },
+  'lib/Sentry/Internal/Enum.pm'  =>
     { '%Instances' => DECLARATION, '%Of_value' => DECLARATION },
   'lib/Sentry/Internal/Exception.pm' => { '%Adapters' => DECLARATION },
   'lib/Sentry/Internal/Guard.pm'     => { '$Dies'     => COUNTER },
