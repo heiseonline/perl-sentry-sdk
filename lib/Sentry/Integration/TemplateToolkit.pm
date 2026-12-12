@@ -1,8 +1,8 @@
 package Sentry::Integration::TemplateToolkit;
 use Sentry::Internal::Base 'Sentry::Internal::Integration::Template';
 
-use Sentry::Instrumentation      qw(guarded);
-use Sentry::Internal::SpanStatus ();
+use Sentry::Instrumentation::Local qw(local_value);
+use Sentry::Internal::SpanStatus   ();
 
 use Hash::Util                                    qw(lock_hashref_recurse);
 use List::Util                                    qw(uniq);
@@ -88,65 +88,28 @@ sub install ($self) {
 
   # What Template->process renders with. Its span also covers loading and
   # compiling the template, which fail before the context renders anything.
+  # It returns the output, or undef and sets error instead of dying: a
+  # scalar in any context.
   $self->patch(
     'Template::Service',
     'Template::Service',
     'process',
-    sub ($integration, $context, $orig, $service, $template, @args) {
-      local $Service_records_document = 1;    ## no critic (Variables::ProhibitLocalVars)
-      guarded(sub { _remember_include_dirs($service->context) })
-        if $integration->fix_stacktrace;
-
-      my $output = $integration->_render(
-        $integration->instrumentation($context),
-        _description($template),
-        sub ($span) {
-
-          # Returns the output, or undef and sets error instead of dying.
-          # A scalar in any context.
-          my $rendered = $orig->($service, $template, @args);
-          guarded(
-            sub { $span->set_status(Sentry::Internal::SpanStatus::ERROR) })
-            if $span && !defined $rendered;
-          return $rendered;
-        },
-      );
-      guarded(sub { _restore_throw($service->context, $service->error) })
-        if !defined $output && $integration->fix_stacktrace;
-      return $output;
+    {
+      before         => \&_start_service,
+      after          => \&_service_done,
+      finally        => \&_end_render,
+      scalar_in_void => 1,
     }
   );
 
   # Every error of Template Toolkit becomes a Template::Exception, which it
   # throws again at each level up to Template::Service: the stack of the
   # place the error came from, with the templates on it, is only seen here
-  $self->patch(
-    'Template::Exception',
-    'Template::Exception',
-    'new',
-    sub (
-      $integration,  $context,      $orig, $class,
-      $type = undef, $info = undef, @args
-    ) {
-      my $exception = $orig->($class, $type, $info, @args);
-      guarded(sub { _remember_throw($exception, $info) })
-        if $integration->fix_stacktrace
-        && !exists _FLOW_CONTROL->{ $type // '' };
-      return $exception;
-    }
-  );
+  $self->patch('Template::Exception', 'Template::Exception', 'new',
+    { before => \&_exception_info, after => \&_exception_made });
 
-  $self->patch(
-    'Template::Document',
-    'Template::Document',
-    'new',
-    sub ($integration, $context, $orig, @args) {
-      my $document = $orig->(@args);
-      guarded(sub { _name_blocks($document) })
-        if $integration->fix_stacktrace && blessed $document;
-      return $document;
-    }
-  );
+  $self->patch('Template::Document', 'Template::Document', 'new',
+    { before => \&_fixing_stacktrace, after => \&_document_made });
 
   # INCLUDE, PROCESS and WRAPPER, and the PRE_PROCESS, POST_PROCESS and
   # WRAPPER templates of the configuration
@@ -154,32 +117,90 @@ sub install ($self) {
     'Template::Context',
     'Template::Context',
     'process',
-    sub ($integration, $context, $orig, $tt_context, $templates, @args) {
-      my $recorded
-        = $Service_records_document
-        && ref $templates
-        && ref $templates ne 'ARRAY';
-      local $Service_records_document = 0;    ## no critic (Variables::ProhibitLocalVars)
-      return $orig->($tt_context, $templates, @args)
-        if $recorded || !$integration->included_templates;
-      my $instrumentation = $integration->instrumentation($context);
-      return $orig->($tt_context, $templates, @args)
-        if !$instrumentation->parent_span;
-
-      my ($files, $resolved) = _resolve($tt_context, $templates);
-      return $orig->($tt_context, $templates, @args) if $files && !$files->@*;
-
-      # A template that cannot be loaded fails again in $orig, in its span
-      return $integration->_render(
-        $instrumentation,
-        $files ? _description($files) : _description($templates),
-        sub ($) { $orig->($tt_context, $resolved // $templates, @args) }
-      );
+    {
+      before    => \&_start_include,
+      arguments => \&_resolved_arguments,
+      after     => \&_include_done,
+      finally   => \&_end_render,
     }
   );
 
   Sentry::Internal::Stacktrace->set_frame_rewriter(__PACKAGE__,
     \&_frame_rewriter);
+  return;
+}
+
+sub _start_service ($self, $context, $service, $template, @) {
+  my $records = local_value(\$Service_records_document, 1);
+  _remember_include_dirs($service->context) if $self->fix_stacktrace;
+  return {
+    service  => $service,
+    records  => $records,
+    template => $self->_start_render(
+      $self->instrumentation($context),
+      _description($template)
+    ),
+  };
+}
+
+# Failed first: a failed span is kept, also if quick
+sub _service_done ($self, $context, $state, $outcome) {
+  if ($outcome->has_returned && !defined $outcome->value) {
+    my $span    = $state->{template} && $state->{template}{span};
+    my $service = $state->{service};
+    $span->set_status(Sentry::Internal::SpanStatus::ERROR) if $span;
+    _restore_throw($service->context, $service->error) if $self->fix_stacktrace;
+  }
+  $self->_render_done($context, $state->{template}, $outcome);
+  return;
+}
+
+sub _exception_info ($self, $context, $class, $type = undef, $info = undef, @) {
+  return if !$self->fix_stacktrace || exists _FLOW_CONTROL->{ $type // '' };
+  return \$info;
+}
+
+sub _exception_made ($self, $context, $info, $outcome) {
+  _remember_throw($outcome->value, $$info) if $outcome->has_returned;
+  return;
+}
+
+sub _fixing_stacktrace ($self, $context, @) {
+  return $self->fix_stacktrace ? !!1 : ();
+}
+
+sub _document_made ($self, $context, $, $outcome) {
+  my $document = $outcome->value;
+  _name_blocks($document) if $outcome->has_returned && blessed $document;
+  return;
+}
+
+sub _start_include ($self, $context, $tt_context, $templates, @) {
+  my $recorded
+    = $Service_records_document && ref $templates && ref $templates ne 'ARRAY';
+  my $state = { records => local_value(\$Service_records_document, 0) };
+  return $state if $recorded || !$self->included_templates;
+  my $instrumentation = $self->instrumentation($context);
+  return $state if !$instrumentation->parent_span;
+
+  my ($files, $resolved) = _resolve($tt_context, $templates);
+  return $state if $files && !$files->@*;
+
+  # A template that cannot be loaded fails again in the original, in its
+  # span
+  $state->{resolved} = $resolved;
+  $state->{template} = $self->_start_render($instrumentation,
+    $files ? _description($files) : _description($templates));
+  return $state;
+}
+
+sub _resolved_arguments ($self, $context, $state, $tt_context, $templates,
+  @args) {
+  return ($tt_context, $state->{resolved} // $templates, @args);
+}
+
+sub _include_done ($self, $context, $state, $outcome) {
+  $self->_render_done($context, $state->{template}, $outcome);
   return;
 }
 
@@ -194,22 +215,29 @@ sub _frame_rewriter () {
   return \&_template_frames;
 }
 
-# Renders in a span of the template, so that spans and errors of the code it
-# calls (nested templates, plugins, database queries) belong to it
-sub _render ($self, $instrumentation, $description, $code) {
-  return $code->(undef) if !$instrumentation->parent_span;
+# The state of a template rendered in its span, so that spans and errors of
+# the code it calls (nested templates, plugins, database queries) belong to
+# it. None outside of a span.
+sub _start_render ($self, $instrumentation, $description) {
+  return undef if !$instrumentation->parent_span;
+  return $self->start_template($instrumentation,
+    { op => RENDER_OP, description => $description });
+}
 
-  return $self->in_template_span(
-    $instrumentation,
-    { op => RENDER_OP, description => $description },
-    $code,
-    sub ($span, $error, @) {
+sub _render_done ($self, $context, $template, $outcome) {
+  return if !$template;
 
-      # [% STOP %] ends rendering by an exception, successfully
-      $span->set_status(Sentry::Internal::SpanStatus::OK)
-        if $span && _is_stop($error);
-    },
-  );
+  # [% STOP %] ends rendering by an exception, successfully
+  $template->{span}->set_status(Sentry::Internal::SpanStatus::OK)
+    if $template->{span} && _is_stop($outcome->error);
+  $self->template_done($context, $template, $outcome);
+  return;
+}
+
+sub _end_render ($self, $context, $state, $outcome) {
+  $self->end_template($context, $state->{template}, $outcome)
+    if $state->{template};
+  return;
 }
 
 # Compiles $templates as Template::Context->process would, and returns the

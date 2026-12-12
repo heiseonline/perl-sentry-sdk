@@ -12,16 +12,15 @@ sub origin ($self) {'auto.function.future'}
 # await of Future::AsyncAwait included. Callbacks of futures already done
 # run right away, in the scopes in effect.
 sub install ($self) {
-  $self->patch(Future => 'Future', 'wrap_cb', \&_bound_callback);
+  $self->patch(Future => 'Future', 'wrap_cb', { result => \&_bound_callback });
   return;
 }
 
 # The hook is experimental: what else it may get one day goes along
-sub _bound_callback ($integration, $context, $orig, @args) {
-  my $wrapped = $orig->(@args);
-  return _callable($wrapped)
-    ? Sentry::Scope::Context->bind($wrapped)
-    : $wrapped;
+sub _bound_callback ($integration, $context, $state, $outcome) {
+  return
+    map { _callable($_) ? Sentry::Scope::Context->bind($_) : $_ }
+    $outcome->result;
 }
 
 sub _callable ($value) {

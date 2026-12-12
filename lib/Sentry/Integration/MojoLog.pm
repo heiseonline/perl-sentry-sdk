@@ -35,28 +35,42 @@ sub _patch_level ($self, $mojo_level) {
     'Mojo::Log',
     'Mojo::Log',
     $mojo_level,
-    sub ($integration, $context, $orig, $log, @args) {
-      return $orig->($log, @args) if !$integration->wants($severity);
+    {
+      before => sub ($integration, $context, $log, @args) {
+        return if !$integration->wants($severity);
+        return { log => $log, parts => \@args }
+          if !@args || ref $args[0] ne 'CODE';
 
-      # A callback (Mojolicious 8.17 and newer) is called by Mojo::Log, and
-      # only if the message is logged, which this one notes
-      my ($lazy, $logged, @parts);
-      if (@args && ref $args[0] eq 'CODE') {
-        my $callback = shift @args;
-        $lazy = sub (@callback_args) {
-          $logged = 1;
-          return @parts = $callback->(@callback_args);
+        # A callback (Mojolicious 8.17 and newer) is called by Mojo::Log,
+        # and only if the message is logged, which this one notes
+        my ($callback, $parts, $logged) = ($args[0], [], \my $noted);
+        return {
+          log    => $log,
+          parts  => $parts,
+          logged => $logged,
+          lazy   => sub (@callback_args) {
+            $$logged = 1;
+            return $parts->@* = $callback->(@callback_args);
+          },
         };
-      } else {
-        @parts = @args;
-      }
+      },
+      arguments => sub ($integration, $context, $state, $log, @args) {
+        return $state->{lazy}
+          ? ($log, $state->{lazy}, @args[1 .. $#args])
+          : ($log, @args);
+      },
+      after => sub ($integration, $context, $state, $outcome) {
+        return if !$outcome->has_returned;
 
-      my $result = $orig->($log, $lazy // (), @args);
-      # Joined as Mojolicious 9 does
-      $integration->record(_caller_package(), $severity, \@parts, ' ',
-        context => $context)
-        if $lazy ? $logged : $log->is_level($mojo_level);
-      return $result;
+        # Joined as Mojolicious 9 does
+        $integration->record(
+          _caller_package(), $severity, $state->{parts}, ' ',
+          context => $context
+          )
+          if $state->{lazy}
+          ? ${ $state->{logged} }
+          : $state->{log}->is_level($mojo_level);
+      },
     }
   );
   return;
@@ -69,7 +83,7 @@ sub _caller_package () {
   my ($package, $file);
   do { ($package, $file) = caller $level++ }
     while defined $package
-    && ($package =~ /\ASentry::Integration::/
+    && ($package =~ /\ASentry::(?:Integration::|Internal::Phases\z)/
       || Sentry::Instrumentation::Patcher::is_wrapper_file($file));
   return $package // 'main';
 }

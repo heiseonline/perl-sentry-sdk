@@ -68,16 +68,19 @@ sub parent_span ($self, $spans = 1) {
 
 sub _parent_span_of ($self, $span_context, $spans = 1) {
   return undef if !$self->tracing;
-  return guarded(sub {
-    my $parent = Sentry::Scope->get_active_span;
-    return $parent if $parent;
-    my $core = $self->context->core;
-    return undef if !$core->is_tracing_enabled;
-    $core->record_lost_event(NO_PARENT_SPAN,
-      Sentry::Internal::DataCategory::SPAN, $spans);
-    $self->_report_no_parent($span_context);
-    return undef;
-  });
+  return guarded(sub { $self->_active_parent($span_context, $spans) });
+}
+
+# Unguarded, for the phases of a wrapper, which run in an eval anyway
+sub _active_parent ($self, $span_context, $spans = 1) {
+  my $parent = Sentry::Scope->get_active_span;
+  return $parent if $parent;
+  my $core = $self->context->core;
+  return undef if !$core->is_tracing_enabled;
+  $core->record_lost_event(NO_PARENT_SPAN,
+    Sentry::Internal::DataCategory::SPAN, $spans);
+  $self->_report_no_parent($span_context);
+  return undef;
 }
 
 # The count says that spans are lost, not where: work running outside of
@@ -184,13 +187,45 @@ sub run_in_span ($span, $code, $on_finish = undef) {
   return $want ? @result : $result[0];
 }
 
-# A span of $parent, not active: { op, description, data, parameterized,
-# origin } as the integrations describe their calls become name and
-# attributes, the data scrubbed. Parameterized forms (e.g. a query with
-# its literals as ?) are attributes set as they are:
+# For the phases of a wrapper (see Sentry::Integration::Base's patch),
+# which start the span before the call and end it after: a child of the
+# active span, or of $parent; undef if there is none or tracing is off.
+# { op, description, data, parameterized, origin } as the integrations
+# describe their calls become name and attributes, the data scrubbed.
+# Parameterized forms (e.g. a query with its literals as ?) are attributes
+# set as they are:
 # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk
-sub start_child_span ($self, $parent, $span_context) {
+sub start_span ($self, $span_context) {
+  return undef if !$self->tracing;
+  my $parent = $self->_active_parent($span_context) or return undef;
   return $self->_start_span($parent, $span_context, !!0);
+}
+
+sub start_active_span ($self, $span_context) {
+  return undef if !$self->tracing;
+  my $parent = $self->_active_parent($span_context) or return undef;
+  return $self->_start_span($parent, $span_context, !!1);
+}
+
+sub start_child_span ($self, $parent, $span_context) {
+  return undef if !$parent || !$self->tracing;
+  return $self->_start_span($parent, $span_context, !!0);
+}
+
+sub start_active_child_span ($self, $parent, $span_context) {
+  return undef if !$parent || !$self->tracing;
+  return $self->_start_span($parent, $span_context, !!1);
+}
+
+# Ends $span (if any) as the call of $outcome (a
+# Sentry::Instrumentation::Outcome) ended: with status error if it failed
+# and nothing set another status
+sub end_span ($self, $span, $outcome) {
+  return if !$span;
+  $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+    if $outcome->has_failed && !$span->has_status;
+  $span->end;
+  return;
 }
 
 sub _start_span ($self, $parent, $span_context, $active) {
@@ -342,16 +377,14 @@ Sentry::Instrumentation - What integrations record, scrubbed
   sub install ($self) {
     $self->patch(
       'Foo', 'Foo', 'fetch',
-      sub ($integration, $context, $orig, $foo, $key) {
-        my $instrumentation = $integration->instrumentation($context);
-        return $instrumentation->in_span(
-          { op => 'cache.get', description => $key },
-          sub ($span) { $orig->($foo, $key) },
-          sub ($span, $error, @result) {
-            $instrumentation->add_breadcrumb(
-              { category => 'cache', message => $key });
-          },
-        );
+      {
+        before => sub ($integration, $context, $foo, $key) {
+          return $integration->instrumentation($context)
+            ->start_span({ op => 'cache.get', description => $key });
+        },
+        finally => sub ($integration, $context, $span, $outcome) {
+          $integration->instrumentation($context)->end_span($span, $outcome);
+        },
       }
     );
   }
@@ -495,14 +528,46 @@ C<cache.get> span around the C<db.query> span of the command.
 
 Like L</in_child_span>, with the span active like in L</in_active_span>.
 
+=head2 start_span
+
+  before => sub ($integration, $context, @args) {
+    return $integration->instrumentation($context)->start_span(\%span_context);
+  },
+
+A child span of the L</parent_span>, not active, described like in
+L</in_span>; undef without parent or with L</tracing> off. For the phases
+of L<Sentry::Integration::Base/"patch">, which start the span before the
+call and end it with L</end_span> after; started last in C<before>, as a
+span started before a failure there would never end.
+
+=head2 start_active_span
+
+Like L</start_span>, but the span is the active one until it ends: spans
+and errors of the code called meanwhile belong to it.
+
 =head2 start_child_span
 
   my $span = $instrumentation->start_child_span($parent, \%span_context);
 
-A span of C<$parent> (a L<Sentry::Tracing::Span>, or a
-L<Sentry::Tracing::NoopSpan>), not active, described like in L</in_span>.
-For calls that do not end where they start, e.g. requests answered in a
+Like L</start_span>, but a span of C<$parent> (a L<Sentry::Tracing::Span>,
+or a L<Sentry::Tracing::NoopSpan>). Undef without C<$parent>. Also for
+calls that do not end where they start, e.g. requests answered in a
 callback; end it with L<Sentry::Tracing::Span/"end">.
+
+=head2 start_active_child_span
+
+Like L</start_child_span>, with the span active like in
+L</start_active_span>.
+
+=head2 end_span
+
+  finally => sub ($integration, $context, $span, $outcome) {
+    $integration->instrumentation($context)->end_span($span, $outcome);
+  },
+
+Ends the span (if any) of a call that ended as the
+L<Sentry::Instrumentation::Outcome> tells: with status C<error> if it
+failed and no other status was set.
 
 =head2 set_attributes
 

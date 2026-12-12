@@ -33,13 +33,16 @@ use constant _BUILTIN_LOOPS =>
 # pooled connection), their spans among them, as long as they live.
 use constant _LIBRARY => qr/\A(?:IO|Net)::Async(?:::|\z)/;
 
+# The phases of the methods taking callbacks
+use constant _BOUND_CALLBACKS => { arguments => \&_with_bound_callbacks };
+
 # Notifier created by the application => the scopes it was created in, as
 # a runner of code in them, for the methods of a subclass handling events
 fieldhash my %Runner;
 
 sub install ($self) {
   $self->patch('IO::Async::Loop', 'IO::Async::Loop', '__new',
-    \&_patching_loop_class);
+    { after => \&_patching_loop_class, scalar_in_void => 1 });
   Sentry::Instrumentation::Patcher::when_loaded(
     'IO::Async::Loop' => sub {
       my $loop = $IO::Async::Loop::ONE_TRUE_LOOP;
@@ -51,11 +54,27 @@ sub install ($self) {
       $class => sub { $self->_patch_loop_class($class) });
   }
 
-  $self->patch('IO::Async::Notifier', 'IO::Async::Notifier', 'new',
-    \&_new_notifier);
-  $self->patch('IO::Async::Notifier', 'IO::Async::Notifier', 'can_event',
-    \&_event_handler_in_scopes,
-    records => \&_is_method_of_application_notifier);
+  $self->patch(
+    'IO::Async::Notifier',
+    'IO::Async::Notifier',
+    'new',
+    {
+      before         => \&_notifier_creator,
+      arguments      => \&_with_bound_parameters,
+      after          => \&_new_notifier,
+      scalar_in_void => 1,
+    }
+  );
+  $self->patch(
+    'IO::Async::Notifier',
+    'IO::Async::Notifier',
+    'can_event',
+    {
+      before => sub ($integration, $context, $notifier, @) {$notifier},
+      result => \&_event_handler_in_scopes,
+    },
+    records => \&_is_method_of_application_notifier
+  );
   return;
 }
 
@@ -63,16 +82,16 @@ sub install ($self) {
 # Glib, ...) more. Only methods a class defines itself are patched, in
 # place: IO::Async::Loop compares what an instance can() with its own
 # methods to detect overrides.
-sub _patching_loop_class ($integration, $context, $orig, $class, @args) {
-  my $loop = $orig->($class, @args);
+sub _patching_loop_class ($integration, $context, $state, $outcome) {
+  my $loop = $outcome->value;
   $integration->_patch_loop_class(ref $loop) if blessed $loop;
-  return $loop;
+  return;
 }
 
 sub _patch_loop_class ($self, $class) {
   for my $loop_class (grep { $_->isa('IO::Async::Loop') }
     mro::get_linear_isa($class)->@*) {
-    $self->patch('IO::Async::Loop', $loop_class, $_, \&_with_bound_callbacks,
+    $self->patch('IO::Async::Loop', $loop_class, $_, _BOUND_CALLBACKS,
       records => \&_called_by_application)
       for grep { _defines($loop_class, $_) } _LOOP_METHODS;
   }
@@ -84,8 +103,8 @@ sub _defines ($class, $method) {
   return defined &{"${class}::$method"};
 }
 
-sub _with_bound_callbacks ($integration, $context, $orig, $loop, @args) {
-  return $orig->($loop, map { _bound($_) } @args);
+sub _with_bound_callbacks ($integration, $context, $state, $loop, @args) {
+  return ($loop, map { _bound($_) } @args);
 }
 
 # Callbacks in a hash of parameters are bound in a copy: the caller may
@@ -101,21 +120,28 @@ sub _bound ($value) {
 # application sets them, also when it configures a notifier IO::Async
 # created (the stream of a listener). Classes override configure and hand
 # only what they do not know to their parent's: each one's is patched.
-sub _new_notifier ($integration, $context, $orig, $class, @params) {
-  my $by_application = _created_by_application();
-  my $notifier
-    = $orig->($class, $by_application ? map { _bound($_) } @params : @params);
-  return $notifier if !blessed $notifier;
+sub _notifier_creator ($integration, $context, @) {
+  return { by_application => _created_by_application() };
+}
+
+sub _with_bound_parameters ($integration, $context, $state, $class, @params) {
+  return ($class,
+    $state->{by_application} ? map { _bound($_) } @params : @params);
+}
+
+sub _new_notifier ($integration, $context, $state, $outcome) {
+  my $notifier = $outcome->value;
+  return if !blessed $notifier;
 
   $integration->_patch_notifier_class(ref $notifier);
   $Runner{$notifier}
     = Sentry::Scope::Context->bind(sub ($code, @event) { $code->(@event) })
-    if $by_application;
-  return $notifier;
+    if $state->{by_application};
+  return;
 }
 
 sub _patch_notifier_class ($self, $class) {
-  $self->patch('IO::Async::Notifier', $_, 'configure', \&_with_bound_callbacks,
+  $self->patch('IO::Async::Notifier', $_, 'configure', _BOUND_CALLBACKS,
     records => \&_called_by_application)
     for grep { $_->isa('IO::Async::Notifier') && _defines($_, 'configure') }
     mro::get_linear_isa($class)->@*;
@@ -129,9 +155,9 @@ sub _is_method_of_application_notifier ($notifier, $event = undef, @) {
   return exists $Runner{$notifier} && !$notifier->{ $event // '' };
 }
 
-sub _event_handler_in_scopes ($integration, $context, $orig, $notifier, @args) {
-  my $code = $orig->($notifier, @args);
-  return $code if !$code;
+sub _event_handler_in_scopes ($integration, $context, $notifier, $outcome) {
+  my $code = $outcome->value;
+  return $outcome->result if !$code;
   my $runner = $Runner{$notifier};
   return sub { $runner->($code, @_) };
 }
@@ -139,6 +165,7 @@ sub _event_handler_in_scopes ($integration, $context, $orig, $notifier, @args) {
 sub _is_sdk_file ($file) {
   return
        $file eq __FILE__
+    || $file eq $INC{'Sentry/Internal/Phases.pm'}
     || $file eq $INC{'Sentry/Integration/Base.pm'}
     || Sentry::Instrumentation::Patcher::is_wrapper_file($file);
 }

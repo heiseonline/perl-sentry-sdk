@@ -53,7 +53,7 @@ sub server_port ($self) {
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#spec-http-spans:
 # named METHOD scheme://host/path, followed by the operation of
-# with_request_details in parentheses
+# local_request_details in parentheses
 # (https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#spec-graphql-performance-client).
 # url.full is the whole URL, scrubbed
 # (https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls).
@@ -150,7 +150,7 @@ Further attributes of the span.
 =head2 take_breadcrumb
 
 Code taking the request's breadcrumb instead of adding it, see
-L<Sentry::Instrumentation::HttpClient/"with_request_details">.
+L<Sentry::Instrumentation::HttpClient/"local_request_details">.
 
 =head1 METHODS
 

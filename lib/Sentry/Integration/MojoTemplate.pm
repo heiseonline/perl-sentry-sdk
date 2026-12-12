@@ -1,8 +1,8 @@
 package Sentry::Integration::MojoTemplate;
 use Sentry::Internal::Base 'Sentry::Internal::Integration::Template';
 
-use Sentry::Instrumentation      qw(guarded);
-use Sentry::Internal::SpanStatus ();
+use Sentry::Instrumentation::Local qw(local_value);
+use Sentry::Internal::SpanStatus   ();
 
 use File::Basename        qw(basename);
 use File::Spec            ();
@@ -73,27 +73,34 @@ sub install ($self) {
     'Mojo::Template',
     'Mojo::Template',
     'render_file',
-    sub ($integration, $context, $orig, $mojo_template, $path, @args) {
-      local $Reading = $mojo_template;    ## no critic (Variables::ProhibitLocalVars)
-      guarded(sub {
+    {
+      before => sub ($integration, $context, $mojo_template, $path, @) {
         $Path_of{$mojo_template} = File::Spec->rel2abs($path);
-      });
-      return $orig->($mojo_template, $path, @args);
+        return local_value(\$Reading, $mojo_template);
+      },
     }
   );
 
-  # Its span also covers parsing
+  # Its span also covers parsing. It returns the output, or the exception of
+  # a failed template instead of dying: a scalar in any context.
   $self->patch(
     'Mojo::Template',
     'Mojo::Template',
     'render',
-    sub ($integration, $context, $orig, $mojo_template, @args) {
-      delete $Path_of{$mojo_template}
-        if !$Reading || refaddr $Reading != refaddr $mojo_template;
-      local $Reading   = undef;             ## no critic (Variables::ProhibitLocalVars)
-      local $Rendering = $mojo_template;    ## no critic (Variables::ProhibitLocalVars)
-      return $integration->_in_template_span($context, $mojo_template,
-        sub { $orig->($mojo_template, @args) });
+    {
+      before => sub ($integration, $context, $mojo_template, @) {
+        delete $Path_of{$mojo_template}
+          if !$Reading || refaddr $Reading != refaddr $mojo_template;
+        return {
+          template  => $mojo_template,
+          reading   => local_value(\$Reading,   undef),
+          rendering => local_value(\$Rendering, $mojo_template),
+          rendered  => $integration->_start_render($context, $mojo_template),
+        };
+      },
+      after          => \&_render_done,
+      finally        => \&_end_render,
+      scalar_in_void => 1,
     }
   );
 
@@ -102,16 +109,22 @@ sub install ($self) {
     'Mojo::Template',
     'Mojo::Template',
     'process',
-    sub ($integration, $context, $orig, $mojo_template, @args) {
-      my $recorded = $Rendering && $Rendering == $mojo_template;
-      local $Rendering = undef;    ## no critic (Variables::ProhibitLocalVars)
-      my $process = sub {
-        $integration->_with_die_handler($mojo_template,
-          sub { $orig->($mojo_template, @args) });
-      };
-      return $recorded
-        ? $process->()
-        : $integration->_in_template_span($context, $mojo_template, $process);
+    {
+      before => sub ($integration, $context, $mojo_template, @) {
+        my $recorded = $Rendering && $Rendering == $mojo_template;
+        return {
+          template      => $mojo_template,
+          rendering     => local_value(\$Rendering, undef),
+          handler_first => _with_die_handler($mojo_template),
+          $recorded
+          ? ()
+          : (rendered => $integration->_start_render($context, $mojo_template)
+          ),
+        };
+      },
+      after          => \&_render_done,
+      finally        => \&_end_render,
+      scalar_in_void => 1,
     }
   );
 
@@ -135,11 +148,10 @@ sub install ($self) {
   return;
 }
 
-sub _in_template_span ($self, $context, $mojo_template, $render) {
-  guarded(sub { _remember($mojo_template) });
-
-  # Errors raised while rendering belong to the template's span
-  return $self->in_template_span(
+# Errors raised while rendering belong to the template's span
+sub _start_render ($self, $context, $mojo_template) {
+  _remember($mojo_template);
+  return $self->start_template(
     $self->instrumentation($context),
     sub {
       +{
@@ -147,22 +159,35 @@ sub _in_template_span ($self, $context, $mojo_template, $render) {
         description => _description($mojo_template->name),
         data        => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
       };
-    },
-    sub ($span) {
-      my $output = $self->_fix_exception($mojo_template, $render->());
-
-      # A failed template returns its exception instead of dying
-      guarded(sub { $span->set_status(Sentry::Internal::SpanStatus::ERROR) })
-        if $span && _is_exception($output);
-      return $output;
-    },
+    }
   );
 }
 
+sub _render_done ($self, $context, $state, $outcome) {
+  my $rendered = $state->{rendered} or return;
+  if ($outcome->has_returned) {
+    my $output = $outcome->value;
+    $self->_fix_exception($state->{template}, $output);
+
+    # A failed template returns its exception instead of dying
+    $rendered->{span}->set_status(Sentry::Internal::SpanStatus::ERROR)
+      if $rendered->{span} && _is_exception($output);
+  }
+  $self->template_done($context, $rendered, $outcome);
+  return;
+}
+
+sub _end_render ($self, $context, $state, $outcome) {
+  $self->end_template($context, $state->{rendered}, $outcome)
+    if $state->{rendered};
+  return;
+}
+
 # Compiles the template with the SDK's die handler in front of
-# Mojo::Template's (see _DIE_HANDLER_IN_FRONT), and leaves its prepend as it was
-sub _with_die_handler ($self, $mojo_template, $process) {
-  return $process->() if $mojo_template->compiled;
+# Mojo::Template's (see _DIE_HANDLER_IN_FRONT): what puts its prepend back
+# as it was, once the call is over
+sub _with_die_handler ($mojo_template) {
+  return undef if $mojo_template->compiled;
 
   my $prepend = $mojo_template->prepend;
   my $restore
@@ -170,7 +195,7 @@ sub _with_die_handler ($self, $mojo_template, $process) {
       sub ($, $, $template, $original) { $template->prepend($original) },
       $mojo_template, $prepend);
   $mojo_template->prepend(_DIE_HANDLER_IN_FRONT . $prepend);
-  return $process->();
+  return $restore;
 }
 
 sub _remember ($mojo_template) {
@@ -185,11 +210,11 @@ sub _remember ($mojo_template) {
 # compiling a template has the stack of the code calling it, without the
 # template.
 sub _fix_exception ($self, $mojo_template, $output) {
-  guarded(sub { _add_compile_error_frame($mojo_template, $output) })
+  _add_compile_error_frame($mojo_template, $output)
     if $self->fix_stacktrace
     && _is_exception($output)
     && !$mojo_template->compiled;
-  return $output;
+  return;
 }
 
 # The frame of the template at the line perl names, as if its code ran

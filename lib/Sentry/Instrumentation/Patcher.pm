@@ -13,9 +13,10 @@ use Sub::Util                 qw(set_subname);
 use Sentry::Internal::Try     qw(try_catch);
 use Sentry::Internal::Signal  qw(signal_handler);
 
-# Its wrappers sit between the application and the code it calls: carp and
-# croak report the application's frames, as without the SDK
+# Its wrappers sit between the application and the code it calls: carp,
+# croak and DBIx::Class report the application's frames, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_dbix_class_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(around call_with_messages_at location_pattern when_loaded);
 
@@ -261,12 +262,14 @@ sub _relocated ($message) {
   return $message =~ s/$Location/ at $Call_file line $Call_line/r;
 }
 
+# CORE::die: an override of die (CGI::Carp's) would treat the message as
+# one more exception, e.g. stamp it once more
 sub _relocating_die ($message, @) {
   $message = _relocated($message);
   if (my $handler = signal_handler($Previous_die)) {
     $handler->($message);
   }
-  die $message;
+  CORE::die $message;
 }
 
 sub _relocating_warn ($message, @) {

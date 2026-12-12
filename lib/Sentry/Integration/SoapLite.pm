@@ -2,7 +2,6 @@ package Sentry::Integration::SoapLite;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Scalar::Util                 qw(blessed);
-use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
 # Its wrappers sit between the application and SOAP::Lite: croak (e.g. of
@@ -14,33 +13,36 @@ sub origin ($self) {'auto.rpc.soap_lite'}
 sub install ($self) {
 
   # Every call of a remote method, also those dispatched by AUTOLOAD
-  # ($soap->getQuote) and autodispatch
+  # ($soap->getQuote) and autodispatch. call assigns the values of output
+  # parameters to its arguments, the caller's variables: they go as given.
   $self->patch(
-    'SOAP::Lite', 'SOAP::Lite', 'call',
-    # Without signature: call assigns the values of output parameters to
-    # its arguments, the caller's variables
-    sub {
-      my ($integration, $context, $orig) = (shift, shift, shift);
-      my ($soap, $method) = @_;
-      my $args            = \@_;
-      my $call            = sub { $orig->($args->@*) };
-      my $instrumentation = $integration->instrumentation($context);
-      my $parent          = $instrumentation->parent_span;
-      my $span_context
-        = $parent
-        && guarded(sub { _span_context($instrumentation, $soap, $method) })
-        or return $call->();
+    'SOAP::Lite',
+    'SOAP::Lite',
+    'call',
+    {
+      before => sub ($integration, $context, $soap, $method = undef, @) {
+        my $instrumentation = $integration->instrumentation($context);
+        my $parent          = $instrumentation->parent_span or return;
 
-      # The request of the transport (e.g. LWP::UserAgent's) is a child
-      return $instrumentation->in_active_child_span(
-        $parent,
-        $span_context,
-        sub ($) { $call->() },
-        sub ($span, $error, $result = undef, @) {
-          $span->set_status(Sentry::Internal::SpanStatus::ERROR)
-            if $span && !defined $error && _failed($soap, $result);
-        }
-      );
+        # The request of the transport (e.g. LWP::UserAgent's) is a child
+        return {
+          soap            => $soap,
+          instrumentation => $instrumentation,
+          span            => $instrumentation->start_active_child_span(
+            $parent, _span_context($instrumentation, $soap, $method)
+          ),
+        };
+      },
+      after => sub ($integration, $context, $state, $outcome) {
+        my $span = $state->{span};
+        $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+          if $span
+          && $outcome->has_returned
+          && _failed($state->{soap}, $outcome->value);
+      },
+      finally => sub ($integration, $context, $state, $outcome) {
+        $state->{instrumentation}->end_span($state->{span}, $outcome);
+      },
     }
   );
 

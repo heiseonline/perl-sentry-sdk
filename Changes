@@ -54,17 +54,27 @@ Revision history for Sentry-SDK
     - get_options: options that turn something on or off hold native
       booleans; an empty dsn stays an empty string.
 
-    - Custom integrations: wrappers of patch get the context of the
-      client in effect (one per client, bound once),
-      sub ($integration, $context, $orig, @args), and pass it to
-      instrumentation($context). What a call does later (for the
-      response of a non-blocking request: its span, breadcrumb, trace
-      headers and failed-request event) follows the client that made it.
-      With it: Sentry::DataScrubber->from_current_client is gone
-      (from_options, of_options), cache_span_context takes the scrubber
-      first, RequestData's full, reduced and span_attributes take the
-      options, the DBI integration's record_operation takes the context
-      after the integration, and a span's propagation_context is
+    - Custom integrations: patch takes phases instead of a wrapper,
+      { before => ..., after => ..., finally => ... }. The SDK calls the
+      original itself, outside of any eval, and runs each phase in an
+      eval of its own, so that no error of the integration reaches the
+      application and its exceptions pass untouched; { around => ... }
+      stays for what cannot be phased. Sentry::Instrumentation::Outcome
+      tells phases how the call ended, Sentry::Instrumentation::Local
+      takes the place of local, and start_span, start_active_span and
+      end_span start and end spans across phases (start_child_span
+      returns undef without parent or with tracing off). Phases get the
+      context of the client in effect (one per client, bound once) and
+      pass it to instrumentation($context). What a call does later (for
+      the response of a non-blocking request: its span, breadcrumb,
+      trace headers and failed-request event) follows the client that
+      made it. With it: Sentry::DataScrubber->from_current_client is
+      gone (from_options, of_options), cache_span_context takes the
+      scrubber first, RequestData's full, reduced and span_attributes
+      take the options, the DBI integration's record_operation becomes
+      start_operation, operation_done and end_operation,
+      Sentry::Instrumentation::HttpClient's with_request_details becomes
+      local_request_details, and a span's propagation_context is
       read-only.
 
     - The fix_stacktrace of Sentry::Integration::MojoTemplate and the
@@ -80,6 +90,9 @@ Revision history for Sentry-SDK
     - Plack::Middleware::SentrySDK and the CGI::Application integration
       reported an exception again that the application had captured
       itself before rethrowing it.
+
+    - With CGI::Carp, an exception of an instrumented C method (e.g. a
+      failing DBI query) ending the program was stamped twice.
 
     - Failed requests of non-blocking Mojo::UserAgent and AnyEvent::HTTP
       were captured with the event loop's stack, which showed no code of

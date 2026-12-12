@@ -9,6 +9,7 @@ use Scalar::Util                             qw(blessed);
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
 use Sentry::Instrumentation::Patcher         ();
 use Sentry::Internal::CallContext            ();
+use Sentry::Internal::Phases                 ();
 use Sentry::Internal::JSON                   qw(encode_json);
 use Sentry::Internal::Normalizer             ();
 use Sentry::Internal::Text                   qw(truncate);
@@ -73,8 +74,9 @@ sub install ($self) {
   my $class = ref $self;
 
   # The callback is a constructor argument: every client gets one, also
-  # those made before init; whether to record is decided per command.
-  # BUILD runs for clients of subclasses as well.
+  # those made before init, so not by patch, which needs a client; whether
+  # to record is decided per command. BUILD runs for clients of subclasses
+  # as well.
   Sentry::Instrumentation::Patcher::when_loaded(
     'MongoDB::MongoClient' => sub {
       return if $self->is_disabled;
@@ -82,18 +84,19 @@ sub install ($self) {
         ['MongoDB::MongoClient', qw(BUILD monitoring_callback)]);
       return $self->disable($problem) if defined $problem;
 
-      Sentry::Instrumentation::Patcher::around(
-        'MongoDB::MongoClient',
-        'BUILD',
-        sub ($orig, $client, @args) {
-          guarded(sub {
+      my $phases = Sentry::Internal::Phases->new(
+        $class,
+        "$class MongoDB::MongoClient::BUILD",
+        {
+          before => sub ($integration, $context, $client, @) {
             $client->{monitoring_callback}
               = _monitor($class, $client->{monitoring_callback});
-          });
-          return $orig->($client, @args);
-        },
-        $class
+            return;
+          },
+        }
       );
+      Sentry::Instrumentation::Patcher::around('MongoDB::MongoClient',
+        'BUILD', $phases->wrapper($self), $class);
       $self->activate;
     }
   );

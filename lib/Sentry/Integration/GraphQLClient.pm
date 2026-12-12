@@ -25,30 +25,35 @@ sub origin ($self) {'auto.graphql.graphql_client'}
 # own (capture_failed_requests) and to a context of the events of the unit
 # of work
 sub install ($self) {
+
+  # No span of its own: the HTTP client integration records the request.
+  # Called in void context, it returns the errors all the same: execute
+  # returns a scalar in any context.
   $self->patch(
     'GraphQL::Client',
     'GraphQL::Client',
     'execute',
-    sub ($integration, $context, $orig, $client, @args) {
-      my $instrumentation = $integration->instrumentation($context);
-      my $request
-        = guarded(sub { _request($instrumentation, $client, @args) })
-        or return $orig->($client, @args);
-
-      # No span of its own: the HTTP client integration records the request.
-      # Called in void context, it returns the errors all the same: execute
-      # returns a scalar in any context.
-      return scalar $instrumentation->in_child_span(
-        undef,
-        {},
-        sub ($) {
-          return Sentry::Instrumentation::HttpClient->with_request_details(
-            $request->{http}, sub { $orig->($client, @args) });
-        },
-        sub ($span, $error, $result = undef) {
-          _record($client, $request, $error, $result);
-        }
-      );
+    {
+      before => sub ($integration, $context, $client, @args) {
+        my $request
+          = _request($integration->instrumentation($context), $client, @args)
+          or return;
+        return {
+          client  => $client,
+          request => $request,
+          details =>
+            Sentry::Instrumentation::HttpClient->local_request_details(
+              $request->{http}
+            ),
+        };
+      },
+      after => sub ($integration, $context, $state, $outcome) {
+        _record(
+          $state->{client}, $state->{request},
+          $outcome->error,  $outcome->value
+        );
+      },
+      scalar_in_void => 1,
     }
   );
   return;

@@ -8,6 +8,7 @@ use Sentry::Internal::HttpStatus
   qw(FIRST_REDIRECTION FIRST_SERVER_ERROR FOUND INTERNAL_SERVER_ERROR NOT_FOUND OK);
 use Sentry::Internal::Integration::CGIApplication::Dispatch ();
 use Sentry::Instrumentation::Patcher                        ();
+use Sentry::Internal::Phases                                ();
 use Sentry::Internal::Logger                                qw(logger);
 use Sentry::Internal::Route                        qw(route_of_pattern);
 use Sentry::Internal::Runtime                      qw(PSGI);
@@ -76,14 +77,17 @@ sub install ($self) {
       # CGI::Application has no hook around a request, but run() is one.
       # Wrapping it restores the scopes of the process however the request
       # ends.
+      # Not phased: the original runs in the request's scopes (in_scopes
+      # takes a callback), with a guard capturing exceptions that end the
+      # program; and they are active without client, for the plugin
       Sentry::Instrumentation::Patcher::around('CGI::Application', 'run',
         \&_run, __PACKAGE__);
       Sentry::Instrumentation::Patcher::around('CGI::Application', 'new',
         \&_new, __PACKAGE__);
-      Sentry::Instrumentation::Patcher::around(
-        'CGI::Application',      'psgi_app',
-        \&_creating_per_request, __PACKAGE__
-      ) if CGI::Application->can('psgi_app');
+      Sentry::Instrumentation::Patcher::around('CGI::Application',
+        'psgi_app', _creating_per_request('CGI::Application::psgi_app'),
+        __PACKAGE__)
+        if CGI::Application->can('psgi_app');
 
       # Callbacks of the object run before those of any class, so the
       # request is started before cgiapp_prerun
@@ -109,9 +113,10 @@ sub install ($self) {
     'CGI::Application::Dispatch::PSGI' => sub {
       return if $self->is_disabled;
       Sentry::Instrumentation::Patcher::around(
-        'CGI::Application::Dispatch::PSGI', 'as_psgi',
-        \&_creating_per_request,            __PACKAGE__
-      );
+        'CGI::Application::Dispatch::PSGI',
+        'as_psgi',
+        _creating_per_request('CGI::Application::Dispatch::PSGI::as_psgi'),
+        __PACKAGE__);
     }
   );
   Sentry::Internal::Integration::CGIApplication::Dispatch->install(__PACKAGE__);
@@ -140,9 +145,20 @@ sub _is_active () {
 # integration. Not without a client: CGI::Application::Plugin::Sentry
 # initializes the SDK in prerun, and a request begun before would not be
 # traced. Without Plack, as before.
-sub _creating_per_request ($orig, @args) {
-  my $app = $orig->(@args);
-  return $app
+# Whatever the client, as CGI::Application::Plugin::Sentry initializes the
+# SDK later: the phases run without integration and context
+sub _creating_per_request ($name) {
+  my $phases = Sentry::Internal::Phases->new(
+    __PACKAGE__,
+    __PACKAGE__ . " $name",
+    { result => \&_traced_per_request }
+  );
+  return $phases->wrapper;
+}
+
+sub _traced_per_request ($, $, $, $outcome) {
+  my $app = $outcome->value;
+  return $outcome->result
     if !try_catch(
       sub { require Plack::Middleware::SentrySDK },
       sub ($error) {

@@ -5,7 +5,9 @@ use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
 use Exporter                                 qw(import);
+use Sentry::Instrumentation::Local           qw(local_elements local_value);
 use Sentry::Internal::CallContext            ();
+use Sentry::Internal::Phases                 ();
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
 use Sentry::Scope                            ();
 use Sentry::Internal::Tracing::Baggage       qw(with_sentry_entries);
@@ -67,9 +69,9 @@ our $In_command;    ## no critic (Variables::ProhibitPackageVars)
 # calls instead of perl's
 my $Previous_readpipe;
 
-# Whether a client uses the integration: until then, the override only
-# runs perl's readpipe
-my $Recording = 0;
+# The phases of readpipe once a client uses the integration: until then,
+# the override only runs perl's readpipe
+my $Recording;
 
 # Backticks and qx// are compiled into calls of the override: it must exist
 # before the application's code is compiled, i.e. when the SDK is loaded,
@@ -92,7 +94,11 @@ sub _override_readpipe () {
 # Installed once, when loaded: installed again, it would call an override
 # the application installed later, which may call this one
 sub setup_once ($self) {
-  $Recording = 1;
+  $Recording = Sentry::Internal::Phases->new(
+    __PACKAGE__,
+    __PACKAGE__ . ' readpipe',
+    _phases(sub ($command, @) { (_ORIGIN_READPIPE, [$command], \&_status) })
+  );
   $self->activate;
   return $self->SUPER::setup_once;
 }
@@ -100,24 +106,17 @@ sub setup_once ($self) {
 sub install ($self) {
 
   # open2 and open3 both start the process here, whenever the application
-  # imported them
+  # imported them. open3 assigns the handles it creates to its arguments,
+  # the caller's variables: they go as given.
   $self->patch(
-    'IPC::Open3', 'IPC::Open3', '_open3',
-
-    # Without signature: open3 assigns the handles it creates to its
-    # arguments, the caller's variables
-    sub {
-      my ($integration, $context, $orig) = (shift, shift, shift);
-      my (undef, undef, undef, undef, @command) = @_;
-      my $args = \@_;
-      my $open = sub { $orig->($args->@*) };
-      return $open->()
-        if $In_command || !@command || ($command[0] // '') eq _OPEN3_FORKED;
-
-      return $integration->_record($integration->instrumentation($context),
-        _ORIGIN_OPEN3, \@command, $open,
-        sub ($pid = undef) { (pid => $pid) });
-    }
+    'IPC::Open3',
+    'IPC::Open3',
+    '_open3',
+    _phases(sub (@args) {
+      my (undef, undef, undef, undef, @command) = @args;
+      return if !@command || ($command[0] // '') eq _OPEN3_FORKED;
+      return (_ORIGIN_OPEN3, \@command, sub ($pid = undef) { (pid => $pid) });
+    })
   );
 
   # The ways IPC::Cmd's run runs a command, up to its end
@@ -126,20 +125,42 @@ sub install ($self) {
       'IPC::Cmd',
       'IPC::Cmd',
       $method,
-      sub ($integration, $context, $orig, @args) {
-        my (undef, $command) = @args;
-        return $integration->_record(
-          $integration->instrumentation($context),
-          _ORIGIN_CMD,
-          ref $command eq 'ARRAY' ? $command : [$command],
-          sub { $orig->(@args) },
-          sub (@) { (status => $?) },
-        );
-      }
+      _phases(
+        sub ($, $command = undef, @) {
+          (
+            _ORIGIN_CMD, ref $command eq 'ARRAY' ? $command : [$command],
+            \&_status
+          );
+        }
+      )
     );
   }
 
   return;
+}
+
+# The status a command left
+sub _status (@) {
+  return (status => $?);
+}
+
+# Runs a command in a span of op subprocess and records a breadcrumb.
+# $command->(@args): its origin, its words, and code telling what is known
+# when the call returned (the process id, or the wait status); nothing for
+# calls starting no command.
+sub _phases ($command) {
+  return {
+    before => sub ($integration, $context, @args) {
+      return if $In_command;
+      my ($origin, $words, $outcome) = $command->(@args) or return;
+      return $integration->_start($integration->instrumentation($context),
+        $origin, $words, $outcome);
+    },
+    after   => \&_record,
+    finally => sub ($integration, $context, $state, $outcome) {
+      $state->{instrumentation}->end_span($state->{span}, $outcome);
+    },
+  };
 }
 
 # perl's readpipe, compiled with the lexical pragmas of the caller: its
@@ -182,21 +203,12 @@ sub _readpipe : prototype(_) {    ## no critic (Subroutines::RequireArgUnpacking
   goto &$readpipe if !$Recording;
 
   # The command sees $! and $? as the application left them
-  my ($errno, $child_error) = (0+ $!, $?);
-  my $run = sub {
-    ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
-    return $readpipe->(@_);
-  };
-
-  my ($integration, $context) = _current();
-  return $run->(@_) if !$integration;
-  my $command = shift;
-  return $integration->_record(
-    $integration->instrumentation($context),
-    _ORIGIN_READPIPE, [$command],
-    sub { $run->($command) },
-    sub (@) { (status => $?) },
-  );
+  my ($errno,       $child_error) = (0+ $!, $?);
+  my ($integration, $context)     = _current();
+  ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
+  goto &$readpipe if !$integration;
+  unshift @_, $Recording, $integration, $context, $readpipe;
+  goto &Sentry::Internal::Phases::call;
 }
 
 # The integration recording the call, and its context, resolved once at
@@ -212,41 +224,42 @@ sub _current () {
   });
 }
 
-# Runs $start (a command) in a span of op subprocess and records a
-# breadcrumb. $outcome->(@result) tells what is known when $start returned:
-# the process id, or the wait status.
-sub _record ($self, $instrumentation, $origin, $command, $start, $outcome) {
-  return $start->() if $In_command;
+# The span of a command: the process it starts continues its trace (see
+# _trace_env), and gets no second span (IPC::Cmd starting it through
+# IPC::Open3)
+sub _start ($self, $instrumentation, $origin, $command, $outcome) {
+  my $nested      = local_value(\$In_command, 1);
+  my $description = command_description($instrumentation->scrubber, $command);
+  my $span        = $instrumentation->start_span(
+    { op => _OP, description => $description, origin => $origin });
+  return {
+    instrumentation => $instrumentation,
+    description     => $description,
+    outcome         => $outcome,
+    nested          => $nested,
+    span            => $span,
+    env             => local_elements(\%ENV, $self->_trace_env($span)->%*),
+  };
+}
 
-  my $description = guarded(sub {
-    command_description($instrumentation->scrubber, $command);
-  });
+sub _record ($self, $context, $state, $outcome) {
+  my ($instrumentation, $span) = $state->@{qw(instrumentation span)};
+  my %outcome
+    = $outcome->has_returned ? $state->{outcome}->($outcome->result) : ();
+  my $data = _data(%outcome);
+  $instrumentation->set_attributes($span, _attributes($data));
+  $span->set_status(
+    Sentry::Internal::SpanStatus->from_failed(_failed(%outcome)))
+    if $span && exists $outcome{status};
 
-  return $instrumentation->in_span(
-    { op => _OP, description => $description, origin => $origin },
-    sub ($span) {
-      my $env = $self->_trace_env($span);
-      local @ENV{ keys $env->%* } = values $env->%*;
-      local $In_command = 1;                           ## no critic (Variables::ProhibitLocalVars)
-      return $start->();
-    },
-    sub ($span, $error, @result) {
-      my %outcome = defined $error ? () : $outcome->(@result);
-      my $data    = _data(%outcome);
-      $instrumentation->set_attributes($span, _attributes($data));
-      $span->set_status(
-        Sentry::Internal::SpanStatus->from_failed(_failed(%outcome)))
-        if $span && exists $outcome{status};
-
-      $instrumentation->add_breadcrumb({
-        type     => _OP,
-        category => _OP,
-        message  => $description,
-        $data->%* ? (data => $data) : (),
-      })
-        if $self->breadcrumbs;
-    },
-  );
+  $instrumentation->add_breadcrumb({
+    type     => _OP,
+    category => _OP,
+    message  => $state->{description},
+    $data->%* ? (data => $data) : (),
+  })
+    if $self->breadcrumbs;
+  return;
 }
 
 sub _data (%outcome) {
@@ -277,7 +290,8 @@ sub _failed (%outcome) {
 }
 
 # The trace of the span for the process, in the variables a process using
-# a Sentry SDK continues it from (SENTRY_TRACE and SENTRY_BAGGAGE)
+# a Sentry SDK continues it from (SENTRY_TRACE and SENTRY_BAGGAGE). Without
+# if that fails: the span started, which must end.
 # Spec: foundations/trace-propagation/#environment-variables
 sub _trace_env ($self, $span) {
   return guarded(sub {

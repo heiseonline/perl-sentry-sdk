@@ -6,6 +6,7 @@ use Sentry::Instrumentation ();
 use Sentry::Internal::Integration::Log4perl::TracingCall ();
 use Sentry::Instrumentation::Patcher                     ();
 use Sentry::Internal::CallContext                        ();
+use Sentry::Internal::Phases                             ();
 use Sentry::Internal::Severity                           ();
 
 # The origin of its Sentry logs
@@ -53,15 +54,25 @@ sub setup_once ($self) {
       my $problem = $self->incompatibility('Log::Log4perl::Logger');
       return $self->disable($problem) if defined $problem;
 
+      # Also without a client: loggers configured before init get the
+      # appender, which checks for one per message. Not by patch, which
+      # passes calls without a client on.
+      my $phases = Sentry::Internal::Phases->new(
+        $class,
+        "$class Log::Log4perl::Logger::generate_coderef",
+        {
+          arguments => sub ($integration, $context, $, $appenders, @rest) {
+            return ([$appenders->@*, [_NAME, $appender]], @rest);
+          }
+        }
+      );
       Sentry::Instrumentation::Patcher::around(
-        'Log::Log4perl::Logger',
-        'generate_coderef',
-        sub ($orig, $appenders, @rest) {
-          return $orig->([$appenders->@*, [_NAME, $appender]], @rest);
-        },
-        $class
+        'Log::Log4perl::Logger', 'generate_coderef',
+        $phases->wrapper($self), $class
       );
 
+      # Escape hatch from phases: frame-exact (caller_depth counts the
+      # wrapper's frames) and a glob localized for the call
       for my $method (sort keys _TRACING_CALLS->%*) {
         Sentry::Instrumentation::Patcher::around('Log::Log4perl::Logger',
           $method, _collecting_lines(_TRACING_CALLS->{$method}->@*), $class);

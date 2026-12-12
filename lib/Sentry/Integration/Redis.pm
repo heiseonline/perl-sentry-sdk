@@ -12,6 +12,7 @@ use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
 use Sentry::Internal::Clock                  ();
 use Sentry::Internal::Guard                  ();
 use Sentry::Instrumentation::Patcher         ();
+use Sentry::Internal::Phases                 ();
 use Sentry::Internal::JSON                   qw(false true);
 use Sentry::Internal::Parameterize           qw(parameterize_key);
 
@@ -93,6 +94,15 @@ my %CLIENT = (
   },
 );
 
+# Redis returns its reply alike in void and scalar context; without it, the
+# cache span could not tell whether it hit or wrote
+use constant _COMMAND_PHASES => {
+  arguments      => \&_with_reply_callback,
+  after          => \&_record_reply,
+  finally        => \&_end_spans,
+  scalar_in_void => 1,
+};
+
 sub install ($self) {
   for my $client (sort keys %CLIENT) {
 
@@ -101,13 +111,14 @@ sub install ($self) {
     $self->patch(
       $client, $client,
       '__std_cmd',
-      sub ($integration, $context, $orig, $redis, $command, @args) {
-        my $cb = _callback(\@args);
-        my ($name, @words) = split /_/, uc $command;
-        my $db = $integration->instrumentation($context);
-        return $integration->_command($db, $client, $redis, $name,
-          [@words, @args],
-          $cb, sub (@cb) { $orig->($redis, $command, @args, @cb) });
+      {
+        before => sub ($integration, $context, $redis, $command, @args) {
+          my $cb = _callback(\@args);
+          my ($name, @words) = split /_/, uc $command;
+          return $integration->_start_command($context, $client, $redis,
+            $name, [@words, @args], $cb);
+        },
+        _COMMAND_PHASES->%*,
       }
     );
 
@@ -115,12 +126,13 @@ sub install ($self) {
     for my $method (qw(info keys)) {
       $self->patch(
         $client, $client, $method,
-        sub ($integration, $context, $orig, $redis, @args) {
-          my $cb = _callback(\@args);
-          my $db = $integration->instrumentation($context);
-          return $integration->_command($db, $client, $redis, uc $method,
-            \@args, $cb, sub (@cb) { $orig->($redis, @args, @cb) },
-            \&_dies_on_error);
+        {
+          before => sub ($integration, $context, $redis, @args) {
+            my $cb = _callback(\@args);
+            return $integration->_start_command($context, $client, $redis,
+              uc $method, \@args, $cb, \&_dies_on_error);
+          },
+          _COMMAND_PHASES->%*,
         }
       );
     }
@@ -130,13 +142,20 @@ sub install ($self) {
   Sentry::Instrumentation::Patcher::when_loaded(
     'Redis::Fast' => sub {
       return if $self->is_disabled;
+      # Not by patch, whose phases run only with a client
       Sentry::Instrumentation::Patcher::around(
         'Redis::Fast',
         '__connection_info',
-        sub ($orig, $redis, @args) {
-          guarded(sub { $Fast_server{$redis} = join ':', @args[0, 1] });
-          return $orig->($redis, @args);
-        },
+        Sentry::Internal::Phases->new(
+          ref $self,
+          ref($self) . ' Redis::Fast::__connection_info',
+          {
+            before => sub ($, $, $redis, @args) {
+              $Fast_server{$redis} = join ':', @args[0, 1];
+              return;
+            },
+          }
+        )->wrapper($self),
         ref $self
       );
     }
@@ -160,76 +179,69 @@ sub _callback ($args) {
   return $args->@* && ref $args->[-1] eq 'CODE' ? pop $args->@* : undef;
 }
 
-sub _command ($self, $db, $client, $redis, $name, $args, $cb, $call,
+# The state of a command recorded with spans: those of a non-blocking one
+# end in its callback
+sub _start_command ($self, $context, $client, $redis, $name, $args, $cb,
   $reply_of = $CLIENT{$client}{reply}) {
+  my $db     = $self->instrumentation($context);
   my $parent = $db->parent_span;
 
   # Commands may be sent by the thousand: described only for what records
   # them
-  my $command = ($parent || $self->breadcrumbs) && guarded(sub {
-    my $described
-      = $self->_describe($db, $client, $redis, $name, $args, !!$parent);
-    $db->add_breadcrumb({
-      type     => 'query',
-      category => 'redis',
-      message  => $described->{query},
-      data     => { 'db.operation.name' => $described->{name} },
-      $described->{parameterized}
-      ? (parameterized => { message => $described->{query} })
-      : (),
-    })
-      if $self->breadcrumbs;
-    return $described;
-  });
-  return $cb ? $call->($cb) : $call->() if !$parent || !$command;
+  return if !$parent && !$self->breadcrumbs;
+  my $command = $self->_describe($db, $client, $redis, $name, $args, !!$parent);
+  $db->add_breadcrumb({
+    type     => 'query',
+    category => 'redis',
+    message  => $command->{query},
+    data     => { 'db.operation.name' => $command->{name} },
+    $command->{parameterized}
+    ? (parameterized => { message => $command->{query} })
+    : (),
+  })
+    if $self->breadcrumbs;
+  return if !$parent;
 
-  return $self->_send_non_blocking($db, $command, $parent, $cb, $call) if $cb;
+  return { on_reply => $self->_start($db, $command, $parent, $cb) } if $cb;
 
-  return $self->_send($db, $command, $call, $reply_of)
-    if defined wantarray || !$command->{cache};
-
-  # Redis returns its reply alike in void and scalar context; without it,
-  # the cache span could not tell whether it hit or wrote
-  my $reply = $self->_send($db, $command, $call, $reply_of);
-  return;
+  my $cache_span
+    = $command->{cache} && $db->start_child_span($parent, $command->{cache});
+  return {
+    db         => $db,
+    command    => $command,
+    reply_of   => $reply_of,
+    cache_span => $cache_span,
+    db_span    => $db->start_child_span($cache_span || $parent, $command->{db}),
+  };
 }
 
-# The spans end when the callback gets the reply. One that never gets it
-# (sending died, the connection was lost and the client dropped its
-# callbacks, the client went away before reading the replies) ends them as
-# failed when it is freed.
-sub _send_non_blocking ($self, $db, $command, $parent, $cb, $call) {
-  my $on_reply = guarded(sub { $self->_start($db, $command, $parent, $cb) });
-  return $call->($on_reply // $cb);
+sub _with_reply_callback ($self, $context, $state, @args) {
+  return @args if !$state->{on_reply};
+  return (@args[0 .. $#args - 1], $state->{on_reply});
 }
 
 # A blocking command
-sub _send ($self, $db, $command, $call, $reply_of) {
-  my ($name, $args, $cache) = $command->@{qw(name args cache)};
-  my $want = wantarray;
-  my $send = sub ($span) { $call->() };
-
-  my $on_db_finish = sub ($span, $error, @result) {
-    my (undef, $reply_error) = $reply_of->($name, $want, @result);
+sub _record_reply ($self, $context, $state, $outcome) {
+  return if $state->{on_reply};
+  my ($command, $cache_span, $db_span)
+    = $state->@{qw(command cache_span db_span)};
+  my ($reply, $reply_error)
+    = $state->{reply_of}->($command->{name}, $outcome->want, $outcome->result);
+  for my $span (grep {defined} $db_span, $cache_span) {
     $span->set_status(Sentry::Internal::SpanStatus::ERROR)
-      if $span && defined $reply_error;
-  };
-  return $db->in_span($command->{db}, $send, $on_db_finish) if !$cache;
+      if defined $reply_error;
+  }
+  _set_cache_data($cache_span, $command->{name}, $command->{args},
+    !$outcome->has_returned || defined $reply_error, $reply)
+    if $cache_span;
+  return;
+}
 
-  return $db->in_span(
-    $cache,
-    sub ($cache_span) {
-      $db->in_child_span($cache_span, $command->{db}, $send, $on_db_finish);
-    },
-    sub ($span, $error, @result) {
-      return if !$span;
-      my ($reply, $reply_error) = $reply_of->($name, $want, @result);
-      _set_cache_data($span, $name, $args,
-        defined $error || defined $reply_error, $reply);
-      $span->set_status(Sentry::Internal::SpanStatus::ERROR)
-        if defined $reply_error;
-    }
-  );
+sub _end_spans ($self, $context, $state, $outcome) {
+  return if $state->{on_reply};
+  $state->{db}->end_span($_, $outcome)
+    for grep {defined} $state->@{qw(db_span cache_span)};
+  return;
 }
 
 # A non-blocking command: its spans end when the reply arrives. Returns

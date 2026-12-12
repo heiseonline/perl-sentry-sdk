@@ -5,7 +5,6 @@ use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(weaken);
 use Sentry::Internal::HttpStatus
   qw(CLIENT_CANCELLED CLIENT_FAILED CLIENT_STATUS);
-use Sentry::Internal::Guard      ();
 use Sentry::Instrumentation      qw(guarded);
 use Sentry::Scope::Context       ();
 use Sentry::Internal::SpanStatus ();
@@ -28,7 +27,15 @@ fieldhash my %On_cancel;
 
 sub install ($self) {
   $self->patch(
-    'AnyEvent::HTTP', 'AnyEvent::HTTP', 'http_request', \&_http_request,
+    'AnyEvent::HTTP',
+    'AnyEvent::HTTP',
+    'http_request',
+    {
+      before    => \&_start_request,
+      arguments => \&_recorded_call,
+      after     => \&_sent,
+      finally   => \&_unrecorded,
+    },
 
     # http_get, http_post and http_head call it by name, the application
     # also by the copy it imported
@@ -43,14 +50,14 @@ sub incompatibility ($self, $module) {
 
 # http_request($method, $url, key => value, ..., $cb): other arguments fail
 # in AnyEvent::HTTP, as without the SDK
-sub _http_request ($integration, $context, $orig, @args) {
+sub _start_request ($integration, $context, @args) {
   my ($method, $url, @options) = @args;
   my $cb = pop @options;
-  return $orig->(@args) if !defined $cb || @options % 2;
+  return if !defined $cb || @options % 2;
   my %options = @options;
   my $headers = $options{headers};
   my $http    = $integration->instrumentation($context);
-  return $orig->(@args)
+  return
     if defined $headers && ref $headers ne 'HASH'
     || $http->is_to_sentry($url, $headers);
 
@@ -59,26 +66,40 @@ sub _http_request ($integration, $context, $orig, @args) {
   # without span, the trace headers come from the request's, under the
   # options of its call.
   if (my $request = $headers && $Request{$headers}) {
-    guarded(sub {
-      $request->{in_scopes}->(sub { _propagate($request, $url, $headers) });
-    });
-    return $orig->(@args);
+    $request->{in_scopes}->(sub { _propagate($request, $url, $headers) });
+    return;
   }
 
-  my $copy = guarded(sub { _start($http, $method, $url, $headers) })
-    or return $orig->(@args);
+  my $copy    = _start($http, $method, $url, $headers);
   my $request = $Request{$copy};
-  my @call
-    = ($method, $url, @options, headers => $copy, _on_response($request, $cb));
+  return {
+    request   => $request,
+    arguments =>
+      [$method, $url, @options, headers => $copy, _on_response($request, $cb)],
+  };
+}
 
-  # Without a guard to hold, AnyEvent::HTTP returns none: a guard dropped
-  # right away would cancel the request
-  my $want = wantarray;
-  return Sentry::Internal::Guard->call(
-    sub { $orig->(@call) },
-    sub ($failed, $) { _record($request, _FAILED) if $failed },
-    sub (@result) { _cancel_with($request, $result[0]) if defined $want },
-  );
+sub _recorded_call ($integration, $context, $state, @) {
+  return $state->{arguments}->@*;
+}
+
+# Without a guard to hold, AnyEvent::HTTP returns none: a guard dropped
+# right away would cancel the request
+sub _sent ($integration, $context, $state, $outcome) {
+  return if !$outcome->has_replaced_arguments;
+  my $request = $state->{request};
+  _record($request, _FAILED) if $outcome->has_failed;
+  _cancel_with($request, $outcome->value)
+    if $outcome->has_returned && defined $outcome->want;
+  return;
+}
+
+# Sent without the SDK's callback, which would have ended the span
+sub _unrecorded ($integration, $context, $state, $outcome) {
+  return if $outcome->has_replaced_arguments;
+  my $span = $state->{request}{span};
+  $span->end if $span;
+  return;
 }
 
 # Starts the span and returns the copy of the headers that carries the
