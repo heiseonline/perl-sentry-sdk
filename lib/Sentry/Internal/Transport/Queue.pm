@@ -108,13 +108,6 @@ sub drain ($class, $until = undef, $bound = 1) {
   return !@Queued;
 }
 
-# For tests: forgets everything this process holds
-sub reset_all ($class) {
-  $Holds  = 0;
-  @Queued = ();
-  return;
-}
-
 1;
 
 =encoding utf8

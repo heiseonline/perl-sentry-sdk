@@ -4,6 +4,7 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::Logger         qw(logger);
 use Sentry::Scope                    ();
+use Sentry::Internal::Process        ();
 
 # The function specs of the option functions_to_trace, validated by
 # Sentry::Options: { qualified_name => 'Pkg::sub', op => ..., description => ... },
@@ -24,6 +25,11 @@ sub setup_once ($self) {
 # Functions waiting for their module: one callback each, however often
 # init runs (CGI applications initialize per request)
 my %Pending;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_INSTALLED,
+  'Sentry::Integration::FunctionsToTrace: waiting for modules',
+  sub { %Pending = () }
+);
 
 # Per client: a later init may name further functions. Each is wrapped once
 # per process; the wrapper asks the current client whether to trace it.
@@ -61,6 +67,11 @@ sub _is_defined ($name) {
 
 # Names that are no function, warned about once per process
 my %Missing;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_WARNINGS,
+  'Sentry::Integration::FunctionsToTrace: missing ones warned about',
+  sub { %Missing = () }
+);
 
 sub _wrap ($self, $package, $function) {
   my $name = "${package}::$function";

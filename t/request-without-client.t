@@ -7,8 +7,10 @@ use Local::Scopes        qw(fresh_scopes);
 use Sentry::SDK;
 use Sentry::Instrumentation::Web::Request;
 use Sentry::Instrumentation::Web::RequestData::Env;
+use Sentry::Internal::TransactionSource;
 use Sentry::Internal::Transport::Queue;
 use Sentry::Transport::Memory;
+use Sentry::Internal::Process ();
 
 # A web integration serves requests whether the SDK has a client or not
 # (no DSN, or initialized only during a request, as
@@ -37,7 +39,7 @@ sub in_request ($cb) {
         environment => {%Env}
       ),
       name   => 'GET /hello',
-      source => 'url',
+      source => Sentry::Internal::TransactionSource::URL,
     );
     my @result = $cb->($request);
     $request->finish(200)->release;
@@ -56,7 +58,7 @@ sub scope_data ($scope) {
 
 describe 'A request without client' => sub {
   before each => sub { fresh_scopes() };
-  after each => sub { Sentry::Internal::Transport::Queue->reset_all };
+  after each => sub { Sentry::Internal::Process->reset_for_tests };
 
   it 'keeps the data set in it to itself' => sub {
     in_request(sub ($) {
@@ -240,7 +242,7 @@ describe
     };
 
     after all => sub {
-      Sentry::Internal::Transport::Queue->reset_all;
+      Sentry::Internal::Process->reset_for_tests;
       Sentry::SDK->close;
     };
 

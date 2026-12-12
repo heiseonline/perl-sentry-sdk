@@ -3,6 +3,7 @@ use Sentry::Internal::Base;
 
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::Route          qw(route_of_pattern);
+use Sentry::Internal::Process        ();
 
 # CGI::Application::Dispatch does not tell which rule of its table matched.
 # _parse_path, which subclasses override with a syntax of their own (as
@@ -19,6 +20,9 @@ my %Route = (matched_by => {});
 
 # The integration installing this
 my $Owner;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_RUNTIME,
+  __PACKAGE__, sub { %Route = (matched_by => {}) });
 
 sub route ($class) { return $Route{running} }
 

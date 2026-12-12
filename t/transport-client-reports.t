@@ -4,7 +4,8 @@ use Local::Spec;
 
 use Sentry::Internal::JSON qw(encode_json);
 use Sentry::Test::Clock;
-use Sentry::Internal::Transport::ClientReports;
+use Sentry::Internal::DataCategory;
+use Sentry::Internal::Transport::ClientReports qw(BEFORE_SEND SAMPLE_RATE);
 
 use constant EPOCH => 1_767_225_600;
 
@@ -16,8 +17,9 @@ describe 'Sentry::Internal::Transport::ClientReports' => sub {
 
   it 'takes the discards as one report item and forgets them' => sub {
     my $reports = Sentry::Internal::Transport::ClientReports->new;
-    $reports->record(sample_rate => 'span', 3)
-      ->record(before_send => 'error');
+    $reports->record(SAMPLE_RATE,
+      Sentry::Internal::DataCategory::SPAN->value, 3)
+      ->record(BEFORE_SEND, Sentry::Internal::DataCategory::ERROR->value);
 
     is_deeply [$reports->take_item->payload, $reports->is_empty],
       [
@@ -35,7 +37,9 @@ describe 'Sentry::Internal::Transport::ClientReports' => sub {
   # client-reports.mdx, envelope-item: "Size limit: 4 KiB"
   it 'keeps a report item within 4 KiB, the rest for the next one' => sub {
     my $reports = Sentry::Internal::Transport::ClientReports->new;
-    $reports->record(sprintf('reason_%03d', $_), 'error', $_) for 1 .. 100;
+    $reports->record(sprintf('reason_%03d', $_),
+      Sentry::Internal::DataCategory::ERROR->value, $_)
+      for 1 .. 100;
     my $first  = $reports->take_item;
     my $second = $reports->take_item;
 

@@ -68,7 +68,13 @@ sub server ($class) {
 # A forked child is told anew whether it serves requests
 Sentry::Internal::Process->register_reset(
   Sentry::Internal::Process::RESET_RUNTIME,
-  __PACKAGE__, sub { undef $Server });
+  __PACKAGE__,
+  sub { undef $Server },
+  tests => sub {
+    undef $_ for $Server, $Web;
+    %Ignored_after_server = ();
+  }
+);
 
 # The values of %SIG when the SDK was loaded, before any server ran: a
 # server that sets its handlers with local (Mojo::Server::Prefork,
@@ -142,10 +148,10 @@ sub load_directory ($class) {
   return $Load_directory;
 }
 
-# For tests
+# TODO: goes once t/lib/Local/SenderProcess.pm, which the change of the
+# sender's protocol rewrites, calls Sentry::Internal::Process->reset_for_tests
 sub reset ($class) {
-  ($Server, $Web) = (undef, undef);
-  %Ignored_after_server = ();
+  Sentry::Internal::Process->reset_for_tests;
   return;
 }
 
@@ -215,6 +221,6 @@ changed its directory.
 
 =head2 reset
 
-For tests.
+For tests: L<Sentry::Internal::Process/reset_for_tests>, which replaces it.
 
 =cut

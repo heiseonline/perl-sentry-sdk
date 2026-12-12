@@ -11,6 +11,7 @@ use Sentry::Env                            ();
 use Sentry::DSN                            ();
 use Sentry::Internal::ApiAttribute         qw(parse_environment parse_release);
 use Sentry::Internal::Logger               qw(logger);
+use Sentry::Internal::Process              ();
 use Sentry::Internal::Release              ();
 use Sentry::Internal::StatusCodes          ();
 use Sentry::Internal::Tracing::IgnoreSpans ();
@@ -223,6 +224,11 @@ sub callback_names ($package) {
 # reported once per process. While debugging, dying is what gets it fixed.
 {
   my %warned;
+  Sentry::Internal::Process->register_test_reset(
+    Sentry::Internal::Process::RESET_WARNINGS,
+    'Sentry::Options: unknown options warned about',
+    sub { %warned = () }
+  );
 
   sub _report_unknown ($given, $debug) {
     my @unknown = sort grep { !exists $VALIDATORS{$_} } keys $given->%*;

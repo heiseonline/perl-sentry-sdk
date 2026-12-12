@@ -12,6 +12,7 @@ use Sentry::Internal::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Internal::Transport::Queue;
+use Sentry::Internal::Process ();
 
 # A process of its own: no application here loads
 # CGI::Application::Plugin::Sentry, as in applications that cannot be changed
@@ -1280,12 +1281,12 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
 describe 'Sentry::Integration::CGIApplication as PSGI application' => sub {
   before each => sub {
+    Sentry::Internal::Process->reset_for_tests;
     $transport = Sentry::Transport::Memory->new;
     Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
-    Sentry::Internal::Runtime->reset;
   };
 
-  after each => sub { Sentry::Internal::Runtime->reset };
+  after each => sub { Sentry::Internal::Process->reset_for_tests };
 
   my $call = sub ($app, %env) {
     my (undef, undef, $response) = capture {

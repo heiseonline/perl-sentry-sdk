@@ -1,10 +1,11 @@
 package Sentry::Internal::Logger;
 use Sentry::Internal::Base -base;
 
-use Exporter                qw(import);
-use List::Util              qw(any);
-use Sentry::Internal::Clock ();
-use Sentry::Env             ();
+use Exporter                  qw(import);
+use List::Util                qw(any);
+use Sentry::Internal::Clock   ();
+use Sentry::Internal::Process ();
+use Sentry::Env               ();
 
 our @EXPORT_OK = qw(logger);
 
@@ -112,7 +113,16 @@ sub set_debug ($self, $debug) {
   return;
 }
 
+# For tests: what keeps memory bounded is not to be seen otherwise
+sub remembered_lines ($self) {
+  my @lines = sort keys $self->_last_reported->%*;
+  return @lines;
+}
+
 my $Instance;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_WARNINGS,
+  __PACKAGE__, sub { undef $Instance });
 
 sub logger() {
   $Instance //= Sentry::Internal::Logger->new;
@@ -135,5 +145,12 @@ a CGI request) per context, and warnings and errors, repeated ones at most
 once a minute unless debugging. Enabled with L<Sentry::SDK/"debug"> or
 C<SENTRY_DEBUG>. C<is_logging($context)> tells whether debug messages of a
 context are printed, for messages that cost to make or are said once.
+
+=head1 FOR TESTS
+
+=head2 remembered_lines
+
+The warnings and errors it remembers having printed lately, sorted: those
+it keeps quiet when repeated.
 
 =cut

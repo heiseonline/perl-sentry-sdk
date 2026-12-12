@@ -129,7 +129,7 @@ sub _patch_alias ($self, $module, $name, $method) {
         sub ($) { $orig->(@args) },
         sub ($span, $error, @result) {
           $span->set_status(Sentry::Internal::SpanStatus::ERROR)
-            if $span && _failed(@result);
+            if $span && is_failure(@result);
         },
       );
     }
@@ -146,7 +146,7 @@ sub _description ($scrubber, $name, $method, @args) {
 
 sub _details ($scrubber, $name, $method, @args) {
   if (_FILE_METHODS->{$method}) {
-    return map { _file($scrubber, $_) // () } _files(@args);
+    return map { file_in_description($scrubber, $_) // () } _files(@args);
   }
   return $args[0] if $name =~ /\Amogrify(?:image)?\z/i && _is_name($args[0]);
   return;
@@ -157,10 +157,10 @@ sub _details ($scrubber, $name, $method, @args) {
 # only with send_default_pii. The path of a URL names files and people as
 # well: of a URL, scheme and host stay.
 # Spec: foundations/client/data-collection/#file-path-collection
-sub _file ($scrubber, $name) {
+sub file_in_description ($scrubber, $name) {
   if (my ($scheme, $host, $path)
     = $name =~ m{\A([a-z][a-z0-9+.-]*)://(?:[^/?#@]*@)?([^/?#]*)([^?#]*)}i) {
-    return _file($scrubber, $path) if lc $scheme eq 'file';
+    return file_in_description($scrubber, $path) if lc $scheme eq 'file';
     return "$scheme://$host/" . ($scrubber->file_name($path) // '');
   }
   return $name if $name eq '-';    # standard input or output
@@ -170,7 +170,7 @@ sub _file ($scrubber, $name) {
     return $name if _PSEUDO_FORMATS->{ lc $format };
     return "$format:" . ($scrubber->send_default_pii ? $argument : FILTERED)
       if _TEXT_FORMATS->{ lc $format };
-    return "$format:" . (_file($scrubber, $argument) // '');
+    return "$format:" . (file_in_description($scrubber, $argument) // '');
   }
 
   my ($path, $suffix) = $name =~ /\A(.*?)(\[[0-9x,+\-%!<>^\@#.]*\])?\z/s;
@@ -192,7 +192,7 @@ sub _is_name ($value) {
   return defined $value && !ref $value && length $value;
 }
 
-sub _failed (@result) {
+sub is_failure (@result) {
   return
     any { _is_name($_) && /\AException ([0-9]+)/ && $1 >= _ERROR_CODE } @result;
 }
@@ -256,6 +256,23 @@ C<libgraphics-magick-perl>).
 =head1 ATTRIBUTES
 
 See L<Sentry::Integration::Base/"ATTRIBUTES">.
+
+=head1 FOR TESTS
+
+For the SDK's own tests; not for applications.
+
+=head2 file_in_description
+
+  Sentry::Integration::ImageMagick::file_in_description($scrubber, $name);
+
+How a span names the file C<$name> as ImageMagick reads it, with the
+L<Sentry::DataScrubber> C<$scrubber>; undef if it names none.
+
+=head2 is_failure
+
+  Sentry::Integration::ImageMagick::is_failure(@result);
+
+Whether what a method returned reports an error, not a warning.
 
 =head1 METHODS
 

@@ -10,6 +10,7 @@ use Sentry::Internal::Integration;
 use Sentry::Integration::Base;
 use Sentry::Scope;
 use Sentry::SDK;
+use Sentry::Internal::Process ();
 
 {
 
@@ -105,7 +106,7 @@ describe 'disabled_integrations' => sub {
 
 describe 'An integration' => sub {
   before each => sub {
-    Sentry::Internal::Integration->reset_installed;
+    Sentry::Internal::Process->reset_for_tests;
   };
 
   it 'is installed once per process and set up for every client' => sub {

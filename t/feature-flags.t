@@ -10,6 +10,7 @@ use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
 use Sentry::Tracing::Span;
+use Sentry::Internal::Process ();
 
 sub flags (@pairs) {
   my @entries;
@@ -100,7 +101,7 @@ describe 'Sentry::FeatureFlags' => sub {
       );
       my @warnings = map {
         my ($flag, $result) = $_->@*;
-        logger->_last_reported({});
+        Sentry::Internal::Process->reset_for_tests;
         stderr_of { $flags->set($flag, $result) };
       } @rejected;
 
@@ -188,7 +189,7 @@ describe 'Sentry::Tracing::Span->set_flag' => sub {
 
   it 'rejects results that are no booleans' => sub {
     my $child = Sentry::Tracing::Span->new(_root => $span);
-    logger->_last_reported({});
+    Sentry::Internal::Process->reset_for_tests;
     my $warning
       = stderr_of { $child->set_flag(a => 'off')->set_flag(b => !!1) };
 
@@ -290,7 +291,7 @@ describe 'Feature flags of scopes' => sub {
   it 'add_feature_flag warns once for a result that is no boolean' => sub {
     my $span  = Sentry::SDK->start_span({ name => 'flagged' });
     my $child = Sentry::SDK->start_span({ name => 'work' });
-    logger->_last_reported({});
+    Sentry::Internal::Process->reset_for_tests;
     my $warning = stderr_of { Sentry::SDK->add_feature_flag(a => 'off') };
     $child->end;
     $span->end;

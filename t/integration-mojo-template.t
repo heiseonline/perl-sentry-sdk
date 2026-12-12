@@ -19,7 +19,8 @@ use Sentry::Internal::Stacktrace::Origin;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
-use Sentry::Instrumentation::Patcher qw(restore_all);
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Internal::Process        ();
 
 my $template_dir = tempdir(CLEANUP => 1);
 my %templates    = (
@@ -129,7 +130,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   };
 
   after each => sub {
-    restore_all();
+    Sentry::Internal::Process->reset_for_tests;
   };
 
   # A partial per row of a list would make a span per row telling nothing
@@ -412,7 +413,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     my %templates = ('Mojo::Template::Sandbox::f00' => {});
     is_deeply [
       map {
-        Sentry::Integration::MojoTemplate::_rewritten_frame(\%templates, $_)
+        Sentry::Integration::MojoTemplate::rewritten_frame(\%templates, $_)
           ->[3]
       } ['Other', 'file', 1, 'Mojo::Template::Sandbox::f00::url_for'],
       ['Other', 'file', 2, 'Mojo::Template::Sandbox::f00X::url_for'],

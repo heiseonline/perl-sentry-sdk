@@ -33,6 +33,17 @@ fieldhash my %Wrapped;
 # The types of objects, see record_type
 fieldhash my %Type_of_object;
 
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_TELEMETRY,
+  __PACKAGE__,
+  sub {
+    @Entries        = ();
+    %By_reference   = ();
+    %Wrapped        = ();
+    %Type_of_object = ();
+  }
+);
+
 # Frames in caller() layout, innermost (the die) first. $variables returns
 # the variables of the frames (see Sentry::Internal::Stacktrace::LocalVariables): only
 # called for a new throw, a rethrow keeps those of the original one.
@@ -219,14 +230,6 @@ sub _entry_for ($exception) {
 
 sub _entry_for_message ($message) {
   return first { $_->{message} eq $message } @Entries;
-}
-
-sub clear ($package) {
-  @Entries        = ();
-  %By_reference   = ();
-  %Wrapped        = ();
-  %Type_of_object = ();
-  return;
 }
 
 # Catching needs an eval, so a rethrow happens further out than the original

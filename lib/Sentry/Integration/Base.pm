@@ -4,6 +4,7 @@ use Sentry::Internal::Base -base;
 use Sentry::Instrumentation          ();
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::Logger         qw(logger);
+use Sentry::Internal::Process        ();
 use Sentry::Scope                    ();
 use Sentry::Internal::SdkIo          qw(is_sdk_io);
 
@@ -93,6 +94,15 @@ my %Disabled;
 # module they patch was loaded
 my %Active;
 
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_INSTALLED,
+  __PACKAGE__,
+  sub {
+    %Disabled = ();
+    %Active   = ();
+  }
+);
+
 # Wraps $package::$method as soon as $module is loaded, if the module
 # provides what the integration relies on (see `incompatibility`). The
 # wrapper is only called while the current client has this integration
@@ -180,12 +190,6 @@ sub activate ($self) {
 # in sdk.integrations
 sub is_active ($self) {
   return !!$Active{ ref $self || $self } && !$self->is_disabled;
-}
-
-# For tests
-sub reset_disabled ($package) {
-  %Disabled = ();
-  return;
 }
 
 # A description of the methods missing of [$class, @methods], if any
@@ -518,15 +522,5 @@ The class of L</instrumentation>: L<Sentry::Instrumentation> by default,
 the one of its family for an integration of HTTP clients
 (L<Sentry::Instrumentation::HttpClient>) or databases
 (L<Sentry::Instrumentation::Db>). L</instrumentation> loads it.
-
-=head1 FOR TESTS
-
-For the SDK's own tests; not for applications.
-
-=head2 reset_disabled
-
-  Sentry::Integration::Base->reset_disabled;
-
-Forgets which integrations were disabled.
 
 =cut

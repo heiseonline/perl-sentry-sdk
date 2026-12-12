@@ -1,7 +1,7 @@
 package Mock::Sentry::Client;
 use Sentry::Internal::Base -base;
 
-has [qw(_captured_message)];
+has [qw(last_captured)];
 
 # The events of capture_event, oldest first
 has captured_events => sub { [] };
@@ -47,19 +47,19 @@ sub capture_message (
   $hint  = undef,
   $scope = undef
 ) {
-  $self->_captured_message(
+  $self->last_captured(
     { message => $message, level => $level, hint => $hint, scope => $scope });
   return $self->event_id;
 }
 
 sub capture_event ($self, $event, $hint = undef, $scope = undef) {
   push $self->captured_events->@*, $event;
-  $self->_captured_message({ event => $event, hint => $hint, scope => $scope });
+  $self->last_captured({ event => $event, hint => $hint, scope => $scope });
   return $self->event_id;
 }
 
 sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
-  $self->_captured_message({
+  $self->last_captured({
     exception => $exception, hint => $hint, scope => $scope });
   return $self->event_id;
 }

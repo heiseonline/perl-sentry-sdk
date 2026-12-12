@@ -9,6 +9,7 @@ use Sentry::Scope                       ();
 use Sentry::SDK                         ();
 use Sentry::Internal::Stacktrace        ();
 use Sentry::Internal::Try               qw(try_catch);
+use Sentry::Internal::Process           ();
 
 # What init loads: preforking servers load the application in their
 # manager, the plugin initializes the SDK at the first request of each
@@ -21,8 +22,17 @@ Sentry::Internal::Stacktrace->register_frame_filter(__PACKAGE__,
 # At load time, as applications often load plugins without calling import
 # (`use ... qw()`). The integration instruments every application of the
 # process; the plugin adds the initialization from sentry_options.
-Sentry::Integration::CGIApplication->instrument_for_plugin(
-  sub ($c) { _init_once($c->param('sentry_options')) });
+sub _instrument () {
+  Sentry::Integration::CGIApplication->instrument_for_plugin(
+    sub ($c) { _init_once($c->param('sentry_options')) });
+  return;
+}
+_instrument();
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_LOADED,
+  'CGI::Application::Plugin::Sentry: loaded',
+  \&_instrument
+);
 
 # Persistent processes (FastCGI, mod_perl) run cgiapp_init for every request.
 # The environment counts, too: web servers may pass SENTRY_* variables with
@@ -37,6 +47,15 @@ Sentry::Integration::CGIApplication->instrument_for_plugin(
   # request's root span started before _prerun), as before the client kept
   # its options: those of the latest request
   my %latest;
+
+  Sentry::Internal::Process->register_test_reset(
+    Sentry::Internal::Process::RESET_RUNTIME,
+    __PACKAGE__,
+    sub {
+      undef $initialized_with;
+      %latest = ();
+    }
+  );
 
   sub _init_once ($options) {
     # Every application of the process gets the plugin. One without options
@@ -89,6 +108,11 @@ sub _turn_off ($previous) {
 # Once per process and error, loud also without debug
 {
   my %reported;
+  Sentry::Internal::Process->register_test_reset(
+    Sentry::Internal::Process::RESET_WARNINGS,
+    'CGI::Application::Plugin::Sentry: failed inits reported',
+    sub { %reported = () }
+  );
 
   sub _report_failed_init ($error) {
     $error =~ s/ at \S+ line \d+\.\n\z//;

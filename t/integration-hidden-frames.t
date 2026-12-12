@@ -56,7 +56,7 @@ my $Has_log4perl = eval {
 
   # Frames filtered while recorded
   sub filtered ($self) {
-    $main::Seen = main::_comparable(
+    $main::Seen = main::comparable(
       Devel::StackTrace->new(
         filter_frames_early => 1,
         ignore_package      => 'My::CGIApp'
@@ -126,7 +126,7 @@ sub observe () {
     $seen{log4perl} = $buffer->buffer;
     $buffer->clear;
   }
-  $main::Seen = { map { ($_ => _comparable($seen{$_})) } keys %seen };
+  $main::Seen = { map { ($_ => comparable($seen{$_})) } keys %seen };
   return;
 }
 
@@ -135,8 +135,8 @@ sub _without_addresses ($text) {
 }
 
 # The frames from the request helper (see below) on differ per test
-sub _comparable ($seen) {
-  return [map { _comparable($_) } $seen->@*] if ref $seen eq 'ARRAY';
+sub comparable ($seen) {
+  return [map { comparable($_) } $seen->@*] if ref $seen eq 'ARRAY';
   return _without_addresses($seen) =~ s/^[^\n]*\bmain::\w+_request\b.*\z//mrs;
 }
 

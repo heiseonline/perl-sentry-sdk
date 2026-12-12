@@ -37,7 +37,7 @@ sub with_client () {
   return;
 }
 with_client();
-$integration->_send_due_interval(0.1);
+$integration->send_due_interval(0.1);
 $integration->setup_once;
 
 # The tag "unit" of the isolation scope in effect, e.g. in a callback
@@ -374,7 +374,7 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
       };
 
       $client_with->(0.5);
-      Sentry::Integration::AnyEvent::_check_due_after(5, $new_timer);
+      Sentry::Integration::AnyEvent::check_due_after(5, $new_timer);
       $fire->();
       $client_with->(10);
       $fire->();

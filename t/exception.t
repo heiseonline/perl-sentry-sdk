@@ -13,9 +13,10 @@ use Sentry::Scope;
 use Mock::Sentry::Transport::HTTP;
 
 use Exception::Class ('My::Exception::Class');
-use Local::Capture qw(stderr_of);
-use Local::Mock    qw(spy);
-use POSIX          ();
+use Local::Capture            qw(stderr_of);
+use Local::Mock               qw(spy);
+use POSIX                     ();
+use Sentry::Internal::Process ();
 
 # Mojolicious is optional
 my $Has_mojolicious = eval { require Mojo::Exception; 1 };
@@ -272,7 +273,7 @@ describe 'Sentry::Internal::Exception' => sub {
     # Text of the application may end like a place, too: only one of the
     # stack it was thrown with is known to be the place
     describe 'without a place without dot of its frames' => sub {
-      before each => sub { Sentry::Internal::Stacktrace::Registry->clear };
+      before each => sub { Sentry::Internal::Process->reset_for_tests };
 
       # The value of the string thrown with the frames
       my $value_of = sub ($thrown, $frames) {
@@ -391,7 +392,7 @@ describe 'Sentry::Internal::Exception' => sub {
     };
 
     describe 'of hostile messages' => sub {
-      my $max = Sentry::Internal::Exception->_MAX_MESSAGE_LENGTH;
+      my $max = 65_536;    # characters taken of a message
 
       it 'cuts them' => sub {
         my $value
@@ -563,7 +564,7 @@ DUMP
     };
 
     it 'of a string recorded by the DieHandler integration' => sub {
-      Sentry::Internal::Stacktrace::Registry->clear;
+      Sentry::Internal::Process->reset_for_tests;
       Sentry::Internal::Stacktrace::Registry->record("recorded\n",
         [['main', 'x', 1, 'f']]);
 
@@ -580,7 +581,7 @@ DUMP
       # The SDK saw the die; the method of a class it knows nothing about
       # may rebuild the stack from text and miss the place it was thrown
       it 'are the recorded frames for an unknown class' => sub {
-        Sentry::Internal::Stacktrace::Registry->clear;
+        Sentry::Internal::Process->reset_for_tests;
         my $framed
           = My::Framed->new(frames => [['main', 'other.pl', 3, 'f']]);
         Sentry::Internal::Stacktrace::Registry->record($framed, $recorded);
@@ -595,7 +596,7 @@ DUMP
       # recorded frames only know as the renderer's
       it 'are its own for a Mojo::Exception' => sub {
         return pass 'needs Mojolicious' unless $Has_mojolicious;
-        Sentry::Internal::Stacktrace::Registry->clear;
+        Sentry::Internal::Process->reset_for_tests;
         my $mojo = Mojo::Exception->new('traced')->trace;
         Sentry::Internal::Stacktrace::Registry->record($mojo, $recorded);
 
@@ -616,7 +617,7 @@ DUMP
         # subroutine on
         it 'add the recorded throw its own miss' => sub {
           return pass 'needs Mojolicious' unless $Has_mojolicious;
-          Sentry::Internal::Stacktrace::Registry->clear;
+          Sentry::Internal::Process->reset_for_tests;
           my $mojo = Mojo::Exception->new('thrown')->frames([[@$call_site]]);
           Sentry::Internal::Stacktrace::Registry->record($mojo,
             [$die_site, $throw_site, $call_site]);
@@ -629,7 +630,7 @@ DUMP
 
         it 'are its own if they start at the throw' => sub {
           return pass 'needs Mojolicious' unless $Has_mojolicious;
-          Sentry::Internal::Stacktrace::Registry->clear;
+          Sentry::Internal::Process->reset_for_tests;
           my $mojo = Mojo::Exception->new('thrown')
             ->frames([[@$throw_site], [@$call_site]]);
           Sentry::Internal::Stacktrace::Registry->record($mojo,
@@ -644,7 +645,7 @@ DUMP
         # Rethrown with die: the recorded frames start at the die
         it 'are its own if recorded where it was rethrown' => sub {
           return pass 'needs Mojolicious' unless $Has_mojolicious;
-          Sentry::Internal::Stacktrace::Registry->clear;
+          Sentry::Internal::Process->reset_for_tests;
           my $mojo = Mojo::Exception->new('thrown')->frames([[@$call_site]]);
           Sentry::Internal::Stacktrace::Registry->record($mojo,
             [['main', 'app.pl', 3, 'main::__ANON__'], $call_site]);
@@ -658,7 +659,7 @@ DUMP
         # A subclass throwing as Mojolicious did
         it 'leave out the code of its class' => sub {
           return pass 'needs Mojolicious' unless $Has_mojolicious;
-          Sentry::Internal::Stacktrace::Registry->clear;
+          Sentry::Internal::Process->reset_for_tests;
           my $mojo
             = My::MojoException->new('thrown')->frames([[@$call_site]]);
           Sentry::Internal::Stacktrace::Registry->record($mojo,
@@ -672,7 +673,7 @@ DUMP
       };
 
       it 'are the recorded frames if its stack trace has none' => sub {
-        Sentry::Internal::Stacktrace::Registry->clear;
+        Sentry::Internal::Process->reset_for_tests;
         my $both = My::FramedAndTraced->new(
           frames => [['main', 'other.pl', 3, 'f']],
           trace  => My::Broken::Trace->new,
@@ -686,7 +687,7 @@ DUMP
     };
 
     describe 'of an object with a frames method not seen thrown' => sub {
-      before each => sub { Sentry::Internal::Stacktrace::Registry->clear };
+      before each => sub { Sentry::Internal::Process->reset_for_tests };
 
       it 'are those of the method' => sub {
         my $framed
@@ -717,7 +718,7 @@ DUMP
     };
 
     it 'survives an isa method that dies' => sub {
-      Sentry::Internal::Stacktrace::Registry->clear;
+      Sentry::Internal::Process->reset_for_tests;
       my $odd = My::OddIsa->new;
       Sentry::Internal::Stacktrace::Registry->record($odd,
         [['main', 'x', 1, 'f']]);
@@ -727,7 +728,7 @@ DUMP
     };
 
     it 'is undef if unknown' => sub {
-      Sentry::Internal::Stacktrace::Registry->clear;
+      Sentry::Internal::Process->reset_for_tests;
       is_deeply [
         map { Sentry::Internal::Exception->new(thrown => $_)->caller_frames }
           "unknown\n",
@@ -765,7 +766,7 @@ DUMP
       Sentry::Internal::Exception->new(thrown => $thrown)->is_reported;
     };
 
-    before each => sub { $registry->clear };
+    before each => sub { Sentry::Internal::Process->reset_for_tests };
 
     it 'of an object, by identity' => sub {
       my $captured = My::Plain->new;
@@ -846,7 +847,7 @@ DUMP
       cause  => sub ($) { die "broken cause\n" },
     );
 
-    before each => sub { Sentry::Internal::Stacktrace::Registry->clear };
+    before each => sub { Sentry::Internal::Process->reset_for_tests };
 
     it 'describe type, value, frames and cause of a class' => sub {
       my $adapted = My::Adapted->new(

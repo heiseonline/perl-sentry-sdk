@@ -1,10 +1,11 @@
 package Sentry::Internal::Stacktrace::Origin;
 use Sentry::Internal::Base -base;
 
-use Config     qw(%Config);
-use Cwd        ();
-use File::Spec ();
-use List::Util qw(any first);
+use Config                    qw(%Config);
+use Cwd                       ();
+use File::Spec                ();
+use List::Util                qw(any first);
+use Sentry::Internal::Process ();
 
 # Tells whether the code of a frame belongs to the application or to a
 # library, and how to name its file.
@@ -12,6 +13,9 @@ use List::Util qw(any first);
 # Detection touches the file system and is the same for every frame of the
 # process
 my $Library_dirs;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_RUNTIME,
+  __PACKAGE__, sub { undef $Library_dirs });
 
 # Perl names files relative to the working directory it had when it loaded
 # them ($0, relative @INC entries). The one at loading the SDK is the

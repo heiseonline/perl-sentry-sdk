@@ -17,6 +17,7 @@ use Sentry::Internal::Clock;
 use Sentry::Transport::Memory;
 use Tie::Hash ();
 use Try::Tiny;
+use Sentry::Internal::Process ();
 
 # Not a lexical, which would be in scope in the frames of this file
 our $Transport;
@@ -28,7 +29,7 @@ our $SDK_FAKE = dirname($INC{'Sentry/SDK.pm'}) . '/Fake.pm';
 
 sub init (%options) {
   $Transport = Sentry::Transport::Memory->new;
-  Sentry::Internal::Stacktrace::Registry->clear;
+  Sentry::Internal::Process->reset_for_tests;
   # The spec runner lives below the project root, but is no application
   # code: its frames would take the place of those of this file
   Sentry::SDK->init({

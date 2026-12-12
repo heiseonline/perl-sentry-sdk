@@ -129,6 +129,81 @@ describe 'Sentry::Internal::Process' => sub {
     };
   };
 
+  describe 'reset_for_tests' => sub {
+    my @ran;
+    my $reset = sub ($name) {
+      sub { push @ran, $name }
+    };
+    before all => sub {
+      Sentry::Internal::Process->register_test_reset(250, 'test: kept',
+        $reset->('test reset'));
+      Sentry::Internal::Process->register_reset(
+        -100,
+        'test: replaced',
+        $reset->('fork reset'),
+        tests => $reset->('test reset in its place')
+      );
+      Sentry::Internal::Process->register_reset(-50, 'test: both',
+        $reset->('fork and test reset'));
+    };
+    after all => sub {
+      Sentry::Internal::Process->register_reset(0, $_, sub { })
+        for 'test: replaced', 'test: both';
+      Sentry::Internal::Process->register_test_reset(0, 'test: kept',
+        sub { });
+    };
+
+    it 'runs the resets and the test resets by priority' => sub {
+      @ran = ();
+      Sentry::Internal::Process->reset_for_tests;
+
+      is_deeply \@ran,
+        ['test reset in its place', 'fork and test reset', 'test reset'];
+    };
+
+    it 'leaves a forked child the resets only, as before' => sub {
+      @ran = ();
+      my $child
+        = in_child(sub { Sentry::Internal::Process->detect_fork; [@ran] });
+
+      is_deeply [$child, \@ran], [['fork reset', 'fork and test reset'], []];
+    };
+
+    # One would silently take the other's place in reset_for_tests
+    it 'refuses a name of the other kind' => sub {
+      my @errors = map {
+        my ($method, $name) = $_->@*;
+        eval {
+          Sentry::Internal::Process->$method(0, $name, sub { });
+          1;
+        };
+        $@ =~ s/ at .*//sr;
+        } [register_test_reset => 'test: both'],
+        [register_reset => 'test: kept'];
+
+      is_deeply \@errors,
+        [
+          'A reset named test: both is registered already',
+          'A reset named test: kept is registered already',
+        ];
+    };
+
+    it "lets go of the process's own per-process values" => sub {
+      my ($built, @released) = (0);
+      my $value = Sentry::Internal::Process->per_process(sub { ++$built },
+        sub ($dropped) { push @released, $dropped });
+      my $id     = Sentry::Internal::Process->id;
+      my @values = ($value->get, $value->get);
+      Sentry::Internal::Process->reset_for_tests;
+
+      is_deeply [
+        @values,     \@released,
+        $value->get, Sentry::Internal::Process->id == $id
+        ],
+        [1, 1, [1], 2, !!1];
+    };
+  };
+
   describe 'per_process' => sub {
     my $built = 0;
     my $value = Sentry::Internal::Process->per_process(sub { ++$built });

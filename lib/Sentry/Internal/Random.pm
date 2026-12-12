@@ -16,8 +16,12 @@ use constant _STAT_RDEV   => 6;
 # reseeding earlier would destroy an srand() of the application.
 my $Reseed = 0;
 Sentry::Internal::Process->register_reset(
-  Sentry::Internal::Process::RESET_RUNTIME,
-  __PACKAGE__, sub { $Reseed = 1 });
+  Sentry::Internal::Process::RESET_RUNTIME, __PACKAGE__, sub { $Reseed = 1 },
+
+  # A program just started has nothing to reseed; a child that did not draw
+  # yet keeps its reseed
+  tests => sub { }
+);
 
 sub random () {
   Sentry::Internal::Process->detect_fork;

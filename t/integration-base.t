@@ -9,7 +9,8 @@ use Sentry::Integration::Base;
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Scope;
 use Sentry::SDK;
-use Sentry::Internal::SdkIo qw(as_sdk_io);
+use Sentry::Internal::SdkIo   qw(as_sdk_io);
+use Sentry::Internal::Process ();
 
 {
 
@@ -56,9 +57,7 @@ use Sentry::Internal::SdkIo qw(as_sdk_io);
 
 describe 'An integration whose preconditions fail' => sub {
   before each => sub {
-    Sentry::Instrumentation::Patcher::restore_all();
-    Sentry::Internal::Integration->reset_installed;
-    Sentry::Integration::Base->reset_disabled;
+    Sentry::Internal::Process->reset_for_tests;
   };
 
   it 'is disabled with one warning and leaves the code alone' => sub {
@@ -103,8 +102,7 @@ describe 'An integration whose preconditions fail' => sub {
 
 describe 'A patched function' => sub {
   before each => sub {
-    Sentry::Instrumentation::Patcher::restore_all();
-    Sentry::Internal::Integration->reset_installed;
+    Sentry::Internal::Process->reset_for_tests;
   };
 
   it "can assign to the caller's arguments" => sub {
@@ -134,8 +132,7 @@ describe 'A patched function' => sub {
 
 describe 'The original of a patched function' => sub {
   before each => sub {
-    Sentry::Instrumentation::Patcher::restore_all();
-    Sentry::Internal::Integration->reset_installed;
+    Sentry::Internal::Process->reset_for_tests;
   };
 
   it 'sees $! as the application left it' => sub {
@@ -152,9 +149,7 @@ describe 'The original of a patched function' => sub {
 
 describe "The SDK's own I/O" => sub {
   before each => sub {
-    Sentry::Instrumentation::Patcher::restore_all();
-    Sentry::Internal::Integration->reset_installed;
-    Sentry::Integration::Base->reset_disabled;
+    Sentry::Internal::Process->reset_for_tests;
   };
 
   it 'is left alone by patched methods' => sub {

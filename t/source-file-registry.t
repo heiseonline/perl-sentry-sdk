@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Match qw(anything is_matching);
 use Mock::Sentry::Cache;
 use File::Temp qw(tempdir);
 use Sentry::Internal::SourceFileRegistry;
@@ -19,7 +20,7 @@ describe 'Sentry::Internal::SourceFileRegistry' => sub {
 
   before each => sub {
     $cache    = Mock::Sentry::Cache->new;
-    $registry = Sentry::Internal::SourceFileRegistry->new(_cache => $cache);
+    $registry = Sentry::Internal::SourceFileRegistry->new(cache => $cache);
   };
 
   describe 'get_context_lines()' => sub {
@@ -114,7 +115,7 @@ describe 'Sentry::Internal::SourceFileRegistry' => sub {
         my $file = write_file("$dir/a.pm", "abc\n");
         $registry->get_context_lines($file, 1);
 
-        is_deeply $cache->_sizes, { $file => 4 };
+        is_matching $cache->set_calls->[-1], [$file, anything, 4];
       };
     };
 

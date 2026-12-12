@@ -3,8 +3,8 @@ use Sentry::Internal::Base -base;
 
 # Made by Sentry::Internal::Process->per_process, which loads this module
 
-has build     => sub { die 'build is required' };
-has inherited => undef;
+has build  => sub { die 'build is required' };
+has let_go => undef;
 
 sub get ($self) {
   Sentry::Internal::Process->detect_fork;
@@ -12,19 +12,20 @@ sub get ($self) {
   return $self->{value} = $self->build->();
 }
 
-# For tests: the next get builds it anew
+# Drops the value without letting go of it: the next get builds it anew
 sub clear ($self) {
   delete $self->{value};
   return $self;
 }
 
-# Called by Sentry::Internal::Process in a forked child: the parent's value, if any
-sub take_inherited ($self) {
+# Called by Sentry::Internal::Process when the value is dropped (in a forked
+# child, the parent's): the value, if any
+sub take ($self) {
   return exists $self->{value} ? delete $self->{value} : ();
 }
 
-sub let_go ($self, $inherited) {
-  $self->inherited->($inherited) if $self->inherited;
+sub release ($self, $value) {
+  $self->let_go->($value) if $self->let_go;
   return;
 }
 
@@ -44,15 +45,16 @@ Internal, see L<Sentry::Internal::Process/"per_process">.
 
 The value of this process, built when first asked for.
 
-=head2 take_inherited, let_go
+=head2 take, release
 
-Called by L<Sentry::Internal::Process> in a forked child: drops the parent's value
-and returns it (nothing if there was none), and later gives it to
-C<inherited>, if that is set.
+Called by L<Sentry::Internal::Process> when the value is dropped, in a forked
+child or by C<reset_for_tests>: C<take> drops the value and returns it
+(nothing if there was none), C<release> later gives it to C<let_go>, if
+that is set.
 
 =head2 clear
 
-Drops the value without calling C<inherited>, for tests: the next L</get>
-builds it anew.
+Drops the value without calling C<let_go>: the next L</get> builds it
+anew.
 
 =cut

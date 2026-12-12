@@ -427,7 +427,7 @@ describe 'Sentry::SDK' => sub {
       my $event_id
         = Sentry::SDK->capture_message('foo', Sentry::Severity::WARNING);
 
-      my $captured = $client->_captured_message;
+      my $captured = $client->last_captured;
       isa_ok $captured->{scope}, 'Sentry::Scope';
       is_deeply [
         $event_id, Sentry::SDK->last_event_id,
@@ -445,7 +445,7 @@ describe 'Sentry::SDK' => sub {
       my $context  = { level => Sentry::Severity::ERROR };
       my $event_id = Sentry::SDK->capture_event($event, $context);
 
-      my $captured = $client->_captured_message;
+      my $captured = $client->last_captured;
       isa_ok $captured->{scope}, 'Sentry::Scope';
       is_deeply [$event_id, $captured->@{qw(event hint)}],
         ['mock-event-id', $event, { capture_context => $context }];
@@ -456,7 +456,7 @@ describe 'Sentry::SDK' => sub {
       my $context   = { level => Sentry::Severity::WARNING };
       my $event_id  = Sentry::SDK->capture_exception($exception, $context);
 
-      my $captured = $client->_captured_message;
+      my $captured = $client->last_captured;
       isa_ok $captured->{scope}, 'Sentry::Scope';
       is_deeply [$event_id, $captured->@{qw(exception hint)}],
         ['mock-event-id', $exception, { capture_context => $context }];

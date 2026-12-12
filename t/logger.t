@@ -108,7 +108,7 @@ describe 'Sentry::Internal::Logger' => sub {
       $now += 61;
       stderr_of { $logger->error('new') };
 
-      is_deeply [keys $logger->_last_reported->%*], ['[Sentry] ERROR: new'];
+      is_deeply [$logger->remembered_lines], ['[Sentry] ERROR: new'];
     };
 
     it 'print every repetition while debugging' => sub {

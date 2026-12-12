@@ -65,7 +65,7 @@ has waited => !!0;
 
 # The proxy and the certificates of the connection, nothing of the
 # environment: neither MOJO_INSECURE nor MOJO_CA_FILE nor MOJO_MAX_REDIRECTS
-has _http => sub ($self) {
+has user_agent => sub ($self) {
   my $connection = $self->connection;
   my $proxy      = $connection->proxy;
   my $ua         = Mojo::UserAgent->new(
@@ -130,6 +130,14 @@ my $Loop = Sentry::Internal::Process->per_process(
 my $Last_id = 0;
 my ($Loop_api_checked, $Client_api_checked);
 my $Unusable;    # why the blocking delivery sends everything
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_RUNTIME,
+  __PACKAGE__,
+  sub {
+    $Last_id = 0;
+    undef $_ for $Unusable, $Loop_api_checked, $Client_api_checked;
+  }
+);
 
 # Mojo::IOLoop->reset drops the requests without calling back. Mojolicious
 # 8.0 does not tell (no reset event); there they are counted until their
@@ -168,16 +176,6 @@ sub _on_reset ($loop) {
   my $requests = $Requests->get;
   $Requests->clear;
   _give_up($requests, keys $requests->%*);
-  return;
-}
-
-# For tests: forgets everything this process learned
-sub reset_process_state ($package) {
-  $Requests->clear;
-  $Loop->clear;
-  undef $Unusable;
-  undef $Loop_api_checked;
-  undef $Client_api_checked;
   return;
 }
 
@@ -345,7 +343,7 @@ sub _headers ($request) {
 # (Sentry::Internal::Transport::Retry), on a timer: the loop goes on meanwhile. It
 # stays pending until it is done.
 sub _post ($self, $request, $headers, $pending, $id) {
-  $self->_http->post(
+  $self->user_agent->post(
     $request->url => {%$headers},
     $request->body,
     sub ($ua, $tx) {
@@ -395,7 +393,7 @@ sub _schedule_retry ($self, $request, $headers, $pending, $id, $response) {
     retry_at => Sentry::Internal::Deadline->after($pause),
     failed   => $response,
   };
-  $self->_later($pause,
+  $self->retry_timer($pause,
     sub { $self->_retry($request, $headers, $pending, $id, $response) });
   return !!1;
 }
@@ -427,7 +425,7 @@ sub _is_pending ($pending, $id) {
 # On the reactor: Sentry::Integration::MojoIOLoop holds back the timers of
 # Mojo::IOLoop at exit, when the SDK runs the loop to finish sending, and
 # would bind them to the application's scopes
-sub _later ($self, $seconds, $cb) {
+sub retry_timer ($self, $seconds, $cb) {
   Mojo::IOLoop->singleton->reactor->timer($seconds => $cb);
   return;
 }
@@ -553,5 +551,10 @@ Certificates are verified: C<insecure> is off whatever C<MOJO_INSECURE>
 says. Mojolicious versions with C<tls_options> get the verification mode
 explicitly; with older ones it is IO::Socket::SSL's default for clients,
 which an application can change with C<IO::Socket::SSL::set_defaults>.
+
+C<user_agent> is the L<Mojo::UserAgent> it posts with, made of the
+connection unless given. C<retry_timer($seconds, $cb)> pauses before a retry, on
+a timer of the reactor, which L<Sentry::Integration::MojoIOLoop> does not
+hold back at exit.
 
 =cut

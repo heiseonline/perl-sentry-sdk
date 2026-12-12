@@ -5,6 +5,7 @@ use Scalar::Util                  qw(blessed);
 use Sentry::Internal::Integration ();
 use Sentry::Integration::Base     ();
 use Sentry::Internal::Logger      qw(logger);
+use Sentry::Internal::Process     ();
 
 # The integrations of a client, in the order of the options: the defaults,
 # each replaced by a custom instance of the same class (that is how
@@ -43,6 +44,9 @@ sub from_options ($class, $options) {
 # request.
 {
   my %warned;
+  Sentry::Internal::Process->register_test_reset(
+    Sentry::Internal::Process::RESET_WARNINGS,
+    __PACKAGE__, sub { %warned = () });
 
   sub _warn_about_unknown_disabled ($disabled, @custom_classes) {
     my %known

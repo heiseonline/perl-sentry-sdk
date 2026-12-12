@@ -27,6 +27,7 @@ use Sentry::Scope;
 use Sentry::Transport::Http;
 use Sentry::Internal::Transport::Delivery::Mojo;
 use Sentry::Internal::Transport::Queue;
+use Sentry::Internal::Process ();
 
 my $integration = Sentry::Integration::MojoIOLoop->new;
 $integration->setup_once;
@@ -152,7 +153,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
     # retry, also while the SDK sends at exit
     it 'but the timers of the SDK, before retrying a request' => sub {
       my @ran;
-      Sentry::Internal::Transport::Delivery::Mojo->new->_later(
+      Sentry::Internal::Transport::Delivery::Mojo->new->retry_timer(
         0 => sub { push @ran, 'retry' });
 
       stub('Sentry::Internal::AtExit', 'is_exiting', sub {1});
@@ -576,8 +577,8 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
 
     before each => sub {
       $previous = $SIG{__DIE__};
-      Sentry::Internal::Stacktrace::Registry->clear;
-      Sentry::Integration::DieHandler->new->setup_once;
+      Sentry::Internal::Process->reset_for_tests;
+      $_->setup_once for $integration, Sentry::Integration::DieHandler->new;
     };
 
     after each => sub { $SIG{__DIE__} = $previous };
@@ -701,7 +702,8 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
       stderr_of { Sentry::Integration::MojoIOLoop->disable('test') };
       my $warnings = $warnings_of_failing_timer->();
-      Sentry::Integration::Base->reset_disabled;
+      Sentry::Internal::Process->reset_for_tests;
+      $integration->setup_once;
 
       is_deeply [scalar $warnings->@*, $transport->events_sent], [1, []];
     };
@@ -854,9 +856,9 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       my $sender = Mock::Sentry::Delivery->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
         transport => Sentry::Transport::Http->new(
-          dsn       => Sentry::DSN->parse('https://key@example.com/1')->value,
-          _delivery => $sender,
-          _loop_delivery => $sender->loop,
+          dsn      => Sentry::DSN->parse('https://key@example.com/1')->value,
+          delivery => $sender,
+          loop_delivery => $sender->loop,
         ),
         _options => { integrations => [$integration] }
       ));

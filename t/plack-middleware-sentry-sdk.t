@@ -18,7 +18,8 @@ use Sentry::Test::Clock;
 use Sentry::Transport::Http;
 use Sentry::Transport::Memory;
 use Sentry::Internal::Transport::Queue;
-use Scalar::Util qw(weaken);
+use Scalar::Util              qw(weaken);
+use Sentry::Internal::Process ();
 
 my $transport;
 my @held;    # whether sending was held at points of interest
@@ -211,7 +212,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
   };
 
   after each => sub {
-    Sentry::Internal::Transport::Queue->reset_all;
+    Sentry::Internal::Process->reset_for_tests;
   };
 
   # Requests are the release health of a server, not its processes
@@ -630,9 +631,9 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       $sender = Mock::Sentry::Delivery->new;
       Sentry::SDK->init({
         transport => Sentry::Transport::Http->new(
-          dsn       => Sentry::DSN->parse('https://key@example.com/1')->value,
-          _delivery => $sender,
-          _loop_delivery    => $sender->loop,
+          dsn      => Sentry::DSN->parse('https://key@example.com/1')->value,
+          delivery => $sender,
+          loop_delivery     => $sender->loop,
           background_sender => 0,
         ),
         traces_sample_rate => 1,

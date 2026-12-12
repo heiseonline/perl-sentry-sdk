@@ -7,12 +7,12 @@ BEGIN {
 }
 
 use Local::FakeServer;
+use Local::Mock     qw(stub);
 use Local::Client   qw(init_db_client);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Integration::NetLDAP;
 use Sentry::Scope;
-use Sentry::Tracing::Span;
 use Sentry::Transport::Memory;
 
 Sentry::Integration::NetLDAP->new->setup_once;
@@ -91,18 +91,15 @@ describe 'Sentry::Integration::NetLDAP' => sub {
 
   it 'masks filters without outer parentheses or not parsed' => sub {
     $ldap->search(base => 'dc=example,dc=com', filter => $_)
-      for 'uid=jane', '&(uid=jane)(cn=J*)';
+      for 'uid=jane', '&(uid=jane)(cn=J*)', '(uid=jane', '(cn=a)b=c)';
 
     is_deeply [map { $_->{name} } children($span)],
       [
         'search dc=example,dc=com (uid=?)',
-        'search dc=example,dc=com (&(uid=?)(cn=?))'
+        'search dc=example,dc=com (&(uid=?)(cn=?))',
+        'search dc=example,dc=com ?',
+        'search dc=example,dc=com ?',
       ];
-    is_deeply [
-      map { Sentry::Integration::NetLDAP::_masked_filter($_) } '(uid=jane',
-      '(cn=a)b=c)'
-      ],
-      ['?', '?'];
   };
 
   it 'records the server and the result' => sub {
@@ -184,13 +181,17 @@ describe 'Sentry::Integration::NetLDAP' => sub {
       [49, [['bind cn=*,dc=example,dc=com', 'error']]];
   };
 
-  it 'leaves the status open without a result code' => sub {
-    my $unknown = Sentry::Tracing::Span->new;
-    my $before  = $unknown->get_attributes;
-    Sentry::Integration::NetLDAP::_set_result($unknown, undef);
+  it 'ends without the result of a message that has no code' => sub {
+    stub('Net::LDAP::Message', 'code', sub ($) {undef});
+    $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
 
-    is_deeply [$unknown->has_status, $unknown->get_attributes],
-      [!!0, $before];
+    is_deeply [map { [$_->{status}, sort keys attributes_of($_)->%*] }
+        children($span)],
+      [[
+        'ok',             'db.operation.name',
+        'db.query.text',  'db.system.name',
+        'server.address', 'server.port'
+      ]];
   };
 
   it 'adds breadcrumbs' => sub {

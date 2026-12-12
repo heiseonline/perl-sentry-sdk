@@ -14,6 +14,7 @@ use Sentry::Internal::Transport::ClientReports qw(NO_PARENT_SPAN);
 use Sentry::Internal::Try                      qw(try_catch);
 use Sentry::Internal::DataCategory             ();
 use Sentry::Internal::SpanStatus               ();
+use Sentry::Internal::Process                  ();
 
 # Its frames sit between the application and the code it calls: carp,
 # croak and DBIx::Class report the application's frames, as without the SDK
@@ -65,6 +66,9 @@ sub _parent_span_of ($self, $span_context, $spans = 1) {
 # op and origin: it is the same code over and over.
 {
   my %reported;
+  Sentry::Internal::Process->register_test_reset(
+    Sentry::Internal::Process::RESET_WARNINGS,
+    __PACKAGE__, sub { %reported = () });
 
   sub _report_no_parent ($self, $span_context) {
     my ($op, $origin)

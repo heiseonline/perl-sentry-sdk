@@ -27,6 +27,7 @@ use Mojo::IOLoop;
 use Mojo::Promise;
 use Scalar::Util 'weaken';
 use Test::Mojo;
+use Sentry::Internal::Process ();
 
 # Whether the application has begun /slow, for the client to give up then
 my $slow_started;
@@ -435,8 +436,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     # something (e.g. a client report): a transport fixes its deliveries
     # with its first use
     $t = Test::Mojo->new('MyApp');
-    Sentry::SDK->get_client->transport->_delivery($http)
-      ->_loop_delivery($http->loop)
+    Sentry::SDK->get_client->transport->delivery($http)
+      ->loop_delivery($http->loop)
       ->background_sender(0);
   };
 
@@ -467,10 +468,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       thrown_exception($http->requests->[0]{body})->{mechanism},
       $http->requests->[0]{body}{level}
       ],
-      [
-        { type => 'auto.http.mojolicious', handled => false },
-        Sentry::Severity::ERROR
-      ];
+      [{ type => 'auto.http.mojolicious', handled => false }, 'error'];
   };
 
   it 'sends the variables of the frames of an action' => sub {
@@ -847,7 +845,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   # routes, job workers) and the manager of a preforking server: the
   # release health is that of the requests
   it 'sends no session of the program, also without requests' => sub {
-    Sentry::Internal::Runtime->reset;
+    Sentry::Internal::Process->reset_for_tests;
     my $transport = Sentry::Transport::Memory->new;
     Mojolicious->new->plugin(
       SentrySDK => {
@@ -872,12 +870,12 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     my $signals
       = sub { [Sentry::Internal::Runtime->signals_ignored_after_server] };
     before each =>
-      sub { Sentry::Internal::Runtime->reset; $app = MyApp->new };
+      sub { Sentry::Internal::Process->reset_for_tests; $app = MyApp->new };
 
     # Taken over, the handlers outside of the server would ignore these
     # signals in the rest of the test
     after each => sub {
-      Sentry::Internal::Runtime->reset;
+      Sentry::Internal::Process->reset_for_tests;
       $SIG{$_} = 'DEFAULT' for qw(QUIT TTIN TTOU USR2);
     };
 
@@ -1487,7 +1485,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'takes the home of the application as project root' => sub {
     $t->get_ok('/');
 
-    is(Sentry::SDK->get_client->_options->{project_root},
+    is(Sentry::SDK->get_client->get_options->{project_root},
       $t->app->home->to_string);
   };
 

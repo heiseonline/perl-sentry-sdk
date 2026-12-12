@@ -2,8 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Mock              qw(stub);
-use Sentry::Internal::Random qw(random random_bytes);
+use Local::Mock               qw(stub);
+use POSIX                     ();
+use Sentry::Internal::Process ();
+use Sentry::Internal::Random  qw(random random_bytes);
 
 sub hex_of ($bytes) {
   return unpack 'H*', $bytes;
@@ -22,20 +24,29 @@ it 'random_bytes() is independent of rand()' => sub {
   isnt $bytes[0], $bytes[1];
 };
 
-it 'a replaced or closed /dev/urandom handle is reopened'   =>
-  { skip => -c '/dev/urandom' ? undef : 'no /dev/urandom' } => sub {
-    open my $urandom, '<', '/dev/urandom' or die $!;
-    open my $null,    '<', '/dev/null'    or die $!;
-    my $device = (stat $urandom)[6];
-    my @valid
-    = map { !!Sentry::Internal::Random::_is_device($_, $device) } $urandom,
-    $null;
-    close $urandom;
+# Daemonizing closes the descriptors a process inherited, whose numbers
+# then go to other files
+it 'reads /dev/urandom again once its descriptor is another file' =>
+  { skip => -c '/dev/zero' ? undef : 'no /dev/zero' } => sub {
+    random_bytes(1);
+    my $urandom = (stat '/dev/urandom')[6];
+    my @descriptors
+    = grep { ((POSIX::fstat($_))[6] // -1) == $urandom } 3 .. 255;
+    open my $zero, '<', '/dev/zero' or die "/dev/zero: $!";
+    POSIX::dup2(fileno $zero, $_) // die "dup2: $!" for @descriptors;
 
-    is_deeply [@valid,
-      !!Sentry::Internal::Random::_is_device($urandom, $device)],
-    [!!1, !!0, !!0];
+    is_deeply [scalar @descriptors > 0, random_bytes(16) ne "\0" x 16],
+    [!!1, !!1];
   };
+
+it 'reads /dev/urandom again once its descriptor is closed' => sub {
+  random_bytes(1);
+  my $urandom = (stat '/dev/urandom')[6];
+  POSIX::close($_)
+    for grep { ((POSIX::fstat($_))[6] // -1) == $urandom } 3 .. 255;
+
+  is length random_bytes(16), 16;
+};
 
 it 'random_bytes() falls back to rand() without /dev/urandom' => sub {
   stub('Sentry::Internal::Random', '_urandom_bytes', sub (@) {undef});
@@ -68,6 +79,17 @@ it 'random() and random_bytes() differ between forked processes' => sub {
 
   isnt $child[0], random();
   isnt $child[1], hex_of(random_bytes(16));
+};
+
+# The child's first call notices the fork: its reseed must survive
+it 'differs in a forked child whose first call is reset_for_tests' => sub {
+  srand 7;
+  my $child = in_child(sub {
+    Sentry::Internal::Process->reset_for_tests;
+    random();
+  });
+
+  isnt $child, random();
 };
 
 it 'random() keeps an srand() of the application' => sub {

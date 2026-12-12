@@ -8,6 +8,8 @@ use Local::Fork            qw(in_child);
 use Scalar::Util           qw(weaken);
 use Sentry::Internal::JSON qw(encode_json false true);
 use Sentry::SDK;
+use Sentry::Internal::SpanStatus;
+use Sentry::Internal::TransactionSource;
 use Sentry::Client::NoOp;
 use Sentry::Scope;
 use Sentry::Test;
@@ -295,7 +297,7 @@ describe 'Spans' => sub {
         ->set_attributes({ 'cart.id' => 'c1', 'cart.gift' => !!1 })
         ->remove_attribute('cart.id')
         ->set_attribute('cart.items' => undef)
-        ->set_status('error')
+        ->set_status(Sentry::Internal::SpanStatus::ERROR)
         ->set_name('checkout');
       is_deeply [$root->get_name, $root->get_status, $root->get_attributes],
         [
@@ -386,7 +388,8 @@ describe 'Spans' => sub {
     it 'root_span() and name_source tell what the request is called' => sub {
       my $root  = Sentry::SDK->start_span({ name => 'GET /users/42' });
       my $child = Sentry::SDK->start_span({ name => 'SELECT 1' });
-      Sentry::SDK->set_transaction_name('GET /users/:id', 'route');
+      Sentry::SDK->set_transaction_name('GET /users/:id',
+        Sentry::Internal::TransactionSource::ROUTE);
       is_deeply [
         $child->root_span == $root, $root->get_name,
         $root->name_source,         $child->name_source
@@ -1548,7 +1551,8 @@ describe 'Spans' => sub {
       it 'name the spans after the root span\'s name at sending' => sub {
         my $root = Sentry::SDK->start_span({ name => 'GET /users/42' });
         Sentry::SDK->start_span({ name => 'step' })->end;
-        Sentry::SDK->set_transaction_name('GET /users/:id', 'route');
+        Sentry::SDK->set_transaction_name('GET /users/:id',
+          Sentry::Internal::TransactionSource::ROUTE);
         $root->end;
         is_deeply [map { $_->{attributes}{'sentry.segment.name'} }
             sent()->@*], ['GET /users/:id', 'GET /users/:id'];

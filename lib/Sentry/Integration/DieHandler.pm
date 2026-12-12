@@ -32,7 +32,8 @@ use constant _UNCAUGHT_MECHANISM =>
 # The exception itself is left untouched: code catching it must not notice
 # the SDK (`ref $@`, `$@ eq ...`). A handler installed before is called
 # afterwards.
-my $Handler;    # ours, once installed
+my $Handler;     # ours, once installed
+my $Replaced;    # the handler that was in effect before the SDK's
 
 # Every handler of ours, also those in_front sets for a while: one in front
 # already needs no other, which would record each die twice
@@ -55,13 +56,28 @@ our $Rethrowing_reported = 0;    ## no critic (Variables::ProhibitPackageVars)
 # die again with messages of their own ("BEGIN failed--compilation aborted")
 my $Program_ends = 0;
 
+# Puts back the handler from before the SDK if one of ours is in effect
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_INSTALLED,
+  __PACKAGE__,
+  sub {
+    my $current = $SIG{__DIE__};
+    $SIG{__DIE__} = $Replaced    ## no critic (Variables::RequireLocalizedPunctuationVars)
+      if ref $current && $Ours{$current};
+    undef $_ for $Handler, $Replaced;
+    $Program_ends = 0;
+  }
+);
+
 # Subroutines dying with a message made of the exception in $@: name =>
 # what precedes it, see register_rethrowing_sub
 my %Rethrowing_prefixes;
 
 sub setup_once ($self) {
-  $Handler = _handler_before($SIG{__DIE__});
-  $SIG{__DIE__} = $Handler;                         ## no critic (Variables::RequireLocalizedPunctuationVars)
+  my $current = $SIG{__DIE__};
+  $Replaced     = $current if !(ref $current && $Ours{$current});
+  $Handler      = _handler_before($current);
+  $SIG{__DIE__} = $Handler;                                         ## no critic (Variables::RequireLocalizedPunctuationVars)
   $self->activate;
   return;
 }
@@ -124,7 +140,7 @@ sub _on_die ($exception, $frames) {
       # The exception a registered subroutine caught, before code of the SDK
       # may run an eval
   my $caught          = $@;
-  my $catching_height = _catching_height($frames);
+  my $catching_height = Sentry::Internal::Stacktrace->catching_height($frames);
   Sentry::Internal::Guard->thrown($exception, $catching_height);
 
   my $ends_program
@@ -225,28 +241,6 @@ sub _without_cgi_carp_stamp ($exception) {
   my @lines = split /^/m, $exception;
   return $exception if !@lines || any { !/\A$prefix/ } @lines;
   return join '', map {s/\A$prefix//r} @lines;
-}
-
-# The frames from the outermost to the eval catching an exception thrown
-# with $frames on the stack: 0 if none catches it and it ends the program,
-# undef if the stack shows none of the eval perl tells of. $^S is undef
-# while perl compiles, also inside an eval; then only the stack tells.
-# BEGIN blocks look like an eval BLOCK in it.
-sub _catching_height ($frames) {
-  return 0 if defined $^S && !$^S;
-
-  for my $index (0 .. $frames->$#*) {
-    my $frame = $frames->[$index];
-    next
-      if $frame->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] ne '(eval)'
-      || $frame->[Sentry::Internal::Stacktrace::CALLER_IS_REQUIRE];
-    return Sentry::Internal::Stacktrace->height($frames, $index)
-      if defined $frame->[Sentry::Internal::Stacktrace::CALLER_EVALTEXT]
-      || !$index
-      || $frames->[$index - 1][Sentry::Internal::Stacktrace::CALLER_SUBROUTINE]
-      !~ /::BEGIN\z/;
-  }
-  return $^S ? undef : 0;
 }
 
 sub _capture_uncaught ($exception) {

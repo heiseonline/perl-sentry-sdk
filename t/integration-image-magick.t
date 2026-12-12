@@ -157,7 +157,8 @@ describe 'Sentry::Integration::ImageMagick' => sub {
         [
           $name,
           map {
-            Sentry::Integration::ImageMagick::_file($scrubber{$_}, $name)
+            Sentry::Integration::ImageMagick::file_in_description(
+              $scrubber{$_}, $name)
           } qw(without pii)
         ]
       } @cases
@@ -190,8 +191,9 @@ describe 'Sentry::Integration::ImageMagick' => sub {
     is_deeply [$result->[0], $result->[1] =~ /\A(Exception 4[0-9]{2}):/],
       [[span_of('image.read', "Read [Filtered].png", 'error')],
         'Exception 435'];
-    is_deeply [Sentry::Integration::ImageMagick::_failed('Exception 350: x')],
-      [''];
+    is_deeply [
+      Sentry::Integration::ImageMagick::is_failure('Exception 350: x')
+    ], [''];
   };
 
   it 'calls Image::Magick directly outside of a span' => sub {

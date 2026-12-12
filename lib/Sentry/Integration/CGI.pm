@@ -16,6 +16,9 @@ use Sentry::Internal::TransactionSource            ();
 # The request this process serves, from the init on; forked children
 # inherit it, but neither serve nor end it
 my $Serving;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_RUNTIME,
+  __PACKAGE__, sub { undef $Serving });
 
 # Of its root spans
 sub origin ($self) {'auto.http.cgi'}

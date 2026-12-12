@@ -4,6 +4,11 @@ use Local::Spec;
 
 use Sentry::Internal::Cache;
 
+# What $cache holds of @keys
+sub contents ($cache, @keys) {
+  return { map { ($_ => $cache->get($_)) } grep { $cache->exists($_) } @keys };
+}
+
 describe 'Sentry::Internal::Cache' => sub {
   my $cache;
 
@@ -14,7 +19,7 @@ describe 'Sentry::Internal::Cache' => sub {
   it 'set()' => sub {
     $cache->set(foo => 'bar');
 
-    is_deeply $cache->_cache => { foo => 'bar' };
+    is_deeply contents($cache, 'foo'), { foo => 'bar' };
   };
 
   it 'get()' => sub {
@@ -29,7 +34,7 @@ describe 'Sentry::Internal::Cache' => sub {
     $cache->set(a => 3);
     $cache->set(c => 4);
 
-    is_deeply $cache->_cache => { b => 2, c => 4 };
+    is_deeply contents($cache, qw(a b c)), { b => 2, c => 4 };
   };
 
   it 'evicts the oldest entries beyond max_size, but keeps the newest' =>
@@ -38,11 +43,11 @@ describe 'Sentry::Internal::Cache' => sub {
       $cache->set(a => 1, 4);
       $cache->set(b => 2, 4);
       $cache->set(c => 3, 4);
-      my $after_c = { $cache->_cache->%* };
+      my $after_c = contents($cache, qw(a b c d));
       $cache->set(d => 4, 20);
 
-      is_deeply [$after_c, $cache->_cache, $cache->_size],
-      [{ b => 2, c => 3 }, { d => 4 }, 20];
+      is_deeply [$after_c, contents($cache, qw(a b c d))],
+      [{ b => 2, c => 3 }, { d => 4 }];
     };
 
   it 'keeps an entry set again, even if it was the oldest' => sub {
@@ -50,9 +55,13 @@ describe 'Sentry::Internal::Cache' => sub {
     $cache->set(a => 1, 5);
     $cache->set(b => 2, 4);
     $cache->set(a => 3, 8);
+    my $after_a = contents($cache, qw(a b));
 
-    is_deeply [$cache->_cache, $cache->_keys, $cache->_size],
-      [{ a => 3 }, ['a'], 8];
+    # The size of a counts as set last: 8 and 2 fit
+    $cache->set(c => 5, 2);
+
+    is_deeply [$after_a, contents($cache, qw(a b c))],
+      [{ a => 3 }, { a => 3, c => 5 }];
   };
 
   it 'get_instance()' => sub {

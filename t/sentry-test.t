@@ -7,7 +7,10 @@ use Local::Scopes qw(fresh_scopes);
 use CGI           ();
 use Scalar::Util  qw(refaddr);
 use Sentry::Options;
+use Sentry::Internal::DataCategory;
 use Sentry::Internal::Runtime;
+use Sentry::Internal::TransactionSource;
+use Sentry::Internal::Transport::ClientReports qw(BEFORE_SEND);
 use Sentry::Scope;
 use Sentry::Scope::Context;
 use Sentry::Internal::JSON qw(false true);
@@ -17,6 +20,7 @@ use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 use Sentry::Transport::Memory;
 use Sentry::Instrumentation::Web::Request;
+use Sentry::Internal::Process ();
 
 {
 
@@ -39,7 +43,7 @@ sub serve_request ($cb = sub { }) {
   Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
     my $request = Sentry::Instrumentation::Web::Request->begin(
       name   => 'GET /',
-      source => 'url'
+      source => Sentry::Internal::TransactionSource::URL
     );
     $cb->();
     $request->finish(200);
@@ -202,7 +206,8 @@ describe 'Sentry::Test' => sub {
   it 'forgets what it captured on clear' => sub {
     my $sentry = Sentry::Test->start;
     Sentry::SDK->capture_message('hello');
-    $sentry->transport->record_lost_event(before_send => 'error');
+    $sentry->transport->record_lost_event(BEFORE_SEND,
+      Sentry::Internal::DataCategory::ERROR->value);
     $sentry->clear;
 
     is_deeply [
@@ -250,7 +255,7 @@ describe 'Sentry::Test' => sub {
     # Frozen before start: the program's session starts then. A program
     # that served requests (here: of the tests before) has none.
     before each => sub {
-      Sentry::Internal::Runtime->reset;
+      Sentry::Internal::Process->reset_for_tests;
       $clock = Sentry::Test::Clock->freeze(1_767_225_600);
       $ids   = Sentry::Test::Ids->sequential;
     };

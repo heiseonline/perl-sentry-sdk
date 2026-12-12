@@ -49,7 +49,8 @@ Sentry::Internal::Process->register_reset(
       $States{$dsn}
         = __PACKAGE__->new(map { ($_ => $parent->$_) } qw(backoff rate_limits));
     }
-  }
+  },
+  tests => sub { %States = () }
 );
 
 # $dsn: a Sentry::DSN
@@ -81,9 +82,10 @@ sub is_current ($self) {
   return Sentry::Internal::Process->owns($self->owner);
 }
 
-# For tests: forgets everything this process learned
+# TODO: goes once t/lib/Local/SenderProcess.pm, which the change of the
+# sender's protocol rewrites, calls Sentry::Internal::Process->reset_for_tests
 sub reset_all ($class) {
-  %States = ();
+  Sentry::Internal::Process->reset_for_tests;
   return;
 }
 

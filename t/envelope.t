@@ -25,11 +25,11 @@ describe 'Sentry::Envelope' => sub {
       my $envelope
         = Sentry::Envelope->new(headers => { event_id => 'abc' })
         ->add_item(Sentry::Envelope::Item->new(
-          type    => 'event',
+          type    => Sentry::Internal::ItemType::EVENT,
           payload => { message => "\x{263a}\nline" }
         ))
         ->add_item(Sentry::Envelope::Item->new(
-          type    => 'attachment',
+          type    => Sentry::Internal::ItemType::ATTACHMENT,
           headers => { filename => 'a.txt' },
           payload => "raw\nbytes",
         ));
@@ -80,7 +80,9 @@ describe 'Sentry::Envelope' => sub {
   describe 'remove_items()' => sub {
     it 'removes and returns the matching items' => sub {
       my @items
-        = map { Sentry::Envelope::Item->new(type => $_) } qw(event transaction);
+        = map { Sentry::Envelope::Item->new(type => $_) }
+        Sentry::Internal::ItemType::EVENT,
+        Sentry::Internal::ItemType::TRANSACTION;
       my $envelope = Sentry::Envelope->new(items => [@items]);
 
       my @removed
@@ -93,8 +95,16 @@ describe 'Sentry::Envelope' => sub {
 
 describe 'Sentry::Envelope::Item' => sub {
   it 'maps item types to rate limit categories' => sub {
-    is_deeply [map { Sentry::Envelope::Item->new(type => $_)->category }
-        qw(event span attachment check_in client_report log unknown)],
+    is_deeply [
+      map { Sentry::Envelope::Item->new(type => $_)->category }
+        Sentry::Internal::ItemType::EVENT,
+      Sentry::Internal::ItemType::SPAN,
+      Sentry::Internal::ItemType::ATTACHMENT,
+      Sentry::Internal::ItemType::CHECK_IN,
+      Sentry::Internal::ItemType::CLIENT_REPORT,
+      Sentry::Internal::ItemType::LOG,
+      'unknown'
+      ],
       [qw(error span attachment monitor internal log_item default)];
   };
 
@@ -132,12 +142,12 @@ describe 'Sentry::Envelope->parse' => sub {
     = Sentry::Envelope->new(headers => { event_id => 'abc' })
     ->add_item(Sentry::Envelope::Item->for_spans([{}, {}]))
     ->add_item(Sentry::Envelope::Item->new(
-      type    => 'attachment',
+      type    => Sentry::Internal::ItemType::ATTACHMENT,
       headers => { filename => 'a.txt' },
       payload => "line\nline",
     ))
     ->add_item(Sentry::Envelope::Item->new(
-      type    => 'client_report',
+      type    => Sentry::Internal::ItemType::CLIENT_REPORT,
       payload => { discarded_events => [] },
     ));
   my $bytes  = $original->serialize;

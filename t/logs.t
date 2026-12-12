@@ -7,6 +7,7 @@ use Local::Recorded qw(discards);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
+use Sentry::Internal::ItemType;
 use Sentry::Internal::JSON qw(decode_json encode_json false true);
 use JSON::PP               ();
 use POSIX                  ();
@@ -615,7 +616,11 @@ describe 'Sentry::Client->send_due' => sub {
 describe 'Sentry::Envelope::Item' => sub {
   it 'counts the logs of a batch the sender process parsed' => sub {
     my $envelope = Sentry::Envelope->new->add_item(
-      Sentry::Envelope::Item->for_batch(log => [{ body => 'a' }, {}]));
+      Sentry::Envelope::Item->for_batch(
+        Sentry::Internal::ItemType::LOG,
+        [{ body => 'a' }, {}]
+      )
+    );
     my ($parsed) = Sentry::Envelope->parse($envelope->serialize)->items->@*;
 
     is_deeply [$parsed->category, { $parsed->quantities }],
@@ -624,7 +629,8 @@ describe 'Sentry::Envelope::Item' => sub {
 
   it 'counts the logs of a batch and their bytes in client reports' => sub {
     my $item
-      = Sentry::Envelope::Item->for_batch(log => [{ body => 'a' }, {}]);
+      = Sentry::Envelope::Item->for_batch(Sentry::Internal::ItemType::LOG,
+        [{ body => 'a' }, {}]);
 
     is_deeply { $item->quantities },
       { log_item => 2, log_byte => length encode_json($item->payload) };

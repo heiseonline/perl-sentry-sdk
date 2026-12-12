@@ -6,6 +6,9 @@ use Local::Scopes qw(fresh_scopes);
 use Sentry::Envelope;
 use Sentry::Internal::Event;
 use Sentry::Envelope::Item;
+use Sentry::Internal::DataCategory;
+use Sentry::Internal::ItemType;
+use Sentry::Internal::Transport::ClientReports qw(BEFORE_SEND SAMPLE_RATE);
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
@@ -60,14 +63,18 @@ describe 'Sentry::Transport::Memory' => sub {
   it 'unpacks batches and finds the attachments of an event' => sub {
     my $batch = sub ($type, @items) {
       $transport->send_envelope(Sentry::Envelope->for_items(
-        undef, undef, Sentry::Envelope::Item->for_batch($type => \@items)
+        undef, undef, Sentry::Envelope::Item->for_batch($type, \@items)
       ));
     };
-    $batch->(log          => { body => 'a' }, { body => 'b' });
-    $batch->(trace_metric => { name => 'm' });
-    $batch->(log          => { body => 'c' });
+    $batch->(
+      Sentry::Internal::ItemType::LOG,
+      { body => 'a' },
+      { body => 'b' }
+    );
+    $batch->(Sentry::Internal::ItemType::TRACE_METRIC, { name => 'm' });
+    $batch->(Sentry::Internal::ItemType::LOG,          { body => 'c' });
     my $attachment = Sentry::Envelope::Item->new(
-      type    => 'attachment',
+      type    => Sentry::Internal::ItemType::ATTACHMENT,
       headers => { filename => 'a.txt' },
       payload => 'abc'
     );
@@ -107,9 +114,11 @@ describe 'Sentry::Transport::Memory' => sub {
   it 'keeps the discards' => sub {
     my $spans = Sentry::Envelope->for_items(undef, undef,
       Sentry::Envelope::Item->for_spans([{}, {}]));
-    $transport->record_lost_envelope(sample_rate => $spans);
-    $transport->record_lost_event(before_send => 'error');
-    $transport->record_lost_event(before_send => 'error', 2);
+    $transport->record_lost_envelope(SAMPLE_RATE, $spans);
+    $transport->record_lost_event(BEFORE_SEND,
+      Sentry::Internal::DataCategory::ERROR->value);
+    $transport->record_lost_event(BEFORE_SEND,
+      Sentry::Internal::DataCategory::ERROR->value, 2);
 
     is_deeply $transport->discarded_events,
       [
@@ -121,7 +130,8 @@ describe 'Sentry::Transport::Memory' => sub {
   it 'forgets everything on clear' => sub {
     $transport->send_envelope(
       Sentry::Internal::Event->from_hash({})->to_envelope(undef));
-    $transport->record_lost_event(before_send => 'error');
+    $transport->record_lost_event(BEFORE_SEND,
+      Sentry::Internal::DataCategory::ERROR->value);
     $transport->clear;
 
     is_deeply [$transport->envelopes, $transport->discarded_events], [[], []];

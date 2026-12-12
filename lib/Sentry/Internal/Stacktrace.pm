@@ -352,6 +352,26 @@ sub height ($package, $frames, $index) {
   return $frames->@* - $index + ($index < $at ? $count : 0);
 }
 
+# The frames from the outermost to the eval catching an exception thrown
+# with $frames on the stack: 0 if none catches it and it ends the program,
+# undef if the stack shows none of the eval perl tells of. $^S is undef
+# while perl compiles, also inside an eval; then only the stack tells.
+# BEGIN blocks look like an eval BLOCK in it.
+sub catching_height ($package, $frames) {
+  return 0 if defined $^S && !$^S;
+
+  for my $index (0 .. $frames->$#*) {
+    my $frame = $frames->[$index];
+    next
+      if $frame->[CALLER_SUBROUTINE] ne '(eval)' || $frame->[CALLER_IS_REQUIRE];
+    return $package->height($frames, $index)
+      if defined $frame->[CALLER_EVALTEXT]
+      || !$index
+      || $frames->[$index - 1][CALLER_SUBROUTINE] !~ /::BEGIN\z/;
+  }
+  return $^S ? undef : 0;
+}
+
 # Packages libraries compile closures into, by the module of the library
 # (see _stable_package): their code is that library's unless generated for
 # a declaration

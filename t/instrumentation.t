@@ -19,6 +19,7 @@ use Sentry::SDK                                    ();
 use Sentry::Test                                   ();
 use Sentry::Tracing::Span                          ();
 use Sentry::Transport::Memory                      ();
+use Sentry::Internal::Process                      ();
 
 {
 
@@ -514,8 +515,7 @@ describe 'Sentry::Instrumentation::Db->query_text()' => sub {
 
 describe 'A call in a span of an integration' => sub {
   before each => sub {
-    Sentry::Instrumentation::Patcher::restore_all();
-    Sentry::Internal::Integration->reset_installed;
+    Sentry::Internal::Process->reset_for_tests;
     Sentry::Test->start({
       traces_sample_rate => 1,
       integrations       => [My::RemoteIntegration->new],

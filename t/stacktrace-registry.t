@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Internal::Stacktrace::Registry;
+use Sentry::Internal::Process ();
 
 my $Registry = 'Sentry::Internal::Stacktrace::Registry';
 
@@ -16,7 +17,7 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
   my $original;
 
   before each => sub {
-    $Registry->clear;
+    Sentry::Internal::Process->reset_for_tests;
     $original = [[@Die], [@In_inner], [@Eval], [@In_outer]];
     $Registry->record("boom\n", $original);
   };
@@ -214,7 +215,7 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
     };
 
     it 'stay reported when captured before they are thrown' => sub {
-      $Registry->clear;
+      Sentry::Internal::Process->reset_for_tests;
       my $unthrown = bless {}, 'My::Error';
       $Registry->mark_reported($_)     for "unthrown\n", $unthrown;
       $Registry->record($_, $original) for "unthrown\n", $unthrown;

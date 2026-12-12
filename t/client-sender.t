@@ -7,6 +7,8 @@ use Sentry::Internal::Client::Sender;
 use Sentry::DSN;
 use Sentry::Envelope::Item;
 use Sentry::Internal::DataCategory;
+use Sentry::Internal::ItemType;
+use Sentry::Internal::Transport::ClientReports qw(BEFORE_SEND SAMPLE_RATE);
 use Sentry::Transport::Memory;
 
 {
@@ -28,7 +30,8 @@ use Sentry::Transport::Memory;
 }
 
 sub log_item ($body) {
-  return Sentry::Envelope::Item->for_batch(log => [{ body => $body }]);
+  return Sentry::Envelope::Item->for_batch(Sentry::Internal::ItemType::LOG,
+    [{ body => $body }]);
 }
 
 describe 'Sentry::Internal::Client::Sender' => sub {
@@ -54,9 +57,10 @@ describe 'Sentry::Internal::Client::Sender' => sub {
   it 'records what was lost for the client reports' => sub {
     my $sender
       = Sentry::Internal::Client::Sender->new(transport => $transport);
-    $sender->record_lost_item(
-      before_send => Sentry::Envelope::Item->new(type => 'event'));
-    $sender->record_lost_event(sample_rate => transaction => 2);
+    $sender->record_lost_item(BEFORE_SEND,
+      Sentry::Envelope::Item->new(type => Sentry::Internal::ItemType::EVENT));
+    $sender->record_lost_event(SAMPLE_RATE,
+      Sentry::Internal::DataCategory::TRANSACTION, 2);
 
     is_deeply $transport->discarded_events,
       [
@@ -69,11 +73,9 @@ describe 'Sentry::Internal::Client::Sender' => sub {
     my $transport = Local::RecordingTransport->new;
     my $sender
       = Sentry::Internal::Client::Sender->new(transport => $transport);
-    $sender->record_lost_event(
-      sample_rate => Sentry::Internal::DataCategory::SPAN,
-      3
-    );
-    $sender->record_lost_event(sample_rate => 'span', 3);
+    $sender->record_lost_event(SAMPLE_RATE,
+      Sentry::Internal::DataCategory::SPAN, 3);
+    $sender->record_lost_event(SAMPLE_RATE, 'span', 3);
 
     is_deeply $transport->{lost},
       [([[SCALAR => 'sample_rate'], [SCALAR => 'span'], [SCALAR => 3]]) x 2];
@@ -83,8 +85,9 @@ describe 'Sentry::Internal::Client::Sender' => sub {
     my $sender = Sentry::Internal::Client::Sender->new(
       transport => Local::FailingTransport->new);
     my $stderr = stderr_of {
-      $sender->record_lost_item(before_send => log_item('dropped'));
-      $sender->record_lost_event(sample_rate => 'transaction');
+      $sender->record_lost_item(BEFORE_SEND, log_item('dropped'));
+      $sender->record_lost_event(SAMPLE_RATE,
+        Sentry::Internal::DataCategory::TRANSACTION);
     };
 
     is $stderr,
