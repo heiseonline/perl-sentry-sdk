@@ -5,6 +5,7 @@ use Local::Spec;
 use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
 use Exception::Class ('My::SDK::Exception');
+use Fixture::SDK   ();
 use Local::Capture qw(stderr_of);
 use Cwd            ();
 use Local::Options qw(unset_options);
@@ -17,6 +18,9 @@ use Sentry::Severity;
 use Sentry::Tracing::Span;
 use Sys::Hostname 'hostname';
 use version;
+
+# Where Fixture::SDK calls init
+my $INIT_AT = "$INC{'Fixture/SDK.pm'} line 10";
 
 sub default_options () {
   return (
@@ -211,20 +215,18 @@ describe 'Sentry::SDK' => sub {
     it 'dies on invalid options and environment variables, at the caller' =>
       sub {
         my %never  = (max_request_body_size => 'never');
-        my $option = dies { Sentry::SDK->init(\%never) };
-        my $line   = __LINE__ - 1;
+        my $option = dies { Fixture::SDK::init(\%never) };
         my $valid  = dies { Sentry::SDK->init({}) };
         local $ENV{SENTRY_SAMPLE_RATE} = 'often';
-        my $variable = dies { Sentry::SDK->init({}) };
-        my $env_line = __LINE__ - 1;
+        my $variable = dies { Fixture::SDK::init({}) };
 
         is_deeply [$option, $valid, $variable],
         [
             q{Invalid option max_request_body_size, 'never': }
-          . "not one of none, small, medium, always at $0 line $line.\n",
+          . "not one of none, small, medium, always at $INIT_AT.\n",
           undef,
           q{Invalid SENTRY_SAMPLE_RATE 'often': }
-          . "not a number between 0 and 1 at $0 line $env_line.\n",
+          . "not a number between 0 and 1 at $INIT_AT.\n",
         ];
       };
 
@@ -262,16 +264,15 @@ describe 'Sentry::SDK' => sub {
 
     # A typo found while debugging is cheap; in production a warning must do
     it 'dies on unknown options with debug, at the call of init' => sub {
-      my $line   = __LINE__ + 2;
+      my %typo   = (debug => 1, traces_sample_rat => 1);
       my $stderr = stderr_of {
-        eval { Sentry::SDK->init({ debug => 1, traces_sample_rat => 1 }); 1 }
+        eval { Fixture::SDK::init(\%typo) }
       };
       my $error = $@;
       logger->active_contexts([]);
 
       is_deeply [$error, $stderr],
-        ["Unknown option traces_sample_rat at ${\ __FILE__ } line $line.\n",
-          ''];
+        ["Unknown option traces_sample_rat at $INIT_AT.\n", ''];
     };
 
     # https://develop.sentry.dev/sdk/foundations/client/#spec-client-resolution

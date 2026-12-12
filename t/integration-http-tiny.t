@@ -2,6 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use File::Spec        ();
+use Fixture::HttpTiny ();
 use HTTP::Tiny;
 use Local::HttpServer;
 use Local::Options qw(with_options);
@@ -116,8 +118,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
     with_options(Sentry::Scope->get_client,
       http_request_source_threshold_ms => 0);
     my $server = Local::HttpServer->start(OK);
-    my $line   = __LINE__ + 1;
-    HTTP::Tiny->new->get($server->url('/a'));
+    Fixture::HttpTiny::get($server->url('/a'));
     $server->requests;
     $span->end;
 
@@ -129,9 +130,9 @@ describe 'Sentry::Integration::HttpTiny' => sub {
       map { ($_ => $attributes{$_}) } grep {/^code\./} keys %attributes
     },
       {
-        'code.file.path'     => 't/integration-http-tiny.t',
-        'code.line.number'   => $line,
-        'code.function.name' => 'main::__ANON__',
+        'code.file.path'   => File::Spec->abs2rel($INC{'Fixture/HttpTiny.pm'}),
+        'code.line.number' => 11,
+        'code.function.name' => 'Fixture::HttpTiny::__ANON__',
       };
   };
 
@@ -424,10 +425,11 @@ describe 'Sentry::Integration::HttpTiny' => sub {
   };
 
   it 'croaks at the caller on wrong arguments, as without the SDK' => sub {
-    my $line  = __LINE__ + 1;
-    my $error = eval { HTTP::Tiny->new->request('GET'); 1 } ? undef : $@;
+    my $error
+      = eval { Fixture::HttpTiny::request_without_url(); 1 } ? undef : $@;
 
-    like $error, qr/\AUsage: .* at \Q${\ __FILE__}\E line $line\.\n\z/s;
+    like $error,
+      qr/\AUsage: .* at \Q$INC{'Fixture\/HttpTiny.pm'}\E line 17\.\n\z/s;
   };
 };
 

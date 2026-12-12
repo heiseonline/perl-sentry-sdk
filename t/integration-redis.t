@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Fixture::RedisCommands;
 use Local::FakeServer;
 use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
@@ -215,8 +216,10 @@ for my $client (@clients) {
     # line as first outside the client, as without the SDK
     it 'marks failing commands and keeps their errors' => sub {
       $redis->set('other', 'text');
-      my $line  = __LINE__ + 1;
-      my $error = eval { $redis->incr('other'); 1 } ? undef : $@;
+      my $error
+        = eval { Fixture::RedisCommands::increment($redis, 'other'); 1 }
+        ? undef
+        : $@;
       my ($at)
         = grep { !m{/Redis(?:/Fast)?\.pm } } $error =~ /\bat (\S+ line \d+)/g;
 
@@ -225,7 +228,7 @@ for my $client (@clients) {
         $at,
         [map { $_->{status} } children($span)]
         ],
-        [!!1, "@{[__FILE__]} line $line", ['ok', 'error']];
+        [!!1, "$INC{'Fixture/RedisCommands.pm'} line 10", ['ok', 'error']];
     };
 
     it 'records MULTI and EXEC' => sub {

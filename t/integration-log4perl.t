@@ -14,7 +14,8 @@ BEGIN {
   Log::Log4perl::Logger::create_custom_level('NOTICE', 'WARN');
 }
 
-use Local::Capture qw(capture);
+use Fixture::Log4perlApp ();
+use Local::Capture       qw(capture);
 use Log::Log4perl::Appender::TestBuffer;
 use Sentry::Integration::Log4perl;
 use Sentry::Integration::Logging;
@@ -361,19 +362,15 @@ describe 'Sentry::Integration::Log4perl' => sub {
 
     it 'leaves the stack trace and the place the application writes' => sub {
       configure_log4perl('INFO', pattern => '%F{1}:%L %M | %m%n');
-      my $log  = Log::Log4perl->get_logger('My::App');
-      my $line = __LINE__ + 1;
-      my sub confessing () { $log->logconfess('gone') }
-      eval { confessing() };
-      my $called = __LINE__ - 1;
-      my $file   = __FILE__;
+      eval { Fixture::Log4perlApp::calls_confessing() };
+      my $file = $INC{'Fixture/Log4perlApp.pm'};
 
       is_deeply [(split /\n/, written())[0, 1], (split /\n/, $@)[0, 1]],
         [
-          "integration-log4perl.t:$line confessing | gone at $file line $line.",
-          "integration-log4perl.t:$line confessing | \tconfessing() called at $file line $called",
-          "gone at $file line $line.",
-          "\tconfessing() called at $file line $called",
+          "Log4perlApp.pm:12 confessing | gone at $file line 12.",
+          "Log4perlApp.pm:12 confessing | \tconfessing() called at $file line 14",
+          "gone at $file line 12.",
+          "\tconfessing() called at $file line 14",
         ];
     };
 

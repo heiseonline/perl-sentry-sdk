@@ -7,6 +7,8 @@ BEGIN {
     if !eval { require Search::Elasticsearch; 1 };
 }
 
+use File::Spec ();
+use Fixture::Elasticsearch;
 use Local::HttpServer;
 use Local::Client   qw(init_db_client);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
@@ -148,18 +150,18 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
     start_root_span();
     my $server
       = Local::HttpServer->start(response('200 OK', '{"found":true}'));
-    my $es   = $client_of->($server);
-    my $line = __LINE__ + 1;
-    $es->get(index => 'articles', id => '4711');
+    my $es = $client_of->($server);
+    Fixture::Elasticsearch::article($es, '4711');
     $server->requests;
 
     my %data = children()->[0]{attributes}->%*;
     my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
     is_deeply \%code,
       {
-        'code.file.path'     => 't/integration-elasticsearch.t',
-        'code.line.number'   => $line,
-        'code.function.name' => 'main::__ANON__',
+        'code.file.path' =>
+        File::Spec->abs2rel($INC{'Fixture/Elasticsearch.pm'}),
+        'code.line.number'   => 9,
+        'code.function.name' => 'Fixture::Elasticsearch::article',
       };
   };
 

@@ -7,6 +7,8 @@ BEGIN {
     if !eval { require MongoDB::MongoClient; 1 };
 }
 
+use File::Spec ();
+use Fixture::MongoDB;
 use Local::Client   qw(init_db_client);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
@@ -42,9 +44,8 @@ sub doc (@pairs) {
 describe 'Sentry::Integration::MongoDB' => sub {
   my ($span, @events, $client);
 
-  # What the driver sends to the callback for a command, from the line
-  # $outcome_line: where query source sees the driver called
-  my $outcome_line;
+  # What the driver sends to the callback for a command, the outcome from
+  # Fixture::MongoDB: where query source sees the driver called
   my $run = sub (
     $command,
     $outcome = 'command_succeeded',
@@ -58,8 +59,8 @@ describe 'Sentry::Integration::MongoDB' => sub {
     );
     my $callback = $client->monitoring_callback;
     $callback->({ %event, type => 'command_started', command => $command });
-    $outcome_line = __LINE__ + 1;
-    $callback->({ %event, type => $outcome, durationSecs => 0.001 });
+    Fixture::MongoDB::report_outcome($callback,
+      { %event, type => $outcome, durationSecs => 0.001 });
   };
 
   before each => sub {
@@ -280,9 +281,9 @@ describe 'Sentry::Integration::MongoDB' => sub {
     my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
     is_deeply \%code,
       {
-        'code.file.path'     => 't/integration-mongodb.t',
-        'code.line.number'   => $outcome_line,
-        'code.function.name' => 'main::__ANON__',
+        'code.file.path'     => File::Spec->abs2rel($INC{'Fixture/MongoDB.pm'}),
+        'code.line.number'   => 10,
+        'code.function.name' => 'Fixture::MongoDB::report_outcome',
       };
   };
 

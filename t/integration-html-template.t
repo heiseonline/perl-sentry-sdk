@@ -1,6 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
-use Local::Event qw(throw_frames throw_frame);
+use Fixture::HTMLTemplate ();
+use Local::Event          qw(throw_frames throw_frame);
 use Local::Spec;
 
 BEGIN {
@@ -216,11 +217,11 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
 
   it 'keeps the croak location of output' => sub {
     my $template = template(filename => 'head.tmpl');
-    my $line     = __LINE__ + 1;
-    my $error    = eval { $template->output('odd'); 1 } ? undef : $@;
+    my $error
+      = eval { Fixture::HTMLTemplate::output_odd($template); 1 } ? undef : $@;
 
     like $error,
-      qr/odd number of parameters to output\(\)! at \Q${\ __FILE__}\E line $line\.\n/;
+      qr/odd number of parameters to output\(\)! at \Q$INC{'Fixture\/HTMLTemplate.pm'}\E line 9\.\n/;
   };
 
   describe 'stack traces of errors in templates' => sub {

@@ -5,7 +5,8 @@ use Local::IntegrationLogs qw(integration_logs);
 use Local::NeedsMojolicious;
 use Local::Recorded qw(breadcrumbs);
 
-use Local::Capture qw(capture);
+use Fixture::MojoLog ();
+use Local::Capture   qw(capture);
 use Mojo::Exception;
 use Mojo::Log;
 use Mojolicious;
@@ -232,10 +233,9 @@ describe 'Sentry::Integration::MojoLog' => sub {
   };
 
   it 'reports an exception the message carries' => sub {
-    my $log  = new_log;
-    my $line = __LINE__ + 1;
-    eval { die 'boom' };
-    my $boom = "boom at ${\ __FILE__ } line $line.";
+    my $log = new_log;
+    eval { Fixture::MojoLog::dies() };
+    my $boom = "boom at $INC{'Fixture/MojoLog.pm'} line 8.";
     $log->error("Request failed: $@");
 
     is_deeply events(),

@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Fixture::SoapLite ();
 use Local::HttpServer;
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
@@ -134,12 +135,12 @@ describe 'Sentry::Integration::SoapLite' => sub {
     my $server = Local::HttpServer->start(
       "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n");
 
-    my $line  = __LINE__ + 1;
-    my $error = eval { $soap->($server)->getQuote('ACME'); 1 } ? undef : $@;
+    my $error
+      = eval { Fixture::SoapLite::get_quote($soap->($server)); 1 } ? undef : $@;
     $server->requests;
 
     is_deeply [$error, map { $_->[3] } tree($span)->@*],
-      ["503 Unavailable at ${\ __FILE__} line $line.\n", 'error'];
+      ["503 Unavailable at $INC{'Fixture/SoapLite.pm'} line 9.\n", 'error'];
   };
 
   it 'records nothing outside a span' => sub {

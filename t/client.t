@@ -3,10 +3,11 @@ use lib "$FindBin::RealBin/lib";
 use Local::Event qw(thrown_exception);
 use Local::Spec;
 
-use Local::Capture qw(stderr_of);
-use Local::Match   qw(is_matching);
-use Local::Mock    qw(stub);
-use Local::Options qw(with_options);
+use Fixture::Client ();
+use Local::Capture  qw(stderr_of);
+use Local::Match    qw(is_matching);
+use Local::Mock     qw(stub);
+use Local::Options  qw(with_options);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Internal::JSON qw(decode_json encode_json false true);
 use Sentry::Internal::Logger;
@@ -26,6 +27,9 @@ use Sentry::Internal::Process ();
 
 # Frames name files absolutely, also when perl got them relatively
 my $ABS_FILE = File::Spec->rel2abs(__FILE__);
+
+# Where Fixture::Client captures
+my $ABS_FIXTURE = File::Spec->rel2abs($INC{'Fixture/Client.pm'});
 
 {
 
@@ -149,8 +153,7 @@ describe 'Sentry::Client' => sub {
     it 'attaches the stack of the capturing code as synthetic exception' =>
       sub {
         $client = with_options($client, attach_stacktrace => 1);
-        my $capture_line = __LINE__ + 1;
-        $client->capture_message('hello');
+        Fixture::Client::capture_message($client, 'hello');
 
         my $event = decode_json(encode_json($transport->events_sent->[0]));
         my ($exception) = $event->{exception}{values}->@*;
@@ -169,8 +172,8 @@ describe 'Sentry::Client' => sub {
             mechanism =>
             { type => 'generic', handled => true, synthetic => true },
           },
-          $ABS_FILE,
-          $capture_line,
+          $ABS_FIXTURE,
+          8,
           !!1,
           !!0
         ];
@@ -353,13 +356,12 @@ describe 'Sentry::Client' => sub {
 
     it 'reports the capture location of exceptions without stack trace' =>
       sub {
-        my $capture_line = __LINE__ + 1;
-        $client->capture_exception(My::Chained->new(message => 'oops'));
+        my $exception = My::Chained->new(message => 'oops');
+        Fixture::Client::capture_exception($client, $exception);
         my $innermost
         = sent_exceptions($transport)->[0]{stacktrace}{frames}[-1];
 
-        is_deeply [$innermost->@{qw(abs_path lineno)}],
-        [$ABS_FILE, $capture_line];
+        is_deeply [$innermost->@{qw(abs_path lineno)}], [$ABS_FIXTURE, 12];
       };
 
     it 'leaves it out if an integration says it tells nothing' => sub {

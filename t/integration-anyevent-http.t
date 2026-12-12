@@ -18,7 +18,9 @@ BEGIN {
 # Imported before the integration is installed: the copies must be wrapped
 use AnyEvent;
 use AnyEvent::HTTP;
-use Local::Event qw(throw_frames);
+use File::Spec            ();
+use Fixture::AnyEventHTTP ();
+use Local::Event          qw(throw_frames);
 use Local::HttpServer;
 use Local::Options qw(with_options);
 use Local::Recorded
@@ -104,11 +106,12 @@ sub in_unit ($name, $code) {
   });
 }
 
-# The line of this file the event's stack is innermost at
+# The function and line of the fixture the event's stack is innermost at
 sub sent_at ($event) {
   my ($frame)
-    = grep { $_->{filename} eq __FILE__ } reverse throw_frames($event)->@*;
-  return $frame && $frame->{lineno};
+    = grep { ($_->{module} // '') =~ /\AFixture::/ }
+    reverse throw_frames($event)->@*;
+  return $frame && [$frame->@{qw(function lineno)}];
 }
 
 describe 'Sentry::Integration::AnyEventHTTP' => sub {
@@ -180,8 +183,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
   it 'names the code that sent a slow request' => sub {
     my $server = Local::HttpServer->start(OK);
     my $done   = AE::cv;
-    my $line   = __LINE__ + 1;
-    http_get $server->url('/a'), sub { $done->send };
+    Fixture::AnyEventHTTP::get($server->url('/a'), $done);
     $clock->advance(1);
     wait_for($done);
     $server->requests;
@@ -191,9 +193,10 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       map { ($_ => $attributes{$_}) } grep {/^code\./} keys %attributes
     },
       {
-        'code.file.path'     => 't/integration-anyevent-http.t',
-        'code.line.number'   => $line,
-        'code.function.name' => 'main::__ANON__',
+        'code.file.path' =>
+        File::Spec->abs2rel($INC{'Fixture/AnyEventHTTP.pm'}),
+        'code.line.number'   => 11,
+        'code.function.name' => 'Fixture::AnyEventHTTP::get',
       };
   };
 
@@ -288,13 +291,12 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
     my $server = Local::HttpServer->start("HTTP/1.1 500 Oops\r\n"
         . "Content-Length: 0\r\nConnection: close\r\n\r\n");
     my $done = AE::cv;
-    my $line = __LINE__ + 1;
-    http_get $server->url('/a'), sub (@) { $done->send };
+    Fixture::AnyEventHTTP::get($server->url('/a'), $done);
     wait_for($done);
     $server->requests;
 
     my ($event) = Sentry::Scope->get_client->transport->events->@*;
-    is sent_at($event), $line;
+    is_deeply sent_at($event), ['Fixture::AnyEventHTTP::get', 11];
   };
 
   it 'records a request that got no response as internal error' => sub {

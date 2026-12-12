@@ -3,6 +3,8 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use DBI;
+use File::Spec ();
+use Fixture::DBI;
 use Local::Match    qw(is_matching timestamp);
 use Local::Mock     qw(spy);
 use Local::Client   qw(init_db_client);
@@ -533,20 +535,17 @@ describe 'Sentry::Integration::DBI' => sub {
   describe 'query source' => sub {
     my $source = sub (%options) {
       init_client(enable_db_query_source => 1, %options);
-      my $line = __LINE__ + 1;
-      $dbh->selectall_arrayref('SELECT name FROM users');
+      Fixture::DBI::anonymous_query()->($dbh, 'SELECT name FROM users');
       my %data = children()->[0]{attributes}->%*;
-      return { map { ($_ => $data{$_}) } grep {/^code\./} keys %data }, $line;
+      return { map { ($_ => $data{$_}) } grep {/^code\./} keys %data };
     };
 
     it 'names the code that ran slow queries' => sub {
-      my ($data, $line) = $source->(db_query_source_threshold_ms => 0);
-
-      is_deeply $data,
+      is_deeply $source->(db_query_source_threshold_ms => 0),
         {
-          'code.file.path'     => 't/integration-dbi.t',
-          'code.line.number'   => $line,
-          'code.function.name' => 'main::__ANON__',
+          'code.file.path'     => File::Spec->abs2rel($INC{'Fixture/DBI.pm'}),
+          'code.line.number'   => 14,
+          'code.function.name' => 'Fixture::DBI::__ANON__',
         };
     };
 
@@ -558,23 +557,21 @@ describe 'Sentry::Integration::DBI' => sub {
         enable_db_query_source       => 1,
         db_query_source_threshold_ms => 0
       );
-      Local::Repository::user_names($dbh);
+      Fixture::DBI::user_names($dbh);
       my %data = children()->[0]{attributes}->%*;
 
       is_deeply {
         map { ($_ => $data{$_}) } grep {/^code\./} keys %data
       },
         {
-          'code.file.path'     => 't/integration-dbi.t',
-          'code.line.number'   => Local::Repository->LINE,
-          'code.function.name' => 'Local::Repository::user_names',
+          'code.file.path'     => File::Spec->abs2rel($INC{'Fixture/DBI.pm'}),
+          'code.line.number'   => 9,
+          'code.function.name' => 'Fixture::DBI::user_names',
         };
     };
 
     it 'leaves queries faster than the threshold alone' => sub {
-      my ($data) = $source->(db_query_source_threshold_ms => 3_600_000);
-
-      is_deeply $data, {};
+      is_deeply $source->(db_query_source_threshold_ms => 3_600_000), {};
     };
 
     it 'can be disabled' => sub {
@@ -711,7 +708,7 @@ describe 'Sentry::Integration::DBI' => sub {
   # Under RaiseError, DBI dies with a string: deadlocks, duplicate keys and
   # lost connections of one statement would be one issue
   describe 'error types' => sub {
-    my $file = __FILE__;
+    my $file = $INC{'Fixture/DBI.pm'};
 
     before each => sub {
       $SIG{__DIE__} = undef;
@@ -738,22 +735,21 @@ describe 'Sentry::Integration::DBI' => sub {
     };
 
     my $duplicate = sub {
-      my $line = __LINE__ + 1;
-      eval { $dbh->do('INSERT INTO ids VALUES (1)'); 1 } and die 'no error';
-      return ($@, $line);
+      eval { Fixture::DBI::insert_duplicate($dbh); 1 } and die 'no error';
+      return $@;
     };
 
     # The application gets the exception and the handle's error as before
     it 'is the SQLSTATE the driver reports' => sub {
       $with_state->('23000');
-      my ($error, $line) = $duplicate->();
+      my $error  = $duplicate->();
       my @handle = ($dbh->err, $dbh->errstr, $dbh->state);
       my @last   = ($DBI::err, $DBI::errstr, $DBI::state);
 
       is_deeply [$error, \@handle, \@last, $reported->($error)],
         [
             'DBD::SQLite::db do failed: UNIQUE constraint failed: ids.id at'
-          . " $file line $line.\n",
+          . " $file line 19.\n",
           ([19, 'UNIQUE constraint failed: ids.id', '23000']) x 2,
           [
             'DBI::Error[23000]',
@@ -766,7 +762,7 @@ describe 'Sentry::Integration::DBI' => sub {
       my @types;
       for my $state (undef, '', 'S1000', 'HY000') {
         $with_state->($state) if defined $state;
-        push @types, $reported->(($duplicate->())[0])->[0];
+        push @types, $reported->($duplicate->())->[0];
       }
 
       is_deeply \@types, [('DBI::Error[SQLite:19]') x 4];
@@ -809,7 +805,7 @@ describe 'Sentry::Integration::DBI' => sub {
       $SIG{__DIE__} = undef;
       install_wrapping_handler();
       $with_state->('40001');
-      my ($error) = $duplicate->();
+      my $error = $duplicate->();
 
       is_deeply [ref $error, $reported->($error)->[0]],
         ['Mojo::Exception', 'DBI::Error[40001]'];
@@ -925,7 +921,7 @@ describe 'Sentry::Integration::DBI' => sub {
   # DBI reports errors at the Perl statement running when its C code fails,
   # which would be the SDK's call of the original method
   describe 'messages of DBI' => sub {
-    my $file = __FILE__;
+    my $file = $INC{'Fixture/DBI.pm'};
 
     it 'name the fetch of the application, recorded or not' => sub {
       my @errors;
@@ -933,9 +929,9 @@ describe 'Sentry::Integration::DBI' => sub {
         Sentry::Scope->get_current_scope->set_span($active);
         my $sth = $dbh->prepare('SELECT name FROM users');
         $sth->execute;
-        my $line  = __LINE__ + 1;
-        my $error = eval { $sth->fetchall_hashref('nope'); 1 } ? undef : $@;
-        push @errors, $error =~ s/ at \Q$file\E line $line\.\n\z//r;
+        my $error
+          = eval { Fixture::DBI::fetch_missing_field($sth); 1 } ? undef : $@;
+        push @errors, $error =~ s/ at \Q$file\E line 23\.\n\z//r;
       }
 
       is_deeply \@errors,
@@ -948,97 +944,69 @@ describe 'Sentry::Integration::DBI' => sub {
     };
 
     it 'name the statement of the application, as without the SDK' => sub {
-      my ($do_line, $execute_line, $warn_line, @warnings);
-      my $sth = $dbh->prepare('SELECT ? + ?');
-      my $do
-        = eval { $do_line = __LINE__; $dbh->do('SELECT * FROM nope') } // $@;
-      my $execute = eval { $execute_line = __LINE__; $sth->execute(1) } // $@;
+      my @warnings;
+      my $sth     = $dbh->prepare('SELECT ? + ?');
+      my $do      = eval { Fixture::DBI::query_missing_table($dbh) } // $@;
+      my $execute = eval { Fixture::DBI::execute_too_few($sth) }     // $@;
       {
         local $SIG{__WARN__}     = sub ($warning) { push @warnings, $warning };
         local $dbh->{RaiseError} = 0;
         local $dbh->{PrintError} = 1;
-        $warn_line = __LINE__ + 1;
-        $dbh->do('SELECT * FROM nope');
+        Fixture::DBI::warn_missing_table($dbh);
       }
 
       is_deeply [$do, $execute, \@warnings],
         [
             "DBD::SQLite::db do failed: no such table: nope at $file line"
-          . " $do_line.\n",
+          . " 27.\n",
           'DBD::SQLite::st execute failed: called with 1 bind variables when'
-          . " 2 are needed at $file line $execute_line.\n",
+          . " 2 are needed at $file line 31.\n",
           [
               "DBD::SQLite::db do failed: no such table: nope at $file line"
-            . " $warn_line.\n"
+            . " 35.\n"
           ],
         ];
     };
 
     it 'name the prepare of the application' => sub {
-      my $line  = __LINE__ + 1;
-      my $error = eval { $dbh->prepare('SELEKT 1') } // $@;
+      my $error = eval { Fixture::DBI::prepare_invalid($dbh) } // $@;
 
       is $error, 'DBD::SQLite::db prepare failed: near "SELEKT": syntax error'
-        . " at $file line $line.\n";
+        . " at $file line 39.\n";
     };
 
     it 'name the failing connect of the application' => sub {
       my $source = 'dbi:SQLite:dbname=/nonexistent/dir/app.db';
-      my ($croak_line, $carp_line, @warnings);
-      my $error = eval {
-        $croak_line = __LINE__ + 1;
-        DBI->connect($source, '', '', { RaiseError => 1, PrintError => 0 });
-      } // $@;
+      my @warnings;
+      my $error = eval { Fixture::DBI::connect_croaking($source) } // $@;
       {
         local $SIG{__WARN__} = sub ($warning) { push @warnings, $warning };
-        $carp_line = __LINE__ + 1;
-        DBI->connect($source, '', '', { RaiseError => 0, PrintError => 1 });
+        Fixture::DBI::connect_carping($source);
       }
 
       is_deeply [map {s/.* at (\S+ line \d+)\.\n\z/$1/sr} $error, @warnings],
-        ["$file line $croak_line", "$file line $carp_line"];
+        ["$file line 43", "$file line 47"];
     };
 
     # Drivers without transactions croak in their STORE written in Perl
     it 'name the transaction the driver refuses' => sub {
       my $sponge = DBI->connect('dbi:Sponge:', '', '',
         { RaiseError => 1, PrintError => 0 });
-      my ($store_line, $begin_line, @errors);
-      eval {
-        $store_line = __LINE__ + 1;
-        $sponge->{AutoCommit} = 0;
-      } or push @errors, $@;
-      eval {
-        $begin_line = __LINE__ + 1;
-        $sponge->begin_work;
-      } or push @errors, $@;
+      my @errors;
+      eval { Fixture::DBI::disable_auto_commit($sponge) } or push @errors, $@;
+      eval { Fixture::DBI::begin_work($sponge) }          or push @errors, $@;
 
       is_deeply \@errors,
-        [
-          map {"Can't disable AutoCommit at $file line $_.\n"} $store_line,
-          $begin_line
-        ];
+        [map {"Can't disable AutoCommit at $file line $_.\n"} 51, 55];
     };
 
     it 'leave those of callbacks of the application alone' => sub {
-      my $handler_line;
-      local $dbh->{HandleError} = sub (@) {
-        $handler_line = __LINE__ + 1;
-        die 'handled';
-      };
+      local $dbh->{HandleError} = Fixture::DBI::error_handler();
       my $error = eval { $dbh->do('SELECT * FROM nope') } // $@;
 
-      is $error, "handled at $file line $handler_line.\n";
+      is $error, "handled at $file line 60.\n";
     };
   };
 };
 
 runtests;
-
-package Local::Repository;
-
-use constant LINE => __LINE__ + 3;
-
-sub user_names ($dbh) {
-  return $dbh->selectall_arrayref('SELECT name FROM users');
-}

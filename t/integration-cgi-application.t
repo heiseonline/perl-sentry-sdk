@@ -4,8 +4,9 @@ use Local::Event qw(thrown_exception throw_frames throw_frame);
 use Local::Spec;
 
 use CGI;
-use Local::Capture  qw(capture stderr_of);
-use Local::Recorded qw(discards sent_spans spans_of);
+use Fixture::CGIApplication ();
+use Local::Capture          qw(capture stderr_of);
+use Local::Recorded         qw(discards sent_spans spans_of);
 use Sentry::Instrumentation;
 use Sentry::Integration::CGIApplication;
 use Sentry::Internal::Runtime;
@@ -1246,11 +1247,11 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       QUERY_STRING        => 'rm=missing'
     );
     CGI::initialize_globals();
-    my $line  = __LINE__ + 1;
-    my $error = eval { My::Plain->serve; '' } // $@;
+    my $error
+      = eval { Fixture::CGIApplication::serve('My::Plain'); '' } // $@;
 
     like $error,
-      qr/No such run mode 'missing' at \Q@{[__FILE__]}\E line $line\.$/;
+      qr/No such run mode 'missing' at \Q$INC{'Fixture\/CGIApplication.pm'}\E line 10\.$/;
   };
 
   it 'answers whatever flushing STDOUT does' => sub {
