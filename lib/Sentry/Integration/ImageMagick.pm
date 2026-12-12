@@ -4,11 +4,11 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
-use B                                   ();
-use List::Util                          qw(any);
-use mro                                 ();
-use Sentry::Internal::DataScrubber::Url qw(FILTERED);
-use Sentry::Instrumentation::Patcher    ();
+use B                                        ();
+use List::Util                               qw(any);
+use mro                                      ();
+use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
+use Sentry::Instrumentation::Patcher         ();
 
 # Its wrappers sit between the application and PerlMagick: croak reports
 # the application's line, as without the SDK

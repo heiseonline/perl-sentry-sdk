@@ -4,15 +4,15 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
-use List::Util                          qw(any);
-use Scalar::Util                        qw(blessed);
-use Sentry::DataScrubber                ();
-use Sentry::Internal::DataScrubber::Url qw(FILTERED);
-use Sentry::Instrumentation::Patcher    ();
-use Sentry::Internal::JSON              qw(encode_json);
-use Sentry::Internal::Normalizer        ();
-use Sentry::Scope                       ();
-use Sentry::Internal::Text              qw(truncate);
+use List::Util                               qw(any);
+use Scalar::Util                             qw(blessed);
+use Sentry::DataScrubber                     ();
+use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
+use Sentry::Instrumentation::Patcher         ();
+use Sentry::Internal::JSON                   qw(encode_json);
+use Sentry::Internal::Normalizer             ();
+use Sentry::Scope                            ();
+use Sentry::Internal::Text                   qw(truncate);
 
 # Spans for the commands of the official driver, from its command
 # monitoring events

@@ -8,13 +8,13 @@ use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
 use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port ttl);
-use Sentry::DataScrubber                ();
-use Sentry::Internal::DataScrubber::Url qw(FILTERED);
-use Sentry::Internal::Clock             ();
-use Sentry::Internal::Guard             ();
-use Sentry::Instrumentation::Patcher    ();
-use Sentry::Internal::JSON              qw(false true);
-use Sentry::Internal::Parameterize      qw(parameterize_key);
+use Sentry::DataScrubber                     ();
+use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
+use Sentry::Internal::Clock                  ();
+use Sentry::Internal::Guard                  ();
+use Sentry::Instrumentation::Patcher         ();
+use Sentry::Internal::JSON                   qw(false true);
+use Sentry::Internal::Parameterize           qw(parameterize_key);
 
 # Its wrappers sit between the application and Redis: croak of the client
 # reports the application's line, as without the SDK
