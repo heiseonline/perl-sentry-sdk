@@ -9,6 +9,7 @@ BEGIN {
 
 use File::Spec ();
 use Fixture::MongoDB;
+use Local::Capture  qw(capture);
 use Local::Client   qw(init_db_client);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
@@ -400,6 +401,28 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
     is_deeply [$recorded->(), [grep {/^command/} @events]],
       [[], ['command_started', 'command_succeeded']];
+  };
+};
+
+# A client still alive at exit reports its topology closing from its
+# DEMOLISH, in global destruction: by then perl may have destroyed the
+# SDK's objects already
+describe 'A client destroyed at the exit of the program' => sub {
+  it 'leaves stderr empty' => sub {
+    my $program = <<'PERL';
+use Local::Client qw(init_db_client);
+use MongoDB::MongoClient;
+use Sentry::Integration::MongoDB;
+use Sentry::Transport::Memory;
+Sentry::Integration::MongoDB->new->setup_once;
+init_db_client(transport => Sentry::Transport::Memory->new);
+our $client = MongoDB::MongoClient->new(host => 'mongodb://127.0.0.1:9');
+PERL
+    my (undef, $stderr) = capture {
+      system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;
+    };
+
+    is $stderr, '';
   };
 };
 
