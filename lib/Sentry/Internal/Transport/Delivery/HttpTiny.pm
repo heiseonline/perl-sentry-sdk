@@ -107,7 +107,7 @@ sub send ($self, $request) {
       __PACKAGE__
     );
     my ($paused, $until) = try_catch(
-      sub { (!!1, scalar $self->_pause($pause)) },
+      sub { (!!1, scalar $self->pause_before_retry($pause)) },
       sub ($error) {
         logger->error("Pausing before a retry failed: $error", __PACKAGE__);
         return !!0;
@@ -147,7 +147,7 @@ sub _post ($self, $request) {
 
 # Returns a Sentry::Internal::Deadline the request is to be done by, if
 # on_pause learned one
-sub _pause ($self, $seconds) {
+sub pause_before_retry ($self, $seconds) {
   my $on_pause = $self->on_pause;
   return $on_pause->($seconds) if $on_pause;
   Time::HiRes::sleep($seconds);
@@ -254,5 +254,8 @@ request failing without response for a transient reason is sent again
 once its L<Sentry::Internal::Transport::Retry> paused: by sleeping, or by
 C<on_pause>, which the sender process reads its worker with meanwhile.
 Certificates are always verified; redirects are not followed.
+
+C<pause_before_retry($seconds)> is the pause before a retry: it returns the
+L<Sentry::Internal::Deadline> C<on_pause> learned, if any.
 
 =cut

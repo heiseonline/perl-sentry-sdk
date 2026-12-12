@@ -436,8 +436,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     # something (e.g. a client report): a transport fixes its deliveries
     # with its first use
     $t = Test::Mojo->new('MyApp');
-    Sentry::SDK->get_client->transport->_delivery($http)
-      ->_loop_delivery($http->loop)
+    Sentry::SDK->get_client->transport->delivery($http)
+      ->loop_delivery($http->loop)
       ->background_sender(0);
   };
 
@@ -1488,7 +1488,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'takes the home of the application as project root' => sub {
     $t->get_ok('/');
 
-    is(Sentry::SDK->get_client->_options->{project_root},
+    is(Sentry::SDK->get_client->get_options->{project_root},
       $t->app->home->to_string);
   };
 

@@ -37,14 +37,24 @@ sub with_system_clock ($now, $code) {
 
 sub sentry_url ($dsn) {
   return Sentry::Transport::Http->new(dsn => Sentry::DSN->parse($dsn)->value)
-    ->_sentry_url;
+    ->delivery->connection->url;
+}
+
+# What the process knows about $transport's Sentry
+sub state_of ($transport) {
+  return Sentry::Internal::Transport::State->for_dsn($transport->dsn);
+}
+
+# The failures in a row its backoff counts
+sub failures ($transport) {
+  return state_of($transport)->backoff->failures;
 }
 
 sub transport_with ($http, %options) {
   return Sentry::Transport::Http->new(
-    dsn       => Sentry::DSN->parse('https://key@sentry.example.com/1')->value,
-    _delivery => $http,
-    _loop_delivery => $http->loop,
+    dsn      => Sentry::DSN->parse('https://key@sentry.example.com/1')->value,
+    delivery => $http,
+    loop_delivery => $http->loop,
     %options,
   );
 }
@@ -86,9 +96,9 @@ sub sent_as ($message, %options) {
   my $sender = Mock::Sentry::Delivery->new;
   send_event(
     Sentry::Transport::Http->new(
-      dsn => Sentry::DSN->parse('https://key@sentry.example.com/1')->value,
-      _delivery      => $sender,
-      _loop_delivery => $sender->loop,
+      dsn      => Sentry::DSN->parse('https://key@sentry.example.com/1')->value,
+      delivery => $sender,
+      loop_delivery => $sender->loop,
       %options,
     ),
     { message => $message }
@@ -122,9 +132,7 @@ describe 'Sentry::Transport::Http' => sub {
   my $transport;
 
   before each => sub {
-    Sentry::Internal::Process->reset_for_tests;
-
-    # Repeated warnings are only printed once a minute
+    # Also the logger: repeated warnings are only printed once a minute
     Sentry::Internal::Process->reset_for_tests;
     $http      = Mock::Sentry::Delivery->new;
     $transport = transport_with($http);
@@ -136,7 +144,7 @@ describe 'Sentry::Transport::Http' => sub {
       http_proxy  => '',
       https_proxy => 'http://proxy.example.com:3128',
       ca_certs    => '/ca.pem',
-    })->_connection;
+    })->delivery->connection;
 
     is_deeply [map { $connection->$_ }
         qw(url http_proxy https_proxy ca_certs proxy)],
@@ -149,7 +157,7 @@ describe 'Sentry::Transport::Http' => sub {
 
   it 'limits blocking requests to http_timeout' => sub {
     is_deeply [
-      map { Sentry::Transport::Http->from_options($_)->_delivery->timeout }
+      map { Sentry::Transport::Http->from_options($_)->delivery->timeout }
         { dsn => 'https://key@sentry.example.com/1' },
       { dsn => 'https://key@sentry.example.com/1', http_timeout => 0.5 }
       ],
@@ -345,10 +353,8 @@ describe 'Sentry::Transport::Http' => sub {
         };
 
         is_deeply [
-          scalar $http->requests->@*,
-          $stderr,
-          $transport->client_reports->discarded_events,
-          $transport->_protocol->state->backoff->_failures
+          scalar $http->requests->@*,                   $stderr,
+          $transport->client_reports->discarded_events, failures($transport)
         ],
         [
           3, '',
@@ -369,7 +375,8 @@ describe 'Sentry::Transport::Http' => sub {
         misconfigured => !!1,
       ));
       # While debugging, the logger prints every repetition: not its
-      # repetition limit keeps the warning quiet
+      # repetition limit keeps the warning quiet. The next example's
+      # reset_for_tests drops this logger.
       logger->set_debug(1);
       my $warnings = sub ($stderr) { join '', $stderr =~ /^.*WARNING.*\n/mg };
       my $stderr   = join '', map {
@@ -378,7 +385,6 @@ describe 'Sentry::Transport::Http' => sub {
       my $in_child = in_child(sub {
         $warnings->(stderr_of { send_event($transport, {}) });
       });
-      logger->set_debug(undef);
 
       my $warning
         = '[Sentry::Transport::Protocol] WARNING: Cannot send to Sentry:'
@@ -556,8 +562,8 @@ describe 'Sentry::Transport::Http' => sub {
       my $other      = Sentry::Transport::Http->new(
         dsn =>
           Sentry::DSN->parse('https://other@sentry.example.com/1')->value,
-        _delivery      => $other_http,
-        _loop_delivery => $other_http->loop,
+        delivery      => $other_http,
+        loop_delivery => $other_http->loop,
       );
       send_event($other, {});
 
@@ -621,7 +627,7 @@ describe 'Sentry::Transport::Http' => sub {
       before each => sub {
         stub('Sentry::Internal::Random', 'random', sub () {0.5});
         $pauses = stub('Sentry::Internal::Transport::Delivery::HttpTiny',
-          '_pause', sub (@) { });
+          'pause_before_retry', sub (@) { });
       };
 
       my $transport_for = sub ($server) {
@@ -641,7 +647,7 @@ describe 'Sentry::Transport::Http' => sub {
             scalar $server->requests->@*,
             scalar $pauses->calls->@*,
             $transport->client_reports->discarded_events,
-            $transport->_protocol->state->backoff->_failures
+            failures($transport)
           ],
           [2, 1, [], 0];
         };
@@ -678,7 +684,7 @@ describe 'Sentry::Transport::Http' => sub {
               =~ /\A\[Sentry::Transport::Protocol\] WARNING: Sending envelope failed: Unexpected end of stream[^\n]*\n\z/
             ),
             $transport->client_reports->discarded_events,
-            $transport->_protocol->state->backoff->_failures
+            failures($transport)
           ],
           [
             2,
@@ -695,10 +701,11 @@ describe 'Sentry::Transport::Http' => sub {
         sub {
           my $server    = Local::HttpServer->start(('') x 10);
           my $transport = $transport_for->($server);
-          $transport->_delivery->waited(!!0);
+          $transport->delivery->waited(!!0);
           my $now = 0;
           $pauses = stub('Sentry::Internal::Transport::Delivery::HttpTiny',
-            '_pause', sub ($delivery, $seconds) { $now += $seconds; undef });
+            'pause_before_retry',
+            sub ($delivery, $seconds) { $now += $seconds; undef });
 
           with_system_clock(
             \$now,
@@ -711,7 +718,7 @@ describe 'Sentry::Transport::Http' => sub {
             [map { $_->[1] } $pauses->calls->@*],
             scalar $server->requests->@*,
             $transport->client_reports->discarded_events,
-            $transport->_protocol->state->backoff->_failures
+            failures($transport)
           ],
           [
             [0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 12.8],
@@ -847,15 +854,15 @@ describe 'Sentry::Transport::Http' => sub {
     it 'are not even recorded with send_client_reports off' => sub {
       my $transport = transport_with($http, send_client_reports => 0);
       $transport->record_lost_event(before_send => 'error');
-      $transport->_protocol->record_lost(network_error =>
-          Sentry::Internal::Event->from_hash({})->to_envelope($transport->dsn));
+      $http->next_response(network_error());
+      stderr_of { send_event($transport, {}) };
 
       is_deeply $transport->client_reports->discarded_events, [];
     };
 
     it 'are not sent with send_client_reports off' => sub {
       my $transport = transport_with($http, send_client_reports => 0);
-      $transport->_protocol->state->reported_at(0);
+      state_of($transport)->reported_at(0);    # reports are due
       send_event($transport, {});
       $transport->flush;
 

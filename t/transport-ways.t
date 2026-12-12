@@ -44,29 +44,19 @@ my %capture = (
     sub ($message) { Sentry::SDK->capture_message($message) },
   'a sender process' => sub ($message) {
     Sentry::SDK->capture_message($message);
-    my $process = Sentry::SDK->get_client->transport->_sender_process;
+    my $process = Sentry::SDK->get_client->transport->sender_process;
     $Sender_process{$message} = !!($process && $process->is_running);
   },
   'Mojo::IOLoop' => sub ($message) {
     ($In_background{$message}) = in_loop(sub {
       Sentry::SDK->capture_message($message);
-      Sentry::Internal::Transport::Delivery::Mojo::_pending();
+      !Sentry::Internal::Transport::Delivery::Mojo->is_idle;
     });
 
     # The rate limit applies once its response came
     Sentry::Internal::Transport::Delivery::Mojo->flush(
       Sentry::Internal::Deadline->after(5));
   },
-);
-
-my %setup = (
-  'the application'  => sub { Sentry::Internal::Process->reset_for_tests },
-  'a sender process' => sub {
-    Sentry::Internal::Process->reset_for_tests;
-    Sentry::Internal::Runtime->serves_requests(
-      Sentry::Internal::Runtime::FASTCGI);
-  },
-  'Mojo::IOLoop' => sub { Sentry::Internal::Process->reset_for_tests },
 );
 
 for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
@@ -77,8 +67,9 @@ for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
     before each => sub {
       %In_background = %Sender_process = ();
       Sentry::Internal::Process->reset_for_tests;
-      Sentry::Internal::Process->reset_for_tests if $Has_mojolicious;
-      $setup{$way}->();
+      Sentry::Internal::Runtime->serves_requests(
+        Sentry::Internal::Runtime::FASTCGI)
+        if $way eq 'a sender process';
       $server = Sentry::Test::Server->start;
       Sentry::SDK->init({ dsn => $server->dsn, http_timeout => 10 });
     };
@@ -120,7 +111,7 @@ for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
             category => 'error',
             quantity => 1
           }],
-          $way eq 'Mojo::IOLoop'     ? { limited => 1,   dropped => 0 }   : {},
+          $way eq 'Mojo::IOLoop'     ? { limited => !!1, dropped => !!0 } : {},
           $way eq 'a sender process' ? { limited => !!1, dropped => !!1 } : {},
         ];
     };

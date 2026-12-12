@@ -132,9 +132,9 @@ sub start_worker ($count, $serve, %options) {
     traces_sample_rate => 1,
     defined $options{release} ? (release => $options{release}) : (),
     transport => Sentry::Transport::Http->new(
-      dsn            => Sentry::DSN->parse('https://key@example.com/1')->value,
-      _delivery      => $sender,
-      _loop_delivery => $sender->loop,
+      dsn           => Sentry::DSN->parse('https://key@example.com/1')->value,
+      delivery      => $sender,
+      loop_delivery => $sender->loop,
       background_sender => 0,
     ),
   );

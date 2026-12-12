@@ -71,14 +71,15 @@ has _connection => sub ($self) {
   );
 };
 
-# The deliveries (Sentry::Internal::Transport::Delivery), the one of the loop first
-has _delivery => sub ($self) {
+# The deliveries (Sentry::Internal::Transport::Delivery): blocking, and in
+# the background of Mojo::IOLoop. Given to the constructor by tests.
+has delivery => sub ($self) {
   Sentry::Internal::Transport::Delivery::HttpTiny->new(
     connection => $self->_connection,
     timeout    => $self->http_timeout
   );
 };
-has _loop_delivery => sub ($self) {
+has loop_delivery => sub ($self) {
   Sentry::Internal::Transport::Delivery::Mojo->new(
     connection => $self->_connection);
 };
@@ -91,7 +92,7 @@ has _protocol => sub ($self) {
       map { ($_ => $self->$_) }
         Sentry::Internal::Transport::Protocol::OPTIONS
     ),
-    deliveries => [$self->_loop_delivery, $self->_delivery],
+    deliveries => [$self->loop_delivery, $self->delivery],
   );
 };
 
@@ -141,6 +142,11 @@ has _sender_process_config => sub ($self) {
       qw(shutdown_timeout transport_queue_size batch_flush_interval),
   };
 };
+
+# For tests: the sender process this transport hands envelopes to now
+sub sender_process ($self) {
+  return $self->_sender_process;
+}
 
 # The sender process of this process for this transport's configuration,
 # if it sends in one. $start: may be made, for an envelope to send.
@@ -232,14 +238,14 @@ sub is_healthy ($self) {
   return !!0 if $self->throttled_until > Sentry::Internal::Clock::monotonic();
   my $process = $self->_sender_process;
   return !!0 if $process && !$process->is_healthy;
-  return !$self->_loop_delivery->is_full;
+  return !$self->loop_delivery->is_full;
 }
 
 # The sender process counts the sessions items of request sessions and
 # sends them every minute (see Sentry::Internal::Transport::SenderProcess::Main),
 # also while this process waits for requests
 sub aggregates_sessions ($self) {
-  return !!0 if !$self->dsn || $self->_loop_delivery->is_usable;
+  return !!0 if !$self->dsn || $self->loop_delivery->is_usable;
   my $process = $self->_sender_process(1) or return !!0;
   return $process->is_usable;
 }
@@ -255,7 +261,7 @@ sub send_envelopes ($self, @envelopes) {
   return unless $self->dsn;
 
   # Mojo::IOLoop sends in the background already, without another process
-  my $process = !$self->_loop_delivery->is_usable && $self->_sender_process(1);
+  my $process = !$self->loop_delivery->is_usable && $self->_sender_process(1);
   for my $envelope (@envelopes) {
     next
       if $process
@@ -310,7 +316,7 @@ sub _send_here ($self, @envelopes) {
 # they wait for the next flush (see Sentry::Internal::Transport::Queue).
 # Mojo::IOLoop sends in the background, it does not hold back.
 sub _holds_back ($self) {
-  return !!0 if $self->_loop_delivery->is_usable;
+  return !!0 if $self->loop_delivery->is_usable;
   my $send_by = $self->_send_by;
   return _queue()->is_held || !!($send_by && $send_by->has_passed);
 }
@@ -357,7 +363,7 @@ sub _drop_logs ($self, $envelope, $why) {
 sub send_now ($self, $envelope, $deadline = undef) {
 
   # In the background, no flush waits for the request
-  my $send_by = $self->_loop_delivery->is_usable ? undef : $self->_send_by;
+  my $send_by = $self->loop_delivery->is_usable ? undef : $self->_send_by;
   $self->_protocol->send($envelope,
     Sentry::Internal::Deadline->earliest($deadline, $send_by));
   return;
@@ -367,7 +373,7 @@ sub send_now ($self, $envelope, $deadline = undef) {
 # server forks its workers. Envelopes sent in the background are pending on
 # connections of the running event loop, which the parent does not run.
 sub disconnect ($self) {
-  $self->_delivery->disconnect;
+  $self->delivery->disconnect;
   if (my $process = $self->_sender_process) {
     $process->stop;
     $self->_settle($process);
@@ -537,5 +543,25 @@ Within C<$timeout> seconds (default L<Sentry::SDK/"shutdown_timeout">; below
 0 is 0): sends the envelopes held back, the
 pending client reports, and waits for envelopes sent in the background, see
 L<Sentry::SDK/"flush">.
+
+=head1 FOR TESTS
+
+For the SDK's own tests; not for applications.
+
+=head2 delivery, loop_delivery
+
+  my $transport = Sentry::Transport::Http->new(
+    dsn           => $dsn,
+    delivery      => $blocking,
+    loop_delivery => $in_the_background,
+  );
+
+What sends the requests: blocking, and in the background of
+L<Mojo::IOLoop>. Given to the constructor, or set before the transport
+sends anything: it keeps those of its first use.
+
+=head2 sender_process
+
+The sender process the transport hands envelopes to now, if any.
 
 =cut

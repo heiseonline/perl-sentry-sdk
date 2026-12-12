@@ -18,6 +18,11 @@ use constant _TOLERATED_FAILURES => 1;
 has _failures => 0;
 has _until    => 0;
 
+# In a row
+sub failures ($self) {
+  return $self->_failures;
+}
+
 sub is_suspended ($self) {
   return $self->_until > Sentry::Internal::Clock::monotonic();
 }

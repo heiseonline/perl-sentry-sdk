@@ -153,7 +153,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
     # retry, also while the SDK sends at exit
     it 'but the timers of the SDK, before retrying a request' => sub {
       my @ran;
-      Sentry::Internal::Transport::Delivery::Mojo->new->_later(
+      Sentry::Internal::Transport::Delivery::Mojo->new->retry_timer(
         0 => sub { push @ran, 'retry' });
 
       stub('Sentry::Internal::AtExit', 'is_exiting', sub {1});
@@ -856,9 +856,9 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       my $sender = Mock::Sentry::Delivery->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
         transport => Sentry::Transport::Http->new(
-          dsn       => Sentry::DSN->parse('https://key@example.com/1')->value,
-          _delivery => $sender,
-          _loop_delivery => $sender->loop,
+          dsn      => Sentry::DSN->parse('https://key@example.com/1')->value,
+          delivery => $sender,
+          loop_delivery => $sender->loop,
         ),
         _options => { integrations => [$integration] }
       ));
