@@ -1,5 +1,5 @@
 package Sentry::Integration::HTMLTemplate;
-use Sentry::Internal::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Internal::Integration::Template';
 
 use Sentry::Instrumentation qw(guarded);
 
@@ -44,8 +44,8 @@ sub install ($self) {
           _in_template_frame(sub { $orig->(@args) }, @args[1 .. $#args]);
         }
         : sub { $orig->(@args) };
-      return $integration->instrumentation->in_active_span(
-        _span_context(
+      return $integration->in_template_span(
+        $integration->described_span(
           'template.parse', sub { _name_of_options(@args[1 .. $#args]) }
         ),
         $parse
@@ -62,9 +62,12 @@ sub install ($self) {
       local $In_loop = 0;    ## no critic (Variables::ProhibitLocalVars)
       return $orig->($template, @args) if $is_row;
 
-      return $integration->instrumentation->in_active_span(
-        _span_context(RENDER_OP, sub { _name_of_template($template) }),
-        sub { $orig->($template, @args) });
+      return $integration->in_template_span(
+        $integration->described_span(
+          RENDER_OP, sub { _name_of_template($template) }
+        ),
+        sub { $orig->($template, @args) }
+      );
     }
   );
 
@@ -81,18 +84,12 @@ sub install ($self) {
   return;
 }
 
-# Of the template's span, active so that spans and errors of the code it
-# calls (e.g. code refs in parameters) belong to it. Described only if
-# recorded.
-sub _span_context ($op, $describe) {
-  return sub { +{ op => $op, description => guarded($describe) } };
-}
-
 # HTML::Template keeps the options with lower case names in the object;
 # templates from text or a file handle have no file name
 sub _name_of_template ($template) {
   my $options = (reftype $template // '') eq 'HASH' && $template->{options};
-  return _name(ref $options eq 'HASH' ? $options->{filename} : undef);
+  return __PACKAGE__->template_name(
+    ref $options eq 'HASH' ? $options->{filename} : undef);
 }
 
 # The options of new() are pairs, their names case insensitive
@@ -105,7 +102,7 @@ sub _options (@options) {
 }
 
 sub _name_of_options (@options) {
-  return _name(_options(@options)->{filename});
+  return __PACKAGE__->template_name(_options(@options)->{filename});
 }
 
 # The template is no Perl code: the stack of an error in it (e.g. a syntax
@@ -148,16 +145,13 @@ sub _restore_throw ($error, $options) {
 # Errors name the path a template was found at: named relative to the
 # directories of the option path, as for filename
 sub _template_file ($path, $options) {
-  return template_file(_name($options->{filename})) if !defined $path;
-  return template_file(INLINE_TEMPLATE)             if $path eq _FAKE_PATH;
+  return template_file(__PACKAGE__->template_name($options->{filename}))
+    if !defined $path;
+  return template_file(INLINE_TEMPLATE) if $path eq _FAKE_PATH;
 
   my $paths = $options->{path} // [];
   my $name  = name_below($path, ref $paths eq 'ARRAY' ? $paths->@* : $paths);
   return template_file($name // $path, $path);
-}
-
-sub _name ($filename) {
-  return defined $filename && !ref $filename ? $filename : INLINE_TEMPLATE;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
