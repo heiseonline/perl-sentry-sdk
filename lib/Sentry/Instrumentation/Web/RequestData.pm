@@ -229,10 +229,9 @@ Sentry::Instrumentation::Web::RequestData - The request data of events
   sub method ($self) { $self->req->method }
   sub url ($self)    { $self->req->url_without_query }
 
-  # In the request's isolation scope
-  Sentry::Scope->get_isolation_scope->request(
-    Sentry::Instrumentation::Web::Request->new(
-      data => My::RequestData->new(req => $req)));
+  # The request served, see Sentry::Instrumentation::Web::Request
+  my $request = Sentry::Instrumentation::Web::Request->begin(
+    data => My::RequestData->new(req => $req), name => "GET $path");
 
 =head1 DESCRIPTION
 

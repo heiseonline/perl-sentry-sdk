@@ -3,10 +3,10 @@ use Sentry::Internal::Base -base;
 
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-has 'request';                     # Sentry::Instrumentation::Web::Request
-has owner    => (default => 0);    # began the request, rather than adopted it
-has finished => (is      => 'rw', default => 0);
-has _hold    => (is      => 'rw');
+has 'request';                       # Sentry::Instrumentation::Web::Request
+has owner    => (default => !!0);    # began the request, rather than adopted it
+has finished => (is      => 'ro', default => !!0);
+has _hold    => (is      => 'ro');
 
 sub data   ($self) { $self->request->data }
 sub span   ($self) { $self->request->span }
@@ -40,7 +40,7 @@ sub fail ($self) {
 # Adopting adapters end only the span: the owner ends the request
 sub finish ($self, $http_status = undef) {
   return $self if $self->finished;
-  $self->finished(1);
+  $self->{finished} = !!1;
   if   ($self->owner) { $self->request->finish($http_status) }
   else                { $self->request->finish_span($http_status) }
   return $self;
@@ -60,8 +60,7 @@ sub release_before_response ($self) {
 }
 
 sub _release ($self, %args) {
-  my $hold = $self->_hold or return $self;
-  $self->_hold(undef);
+  my $hold = delete $self->{_hold} or return $self;
   $hold->release(%args);
   return $self;
 }
