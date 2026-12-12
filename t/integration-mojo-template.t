@@ -9,6 +9,7 @@ use Local::Mock qw(stub);
 use Mojo::Exception;
 use Mojo::Template;
 use Mojolicious;
+use Fixture::MojoTemplate ();
 use Sentry::Client;
 use Sentry::Internal::Exception;
 use Sentry::Internal::JSON qw(decode_json encode_json true);
@@ -42,7 +43,6 @@ for my $name (keys %templates) {
   close $fh or die $!;
 }
 
-my $HELPER_DIE_LINE;
 my $Clock;
 
 sub wait_a_bit { $Clock->advance(0.002) }
@@ -106,8 +106,6 @@ sub template_frames_of_render (@rendering) {
   return template_frames(
     Sentry::Internal::Exception->new(thrown => $outputs->[0])->caller_frames);
 }
-
-sub fails_in_helper { $HELPER_DIE_LINE = __LINE__; die "boom\n" }
 
 describe 'Sentry::Integration::MojoTemplate' => sub {
   my $integration;
@@ -393,7 +391,8 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
         name      => $name,
         namespace => 'Mojo::Template::Sandbox::deadbeef'
       );
-      my $output = $mt->render("line 1\n<% main::fails_in_helper(); %>\n");
+      my $output = $mt->render(
+        "line 1\n<% Fixture::MojoTemplate::fails_in_helper(); %>\n");
       my @frames
         = Sentry::Internal::Stacktrace->new(caller_frames => $output->frames)
         ->frames->@[-2, -1];
@@ -403,8 +402,11 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       is_deeply [map { [$_->module, $_->filename, $_->line, $_->function] }
           @frames],
         [
-          ['foo.html.ep', 'foo.html.ep', 2,           undef],
-          [undef,         __FILE__, $HELPER_DIE_LINE, 'main::fails_in_helper'],
+          ['foo.html.ep', 'foo.html.ep', 2, undef],
+          [
+            'Fixture::MojoTemplate', 't/lib/Fixture/MojoTemplate.pm',
+            8,                       'Fixture::MojoTemplate::fails_in_helper'
+          ],
         ];
     };
   }

@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::NeedsMojolicious;
 
+use Fixture::MojoIOLoop;
 use Local::Capture qw(stderr_of);
 use Local::Event   qw(thrown_exception throw_frame);
 use Local::HttpServer;
@@ -355,14 +356,9 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
 
     # As the reactor reports them: as string, after "I/O watcher failed: "
     it 'of watchers registered with the reactor, keeping objects' => sub {
-      my $line;
       Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
       Mojo::IOLoop->singleton->reactor->timer(
-        0 => sub {
-          $line = __LINE__ + 1;
-          die Mojo::Exception->new('verbose')->trace(0)->verbose(1);
-        }
-      );
+        0 => \&Fixture::MojoIOLoop::dies_verbosely);
       quietly(sub {
         run_loop_until(sub { $transport->events_sent->@* });
       });
@@ -376,7 +372,8 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
           type        => 'Mojo::Exception',
           value       => 'verbose',
           mechanism   => $unhandled,
-          throw_frame => { function => 'main::__ANON__', lineno => $line },
+          throw_frame =>
+          { function => 'Fixture::MojoIOLoop::dies_verbosely', lineno => 11 },
         };
     };
 

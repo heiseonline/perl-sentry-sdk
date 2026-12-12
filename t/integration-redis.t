@@ -215,8 +215,8 @@ for my $client (@clients) {
     # line as first outside the client, as without the SDK
     it 'marks failing commands and keeps their errors' => sub {
       $redis->set('other', 'text');
-      my $line  = __LINE__ + 1;
-      my $error = eval { $redis->incr('other'); 1 } ? undef : $@;
+      my ($line, $error)
+        = (__LINE__, eval { $redis->incr('other'); 1 } ? undef : $@);
       my ($at)
         = grep { !m{/Redis(?:/Fast)?\.pm } } $error =~ /\bat (\S+ line \d+)/g;
 

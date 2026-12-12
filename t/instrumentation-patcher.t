@@ -155,8 +155,8 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     it 'keeps croak of modules calling their own wrapped methods' => sub {
       patch_around('My::Client', 'dispatch', \&My::Integration::wrapper);
 
-      my $line  = __LINE__ + 1;
-      my $error = eval { My::Client->new->command } // $@;
+      my ($line, $error)
+        = (__LINE__, eval { My::Client->new->command } // $@);
 
       is $error, "failed at @{[__FILE__]} line $line.\n";
     };
@@ -164,8 +164,8 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     it 'keeps croak of methods subclasses call' => sub {
       patch_around('My::Client', 'dispatch', \&My::Integration::wrapper);
 
-      my $line  = __LINE__ + 1;
-      my $error = eval { My::SubClient->new->serve } // $@;
+      my ($line, $error)
+        = (__LINE__, eval { My::SubClient->new->serve } // $@);
 
       is $error, "failed at @{[__FILE__]} line $line.\n";
     };

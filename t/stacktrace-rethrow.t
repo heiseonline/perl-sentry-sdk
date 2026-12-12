@@ -2,59 +2,22 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Fixture::Rethrow ();
+
 use Sentry::SDK;
 use Sentry::Internal::Stacktrace::Registry;
 use Sentry::Transport::Memory;
-use Sentry::Internal::Try qw(try_catch);
 use Try::Tiny;
 use Sentry::Internal::Process ();
 
 my $Registry = 'Sentry::Internal::Stacktrace::Registry';
 
-# The lines of the dies, by name
+# The lines of the dies in string evals, by name
 my %Line;
 
 # The line of the throw the registry keeps for $exception
 sub thrown_at ($exception) {
   return $Registry->frames_for($exception)->[0][2];
-}
-
-sub try_tiny_rethrows {
-  try {
-    try { $Line{try_tiny} = __LINE__; die "nested\n" }
-    catch { die $_ };
-  } catch {
-    die $_
-  };
-  return;
-}
-
-sub try_tiny_rethrows_in_helper {
-  try { $Line{helper} = __LINE__; die "helped\n" }
-  catch { rethrow($_) };
-  return;
-}
-
-sub rethrow ($exception) { die $exception }
-
-sub sentry_try_rethrows {
-  try_catch(
-    sub {
-      try_catch(sub { $Line{sentry_try} = __LINE__; die "nested\n" },
-        sub ($error) { die $error });
-    },
-    sub ($error) { die $error }
-  );
-  return;
-}
-
-sub try_tiny_fails {
-  try { $Line{fails} = __LINE__; die "failed\n" } catch { }
-}
-
-sub try_tiny_fails_in_catch {
-  try { die "other\n" } catch { $Line{in_catch} = __LINE__; die "failed\n" };
-  return;
 }
 
 describe 'A rethrow from a catch block' => sub {
@@ -64,18 +27,18 @@ describe 'A rethrow from a catch block' => sub {
   };
 
   it 'keeps the throw of nested Try::Tiny blocks' => sub {
-    eval { try_tiny_rethrows() };
-    is thrown_at($@), $Line{try_tiny};
+    eval { Fixture::Rethrow::try_tiny_rethrows() };
+    is thrown_at($@), 12;
   };
 
   it 'keeps the throw when a function called by the catch block dies' => sub {
-    eval { try_tiny_rethrows_in_helper() };
-    is thrown_at($@), $Line{helper};
+    eval { Fixture::Rethrow::try_tiny_rethrows_in_helper() };
+    is thrown_at($@), 21;
   };
 
   it 'keeps the throw of nested Sentry::Internal::Try blocks' => sub {
-    eval { sentry_try_rethrows() };
-    is thrown_at($@), $Line{sentry_try};
+    eval { Fixture::Rethrow::sentry_try_rethrows() };
+    is thrown_at($@), 31;
   };
 
   it 'keeps the throw of nested Syntax::Keyword::Try blocks' => sub {
@@ -120,9 +83,9 @@ describe 'A rethrow from a catch block' => sub {
   };
 
   it 'is a new throw of a message a sibling function threw before' => sub {
-    eval { try_tiny_fails() };
-    eval { try_tiny_fails_in_catch() };
-    is thrown_at($@), $Line{in_catch};
+    eval { Fixture::Rethrow::try_tiny_fails() };
+    eval { Fixture::Rethrow::try_tiny_fails_in_catch() };
+    is thrown_at($@), 44;
   };
 
   it 'is reported once, a throw in the next round of a loop again' => sub {

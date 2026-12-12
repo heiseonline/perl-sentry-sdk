@@ -11,7 +11,7 @@ use Sentry::Test;
 # how many were compiled before (Eval::Closure::Sandbox_N): what loads
 # first changes the name. Their frames are placed at the declaration.
 
-my $lib = "$FindBin::RealBin/lib/Local/GeneratedCode";
+my $lib = "$FindBin::RealBin/lib/Fixture/GeneratedCode";
 
 # The two innermost frames of the error $code throws
 sub innermost_frames ($code, %options) {
@@ -30,14 +30,14 @@ sub innermost_frames ($code, %options) {
 }
 
 sub has_moose () {
-  return eval { require Moose; require Local::GeneratedCode::Shape; 1 };
+  return eval { require Moose; require Fixture::GeneratedCode::Shape; 1 };
 }
 
 describe 'Frames of Moose accessors' => sub {
   it 'are placed at the attribute declaration' => sub {
     return pass 'Moose is not installed' if !has_moose();
     my $frames
-      = innermost_frames(sub { Local::GeneratedCode::Shape->new->area });
+      = innermost_frames(sub { Fixture::GeneratedCode::Shape->new->area });
 
     is_deeply $frames,
       [
@@ -45,16 +45,16 @@ describe 'Frames of Moose accessors' => sub {
           filename     => 'Shape.pm',
           abs_path     => "$lib/Shape.pm",
           lineno       => 7,
-          module       => 'Local::GeneratedCode::Shape',
-          function     => 'Local::GeneratedCode::Shape::area',
+          module       => 'Fixture::GeneratedCode::Shape',
+          function     => 'Fixture::GeneratedCode::Shape::area',
           in_app       => 1,
           context_line =>
           q{has area => (is => 'ro', lazy => 1, builder => '_build_area');},
           pre_context => [
             'use Moose;',
             '',
-            '# Application code for t/stacktrace-generated-code.t, the project root of',
-            '# its tests. Its lines are part of the expectations.',
+            '# Fixture of t/stacktrace-generated-code.t: application code, the project',
+            '# root of its tests. Asserted literally; change both together.',
             '',
           ],
           post_context => [
@@ -67,13 +67,13 @@ describe 'Frames of Moose accessors' => sub {
           filename     => 'Shape.pm',
           abs_path     => "$lib/Shape.pm",
           lineno       => 9,
-          module       => 'Local::GeneratedCode::Shape',
-          function     => 'Local::GeneratedCode::Shape::_build_area',
+          module       => 'Fixture::GeneratedCode::Shape',
+          function     => 'Fixture::GeneratedCode::Shape::_build_area',
           in_app       => 1,
           context_line => 'sub _build_area { die "no area\n" }',
           pre_context  => [
-            '# Application code for t/stacktrace-generated-code.t, the project root of',
-            '# its tests. Its lines are part of the expectations.',
+            '# Fixture of t/stacktrace-generated-code.t: application code, the project',
+            '# root of its tests. Asserted literally; change both together.',
             '',
             q{has area => (is => 'ro', lazy => 1, builder => '_build_area');},
             '',
@@ -88,8 +88,9 @@ describe 'Frames of Moose accessors' => sub {
   it 'name anonymous classes without their number' => sub {
     return pass 'Moose is not installed' if !has_moose();
     my $frames = innermost_frames(sub {
-      my $shape = Local::GeneratedCode::Shape->new;
-      Moose::Util::apply_all_roles($shape, 'Local::GeneratedCode::Labelled');
+      my $shape = Fixture::GeneratedCode::Shape->new;
+      Moose::Util::apply_all_roles($shape,
+        'Fixture::GeneratedCode::Labelled');
       $shape->label;
     });
 
@@ -107,8 +108,8 @@ describe 'Frames of Moose accessors' => sub {
           pre_context => [
             'use Moose::Role;',
             '',
-            '# A role applied to objects of t/stacktrace-generated-code.t: Moose makes',
-            '# an anonymous class for them. Its lines are part of the expectations.',
+            '# Fixture of t/stacktrace-generated-code.t: a role applied to objects,',
+            '# Moose makes an anonymous class for them. Asserted literally.',
             '',
           ],
           post_context =>
@@ -118,13 +119,13 @@ describe 'Frames of Moose accessors' => sub {
           filename     => 'Labelled.pm',
           abs_path     => "$lib/Labelled.pm",
           lineno       => 9,
-          module       => 'Local::GeneratedCode::Labelled',
-          function     => 'Local::GeneratedCode::Labelled::_build_label',
+          module       => 'Fixture::GeneratedCode::Labelled',
+          function     => 'Fixture::GeneratedCode::Labelled::_build_label',
           in_app       => 1,
           context_line => 'sub _build_label { die "no label\n" }',
           pre_context  => [
-            '# A role applied to objects of t/stacktrace-generated-code.t: Moose makes',
-            '# an anonymous class for them. Its lines are part of the expectations.',
+            '# Fixture of t/stacktrace-generated-code.t: a role applied to objects,',
+            '# Moose makes an anonymous class for them. Asserted literally.',
             '',
             q{has label => (is => 'ro', lazy => 1, builder => '_build_label');},
             '',
@@ -138,10 +139,10 @@ describe 'Frames of Moose accessors' => sub {
 describe 'Frames of Moo accessors' => sub {
   it 'are code of the class they were generated for' => sub {
     return pass 'Moo is not installed'
-      if !eval { require Moo; require Local::GeneratedCode::Cursor; 1 };
+      if !eval { require Moo; require Fixture::GeneratedCode::Cursor; 1 };
     my $frames = innermost_frames(
-      sub { Local::GeneratedCode::Cursor->new->result },
-      in_app_exclude => ['main', 'Local::GeneratedCode::Cursor']
+      sub { Fixture::GeneratedCode::Cursor->new->result },
+      in_app_exclude => ['main', 'Fixture::GeneratedCode::Cursor']
     );
 
     # Perl's counter of string evals depends on what ran before
@@ -152,20 +153,20 @@ describe 'Frames of Moo accessors' => sub {
           abs_path => string_matching(qr/\A\(eval [0-9]+\)\z/),
           lineno   => integer(),
           module   => 'Method::Generate::Accessor::_Generated',
-          function => 'Local::GeneratedCode::Cursor::result',
+          function => 'Fixture::GeneratedCode::Cursor::result',
           in_app   => 0,
         },
         {
           filename     => 'Cursor.pm',
           abs_path     => "$lib/Cursor.pm",
           lineno       => 8,
-          module       => 'Local::GeneratedCode::Cursor',
-          function     => 'Local::GeneratedCode::Cursor::_build_result',
+          module       => 'Fixture::GeneratedCode::Cursor',
+          function     => 'Fixture::GeneratedCode::Cursor::_build_result',
           in_app       => 0,
           context_line => 'sub _build_result { die "no result\n" }',
           pre_context  => [
             '',
-            '# Code of a library for t/stacktrace-generated-code.t, by in_app_exclude',
+            '# Fixture of t/stacktrace-generated-code.t: library code, by in_app_exclude',
             '',
             q{has result => (is => 'lazy');},
             '',

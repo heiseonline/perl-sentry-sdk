@@ -361,11 +361,10 @@ describe 'Sentry::Integration::Log4perl' => sub {
 
     it 'leaves the stack trace and the place the application writes' => sub {
       configure_log4perl('INFO', pattern => '%F{1}:%L %M | %m%n');
-      my $log  = Log::Log4perl->get_logger('My::App');
-      my $line = __LINE__ + 1;
-      my sub confessing () { $log->logconfess('gone') }
-      eval { confessing() };
-      my $called = __LINE__ - 1;
+      my $log = Log::Log4perl->get_logger('My::App');
+      my $line;
+      my sub confessing () { $line = __LINE__; $log->logconfess('gone') }
+      my $called = __LINE__, eval { confessing() };
       my $file   = __FILE__;
 
       is_deeply [(split /\n/, written())[0, 1], (split /\n/, $@)[0, 1]],

@@ -1,12 +1,12 @@
-package Local::Grouping::App;
+package Fixture::Grouping::App;
 use Sentry::Internal::Base;
 
 use Sentry::SDK;
 use Try::Tiny;
 
-# Application code for t/grouping.t, the project root of its tests: the
-# only in-app frames. Each sub has two places failing alike but in different
-# code, to tell apart in Sentry. Their lines are part of the expectations.
+# Fixture of t/grouping.t: application code, the project root of its tests,
+# the only in-app frames. Each sub has two places failing alike but in
+# different code, to tell apart in Sentry. Asserted literally.
 
 sub capture ($error) {
   Sentry::SDK->capture_exception($error);

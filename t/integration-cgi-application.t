@@ -1246,8 +1246,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       QUERY_STRING        => 'rm=missing'
     );
     CGI::initialize_globals();
-    my $line  = __LINE__ + 1;
-    my $error = eval { My::Plain->serve; '' } // $@;
+    my ($line, $error) = (__LINE__, eval { My::Plain->serve; '' } // $@);
 
     like $error,
       qr/No such run mode 'missing' at \Q@{[__FILE__]}\E line $line\.$/;

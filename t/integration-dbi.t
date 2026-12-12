@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use DBI;
+use Fixture::DBI;
 use Local::Match    qw(is_matching timestamp);
 use Local::Mock     qw(spy);
 use Local::Client   qw(init_db_client);
@@ -533,8 +534,9 @@ describe 'Sentry::Integration::DBI' => sub {
   describe 'query source' => sub {
     my $source = sub (%options) {
       init_client(enable_db_query_source => 1, %options);
-      my $line = __LINE__ + 1;
-      $dbh->selectall_arrayref('SELECT name FROM users');
+      my $sql = 'SELECT name FROM users';
+      my $line;
+      do { $line = __LINE__; $dbh->selectall_arrayref($sql) };
       my %data = children()->[0]{attributes}->%*;
       return { map { ($_ => $data{$_}) } grep {/^code\./} keys %data }, $line;
     };
@@ -558,16 +560,16 @@ describe 'Sentry::Integration::DBI' => sub {
         enable_db_query_source       => 1,
         db_query_source_threshold_ms => 0
       );
-      Local::Repository::user_names($dbh);
+      Fixture::DBI::user_names($dbh);
       my %data = children()->[0]{attributes}->%*;
 
       is_deeply {
         map { ($_ => $data{$_}) } grep {/^code\./} keys %data
       },
         {
-          'code.file.path'     => 't/integration-dbi.t',
-          'code.line.number'   => Local::Repository->LINE,
-          'code.function.name' => 'Local::Repository::user_names',
+          'code.file.path'     => 't/lib/Fixture/DBI.pm',
+          'code.line.number'   => 9,
+          'code.function.name' => 'Fixture::DBI::user_names',
         };
     };
 
@@ -738,8 +740,9 @@ describe 'Sentry::Integration::DBI' => sub {
     };
 
     my $duplicate = sub {
-      my $line = __LINE__ + 1;
-      eval { $dbh->do('INSERT INTO ids VALUES (1)'); 1 } and die 'no error';
+      my $line;
+      eval { $line = __LINE__; $dbh->do('INSERT INTO ids VALUES (1)'); 1 }
+        and die 'no error';
       return ($@, $line);
     };
 
@@ -933,8 +936,11 @@ describe 'Sentry::Integration::DBI' => sub {
         Sentry::Scope->get_current_scope->set_span($active);
         my $sth = $dbh->prepare('SELECT name FROM users');
         $sth->execute;
-        my $line  = __LINE__ + 1;
-        my $error = eval { $sth->fetchall_hashref('nope'); 1 } ? undef : $@;
+        my $line;
+        my $error
+          = eval { $line = __LINE__; $sth->fetchall_hashref('nope'); 1 }
+          ? undef
+          : $@;
         push @errors, $error =~ s/ at \Q$file\E line $line\.\n\z//r;
       }
 
@@ -957,8 +963,7 @@ describe 'Sentry::Integration::DBI' => sub {
         local $SIG{__WARN__}     = sub ($warning) { push @warnings, $warning };
         local $dbh->{RaiseError} = 0;
         local $dbh->{PrintError} = 1;
-        $warn_line = __LINE__ + 1;
-        $dbh->do('SELECT * FROM nope');
+        do { $warn_line = __LINE__; $dbh->do('SELECT * FROM nope') };
       }
 
       is_deeply [$do, $execute, \@warnings],
@@ -975,8 +980,8 @@ describe 'Sentry::Integration::DBI' => sub {
     };
 
     it 'name the prepare of the application' => sub {
-      my $line  = __LINE__ + 1;
-      my $error = eval { $dbh->prepare('SELEKT 1') } // $@;
+      my $line;
+      my $error = eval { $line = __LINE__; $dbh->prepare('SELEKT 1') } // $@;
 
       is $error, 'DBD::SQLite::db prepare failed: near "SELEKT": syntax error'
         . " at $file line $line.\n";
@@ -984,15 +989,14 @@ describe 'Sentry::Integration::DBI' => sub {
 
     it 'name the failing connect of the application' => sub {
       my $source = 'dbi:SQLite:dbname=/nonexistent/dir/app.db';
+      my @croaks = ($source, '', '', { RaiseError => 1, PrintError => 0 });
+      my @carps  = ($source, '', '', { RaiseError => 0, PrintError => 1 });
       my ($croak_line, $carp_line, @warnings);
-      my $error = eval {
-        $croak_line = __LINE__ + 1;
-        DBI->connect($source, '', '', { RaiseError => 1, PrintError => 0 });
-      } // $@;
+      my $error
+        = eval { $croak_line = __LINE__; DBI->connect(@croaks) } // $@;
       {
         local $SIG{__WARN__} = sub ($warning) { push @warnings, $warning };
-        $carp_line = __LINE__ + 1;
-        DBI->connect($source, '', '', { RaiseError => 0, PrintError => 1 });
+        do { $carp_line = __LINE__; DBI->connect(@carps) };
       }
 
       is_deeply [map {s/.* at (\S+ line \d+)\.\n\z/$1/sr} $error, @warnings],
@@ -1004,14 +1008,10 @@ describe 'Sentry::Integration::DBI' => sub {
       my $sponge = DBI->connect('dbi:Sponge:', '', '',
         { RaiseError => 1, PrintError => 0 });
       my ($store_line, $begin_line, @errors);
-      eval {
-        $store_line = __LINE__ + 1;
-        $sponge->{AutoCommit} = 0;
-      } or push @errors, $@;
-      eval {
-        $begin_line = __LINE__ + 1;
-        $sponge->begin_work;
-      } or push @errors, $@;
+      eval { $store_line = __LINE__; $sponge->{AutoCommit} = 0 }
+        or push @errors, $@;
+      eval { $begin_line = __LINE__; $sponge->begin_work }
+        or push @errors, $@;
 
       is_deeply \@errors,
         [
@@ -1022,10 +1022,8 @@ describe 'Sentry::Integration::DBI' => sub {
 
     it 'leave those of callbacks of the application alone' => sub {
       my $handler_line;
-      local $dbh->{HandleError} = sub (@) {
-        $handler_line = __LINE__ + 1;
-        die 'handled';
-      };
+      local $dbh->{HandleError}
+        = sub (@) { $handler_line = __LINE__; die 'handled' };
       my $error = eval { $dbh->do('SELECT * FROM nope') } // $@;
 
       is $error, "handled at $file line $handler_line.\n";
@@ -1034,11 +1032,3 @@ describe 'Sentry::Integration::DBI' => sub {
 };
 
 runtests;
-
-package Local::Repository;
-
-use constant LINE => __LINE__ + 3;
-
-sub user_names ($dbh) {
-  return $dbh->selectall_arrayref('SELECT name FROM users');
-}

@@ -134,8 +134,8 @@ describe 'Sentry::Integration::SoapLite' => sub {
     my $server = Local::HttpServer->start(
       "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n");
 
-    my $line  = __LINE__ + 1;
-    my $error = eval { $soap->($server)->getQuote('ACME'); 1 } ? undef : $@;
+    my ($line, $error)
+      = (__LINE__, eval { $soap->($server)->getQuote('ACME'); 1 } ? undef : $@);
     $server->requests;
 
     is_deeply [$error, map { $_->[3] } tree($span)->@*],

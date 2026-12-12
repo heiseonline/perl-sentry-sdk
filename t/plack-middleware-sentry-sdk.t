@@ -8,7 +8,8 @@ BEGIN {
     or Test::More::plan(skip_all => 'Plack is not installed');
 }
 
-use CGI ();
+use CGI                      ();
+use Fixture::PlackMiddleware qw(inner_failure);
 use Mock::Sentry::Delivery;
 use Sentry::DSN;
 use Sentry::Internal::JSON qw(decode_json encode_json);
@@ -133,10 +134,6 @@ our $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
     if $path eq '/missing';
   return [200, ['Content-Type' => 'text/plain'], ['hello']];
 });
-
-my $INNER_LINE;
-
-sub inner_failure () { $INNER_LINE = __LINE__; die "inner\n" }
 
 sub chained_failure ($env) {
   eval { inner_failure(); 1 } and return [200, [], []];
@@ -621,7 +618,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
         $inner->{value}, $inner->{stacktrace}{frames}[-1]{lineno},
         $outer->{value}, scalar $outer->{stacktrace}{frames}->@* > 0
       ],
-      ['inner', $INNER_LINE, 'outer', 1];
+      ['inner', 11, 'outer', 1];
     };
 
   describe 'when the application dies' => sub {

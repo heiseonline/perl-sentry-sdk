@@ -16,6 +16,7 @@ use Scalar::Util           qw(refaddr weaken);
 use Sentry::Client;
 use Sentry::Internal::AtExit ();
 use Sentry::DSN;
+use Fixture::CGIApplicationPlugin ();
 use Sentry::SDK;
 use Sentry::Transport::Http;
 use Sys::Hostname 'hostname';
@@ -113,9 +114,9 @@ sub in_process_scopes () {
   sub setup ($self) {
     $self->start_mode('mode1');
     $self->run_modes(
-      [qw(mode1 remembers last_event not_found redirect_away prints_headers
-        dies)]
+      [qw(mode1 remembers last_event not_found redirect_away prints_headers)]
     );
+    $self->run_modes(dies => \&Fixture::CGIApplicationPlugin::dies);
   }
 
   sub mode1 ($self) {
@@ -150,12 +151,6 @@ sub in_process_scopes () {
   sub prints_headers ($self) {
     $self->header_type('none');
     return "Status: 204\r\n\r\n";
-  }
-
-  use constant DIES_LINE => __LINE__ + 3;
-
-  sub dies ($self) {
-    die "oops\n";
   }
 }
 
@@ -197,10 +192,8 @@ sub in_process_scopes () {
   package My::ApplicationDyingInPrerun;
   use Sentry::Internal::Base 'My::Application';
 
-  use constant PRERUN_LINE => __LINE__ + 3;
-
   sub cgiapp_prerun ($self, $rm) {
-    die "prerun failed\n";
+    Fixture::CGIApplicationPlugin::fails_in_prerun($self, $rm);
   }
 }
 
@@ -232,23 +225,11 @@ sub in_process_scopes () {
 
 {
 
-  # Stringified "My::PrerunError=HASH(...)", which names nothing to group by
-  package My::PrerunError;
-  use Sentry::Internal::Base;
-
-  sub new     ($class) { bless {}, $class }
-  sub message ($self)  {'prerun object failed'}
-}
-
-{
-
   package My::ApplicationDyingInPrerunWithObject;
   use Sentry::Internal::Base 'My::Application';
 
-  use constant PRERUN_LINE => __LINE__ + 3;
-
   sub cgiapp_prerun ($self, $rm) {
-    die My::PrerunError->new;
+    Fixture::CGIApplicationPlugin::fails_in_prerun_with_object($self, $rm);
   }
 }
 
@@ -258,8 +239,8 @@ sub in_process_scopes () {
   use Sentry::Internal::Base 'My::Application';
 
   __PACKAGE__->new_hook('nested');
-  use constant NESTED_LINE => __LINE__ + 1;
-  __PACKAGE__->add_callback(nested => sub ($self) { die My::PrerunError->new });
+  __PACKAGE__->add_callback(
+    nested => \&Fixture::CGIApplicationPlugin::fails_with_object);
 
   sub cgiapp_prerun ($self, $rm) {
     $self->call_hook('nested');
@@ -274,8 +255,8 @@ sub in_process_scopes () {
   use Sentry::Internal::Base 'My::Application';
 
   __PACKAGE__->new_hook('failing');
-  __PACKAGE__->add_callback(
-    failing => sub ($self) { die My::PrerunError->new });
+  __PACKAGE__->add_callback(failing =>
+      sub ($self) { die Fixture::CGIApplicationPlugin::PrerunError->new });
 
   sub mode1 ($self) {
     eval { $self->call_hook('failing') };
@@ -1038,7 +1019,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         throw_frame(events->[0])->@{qw(function lineno)},
         events->[1]{type},
         ],
-        ['My::Application::dies', My::Application::DIES_LINE, 'root'];
+        ['Fixture::CGIApplicationPlugin::dies', 9, 'root'];
     };
 
     it 'are captured once if error_mode dies with them' => sub {
@@ -1072,7 +1053,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
       is_deeply [map { throw_frame($_)->@{qw(function lineno)} }
         grep { !$_->{type} } events->@*],
-        ['My::Application::dies', My::Application::DIES_LINE];
+        ['Fixture::CGIApplicationPlugin::dies', 9];
     };
 
     it 'answered do not stand for a later failure' => sub {
@@ -1144,8 +1125,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         {
           value => 'prerun failed',
           frame => {
-            function => 'My::ApplicationDyingInPrerun::cgiapp_prerun',
-            lineno   => My::ApplicationDyingInPrerun::PRERUN_LINE
+            function => 'Fixture::CGIApplicationPlugin::fails_in_prerun',
+            lineno   => 14
           }
         };
     };
@@ -1165,7 +1146,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         "Error executing class callback in prerun stage: unseen prerun failure";
     };
 
-    # The message holds only its text, e.g. "My::PrerunError=HASH(...)"
+# The message holds only its text, e.g. "...::PrerunError=HASH(...)"
     it 'in callbacks are reported as the object thrown' => sub {
       eval { run_app('My::ApplicationDyingInPrerunWithObject'); 1 }
         and fail 'run must die';
@@ -1178,11 +1159,12 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         } } events->[0]{exception}{values}->@*
         ],
         [{
-          type  => 'My::PrerunError',
+          type  => 'Fixture::CGIApplicationPlugin::PrerunError',
           value => 'prerun object failed',
           frame => {
-            function => 'My::ApplicationDyingInPrerunWithObject::cgiapp_prerun',
-            lineno   => My::ApplicationDyingInPrerunWithObject::PRERUN_LINE
+            function =>
+            'Fixture::CGIApplicationPlugin::fails_in_prerun_with_object',
+            lineno => 18
           }
         }];
     };
@@ -1194,12 +1176,13 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         and fail 'run must die';
 
         like $hints[0]{original_exception},
-        qr/\AError executing class callback in prerun stage: My::PrerunError=/;
+        qr/\AError executing class callback in prerun stage: Fixture::CGIApplicationPlugin::PrerunError=/;
       };
 
     # As the event reports them
     it 'in callbacks are ignored by their class' => sub {
-      local $My::Application::OPTIONS{ignore_errors} = ['My::PrerunError'];
+      local $My::Application::OPTIONS{ignore_errors}
+        = ['Fixture::CGIApplicationPlugin::PrerunError'];
       eval { run_app('My::ApplicationDyingInPrerunWithObject'); 1 }
         and fail 'run must die';
 
@@ -1214,7 +1197,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       it "in callbacks are not kept after the request ($app)" => sub {
         my $thrown;
         my $keeping = stub(
-          'My::PrerunError',
+          'Fixture::CGIApplicationPlugin::PrerunError',
           'new',
           sub ($class) {
             my $exception = bless {}, $class;
@@ -1226,7 +1209,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         @hints = ();
 
         is_deeply [thrown_exception(events->[0])->{type}, $thrown],
-          ['My::PrerunError', undef];
+          ['Fixture::CGIApplicationPlugin::PrerunError', undef];
       };
     }
 
@@ -1235,7 +1218,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       run_app('My::ApplicationReportingHookFailureLater');
 
       is_deeply [map { $_->{type} } events->[0]{exception}{values}->@*],
-        ['My::PrerunError'];
+        ['Fixture::CGIApplicationPlugin::PrerunError'];
     };
 
     it 'in callbacks of nested hooks are reported as the object thrown' =>
@@ -1250,9 +1233,9 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
           } } events->[0]{exception}{values}->@*
         ],
         [{
-          type   => 'My::PrerunError',
+          type   => 'Fixture::CGIApplicationPlugin::PrerunError',
           value  => 'prerun object failed',
-          lineno => My::ApplicationDyingInNestedHookWithObject::NESTED_LINE
+          lineno => 23
         }];
       };
   };

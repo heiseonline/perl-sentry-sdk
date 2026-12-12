@@ -103,8 +103,8 @@ describe 'Sentry::Integration::MIMELite' => sub {
   };
 
   it 'croaks at the caller, as without the SDK' => sub {
-    my $line  = __LINE__ + 1;
-    my $error = eval { $message->send(sendmail => ''); 1 } ? undef : $@;
+    my ($line, $error)
+      = (__LINE__, eval { $message->send(sendmail => ''); 1 } ? undef : $@);
 
     is $error, "No sendmail command available at ${\ __FILE__} line $line.\n";
   };

@@ -202,16 +202,15 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
   # Where the request was sent: a non-blocking one's response arrives in the
   # event loop, whose stack says nothing of the request
   it 'captures a failed request with the stack that sent it' => sub {
-    my $stop = sub (@) { Mojo::IOLoop->stop };
-    my @lines;
-    push @lines, __LINE__ + 1;
-    $ua->get($ua->server->url->path('/failing'));
-    push @lines, __LINE__ + 1;
-    $ua->get($ua->server->nb_url->path('/failing') => $stop);
+    my $stop             = sub (@) { Mojo::IOLoop->stop };
+    my $non_blocking_url = $ua->server->nb_url->path('/failing');
+    my $blocking     = __LINE__, $ua->get($ua->server->url->path('/failing'));
+    my $non_blocking = __LINE__, $ua->get($non_blocking_url => $stop);
     Mojo::IOLoop->start;
 
     is_deeply [map { sent_at($_) }
-        Sentry::Scope->get_client->transport->events->@*], \@lines;
+        Sentry::Scope->get_client->transport->events->@*],
+      [$blocking, $non_blocking];
   };
 
   # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:

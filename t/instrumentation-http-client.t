@@ -235,9 +235,10 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
       start_root_span();
       my $span
         = Sentry::SDK->start_span({ name => 'GET https://example.com/a' });
-      my $http    = http();
-      my $line    = __LINE__ + 1;
-      my $request = $http->request(GET => 'https://example.com/a', $how->%*);
+      my $http = http();
+      my $url  = 'https://example.com/a';
+      my $request;
+      my $line = __LINE__, $request = $http->request(GET => $url, $how->%*);
       $clock->advance($seconds);
       $http->record_response($span, $request, status => 200);
       $span->end;

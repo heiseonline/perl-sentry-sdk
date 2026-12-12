@@ -239,9 +239,8 @@ describe 'Sentry::Integration::NetFTP' => sub {
   };
 
   it 'croaks at the caller on wrong arguments, as without the SDK' => sub {
-    my $ftp   = $connect->();
-    my $line  = __LINE__ + 1;
-    my $error = eval { $ftp->cwd(1, 2); 1 } ? undef : $@;
+    my $ftp = $connect->();
+    my ($line, $error) = (__LINE__, eval { $ftp->cwd(1, 2); 1 } ? undef : $@);
 
     # The usage text differs between Net::FTP versions
     like $error,

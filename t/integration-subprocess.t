@@ -173,8 +173,10 @@ describe 'IPC::Open3' => sub {
   };
 
   it "croaks at the application's call if the program cannot be run" => sub {
-    my $open3 = sub { open3(my $in, my $out, undef, '/nonexistent/program') };
-    my $line  = __LINE__ - 1;
+    my $line;
+    my $open3 = sub {
+      $line = __LINE__, open3(my $in, my $out, undef, '/nonexistent/program');
+    };
     my $error = eval { $open3->(); 1 } ? undef : $@;
 
     like $error,

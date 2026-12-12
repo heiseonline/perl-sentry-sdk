@@ -477,12 +477,12 @@ describe 'Sentry::Integration::DBIxClass' => sub {
           [Sentry::Integration::DBI->new, Sentry::Integration::DBIxClass->new],
       });
       my ($error, $line);
+      my $fail = \&Local::Schema::fail;
       Sentry::SDK->with_scope(sub ($scope) {
         my $root
           = Sentry::SDK->start_span({ name => 'job', parent_span => undef });
         try {
-          $line = __LINE__ + 1;
-          $schema->txn_do(\&Local::Schema::fail, $schema);
+          do { $line = __LINE__; $schema->txn_do($fail, $schema) };
         } catch {
           $error = $_
         };
@@ -516,15 +516,10 @@ describe 'Sentry::Integration::DBIxClass' => sub {
       my $jane  = { id => 1, name => 'jane' };
       $users->create($jane);
       my ($line, $txn_line);
-      my $error = eval {
-        $line = __LINE__ + 1;
-        $users->create($jane);
-      } ? undef : "$@";
+      my $error
+        = eval { $line = __LINE__; $users->create($jane) } ? undef : "$@";
       my $txn_error = eval {
-        $schema->txn_do(sub {
-          $txn_line = __LINE__ + 1;
-          $users->create($jane);
-        });
+        $schema->txn_do(sub { $txn_line = __LINE__; $users->create($jane) });
       } ? undef : "$@";
 
       is_deeply [map {s/.*UNIQUE.* at (\S+ line \d+)\n\z/$1/sr} $error,

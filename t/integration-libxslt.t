@@ -95,9 +95,9 @@ describe 'Sentry::Integration::LibXSLT' => sub {
 
   it 'marks failing transformations and leaves the error unchanged' => sub {
     my $stylesheet = $xslt->parse_stylesheet(document($xsl));
-    my $line       = __LINE__ + 2;
-    my $error
-      = eval { $stylesheet->transform(document('<fail/>')); 1 } ? undef : $@;
+    my $failing    = document('<fail/>');
+    my ($line, $error)
+      = (__LINE__, eval { $stylesheet->transform($failing); 1 } ? undef : $@);
 
     like $error, qr/stop.* at \Q${\ __FILE__}\E line $line\.?\n\z/s;
     is_deeply recorded_spans(sub {

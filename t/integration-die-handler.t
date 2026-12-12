@@ -5,10 +5,11 @@ use Local::Spec;
 use Local::Mock qw(spy);
 
 use Carp qw(croak);
-use Mock::Sentry::Transport::HTTP;
-use Sentry::Internal::JSON qw(decode_json encode_json);
-use Scalar::Util           qw(refaddr);
-use Sentry::Client;
+use Fixture::DieHandler
+  qw(calls_confess calls_croak calls_throws_parsed calls_throws_string
+  captured_frames dies_with_other_text throws_newline throws_string wraps
+  wraps_unregistered);
+use Scalar::Util qw(refaddr);
 use Sentry::Internal::Exception;
 use Sentry::Integration::DieHandler;
 use Sentry::Internal::Stacktrace::Registry;
@@ -17,77 +18,15 @@ use File::Spec                ();
 use Sentry::Internal::Process ();
 
 # Frames name files absolutely, also when perl got them relatively
-my $ABS_FILE = File::Spec->rel2abs(__FILE__);
-
-my ($DIE_LINE, $NEWLINE_DIE_LINE, $CALL_LINE, $CAPTURE_LINE);
-
-sub throws_string       { $DIE_LINE         = __LINE__; die 'boom' }
-sub throws_newline      { $NEWLINE_DIE_LINE = __LINE__; die "boom\n" }
-sub calls_throws_string { $CALL_LINE        = __LINE__; throws_string() }
-
-# A library reporting the caller's mistake, the textbook use of Carp
-package My::Lib {
-  use Carp qw(confess croak);
-  our ($CROAK_LINE, $CONFESS_LINE);
-  sub checks    { $CROAK_LINE   = __LINE__; croak 'bad argument' }
-  sub confesses { $CONFESS_LINE = __LINE__; confess 'confessed' }
-}
-
-my ($CALLS_CROAK_LINE, $CALLS_CONFESS_LINE);
-sub calls_croak   { $CALLS_CROAK_LINE   = __LINE__; My::Lib::checks() }
-sub calls_confess { $CALLS_CONFESS_LINE = __LINE__; My::Lib::confesses() }
-
-# An exception class whose own frames method rebuilds the stack from a
-# message (here: one frame), missing the place it was thrown and naming
-# packages after the subroutines, as hand-written adapters for older SDKs did
-package My::ParsedTrace {
-  sub new    ($class, $frames) { bless { frames => $frames }, $class }
-  sub frames ($self)           { $self->{frames} }
-}
-
-my ($PARSED_DIE_LINE, $CALLS_PARSED_LINE);
-
-sub throws_parsed ($frames) {
-  $PARSED_DIE_LINE = __LINE__ + 1;
-  die My::ParsedTrace->new($frames);
-}
-
-sub calls_throws_parsed ($frames) {
-  $CALLS_PARSED_LINE = __LINE__ + 1;
-  throws_parsed($frames);
-}
+my $ABS_FILE    = File::Spec->rel2abs(__FILE__);
+my $FIXTURE     = $INC{'Fixture/DieHandler.pm'};
+my $ABS_FIXTURE = File::Spec->rel2abs($FIXTURE);
 
 package My::Wrapper {
   use Sentry::Internal::Base -base;
   has 'message';
   sub new ($class, $message) { bless { message => $message }, $class }
 }
-
-# Dies, as CGI::Application's call_hook, with a message made of the
-# exception it caught
-my ($WRAPPING_LINE, $OTHER_TEXT_LINE);
-
-sub wraps ($code) {
-  eval { $code->() };
-  $WRAPPING_LINE = __LINE__ + 1;
-  die "Wrapped: $@" if $@;
-}
-
-sub wraps_unregistered ($code) {
-  eval { $code->() };
-  die "Wrapped: $@" if $@;
-}
-
-# With an exception in $@ that its message is not made of
-sub dies_with_other_text ($code) {
-  eval { $code->() };
-  $OTHER_TEXT_LINE = __LINE__ + 1;
-  die "Wrapped: other\n";
-}
-
-Sentry::Integration::DieHandler->register_rethrowing_sub("main::$_",
-  qr/Wrapped: /)
-  for qw(wraps dies_with_other_text);
 
 package My::Failure {
   use Sentry::Internal::Base -base;
@@ -107,15 +46,6 @@ sub failure ($text) {
 # Mojolicious is optional
 my $Has_mojolicious = eval { require Mojo::Exception; 1 };
 
-sub captured_frames ($exception) {
-  my $transport = Mock::Sentry::Transport::HTTP->new;
-  $CAPTURE_LINE = __LINE__ + 1;
-  Sentry::Client->new(transport => $transport)->capture_exception($exception);
-  my $stacktrace
-    = $transport->events_sent->[0]{exception}{values}[0]{stacktrace};
-  return decode_json(encode_json($stacktrace))->{frames};
-}
-
 sub install_handler ($previous = undef) {
   $SIG{__DIE__} = $previous;
   Sentry::Internal::Process->reset_for_tests;
@@ -132,8 +62,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
 
     it 'string without newline' => sub {
       eval { throws_string() };
-      is_deeply [ref $@, $@],
-        ['', "boom at ${\ __FILE__ } line $DIE_LINE.\n"];
+      is_deeply [ref $@, $@], ['', "boom at $FIXTURE line 17.\n"];
     };
 
     it 'string with newline' => sub {
@@ -233,7 +162,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
         install_handler($mojolicious);
         eval { throws_newline() };
         is_deeply $reported->($@),
-          ['Mojo::Exception', ['Error', 'boom', undef, $NEWLINE_DIE_LINE]];
+          ['Mojo::Exception', ['Error', 'boom', undef, 18]];
       };
 
       # Their class, cause or other data may be what Sentry should see
@@ -249,8 +178,8 @@ describe 'Sentry::Integration::DieHandler' => sub {
       it 'reports objects the application throws as they are' => sub {
         return pass 'needs Mojolicious' unless $Has_mojolicious;
         install_handler($mojolicious);
-        my $line = __LINE__ + 1;
-        eval { die Mojo::Exception->new("thrown\n") };
+        my $line;
+        eval { $line = __LINE__; die Mojo::Exception->new("thrown\n") };
         is_deeply $reported->($@),
           [
             'Mojo::Exception',
@@ -300,8 +229,8 @@ describe 'Sentry::Integration::DieHandler' => sub {
       is_deeply [map { [$_->@{qw(abs_path lineno function)}] }
           @frames[-2, -1]],
         [
-          [$ABS_FILE, $CALL_LINE, 'main::calls_throws_string'],
-          [$ABS_FILE, $DIE_LINE,  'main::throws_string'],
+          [$ABS_FIXTURE, 19, 'Fixture::DieHandler::calls_throws_string'],
+          [$ABS_FIXTURE, 17, 'Fixture::DieHandler::throws_string'],
         ];
     };
 
@@ -323,7 +252,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
       };
       my $innermost = captured_frames($@)->[-1];
 
-      is $innermost->{lineno}, $DIE_LINE;
+      is $innermost->{lineno}, 17;
     };
 
     it
@@ -334,14 +263,14 @@ describe 'Sentry::Integration::DieHandler' => sub {
         };
         my $innermost = captured_frames($@)->[-1];
 
-        is $innermost->{lineno}, $NEWLINE_DIE_LINE;
+        is $innermost->{lineno}, 18;
       };
 
     it 'reports the latest of two places throwing the same message' => sub {
       eval { throws_newline() };
-      eval { die "boom\n" };
-      my $other_line = __LINE__ - 1;
-      my $innermost  = captured_frames($@)->[-1];
+      my $other_line;
+      eval { $other_line = __LINE__; die "boom\n" };
+      my $innermost = captured_frames($@)->[-1];
 
       is $innermost->{lineno}, $other_line;
     };
@@ -356,49 +285,68 @@ describe 'Sentry::Integration::DieHandler' => sub {
         && !($frames[0][2] eq $ABS_FILE && $frames[0][3] == $line);
       return \@frames;
     };
+    my @parsed_frames = (
+      [
+        'Fixture::DieHandler', 'Fixture::DieHandler::calls_throws_parsed',
+        $ABS_FIXTURE,          44
+      ],
+      [
+        'Fixture::DieHandler', 'Fixture::DieHandler::throws_parsed',
+        $ABS_FIXTURE,          40
+      ],
+    );
 
     it "ends the stack where croak was called, without Carp's frames" => sub {
-      my $eval_line = __LINE__ + 1;
-      eval { calls_croak() };
+      my $eval_line;
+      eval { $eval_line = __LINE__; calls_croak() };
 
       is_deeply $frames_from->($eval_line, captured_frames($@)),
         [
-          [undef,     'main::__ANON__',    $ABS_FILE, $eval_line],
-          [undef,     'main::calls_croak', $ABS_FILE, $CALLS_CROAK_LINE],
-          ['My::Lib', 'My::Lib::checks',   $ABS_FILE, $My::Lib::CROAK_LINE],
+          [undef, 'main::__ANON__', $ABS_FILE, $eval_line],
+          [
+            'Fixture::DieHandler', 'Fixture::DieHandler::calls_croak',
+            $ABS_FIXTURE,          28
+          ],
+          [
+            'Fixture::DieHandler::Lib', 'Fixture::DieHandler::Lib::checks',
+            $ABS_FIXTURE,               24
+          ],
         ];
     };
 
     it "ends the stack where confess was called, without Carp's frames" =>
       sub {
-        my $eval_line = __LINE__ + 1;
-        eval { calls_confess() };
+        my $eval_line;
+        eval { $eval_line = __LINE__; calls_confess() };
 
         is_deeply $frames_from->($eval_line, captured_frames($@)),
         [
-          [undef,     'main::__ANON__',      $ABS_FILE, $eval_line],
-          [undef,     'main::calls_confess', $ABS_FILE, $CALLS_CONFESS_LINE],
-          ['My::Lib', 'My::Lib::confesses',  $ABS_FILE, $My::Lib::CONFESS_LINE],
+          [undef, 'main::__ANON__', $ABS_FILE, $eval_line],
+          [
+            'Fixture::DieHandler', 'Fixture::DieHandler::calls_confess',
+            $ABS_FIXTURE,          29
+          ],
+          [
+            'Fixture::DieHandler::Lib', 'Fixture::DieHandler::Lib::confesses',
+            $ABS_FIXTURE,               25
+          ],
         ];
       };
 
     it 'prefers the recorded throw to the frames of an unknown class' => sub {
-      my $eval_line = __LINE__ + 1;
-      eval { calls_throws_parsed([['main', 'other.pl', 3, 'main::f']]) };
+      my $frames = [['main', 'other.pl', 3, 'main::f']];
+      my $eval_line;
+      eval { $eval_line = __LINE__; calls_throws_parsed($frames) };
 
       is_deeply $frames_from->($eval_line, captured_frames($@)),
-        [
-          [undef, 'main::__ANON__',            $ABS_FILE, $eval_line],
-          [undef, 'main::calls_throws_parsed', $ABS_FILE, $CALLS_PARSED_LINE],
-          [undef, 'main::throws_parsed',       $ABS_FILE, $PARSED_DIE_LINE],
-        ];
+        [[undef, 'main::__ANON__', $ABS_FILE, $eval_line], @parsed_frames];
     };
 
     # In caller() layout, innermost first: each names the subroutine called
     # there, Sentry the one the line is in
     it 'takes the frames of an unknown class it did not see thrown' => sub {
       Sentry::Internal::Process->reset_for_tests;
-      my $exception = My::ParsedTrace->new([
+      my $exception = Fixture::DieHandler::ParsedTrace->new([
         ['main', 'other.pl', 3, 'main::g'],
         ['main', 'other.pl', 9, 'main::f'],
       ]);
@@ -422,18 +370,15 @@ describe 'Sentry::Integration::DieHandler' => sub {
     };
 
     it 'keeps the first throw of an object with frames on rethrow' => sub {
-      my $eval_line = __LINE__ + 2;
+      my $frames = [['main', 'other.pl', 3, 'main::f']];
+      my $eval_line;
       eval {
-        eval { calls_throws_parsed([['main', 'other.pl', 3, 'main::f']]) };
+        eval { $eval_line = __LINE__; calls_throws_parsed($frames) };
         die $@;
       };
 
       is_deeply $frames_from->($eval_line, captured_frames($@)),
-        [
-          [undef, 'main::__ANON__',            $ABS_FILE, $eval_line],
-          [undef, 'main::calls_throws_parsed', $ABS_FILE, $CALLS_PARSED_LINE],
-          [undef, 'main::throws_parsed',       $ABS_FILE, $PARSED_DIE_LINE],
-        ];
+        [[undef, 'main::__ANON__', $ABS_FILE, $eval_line], @parsed_frames];
     };
 
     it 'falls back to the capture location without a recorded stack' => sub {
@@ -441,7 +386,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
       my $innermost = captured_frames("unknown\n")->[-1];
 
       is_deeply [$innermost->@{qw(abs_path lineno function)}],
-        [$ABS_FILE, $CAPTURE_LINE, 'main::captured_frames'];
+        [$ABS_FIXTURE, 72, 'Fixture::DieHandler::captured_frames'];
     };
   };
 
@@ -457,9 +402,9 @@ describe 'Sentry::Integration::DieHandler' => sub {
     };
 
     it 'are reported as the object they wrap, which stays thrown' => sub {
-      my $line = __LINE__ + 2;
+      my $line;
       eval {
-        wraps(sub { die failure("failed\n") });
+        wraps(sub { $line = __LINE__; die failure("failed\n") });
       };
       is_deeply [$@, $reported->($@)],
         ["Wrapped: failed\n", [['My::Failure', 'failed', $line]]];
@@ -468,13 +413,13 @@ describe 'Sentry::Integration::DieHandler' => sub {
     # Perl appends the place to a message without newline
     it 'are reported as the object they wrap, with the place perl appended' =>
       sub {
-        my $line = __LINE__ + 2;
+        my $line;
         eval {
-          wraps(sub { die failure('failed') });
+          wraps(sub { $line = __LINE__; die failure('failed') });
         };
         is_deeply [$@, $reported->($@)],
         [
-          "Wrapped: failed at ${\ __FILE__ } line $WRAPPING_LINE.\n",
+          "Wrapped: failed at $FIXTURE line 51.\n",
           [['My::Failure', 'failed', $line]]
         ];
       };
@@ -483,31 +428,31 @@ describe 'Sentry::Integration::DieHandler' => sub {
     it 'are reported as the object they wrap, read from a file' => sub {
       open my $fh, '<', __FILE__ or die $!;
       readline $fh;
-      my $line = __LINE__ + 2;
+      my $line;
       eval {
-        wraps(sub { die failure('failed') });
+        wraps(sub { $line = __LINE__; die failure('failed') });
       };
       close $fh;
       is_deeply [$@, $reported->($@)],
         [
-          "Wrapped: failed at ${\ __FILE__ } line $WRAPPING_LINE, <\$fh> line 1.\n",
+          "Wrapped: failed at $FIXTURE line 51, <\$fh> line 1.\n",
           [['My::Failure', 'failed', $line]]
         ];
     };
 
     it 'are reported as the string they wrap' => sub {
-      my $line = __LINE__ + 2;
+      my $line;
       eval {
-        wraps(sub { die "failed\n" });
+        wraps(sub { $line = __LINE__; die "failed\n" });
       };
       is_deeply $reported->($@), [['Error', 'failed', $line]];
     };
 
     it 'are reported as the innermost of nested wrappers' => sub {
-      my $line = __LINE__ + 3;
+      my $line;
       eval {
         wraps(sub {
-          wraps(sub { die failure("failed\n") });
+          wraps(sub { $line = __LINE__; die failure("failed\n") });
         });
       };
       is_deeply $reported->($@), [['My::Failure', 'failed', $line]];
@@ -523,9 +468,9 @@ describe 'Sentry::Integration::DieHandler' => sub {
           die ref $thrown ? $thrown : Mojo::Exception->new($thrown);
         };
       });
-      my $line = __LINE__ + 2;
+      my $line;
       eval {
-        wraps(sub { die failure("failed\n") });
+        wraps(sub { $line = __LINE__; die failure("failed\n") });
       };
       is_deeply [ref $@, $reported->($@)],
         ['Mojo::Exception', [['My::Failure', 'failed', $line]]];
@@ -536,8 +481,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
       eval {
         dies_with_other_text(sub { die failure("failed\n") });
       };
-      is_deeply $reported->($@),
-        [['Error', 'Wrapped: other', $OTHER_TEXT_LINE]];
+      is_deeply $reported->($@), [['Error', 'Wrapped: other', 62]];
     };
 
     it 'are reported as they are if the exception was not seen thrown' =>
@@ -545,8 +489,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
         eval {
           wraps(sub { local $SIG{__DIE__}; die failure("failed\n") });
         };
-        is_deeply $reported->($@),
-        [['Error', 'Wrapped: failed', $WRAPPING_LINE]];
+        is_deeply $reported->($@), [['Error', 'Wrapped: failed', 51]];
       };
 
     # Its text may tell of the time or count its calls
@@ -557,8 +500,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
       eval {
         wraps(sub { die $changing });
       };
-      is_deeply $reported->($@),
-        [['Error', 'Wrapped: call 1', $WRAPPING_LINE]];
+      is_deeply $reported->($@), [['Error', 'Wrapped: call 1', 51]];
     };
 
     it 'are reported as they are if the text of the object dies' => sub {
@@ -569,7 +511,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
         wraps(sub { die $failing });
       };
       is_deeply [$@, $reported->($@)],
-        ["Wrapped: failed\n", [['Error', 'Wrapped: failed', $WRAPPING_LINE]]];
+        ["Wrapped: failed\n", [['Error', 'Wrapped: failed', 51]]];
     };
 
     # As the application chose to add its own words
