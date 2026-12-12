@@ -2,12 +2,13 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Options qw(with_options);
-use Local::Capture qw(debug_log_of stderr_of);
-use Local::Mock    qw(stub);
-use Local::Scopes  qw(fresh_scopes);
-use Data::Dumper   ();
-use Scalar::Util   qw(refaddr);
+use Local::Options            qw(with_options);
+use Local::Capture            qw(debug_log_of stderr_of);
+use Local::Mock               qw(stub);
+use Local::Scopes             qw(fresh_scopes);
+use Data::Dumper              ();
+use Scalar::Util              qw(refaddr);
+use Sentry::Internal::Process ();
 use Sentry::Attachment;
 use Sentry::Client::NoOp;
 use Sentry::FeatureFlags;
@@ -75,12 +76,10 @@ describe 'Sentry::Scope' => sub {
   my $tx;
 
   before each => sub {
-    # Reset global event processors
-    splice Sentry::Scope::get_global_event_processors()->@*, 0,
-      Sentry::Scope::get_global_event_processors()->@*;
+    Sentry::Internal::Process->reset_for_tests;
 
     $tx    = root_span();
-    $span  = Sentry::Tracing::Span->new(_root => $tx);
+    $span  = $tx->new_child('work');
     $scope = Sentry::Scope->new({ span => $span });
   };
 
@@ -95,7 +94,7 @@ describe 'Sentry::Scope' => sub {
 
     it 'takes the request from the root of a child span' => sub {
       my $root = root_span(request => { url => 'http://example.com/tx' });
-      $scope->set_span(Sentry::Tracing::Span->new(_root => $root));
+      $scope->set_span($root->new_child('work'));
 
       my $event = $scope->apply_to_event({});
 
@@ -676,7 +675,7 @@ describe 'Sentry::Scope' => sub {
 
     sub with_client_options (%options) {
       Sentry::Scope->get_global_scope->set_client(
-        Sentry::Client->new(_options => \%options));
+        Sentry::Client->new(options => \%options));
     }
 
     after each => sub {
@@ -776,7 +775,7 @@ describe 'Sentry::Scope' => sub {
       $transport = Mock::Sentry::Transport::HTTP->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
         transport => $transport,
-        _options  => { max_breadcrumbs => 3 }
+        options   => { max_breadcrumbs => 3 }
       ));
     };
 
@@ -1044,7 +1043,7 @@ describe 'Sentry::Scope' => sub {
       my $trace_id = '771a43a4192642f0b136d5159a501700';
       my $scope    = Sentry::Scope->get_current_scope->clone->set_client(
         Sentry::Client->new(
-          _options => { org_id => '7', strict_trace_continuation => 1 }
+          options => { org_id => '7', strict_trace_continuation => 1 }
         )
       );
       $scope->continue_trace({
@@ -1059,7 +1058,7 @@ describe 'Sentry::Scope' => sub {
       my $trace = '771a43a4192642f0b136d5159a501700-b7ad6b7169203331-1';
       my $scope = Sentry::Scope->get_current_scope->clone->set_client(
         Sentry::Client->new(
-          _options => { org_id => '7', strict_trace_continuation => 1 }
+          options => { org_id => '7', strict_trace_continuation => 1 }
         )
       );
       my $log = debug_log_of {
@@ -1110,7 +1109,7 @@ describe 'Sentry::Scope' => sub {
       fresh_scopes();
       $transport = Sentry::Transport::Memory->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-        _options => {
+        options => {
           traces_sample_rate   => 1,
           transport            => $transport,
           default_integrations => 0

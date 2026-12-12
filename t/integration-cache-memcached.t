@@ -35,7 +35,7 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
   before each => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
     fresh_scopes(Sentry::Client->new(
-      _options => {
+      options => {
         traces_sample_rate => 1,
         transport          => Sentry::Transport::Memory->new
       }
@@ -259,7 +259,7 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
   it 'freezes references for their size only for recorded spans' => sub {
     my $freezes = sub ($sample_rate) {
       fresh_scopes(Sentry::Client->new(
-        _options => {
+        options => {
           traces_sample_rate => $sample_rate,
           transport          => Sentry::Transport::Memory->new
         }
@@ -284,7 +284,7 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
 
   it 'is inactive when the client does not use it' => sub {
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _options => {
+      options => {
         default_integrations => 0,
         transport            => Sentry::Transport::Memory->new
       }

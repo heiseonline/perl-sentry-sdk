@@ -11,8 +11,8 @@ has line                   => undef;    # a number, see _line_number
 has include_source_context => 1;
 
 # abs_path is a file a template engine rendered, which may have any name
-has is_template           => 0;
-has _source_file_registry => sub { Sentry::Internal::SourceFileRegistry->new };
+has is_template          => 0;
+has source_file_registry => sub { Sentry::Internal::SourceFileRegistry->new };
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
@@ -38,7 +38,7 @@ sub to_payload ($self) {
     in_app   => $self->in_app ? true : false,
     filename => $self->filename,
     $self->_has_source_context
-    ? $self->_source_file_registry->get_context_lines($self->abs_path,
+    ? $self->source_file_registry->get_context_lines($self->abs_path,
       $self->line, $self->is_template)->%*
     : (),
   );

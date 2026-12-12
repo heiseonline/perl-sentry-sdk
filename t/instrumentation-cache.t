@@ -11,7 +11,7 @@ use Sentry::Scope;
 
 sub with_pii ($send_default_pii, $code) {
   fresh_scopes(Sentry::Client->new(
-    _options => { send_default_pii => $send_default_pii }));
+    options => { send_default_pii => $send_default_pii }));
   return $code->();
 }
 

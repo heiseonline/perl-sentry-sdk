@@ -506,12 +506,13 @@ DUMP
     };
 
     it 'of an unblessed reference, dumped once for value and message' => sub {
-      my $dumps = spy('Sentry::Internal::Exception', '_dump_reference');
+      my $dumps = spy('Data::Dumper', 'new');
       my $exception
         = Sentry::Internal::Exception->new(thrown => { code => 42 });
 
       is_deeply [$exception->value, $exception->message, $dumps->calls],
-        [(qq({\n  "code" => 42\n}\n)) x 2, [[{ code => 42 }]]];
+        [(qq({\n  "code" => 42\n}\n)) x 2,
+          [['Data::Dumper', [{ code => 42 }]]]];
     };
 
     it 'of a cyclic unblessed reference' => sub {

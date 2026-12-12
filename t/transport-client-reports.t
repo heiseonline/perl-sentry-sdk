@@ -17,8 +17,7 @@ describe 'Sentry::Internal::Transport::ClientReports' => sub {
 
   it 'takes the discards as one report item and forgets them' => sub {
     my $reports = Sentry::Internal::Transport::ClientReports->new;
-    $reports->record(SAMPLE_RATE,
-      Sentry::Internal::DataCategory::SPAN, 3)
+    $reports->record(SAMPLE_RATE, Sentry::Internal::DataCategory::SPAN, 3)
       ->record(BEFORE_SEND, Sentry::Internal::DataCategory::ERROR);
 
     is_deeply [$reports->take_item->payload, $reports->is_empty],

@@ -156,7 +156,7 @@ describe 'Sentry::DataScrubber' => sub {
     it 'is taken from the client options' => sub {
       my $global = Sentry::Scope->get_global_scope;
       $global->set_client(
-        Sentry::Client->new(_options => { denylist => 'customer_id' }));
+        Sentry::Client->new(options => { denylist => 'customer_id' }));
 
       my $scrubber = Sentry::DataScrubber->from_current_client('mojolicious');
       $global->set_client(undef);
@@ -216,7 +216,7 @@ describe 'Sentry::DataScrubber' => sub {
     it 'is taken from the client options' => sub {
       my $global = Sentry::Scope->get_global_scope;
       $global->set_client(
-        Sentry::Client->new(_options => { pii_denylist => 'birth_date' }));
+        Sentry::Client->new(options => { pii_denylist => 'birth_date' }));
       my $scrubber = Sentry::DataScrubber->from_current_client;
       $global->set_client(undef);
 

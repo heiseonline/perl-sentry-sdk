@@ -103,13 +103,18 @@ has _event_pipeline => sub ($self) {
   );
 };
 
-sub new ($class, @args) {
-  my $self    = $class->SUPER::new(@args);
-  my $options = $self->{_options} // {};
-  $self->{_options}
-    = blessed $options && $options->isa('Sentry::Options')
+# options: those of init, or a Sentry::Options. integrations: those of the
+# options by default.
+sub new ($class, %args) {
+  my $options      = delete $args{options} // {};
+  my $integrations = delete $args{integrations};
+  my $self         = $class->SUPER::new(
+    %args,
+    defined $integrations ? (_integrations => $integrations) : (),
+    _options => blessed $options && $options->isa('Sentry::Options')
     ? $options
-    : Sentry::Options->new($options);
+    : Sentry::Options->new($options)
+  );
   $self->_warn_about_plain_http;
 
   # A transport that cannot be created fails here, not with every event.
@@ -527,15 +532,18 @@ change without notice.
 
 =head2 new
 
-  my $client = Sentry::Client->new(_options => \%options);
+  my $client = Sentry::Client->new(options => \%options);
 
-Creates a client from the options of L<Sentry::SDK/"init">, with its
-transport; dies if the transport cannot be created.
+Creates a client from the options of L<Sentry::SDK/"init"> (a hash or a
+L<Sentry::Options>), with its transport; dies if the transport cannot be
+created.
 
 =head2 transport, integrations, setup_integrations
 
 The transport and the integrations of the client (a
 C<Sentry::Internal::Client::Integrations>), and installing the integrations.
+The constructor takes both, too; the integrations of the options
+otherwise.
 
 =head2 current_stacktrace
 

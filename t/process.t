@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Capture           qw(stderr_of);
 use Local::Fork              qw(in_child);
-use Local::Mock              qw(stub);
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Process;
 use Sentry::SDK;
@@ -84,13 +84,10 @@ describe 'Sentry::Internal::Process' => sub {
       Sentry::Internal::Process->register_reset(-200, 'test: broken',
         sub { die "broken\n" });
       my $child = in_child(sub {
-        my @logged;
-        stub('Sentry::Internal::Logger', '_print',
-          sub ($self, $line) { push @logged, $line });
         logger->set_debug(1);
         @ran = ();
-        Sentry::Internal::Process->detect_fork;
-        [\@ran, [grep {/broken/} @logged]];
+        my $stderr = stderr_of { Sentry::Internal::Process->detect_fork };
+        [\@ran, [grep {/broken/} split /\n/, $stderr]];
       });
       Sentry::Internal::Process->register_reset(-200, 'test: broken',
         sub { });

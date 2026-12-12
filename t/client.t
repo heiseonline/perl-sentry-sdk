@@ -202,11 +202,10 @@ describe 'Sentry::Client' => sub {
       $client
         = with_options($client, traces_sample_rate => 1);    # trace of the span
       my $scope = Sentry::Scope->new(client => $client);
-      my $span  = Sentry::Tracing::Span->new(
-        _attributes         => { 'sentry.op' => 'task' },
-        propagation_context =>
-          Sentry::Internal::Tracing::PropagationContext->new,
-      );
+      my $span
+        = Sentry::Tracing::Span->new(propagation_context =>
+          Sentry::Internal::Tracing::PropagationContext->new,)
+        ->set_attribute('sentry.op' => 'task');
       $scope->set_span($span);
       $client->capture_message('hello', undef, undef, $scope);
 
@@ -861,7 +860,7 @@ describe 'Sentry::Client' => sub {
     my $client_with = sub (@integrations) {
       return Sentry::Client->new(
         transport => $transport,
-        _options  =>
+        options   =>
           { default_integrations => 0, integrations => [@integrations] }
       );
     };
@@ -974,7 +973,7 @@ describe 'Sentry::Client' => sub {
     my $plain = sub () {
       return Sentry::Client->new(
         transport => $transport,
-        _options  => { default_integrations => 0 }
+        options   => { default_integrations => 0 }
       );
     };
     my $dropped = sub ($log) {
@@ -988,7 +987,7 @@ describe 'Sentry::Client' => sub {
     it 'is an integration' => sub {
       my $failing = Sentry::Client->new(
         transport => $transport,
-        _options  => {
+        options   => {
           default_integrations => 0,
           integrations         =>
             [My::Integration::Dropping->new(failure => "broken\n")]
@@ -1328,8 +1327,7 @@ describe 'Sentry::Client' => sub {
     my $integration = My::Integration::Idle->new;
     my $client      = Sentry::Client->new(
       transport => $transport,
-      _options  =>
-        { default_integrations => 0, integrations => [$integration] }
+      options   => { default_integrations => 0, integrations => [$integration] }
     );
     my $replaced
       = eval { $client->integrations([My::Integration::Active->new]); 1 };
@@ -1346,7 +1344,7 @@ describe 'Sentry::Client' => sub {
   it 'lists the active integrations in a copy of the sdk metadata' => sub {
     my $client = Sentry::Client->new(
       transport => $transport,
-      _options  => {
+      options   => {
         _metadata            => { sdk => { name => 'sentry.perl' } },
         default_integrations => 0,
         integrations         =>
@@ -1357,10 +1355,8 @@ describe 'Sentry::Client' => sub {
 
     $client->capture_message('hello');
 
-    is_deeply [
-      $transport->events_sent->[0]{sdk},
-      $client->get_options->{_metadata}{sdk}
-      ],
+    is_deeply [$transport->events_sent->[0]{sdk},
+      $client->get_options->sdk_metadata],
       [
         { name => 'sentry.perl', integrations => ['My::Integration::Active'], },
         { name => 'sentry.perl' }
@@ -1371,7 +1367,7 @@ describe 'Sentry::Client' => sub {
   it 'lets before_send change the sdk metadata of its event only' => sub {
     my $client = Sentry::Client->new(
       transport => $transport,
-      _options  => {
+      options   => {
         _metadata => {
           sdk => { name => 'sentry.perl', packages => [{ name => 'cpan:A' }] }
         },
@@ -1386,10 +1382,8 @@ describe 'Sentry::Client' => sub {
 
     $client->capture_message('hello');
 
-    is_deeply [
-      $transport->events_sent->[0]{sdk},
-      $client->get_options->{_metadata}{sdk}
-      ],
+    is_deeply [$transport->events_sent->[0]{sdk},
+      $client->get_options->sdk_metadata],
       [
         {
           name     => 'sentry.perl',
@@ -1415,7 +1409,7 @@ describe 'Sentry::Client' => sub {
         my $dsn = $_;
         Sentry::Internal::Process->reset_for_tests;
         my $stderr
-        = stderr_of { Sentry::Client->new(_options => { dsn => $dsn }) };
+        = stderr_of { Sentry::Client->new(options => { dsn => $dsn }) };
         !!($stderr =~ /unencrypted/);
       } @dsns;
 
@@ -1473,7 +1467,7 @@ describe 'Sentry::Client' => sub {
       my $memory = Sentry::Transport::Memory->new;
       my $gone   = Sentry::Client->new(
         transport => $memory,
-        _options  => { dsn => 'https://public@o42.ingest.example.com/1' }
+        options   => { dsn => 'https://public@o42.ingest.example.com/1' }
       );
       my $buffers = $gone->buffers;
       my $payload = { trace_id => 'a' x 32, span_id => 'b' x 16 };

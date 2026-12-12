@@ -901,8 +901,7 @@ describe 'Sentry::Transport::Http' => sub {
   # discarded as internal_sdk_error
   describe 'when sending dies in the SDK' => sub {
     before each => sub {
-      stub('Sentry::Internal::Transport::Protocol',
-        '_encode', sub (@) { die "broken\n" });
+      stub('Sentry::Envelope', 'serialize', sub (@) { die "broken\n" });
     };
 
     it 'counts the envelope lost' => sub {

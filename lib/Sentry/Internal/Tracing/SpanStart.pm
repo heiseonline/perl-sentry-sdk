@@ -64,8 +64,7 @@ sub start_unrecorded ($scope, $parent, $active) {
 
 sub _unrecorded_child ($parent) {
   my $root = $parent->root_span;
-  return Sentry::Tracing::NoopSpan->new(_root => $root,
-    reason => $root->reason);
+  return Sentry::Tracing::NoopSpan->in_tree_of($root);
 }
 
 sub _child_span ($client, $parent, $name, $attributes) {

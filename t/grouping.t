@@ -267,15 +267,17 @@ describe 'Grouping' => sub {
       $app->plugin('SentrySDK');
       $app->routes->namespaces(['My']);
       $app->routes->get('/hello')->to('controller#hello');
-      my $walks
-        = spy('Mojolicious::Plugin::SentrySDK', '_name_route_callbacks');
-      Test::Mojo->new($app)->get_ok('/hello')->content_is('hi') for 1 .. 3;
+      my $named = spy('Sentry::Internal::Stacktrace', 'name_anonymous_sub');
+      my $t     = Test::Mojo->new($app);
+      $t->get_ok('/hello')->content_is('hi');
+      my $first = scalar $named->calls->@*;
+      $t->get_ok('/hello')->content_is('hi') for 1 .. 2;
 
       is_deeply [
-        scalar(grep { $_->[0] == $app->routes } $walks->calls->@*),
+        $first > 0 && scalar $named->calls->@* == $first,
         Sub::Util::subname(\&My::Controller::hello)
         ],
-        [1, 'main::__ANON__'];
+        [!!1, 'main::__ANON__'];
     };
 
     it 'names callbacks of under after their route' => sub {

@@ -70,7 +70,7 @@ describe 'disabled_integrations' => sub {
   it 'leaves out the given default and custom integrations' => sub {
     my $custom = My::Integration->new;
     my $client = Sentry::Client->new(
-      _options => {
+      options => {
         integrations          => [$custom],
         disabled_integrations => ['Sentry::Integration::HttpTiny', $custom],
       }
@@ -94,7 +94,7 @@ describe 'disabled_integrations' => sub {
       ],
     );
     my $stderr = stderr_of {
-      Sentry::Client->new(_options => {@options})->integrations for 1 .. 2;
+      Sentry::Client->new(options => {@options})->integrations for 1 .. 2;
     };
 
     is $stderr,

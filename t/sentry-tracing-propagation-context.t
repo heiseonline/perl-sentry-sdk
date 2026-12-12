@@ -93,7 +93,7 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
     };
 
     it 'freezes the dynamic sampling context of the head' => sub {
-      my $client  = Sentry::Client->new(_options => { dsn => DSN });
+      my $client  = Sentry::Client->new(options => { dsn => DSN });
       my $context = incoming(
         sentry_trace => TRACE_ID . '-' . SPAN_ID . '-1',
         baggage      => INCOMING_BAGGAGE
@@ -142,7 +142,7 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
     };
 
     it 'ignores baggage of another trace' => sub {
-      my $client  = Sentry::Client->new(_options => { dsn => DSN });
+      my $client  = Sentry::Client->new(options => { dsn => DSN });
       my $context = incoming(
         sentry_trace => TRACE_ID . '-' . SPAN_ID,
         baggage      => 'sentry-trace_id=' . ('a' x 32) . ',sentry-release=x'
@@ -154,7 +154,7 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
     # Relay rejects spans whose context lacks either
     it 'makes its own dynamic sampling context instead of one without'
       . ' valid trace_id or public_key' => sub {
-        my $client     = Sentry::Client->new(_options => { dsn => DSN });
+        my $client     = Sentry::Client->new(options => { dsn => DSN });
         my $context_of = sub ($baggage) {
           return incoming(
             sentry_trace => TRACE_ID . '-' . SPAN_ID . '-1',
@@ -184,7 +184,7 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
       };
 
     it 'passes on an incoming trace_id in lower case' => sub {
-      my $client  = Sentry::Client->new(_options => { dsn => DSN });
+      my $client  = Sentry::Client->new(options => { dsn => DSN });
       my $context = incoming(
         sentry_trace => TRACE_ID . '-' . SPAN_ID . '-1',
         baggage      => INCOMING_BAGGAGE =~ s/(sentry-trace_id=)(\w+)/$1\U$2/r
@@ -229,7 +229,7 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
   };
 
   it 'hands out copies of the frozen dynamic sampling context' => sub {
-    my $client  = Sentry::Client->new(_options => { dsn => DSN });
+    my $client  = Sentry::Client->new(options => { dsn => DSN });
     my $context = Sentry::Internal::Tracing::PropagationContext->new;
     $context->dynamic_sampling_context($client)->{release} = 'changed';
 
@@ -251,7 +251,7 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
       org_id         => '42',
       trust_sampling => 0,
     );
-    my $client = Sentry::Client->new(_options => { dsn => DSN });
+    my $client = Sentry::Client->new(options => { dsn => DSN });
 
     is_deeply [
       summary($context),
@@ -277,7 +277,7 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
 
   it 'passes on the incoming sampling decision' => sub {
     my $client = Sentry::Client->new(
-      _options => { dsn => DSN, traces_sample_rate => 0.5 });
+      options => { dsn => DSN, traces_sample_rate => 0.5 });
     my @contexts
       = map { incoming(sentry_trace => TRACE_ID . '-' . SPAN_ID . $_) } '-1',
       '-0', '';
@@ -300,8 +300,8 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
 
     is_deeply {
       map {
-        my $client = Sentry::Client->new(
-          _options => { dsn => DSN, $decided_by{$_}->%* });
+        my $client
+          = Sentry::Client->new(options => { dsn => DSN, $decided_by{$_}->%* });
         ($_ => $context->outgoing_sampled($client))
       } keys %decided_by
     },

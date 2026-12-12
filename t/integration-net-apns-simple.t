@@ -92,7 +92,7 @@ sub with_client (%options) {
   $integration = Sentry::Integration::NetApnsSimple->new;
   $transport   = Sentry::Transport::Memory->new;
   my $client = Sentry::Client->new(
-    _options => {
+    options => {
       integrations       => [$integration],
       traces_sample_rate => 1,
       transport          => $transport,

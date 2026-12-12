@@ -71,7 +71,7 @@ describe 'in_span()' => sub {
 
     before each => sub {
       fresh_scopes(Sentry::Client->new(
-        _options => {
+        options => {
           traces_sample_rate => 1,
           transport          => Sentry::Transport::Memory->new,
         }
@@ -497,7 +497,7 @@ describe 'Sentry::Instrumentation::Db->query_text()' => sub {
     sub {
       my $text = sub ($pii) {
         fresh_scopes(
-          Sentry::Client->new(_options => { send_default_pii => $pii }));
+          Sentry::Client->new(options => { send_default_pii => $pii }));
         return [
           Sentry::Instrumentation::Db->new->query_text(
             'SELECT * FROM users WHERE id = ?',

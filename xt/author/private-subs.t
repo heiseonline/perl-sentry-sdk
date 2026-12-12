@@ -3,7 +3,8 @@ use lib "$FindBin::RealBin/lib";
 use Sentry::Internal::Base;
 
 use File::Find         ();
-use Local::PrivateSubs qw(foreign_private_calls);
+use File::Temp         qw(tempdir);
+use Local::PrivateSubs qw(foreign_private_calls foreign_private_data);
 use Test::More;
 
 # Subroutines with a leading underscore are called by their own package
@@ -56,5 +57,47 @@ my @foreign = map  {"$_->{file}:$_->{line}: $_->{message}"} grep {
   } foreign_private_calls([@library]),
   foreign_private_calls([@tests], [@library, @tests]);
 is_deeply \@foreign, [], 'no package calls the private subroutines of another';
+
+# Nor do they construct, mock or read objects by their private data. What
+# the check finds, lest a broken one pass everything:
+my $fixture = tempdir(CLEANUP => 1) . '/fixture.t';
+open my $out, '>', $fixture or die "$fixture: $!\n";
+print {$out} <<'PERL';
+my $client = Sentry::Client->new(_options => {}, transport => 1);
+my $other  = ref($client)->new('_integrations' => 1);
+my $plain  = Sentry::Client->new(options => { _metadata => {} });
+stub('Sentry::Internal::Random', '_urandom_bytes', sub {1});
+stub('Some::ThirdParty', '_private', sub {1});
+spy('Sentry::Client', 'capture_event');
+my @read = ($origin->{_files}, $self->{_files}, $hash{_files});
+stub();
+my @deep = ($data->{a}{_files}, $$origin{'_files'}, $self->{_cache}{_key});
+my $hashed = Sentry::Client->new({ _options => {} });
+my $foreign = HTTP::Response->new(_content => 1);
+PERL
+close $out or die "$fixture: $!\n";
+is_deeply [map {"$_->{line}: $_->{message}"}
+    foreign_private_data([$fixture], [@library, $fixture])],
+  [
+    '1: main gives _options to a constructor',
+    '2: main gives _integrations to a constructor',
+    '4: main mocks Sentry::Internal::Random::_urandom_bytes',
+    '7: main reads _files of an object',
+    '9: main reads _files of an object',
+    '9: main reads _files of an object',
+    '9: main reads _key of an object',
+    '10: main gives _options to a constructor',
+  ],
+  'finds private data used';
+
+# _metadata is an option of init, named so by Sentry's unified API, not data
+# of the options object
+my @private_data
+  = map {"$_->{file}:$_->{line}: $_->{message}"}
+  grep  { $_->{name} ne '_metadata' }
+  (grep { $_->{message} =~ /constructor/ } foreign_private_data([@library])),
+  foreign_private_data([@tests], [@library, @tests]);
+is_deeply \@private_data, [],
+  'no test uses the private data of another package';
 
 done_testing;

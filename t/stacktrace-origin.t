@@ -242,7 +242,9 @@ describe 'Sentry::Internal::Stacktrace::Origin' => sub {
     # Each string eval is a file of its own
     it 'are at most 1000' => sub {
       $origin->filename("(eval $_)") for 1 .. 2500;
-      cmp_ok scalar keys $origin->{_files}->%*, '<=', 1000;
+      my $remembered = $origin->remembered_files;
+
+      is_deeply [$remembered > 0, $remembered <= 1000], [!!1, !!1];
     };
   };
 

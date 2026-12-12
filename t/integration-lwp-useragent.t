@@ -43,7 +43,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     fresh_scopes();
     $integration = Sentry::Integration::LwpUserAgent->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _options => {
+      options => {
         integrations       => [$integration],
         traces_sample_rate => 1,
         transport          => Sentry::Transport::Memory->new,
@@ -342,7 +342,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     before each => sub {
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-        _options => {
+        options => {
           dsn                => 'https://public@o42.ingest.example.com/1',
           release            => '1.0',
           environment        => 'staging',
@@ -420,7 +420,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
   it 'is inactive when the client does not use it' => sub {
     Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { default_integrations => 0 }));
+      Sentry::Client->new(options => { default_integrations => 0 }));
 
     $http->get('http://example.com/');
 

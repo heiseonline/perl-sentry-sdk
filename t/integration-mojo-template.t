@@ -119,7 +119,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       fix_stacktrace => 1,
     );
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _options => {
+      options => {
         integrations       => [$integration],
         traces_sample_rate => 1,
         transport          => Sentry::Transport::Memory->new,
@@ -444,7 +444,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       );
       my $output = $mt->render('<% die "boom"; %>');
       Sentry::Scope->get_global_scope->set_client(
-        Sentry::Client->new(_options => $options));
+        Sentry::Client->new(options => $options));
 
       is_deeply [map { $_->module // '' }
           Sentry::Internal::Stacktrace->new(caller_frames => $output->frames)
