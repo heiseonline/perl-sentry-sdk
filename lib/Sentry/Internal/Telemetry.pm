@@ -21,10 +21,10 @@ use Sentry::Internal::Value qw(is_finite_number);
 # attributes, the trace, the span, the user and the request of the scope.
 
 # The client's options (read-only), its Sentry::Internal::Client::Sender and
-# Sentry::Internal::Client::Buffers
-has options => (required => 1, isa => instance_of('Sentry::Options'));
-has sender  => (isa      => instance_of('Sentry::Internal::Client::Sender'));
-has buffers => (isa      => instance_of('Sentry::Internal::Client::Buffers'));
+# Sentry::Internal::Client::Scheduler
+has options   => (required => 1, isa => instance_of('Sentry::Options'));
+has sender    => (isa      => instance_of('Sentry::Internal::Client::Sender'));
+has scheduler => (isa => instance_of('Sentry::Internal::Client::Scheduler'));
 
 # sentry.timestamp.sequence of the metrics: their order within a
 # timestamp, counted from the init
@@ -179,7 +179,7 @@ sub _buffer ($self, $type, $telemetry) {
     $telemetry = $result;
   }
 
-  $self->buffers->add($type => _serialized($telemetry));
+  $self->scheduler->add($type => _serialized($telemetry));
   return;
 }
 
@@ -234,6 +234,6 @@ C<capture_log> and C<capture_metric> of C<Sentry::Internal::Client::Core>: valid
 value, adds the default attributes and the trace of the scope, normalizes
 the attributes (sent as the application set them), passes it to
 L<Sentry::SDK/"before_send_log"> or L<Sentry::SDK/"before_send_metric">
-and puts it into the client's buffer (see L<Sentry::Internal::Client::Buffers>).
+and puts it into the client's buffer (see L<Sentry::Internal::Client::Scheduler>).
 
 =cut

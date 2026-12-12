@@ -1480,7 +1480,7 @@ describe 'Sentry::Client' => sub {
         transport => $memory,
         options   => { dsn => 'https://public@o42.ingest.example.com/1' }
       );
-      my $buffers = Sentry::Internal::Client::Cores->of($gone)->buffers;
+      my $buffers = Sentry::Internal::Client::Cores->of($gone)->scheduler;
       my $payload = { trace_id => 'a' x 32, span_id => 'b' x 16 };
       $buffers->add(span => { payload => $payload, root => undef });
       undef $gone;

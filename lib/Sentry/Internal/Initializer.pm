@@ -4,8 +4,8 @@ use Sentry::Internal::Base;
 use Sentry::Env                            ();
 use Sentry::Internal::AtExit               ();
 use Sentry::Internal::Client::Cores        ();
+use Sentry::Internal::Client::Hooks        ();
 use Sentry::Internal::Client::Integrations ();
-use Sentry::Internal::Init                 ();
 use Sentry::Internal::Logger               qw(logger);
 use Sentry::Internal::Process              ();
 use Sentry::Internal::Runtime              ();
@@ -74,8 +74,7 @@ sub _start ($client, $previous, $options) {
   # without (CGI::Application::Plugin::Sentry initializes in it). Before
   # SENTRY_TRACE, as when the request began with a client: SENTRY_TRACE
   # then replaces the trace of its scope, not of its span.
-  _logging_failure('Adopting the client',
-    sub { Sentry::Internal::Init->client_made($client) });
+  $core->hooks->emit(Sentry::Internal::Client::Hooks::AFTER_INIT, $client);
 
   # A process started by a traced one, e.g. a job runner, continues its
   # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/).
@@ -248,8 +247,8 @@ global scope, in one step. Invalid options die before anything changes. An
 integration whose setup dies is turned off (and says so once); the other
 integrations and the client work on.
 
-Once the client is in effect, the code registered with
-C<Sentry::Internal::Init> learns of it, before the integrations are set up
+Once the client is in effect, its C<AFTER_INIT> hooks run (see
+C<Sentry::Internal::Client::Hooks>), before the integrations are set up
 for it.
 
 =cut

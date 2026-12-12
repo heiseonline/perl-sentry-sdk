@@ -2,8 +2,9 @@ package Sentry::Internal::Client::Core;
 use Sentry::Internal::Base -base;
 
 use Sentry::DataScrubber                             ();
-use Sentry::Internal::Client::Buffers                ();
+use Sentry::Internal::Client::Scheduler              ();
 use Sentry::Internal::Client::Cores                  ();
+use Sentry::Internal::Client::Hooks                  ();
 use Sentry::Internal::Client::EventPipeline          ();
 use Sentry::Internal::Client::EventPipeline::Capture ();
 use Sentry::Internal::Client::ExceptionEvent         ();
@@ -72,13 +73,13 @@ has _sender => (
     );
   }
 );
-has buffers => (
+has scheduler => (
   is      => 'lazy',
   default => sub ($self) {
 
     # The core holds the buffers: weakly back
     weaken(my $core = $self);
-    return Sentry::Internal::Client::Buffers->new(
+    return Sentry::Internal::Client::Scheduler->new(
       sender               => $self->_sender,
       batch_flush_interval => $self->_options->batch_flush_interval,
       sampling_context_of  => sub ($root) {
@@ -91,9 +92,9 @@ has _telemetry => (
   is      => 'lazy',
   default => sub ($self) {
     Sentry::Internal::Telemetry->new(
-      options => $self->_options,
-      sender  => $self->_sender,
-      buffers => $self->buffers,
+      options   => $self->_options,
+      sender    => $self->_sender,
+      scheduler => $self->scheduler,
     );
   }
 );
@@ -103,7 +104,7 @@ has _spans => (
     Sentry::Internal::Client::Spans->new(
       options      => $self->_options,
       sender       => $self->_sender,
-      buffers      => $self->buffers,
+      scheduler    => $self->scheduler,
       integrations => $self->integrations,
     );
   }
@@ -112,11 +113,15 @@ has _release_health => (
   is      => 'lazy',
   default => sub ($self) {
     Sentry::Internal::ReleaseHealth->new(
-      options => $self->_options,
-      buffers => $self->buffers,
+      options   => $self->_options,
+      scheduler => $self->scheduler,
     );
   }
 );
+
+# Its lifecycle hooks, see Sentry::Internal::Client::Hooks
+has hooks =>
+  (is => 'lazy', default => sub { Sentry::Internal::Client::Hooks->new });
 
 # The way of errors, messages and feedback, see
 # Sentry::Internal::Client::EventPipeline
@@ -149,8 +154,22 @@ sub new ($class, %args) {
   # made on the first envelope, after a server forked its workers.
   try_catch(sub { $self->transport },
     sub ($error) { die "its transport could not be created: $error" });
+  $self->_hook_parts;
   Sentry::Internal::Client::Cores->register($self->client, $self);
   return $self;
+}
+
+# Its parts act at its flush and close as other hooks do. Weakly: the core
+# holds its hooks.
+sub _hook_parts ($self) {
+  weaken(my $core = $self);
+  $self->hooks->on(Sentry::Internal::Client::Hooks::FLUSH,
+    'Sentry::Internal::Client::Scheduler' =>
+      sub { $core->scheduler->send_all })->on(
+      Sentry::Internal::Client::Hooks::CLOSE,
+      'Sentry::Internal::ReleaseHealth' => sub { $core->_release_health->close }
+      );
+  return;
 }
 
 # Events carry request data, stack traces and source code
@@ -381,8 +400,21 @@ sub drop_buffered_spans_of ($self, $root) {
 # Sends what must not wait for the next request, e.g. when a request has
 # ended: the logs and metrics collected. Only the named buffers if any.
 sub send_buffered ($self, @names) {
-  $self->buffers->send_buffered(@names);
+  $self->scheduler->send_buffered(@names);
   return;
+}
+
+# A request (or another unit of work) ended, see
+# Sentry::Internal::Client::Scheduler
+sub unit_of_work_ended ($self) {
+  $self->scheduler->unit_of_work_ended;
+  return;
+}
+
+# Seconds until a loop waiting for requests checks again what is due, at
+# most $max
+sub due_check_interval ($self, $max) {
+  return $self->scheduler->check_interval($max);
 }
 
 # Cheap enough for every pass of a loop: a process serving no requests,
@@ -391,7 +423,7 @@ sub send_buffered ($self, @names) {
 # day. Returns whether anything was sent.
 sub send_due ($self) {
   $self->_release_health->renew_application_session;
-  return $self->buffers->send_due;
+  return $self->scheduler->send_due;
 }
 
 # Closes the connection the transport keeps open, e.g. before a server
@@ -437,7 +469,8 @@ sub flush ($self, $timeout = undef) {
   my $deadline = Sentry::Internal::Deadline->after(max 0,
     $timeout // $self->_options->shutdown_timeout);
   my $transport = $self->transport;
-  $transport->sending_by($deadline, sub { $self->buffers->send_all });
+  $transport->sending_by($deadline,
+    sub { $self->hooks->emit(Sentry::Internal::Client::Hooks::FLUSH) });
   return $transport->flush($deadline->remaining);
 }
 
@@ -448,7 +481,7 @@ sub close ($self, $timeout = undef) {
   $self->end_application_session;
   my $flushed = $self->flush($timeout);
   $self->_closed(!!1);
-  $self->_release_health->close;
+  $self->hooks->emit(Sentry::Internal::Client::Hooks::CLOSE);
   return $flushed;
 }
 
@@ -615,9 +648,14 @@ The transport and the integrations of the client (a
 C<Sentry::Internal::Client::Integrations>), created before the client is
 in effect and set up once it is.
 
-=head2 buffers
+=head2 scheduler
 
-What is sent in batches (C<Sentry::Internal::Client::Buffers>).
+What is sent in batches, and when (C<Sentry::Internal::Client::Scheduler>).
+
+=head2 hooks
+
+The client's lifecycle hooks (C<Sentry::Internal::Client::Hooks>): its
+parts and integrations act at C<AFTER_INIT>, C<FLUSH> and C<CLOSE>.
 
 =head2 current_stacktrace
 
@@ -679,6 +717,20 @@ Sends what is buffered and must not wait for the next request, e.g. when
 a request has ended: the logs and metrics. Ended sessions wait to be
 counted until they are due. Or only the named buffers: C<log>,
 C<trace_metric>, C<sessions>; dies on others. C<flush> sends everything.
+
+=head2 unit_of_work_ended
+
+A request has ended: sends what is buffered and must not wait for the
+next one (see C<send_buffered>), unless a loop sends what is due while it
+waits.
+
+=head2 due_check_interval
+
+  my $seconds = $core->due_check_interval($max);
+
+When a loop waiting for requests checks again what is due (see
+C<send_due>): after at most C<$max> seconds, sooner if
+L<Sentry::SDK/"batch_flush_interval"> is shorter.
 
 =head2 send_due
 

@@ -3,12 +3,13 @@ use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
 use Hash::Util::FieldHash                       qw(fieldhash);
-use List::Util                                  qw(any min);
+use List::Util                                  qw(any);
 use Mojo::IOLoop                                ();
 use Scalar::Util                                qw(weaken);
 use Sentry::Integration::DieHandler             ();
 use Sentry::Integration::MojoIOLoop             ();
 use Sentry::Internal::CallContext               ();
+use Sentry::Internal::Client::Scheduler         ();
 use Sentry::Internal::Client::Cores             ();
 use Sentry::Internal::Runtime                   qw(MOJO PSGI);
 use Sentry::Scope                               ();
@@ -177,6 +178,17 @@ sub register ($self, $app, $conf) {
 use constant _SEND_DUE_INTERVAL => 5;
 fieldhash my %Sends_due;
 
+# Requests leave logs and metrics to their batches while the loop does
+Sentry::Internal::Client::Scheduler->register_loop(
+  __PACKAGE__,
+  sub {
+    return
+         %Sends_due
+      && $Sends_due{ Mojo::IOLoop->singleton }
+      && Sentry::Internal::Transport::Delivery::Mojo->is_usable;
+  }
+);
+
 sub _send_due_while_waiting ($loop) {
   return if $Sends_due{$loop}++;
 
@@ -193,10 +205,10 @@ use constant _BUSY_RECHECK_INTERVAL => 1;
 # Armed again after each check, as the client and with it its
 # batch_flush_interval may change
 sub _check_due_after ($loop, $seconds = undef) {
-  my $batches
-    = Sentry::Internal::CallContext->current->options->batch_flush_interval;
   $loop->timer(
-    $seconds // min(_SEND_DUE_INTERVAL, $batches // _SEND_DUE_INTERVAL),
+    $seconds
+      // Sentry::Internal::CallContext->current->core->due_check_interval(
+        _SEND_DUE_INTERVAL),
     sub ($loop, @) {
       my $busy = !_send_due_when_idle();
       _check_due_after($loop, $busy ? _BUSY_RECHECK_INTERVAL : undef);
@@ -271,11 +283,9 @@ sub _start_request ($c, $isolation) {
     ),
     name =>
       http_transaction_name($req->method, $req->url->path->to_abs_string),
-    source                  => Sentry::Internal::TransactionSource::URL,
-    origin                  => __PACKAGE__->origin,
-    hold                    => 0,
-    sends_due_while_waiting => !!$Sends_due{ Mojo::IOLoop->singleton }
-      && Sentry::Internal::Transport::Delivery::Mojo->is_usable,
+    source => Sentry::Internal::TransactionSource::URL,
+    origin => __PACKAGE__->origin,
+    hold   => 0,
   );
   $c->stash->{'sentry.request'} = $request;
 

@@ -15,7 +15,7 @@ use Sentry::Internal::Try   qw(try_catch);
 # oldest has waited interval seconds, and with the rest at a flush and
 # when the process ends.
 
-# The most an envelope may carry, see Sentry::Internal::Client::Buffers
+# The most an envelope may carry, see Sentry::Internal::Client::Scheduler
 use constant _MAX_ITEMS => 100;
 
 # The option batch_flush_interval of the worker
