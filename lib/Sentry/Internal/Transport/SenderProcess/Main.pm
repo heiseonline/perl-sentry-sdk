@@ -20,6 +20,7 @@ use Sentry::Internal::Transport::Retry                  ();
 use Sentry::Internal::Transport::SenderProcess::Batches ();
 use Sentry::Internal::Transport::ClientReports          qw(INTERNAL_SDK_ERROR);
 use Sentry::Internal::Transport::SenderProcess::Frame   qw(
+  agreed_protocol
   BATCHED
   CONFIG
   DONE
@@ -27,10 +28,14 @@ use Sentry::Internal::Transport::SenderProcess::Frame   qw(
   FLUSH
   FLUSHED
   frame
+  NEWEST_PROTOCOL
+  OLDEST_PROTOCOL
+  parse_config
   READ_FAILED
   read_frames
   READ_SOME
   READY
+  ready_payload
   SESSIONS
   THROTTLED_FOR
 );
@@ -63,6 +68,7 @@ has _in           => '';
 has _socket_ended => undef;    # a Sentry::Internal::Deadline passed when it did
 has _throttled    => 0;        # until when (monotonic), as told the worker
 has _dropped      => 0;        # envelopes past shutdown_timeout
+has _declined     => !!0;      # its worker, sharing no protocol
 
 # Counts of request sessions not yet sent, since when (monotonic), and the
 # headers (dsn, sdk) of the envelope they came in
@@ -79,6 +85,13 @@ has _batches => sub {
 # Envelope number => its items waiting in a batch: it is done once they
 # are sent
 has _awaiting => sub { {} };
+
+# The versions of the protocol with its worker it speaks, the oldest
+# first (see Sentry::Internal::Transport::SenderProcess::Frame); tests
+# replace it for a sender of another version
+sub protocols ($class) {
+  return (OLDEST_PROTOCOL, NEWEST_PROTOCOL);
+}
 
 sub run ($class, $worker = undef) {
 
@@ -126,14 +139,16 @@ sub _serve ($self) {
           && !$self->_awaiting->{ $message->{number} };
       }
     );
+    last if $self->_declined;
   }
   if ($self->_protocol && !$self->_until->has_passed) {
     $self->_send_sessions;
     $self->_send_batches($self->_batches->take_all);
     $self->_protocol->send_client_report($self->_until);
   }
+  # A worker it declined sends them itself
   logger->warn('Dropping session counts: shutdown_timeout passed', __PACKAGE__)
-    if !$self->_sessions->is_empty;
+    if !$self->_sessions->is_empty && !$self->_declined;
   logger->warn('Dropping logs and metrics: shutdown_timeout passed',
     __PACKAGE__)
     if !$self->_batches->is_empty;
@@ -329,8 +344,19 @@ sub _read ($self, $wait) {
 sub _handle ($self, $message) {
   my ($type, $payload) = $message->@{qw(type payload)};
   if ($type eq CONFIG) {
-    $self->_configure(decode_json($payload));
-    $self->_tell(READY, $$);
+    my ($config, $theirs) = parse_config($payload);
+    my @ours     = $self->protocols;
+    my $protocol = agreed_protocol(\@ours, $theirs);
+    if (!defined $protocol) {
+      $self->_declined(!!1);
+
+      # A worker of protocol 0 would take any ready for its own: it learns
+      # from the end of the socket
+      $self->_tell(READY, ready_payload($$, undef, @ours)) if $theirs->[1];
+      return;
+    }
+    $self->_configure($config);
+    $self->_tell(READY, ready_payload($$, $protocol, @ours));
     return;
   }
 

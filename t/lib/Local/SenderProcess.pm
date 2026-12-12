@@ -27,6 +27,7 @@ our @EXPORT_OK = qw(
   running_sender
   sender
   sender_lib
+  sender_lib_speaking
   sender_options
   sent
   started
@@ -138,6 +139,18 @@ sub sender_lib ($code) {
   print $fh "my \$REAL_MAIN = '$real_main';\n$code\n1;\n";
   close $fh;
   return $lib;
+}
+
+# Where senders speak the protocols $oldest to $newest (see
+# Sentry::Internal::Transport::SenderProcess::Frame), as one of another SDK
+# version would
+sub sender_lib_speaking ($oldest, $newest) {
+  return sender_lib(<<~"PERL");
+    do \$REAL_MAIN or die \$@ || \$!;
+    no warnings 'redefine';
+    *Sentry::Internal::Transport::SenderProcess::Main::protocols
+      = sub { ($oldest, $newest) };
+    PERL
 }
 
 # Uncompressed: what the socket's buffers take is known by size
