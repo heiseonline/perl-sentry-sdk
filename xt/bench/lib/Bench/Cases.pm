@@ -60,6 +60,12 @@ my @Cases = (
     setup => \&_die_deep,
   },
   {
+    name  => 'span',
+    title => 'start_span + end (a child of a root span)',
+    modes => [qw(off rate0 rate1)],
+    setup => \&_span,
+  },
+  {
     name  => 'breadcrumb',
     title => 'add_breadcrumb',
     modes => [qw(off on)],
@@ -272,6 +278,18 @@ sub _breadcrumb ($mode) {
     Sentry::SDK->add_breadcrumb(
       { category => 'bench', message => 'a breadcrumb', data => { n => 1 } });
   };
+}
+
+sub _span ($mode) {
+  require Sentry::SDK;
+  _init($mode);
+  return _in_root_span(
+    $mode,
+    sub {
+      Sentry::SDK->start_span({
+        name => 'work', attributes => { 'sentry.op' => 'function' } })->end;
+    }
+  );
 }
 
 sub _dbi ($mode) {
