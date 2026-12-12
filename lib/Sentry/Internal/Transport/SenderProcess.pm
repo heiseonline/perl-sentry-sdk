@@ -156,18 +156,6 @@ sub pump_all ($class) {
   return;
 }
 
-# For tests: the senders of this process
-sub all ($class) {
-  return values $Senders->get->%*;
-}
-
-# For tests: forgets the senders, which end
-sub reset_all ($class) {
-  $_->_close for values $Senders->get->%*;
-  $Senders->clear;
-  return;
-}
-
 # Like a delivery (see Sentry::Internal::Transport::Delivery), for envelopes: returns
 # true if it took the envelope. False if not: if still usable, its queue
 # is full, else the caller sends the envelope itself.
@@ -586,12 +574,6 @@ requests: hands envelopes to a sender process through a socket and returns
 at once. See L<Sentry::SDK/"SENDING">.
 
 =head1 FOR TESTS
-
-=head2 all
-
-  my @senders = Sentry::Internal::Transport::SenderProcess->all;
-
-The senders of this process.
 
 =head2 command
 

@@ -58,10 +58,14 @@ use Sentry::Internal::Try qw(try_catch);
 # batches the logs and metrics the worker hands over as its requests end
 # (see Sentry::Internal::Transport::SenderProcess::Batches).
 
-has _socket       => undef;
-has _protocol     => undef;         # once configured
-has _delivery     => undef;
-has _shutdown     => 0;             # shutdown_timeout
+has worker_socket => undef;
+
+# What it sends with, made from its worker's configuration (tests may give
+# their own)
+has protocol         => undef;
+has delivery         => undef;
+has shutdown_timeout => 0;
+
 has _queue        => sub { [] };    # messages (see _read), oldest first
 has _received     => 0;             # envelopes
 has _in           => '';
@@ -104,30 +108,32 @@ sub run ($class, $worker = undef) {
   open my $socket, '+<&=', 0 or die "Cannot open the socket: $!\n";
   ## use critic
   binmode $socket;
-  my $self = $class->new(_socket => $socket);
+  my $self = $class->new(worker_socket => $socket);
   try_catch(
-    sub { $self->_serve },
+    sub { $self->serve },
     sub ($error) {
       logger->error("The sender process failed: $error");
 
       # Sent: the worker counts batched envelopes as lost when this ends
       $self->_send_batches($self->_batches->take_all)
-        if $self->_protocol && !$self->_is_late;
+        if $self->protocol && !$self->_is_late;
     }
   );
   return;
 }
 
-sub _serve ($self) {
+# Serves its worker until it is gone, then sends what is left within
+# shutdown_timeout
+sub serve ($self) {
   while (1) {
     $self->_read($self->_wait);
     $self->_send_due_sessions if $self->_sessions_are_due && !$self->_is_late;
     $self->_send_batches($self->_batches->take_due)
-      if $self->_protocol && !$self->_is_late;
+      if $self->protocol && !$self->_is_late;
     my $message = $self->_next;
     if (!$message) {
-      last                         if $self->_until;
-      $self->_delivery->close_idle if $self->_delivery;
+      last                        if $self->_until;
+      $self->delivery->close_idle if $self->delivery;
       next;
     }
     try_catch(
@@ -141,10 +147,10 @@ sub _serve ($self) {
     );
     last if $self->_declined;
   }
-  if ($self->_protocol && !$self->_until->has_passed) {
+  if ($self->protocol && !$self->_until->has_passed) {
     $self->_send_sessions;
     $self->_send_batches($self->_batches->take_all);
-    $self->_protocol->send_client_report($self->_until);
+    $self->protocol->send_client_report($self->_until);
   }
   # A worker it declined sends them itself
   logger->warn('Dropping session counts: shutdown_timeout passed', __PACKAGE__)
@@ -190,7 +196,7 @@ sub _has_event ($message) {
 # or for good
 sub _wait ($self) {
   return 0 if $self->_queue->@* || $self->_until;
-  my @due = grep {defined} ($self->_delivery && $self->_delivery->closes_at),
+  my @due = grep {defined} ($self->delivery && $self->delivery->closes_at),
     $self->_sessions_due_at, $self->_batches->due_at;
   return undef if !@due;
   return max(0, min(@due) - Sentry::Internal::Clock::monotonic());
@@ -243,7 +249,7 @@ sub _take_sessions ($self, $bytes) {
 # is kept for them unless envelopes wait to be sent
 sub _send_due_sessions ($self) {
   $self->_send_sessions;
-  $self->_delivery->disconnect if $self->_delivery && !$self->_queue->@*;
+  $self->delivery->disconnect if $self->delivery && !$self->_queue->@*;
   return;
 }
 
@@ -258,7 +264,7 @@ sub _send_sessions ($self) {
   $sessions->clear;
   $self->_sessions_since(undef);
   try_catch(
-    sub { $self->_protocol->send($envelope, $self->_until) },
+    sub { $self->protocol->send($envelope, $self->_until) },
     sub ($error) { logger->error("Sending sessions failed: $error") }
   );
   return;
@@ -279,11 +285,11 @@ sub _take ($self, $message) {
     sub ($error) { logger->error("Reading an envelope failed: $error") }
   );
   $self->_awaiting->{$number} += $kept if $kept;
-  $self->_protocol->record_lost(INTERNAL_SDK_ERROR,
+  $self->protocol->record_lost(INTERNAL_SDK_ERROR,
     Sentry::Envelope->new(items => \@broken))
     if @broken;
   try_catch(
-    sub { $self->_protocol->send($envelope, $self->_until) },
+    sub { $self->protocol->send($envelope, $self->_until) },
     sub ($error) { logger->error("Sending an envelope failed: $error") }
   ) if $envelope && $envelope->items->@*;
   $self->_send_batches($self->_batches->take_full);
@@ -296,7 +302,7 @@ sub _send_batches ($self, @batches) {
   my $awaiting = $self->_awaiting;
   for my $batch (@batches) {
     try_catch(
-      sub { $self->_protocol->send($batch->{envelope}, $self->_until) },
+      sub { $self->protocol->send($batch->{envelope}, $self->_until) },
       sub ($error) { logger->error("Sending a batch failed: $error") }
     );
     for my $number ($batch->{numbers}->@*) {
@@ -311,10 +317,10 @@ sub _send_batches ($self, @batches) {
 # Reads what is there, waiting $wait seconds (undef: for good) for the first
 sub _read ($self, $wait) {
   return if $self->_until;
-  my $select = IO::Select->new($self->_socket);
+  my $select = IO::Select->new($self->worker_socket);
   while ($select->can_read($wait)) {
     $wait = 0;
-    my ($read, @frames) = read_frames($self->_socket, \$self->{_in});
+    my ($read, @frames) = read_frames($self->worker_socket, \$self->{_in});
     if ($read ne READ_SOME) {
 
       # The worker ended without reading all acknowledgements: it is gone
@@ -379,7 +385,7 @@ sub _handle ($self, $message) {
     if (!$self->_is_late) {
       $self->_send_sessions;
       $self->_send_batches($self->_batches->take_all);
-      $self->_protocol->send_client_report($self->_until);
+      $self->protocol->send_client_report($self->_until);
     }
     $self->_tell_throttling;
     $self->_tell(FLUSHED, $payload);
@@ -392,7 +398,7 @@ sub _handle ($self, $message) {
 # change only, not with every envelope, as the seconds left: the worker's
 # monotonic clock need not be this one's.
 sub _tell_throttling ($self) {
-  my $until = 0+ sprintf '%.3f', $self->_protocol->throttled_until;
+  my $until = 0+ sprintf '%.3f', $self->protocol->throttled_until;
   return if $until == $self->_throttled;
   $self->_throttled($until);
   $self->_tell(THROTTLED_FOR, 0+ sprintf '%.3f',
@@ -408,7 +414,7 @@ sub _configure ($self, $config) {
   my $delivery = Sentry::Internal::Transport::Delivery::HttpTiny->new(
     waited     => !!0,
     timeout    => $config->{http_timeout},
-    on_pause   => sub ($seconds) { $weak->_pause($seconds) },
+    on_pause   => sub ($seconds) { $weak->pause($seconds) },
     connection => Sentry::Internal::Transport::Connection->new(
       url => Sentry::Internal::Transport::Protocol->url_for(
         Sentry::DSN->parse($config->{dsn})->value
@@ -416,10 +422,10 @@ sub _configure ($self, $config) {
       map { ($_ => $config->{$_}) } qw(proxy ssl_options)
     ),
   );
-  $self->_delivery($delivery)
-    ->_protocol(
+  $self->delivery($delivery)
+    ->protocol(
       Sentry::Internal::Transport::Protocol->from_config($config, $delivery));
-  $self->_shutdown($config->{shutdown_timeout});
+  $self->shutdown_timeout($config->{shutdown_timeout});
   $self->_batches->interval($config->{batch_flush_interval})
     if defined $config->{batch_flush_interval};
   return;
@@ -431,7 +437,7 @@ sub _configure ($self, $config) {
 # shutdown_timeout after it, or now if that leaves no time for the next
 # attempt; sleeping until then would leave none for the sessions and the
 # client report either.
-sub _pause ($self, $seconds) {
+sub pause ($self, $seconds) {
   my $end = Sentry::Internal::Deadline->after($seconds);
   $self->_read($end->remaining) while !$self->_until && !$end->has_passed;
   my $until = $self->_until // return undef;
@@ -447,7 +453,7 @@ sub _pause ($self, $seconds) {
 # if the socket ended right after it.
 sub _until ($self) {
   my $ended_at = $self->_socket_ended // return undef;
-  return $ended_at->extended_by($self->_shutdown);
+  return $ended_at->extended_by($self->shutdown_timeout);
 }
 
 sub _is_late ($self) {
@@ -457,7 +463,7 @@ sub _is_late ($self) {
 
 # The worker may be gone
 sub _tell ($self, $type, $payload = '') {
-  syswrite $self->_socket, frame($type, $payload);
+  syswrite $self->worker_socket, frame($type, $payload);
   return;
 }
 
@@ -472,5 +478,22 @@ Sentry::Internal::Transport::SenderProcess::Main - Internal: the sender process
 =head1 DESCRIPTION
 
 Internal, see L<Sentry::Internal::Transport::SenderProcess>.
+
+=head1 FOR TESTS
+
+  my $sender = Sentry::Internal::Transport::SenderProcess::Main->new(
+    worker_socket    => $socket,
+    protocol         => $protocol,
+    delivery         => $delivery,
+    shutdown_timeout => 5,
+  );
+  $sender->serve;
+
+C<run> serves the worker on STDIN. A test can serve a socket of its own
+with C<serve>, sending with a protocol and delivery of its own instead of
+those the worker's configuration makes. C<pause> is what the delivery
+calls between the attempts of a request. C<protocols> are the versions of
+the protocol with the worker it speaks, which a test replaces for a sender
+of another version.
 
 =cut

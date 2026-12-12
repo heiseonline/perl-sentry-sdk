@@ -148,13 +148,6 @@ sub load_directory ($class) {
   return $Load_directory;
 }
 
-# TODO: goes once t/lib/Local/SenderProcess.pm, which the change of the
-# sender's protocol rewrites, calls Sentry::Internal::Process->reset_for_tests
-sub reset ($class) {
-  Sentry::Internal::Process->reset_for_tests;
-  return;
-}
-
 1;
 
 =encoding utf8
@@ -218,9 +211,5 @@ Whether the process is an interpreter of mod_perl 2.
 The working directory when the SDK was loaded, C<undef> if it was unknown:
 what relative entries of C<@INC> refer to, also after the application
 changed its directory.
-
-=head2 reset
-
-For tests: L<Sentry::Internal::Process/reset_for_tests>, which replaces it.
 
 =cut

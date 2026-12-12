@@ -22,11 +22,6 @@ my %THIRD_PARTY = (
   't/integration-cgi-application-dispatch.t' => [qw(_parse_path)],
 );
 
-# TODO: the tests of the sender process call its private subroutines;
-# they are being rewritten with the change of its protocol, which makes
-# them test it through what it offers. Drop this exemption then.
-my $PENDING = qr{\At/(?:lib/Local/SenderProcess\.pm|transport-sender-process-)};
-
 # The files below the directories whose name matches $pattern, sorted
 sub files_below ($pattern, @dirs) {
   my @files;
@@ -49,9 +44,9 @@ is_deeply \@silenced, [], 'no private subroutine is exempt from Perl::Critic';
 
 # The tests, too: what they need is what users see, or a seam for tests
 # the module documents
-my @library = files_below(qr/\.pm\z/, 'lib');
-my @tests   = grep { !/$PENDING/ } files_below(qr/\.(?:pm|pl|t)\z/, 't');
-my @foreign = map  {"$_->{file}:$_->{line}: $_->{message}"} grep {
+my @library = files_below(qr/\.pm\z/,          'lib');
+my @tests   = files_below(qr/\.(?:pm|pl|t)\z/, 't');
+my @foreign = map {"$_->{file}:$_->{line}: $_->{message}"} grep {
   my $found = $_;
   !grep { $_ eq $found->{name} } ($THIRD_PARTY{ $found->{file} } // [])->@*
   } foreign_private_calls([@library]),

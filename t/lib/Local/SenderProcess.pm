@@ -10,7 +10,7 @@ use Local::Spec ();
 use Local::Wait qw(wait_until);
 use Sentry::Envelope;
 use Sentry::Internal::Deadline;
-use Sentry::Internal::Runtime;
+use Sentry::Internal::Process;
 use Sentry::SDK;
 use Sentry::Internal::Transport::ClientReports;
 use Sentry::Internal::Transport::Protocol;
@@ -57,16 +57,13 @@ sub describe_sender_process ($code) {
         each => sub {
           $Losses
             = spy('Sentry::Internal::Transport::Protocol', 'record_lost');
-          Sentry::Internal::Transport::SenderProcess->reset_all;
-          Sentry::Internal::Transport::State->reset_all;
-          Sentry::Internal::Runtime->reset;
+          Sentry::Internal::Process->reset_for_tests;
         }
       );
       Local::Spec::after(
         each => sub {
           kill 'CONT', splice @Stopped;
-          Sentry::Internal::Transport::SenderProcess->reset_all;
-          Sentry::Internal::Runtime->reset;
+          Sentry::Internal::Process->reset_for_tests;
           Sentry::SDK->init({});
         }
       );
@@ -94,11 +91,9 @@ sub timed ($cb) {
   return (Time::HiRes::time - $start, @result);
 }
 
-# The one sender of this process, if any
+# The sender of the client's transport, if any
 sub sender () {
-  my @senders = Sentry::Internal::Transport::SenderProcess->all;
-  die "More than one sender\n" if @senders > 1;
-  return $senders[0];
+  return Sentry::SDK->get_client->transport->sender_process;
 }
 
 # The envelopes the transport counted as lost since the example started

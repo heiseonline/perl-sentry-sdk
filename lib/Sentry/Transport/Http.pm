@@ -143,9 +143,10 @@ has _sender_process_config => sub ($self) {
   };
 };
 
-# For tests: the sender process this transport hands envelopes to now
-sub sender_process ($self) {
-  return $self->_sender_process;
+# For tests: the sender process this transport hands envelopes to now;
+# $make: also one not made yet, as for an envelope to send (not started)
+sub sender_process ($self, $make = !!0) {
+  return $self->_sender_process($make);
 }
 
 # The sender process of this process for this transport's configuration,
@@ -562,6 +563,11 @@ sends anything: it keeps those of its first use.
 
 =head2 sender_process
 
-The sender process the transport hands envelopes to now, if any.
+  my $process = $transport->sender_process;
+  my $process = $transport->sender_process(1);
+
+The sender process the transport hands envelopes to now, if any. With a
+true argument also one that is not made yet, as for an envelope to send;
+made, not started.
 
 =cut

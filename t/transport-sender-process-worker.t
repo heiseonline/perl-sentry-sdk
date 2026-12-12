@@ -60,7 +60,7 @@ describe_sender_process sub {
     Sentry::SDK->init({ dsn => $ARGV[0], send_client_reports => 0 });
     Sentry::SDK->capture_message('worker');
     Sentry::SDK->flush(5);
-    my $sender = Sentry::SDK->get_client->transport->_sender_process;
+    my $sender = Sentry::SDK->get_client->transport->sender_process;
     print $sender->failed // ($sender->pid ? 'sender' : 'none');
     PERL
 

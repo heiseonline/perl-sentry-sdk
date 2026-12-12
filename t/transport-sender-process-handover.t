@@ -9,6 +9,7 @@ use Local::SenderProcess qw(:all);
 use POSIX                ();
 use Sentry::Envelope;
 use Sentry::Internal::JSON qw(decode_json);
+use Sentry::Internal::Process;
 use Sentry::Envelope::Item;
 use Sentry::Internal::Runtime qw(FASTCGI MOD_PERL MOJO PSGI);
 use Sentry::SDK;
@@ -155,7 +156,7 @@ describe_sender_process sub {
           $pid = started(sender());
           $sentry->wait_for_request or die "Sentry got no request\n";
           ($ending) = timed(sub {
-            Sentry::Internal::Transport::SenderProcess->reset_all;
+            Sentry::Internal::Process->reset_for_tests;
             wait_until(sub { is_gone($pid) }, 20);
           });
         };
@@ -322,13 +323,13 @@ describe_sender_process sub {
     sub {
       my %used;
       for my $server (MOD_PERL, MOJO, PSGI) {
-        Sentry::Internal::Runtime->serves_requests($server);
         for my $on (undef, 1) {
+          Sentry::Internal::Runtime->serves_requests($server);
           Sentry::SDK->init({
             dsn => 'http://key@127.0.0.1:9/1', background_sender => $on, });
           my $transport = Sentry::SDK->get_client->transport;
-          $used{$server}{ $on // 'default' } = !!$transport->_sender_process(1);
-          Sentry::Internal::Transport::SenderProcess->reset_all;
+          $used{$server}{ $on // 'default' } = !!$transport->sender_process(1);
+          Sentry::Internal::Process->reset_for_tests;
         }
       }
 
