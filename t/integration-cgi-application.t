@@ -51,7 +51,7 @@ my $Has_plack    = eval { require Plack::Middleware::SentrySDK; 1 };
 
   sub setup ($self) {
     $self->start_mode('hello');
-    $self->run_modes([qw(hello dies throws errsv)]);
+    $self->run_modes([qw(hello dies captures throws errsv)]);
   }
 
   sub hello ($self) {
@@ -60,6 +60,12 @@ my $Has_plack    = eval { require Plack::Middleware::SentrySDK; 1 };
   }
 
   sub dies ($self) { die "oops\n" }
+
+  sub captures ($self) {
+    eval { die "captured\n" };
+    Sentry::SDK->capture_exception($@);
+    die $@;
+  }
 
   # Shows the $@ it got, leaves its own
   sub errsv ($self) {
@@ -1195,6 +1201,14 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     is_deeply [map { [$_->@{qw(type mechanism status)}] } summaries->@*],
       [['event', 'auto.http.cgi_application', undef], ['root', undef, 'error'],
       ];
+  };
+
+  it 'does not capture again what the run mode captured' => sub {
+    eval { run_app('My::Plain', QUERY_STRING => 'rm=captures'); 1 }
+      and fail 'run must die';
+
+    is_deeply [map { [$_->@{qw(type mechanism status)}] } summaries->@*],
+      [['event', 'generic', undef], ['root', undef, 'error']];
   };
 
   # As without the SDK: the error is captured in CGI::Application's error

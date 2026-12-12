@@ -34,7 +34,7 @@ use Sentry::Internal::Value qw(described is_finite_number);
 use Sub::Util               qw(set_subname);
 
 # Unknown options die (with debug) where init was called
-our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
+our @CARP_NOT = qw(Sentry::SDK Sentry::Internal::Initializer Sentry::Client);
 
 # Options are validated once at init, which dies on invalid values: a
 # misconfigured SDK must not run on as if configured, and the code reading

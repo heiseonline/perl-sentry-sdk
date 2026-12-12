@@ -198,7 +198,7 @@ sub normalize ($self, $normalizer) {
 
 # The envelope of the event, its item first, then those that come with it
 # (attachments). $sampling_context: the dynamic sampling context of the
-# event's trace, if the SDK has one (see Sentry::Scope/dynamic_sampling_context_of).
+# event's trace, if the SDK has one (see Sentry::Internal::Scope::Trace).
 sub to_envelope ($self, $dsn, $sampling_context = undef, @items) {
   my $envelope
     = Sentry::Envelope->for_items($dsn, $self->sdk, $self->to_envelope_item,

@@ -647,24 +647,26 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         ];
     };
 
-    # init dies after it replaced the client: the previous one would keep
-    # its queued events
-    it 'closes the previous client as well if init fails late' => sub {
+    # Setting up the integrations fails after init replaced the client:
+    # init logs it, the previous client is closed with its queued events
+    it 'keeps the new client if setting up fails late' => sub {
       run_app('My::Application');
       my $previous = Sentry::SDK->get_client;
       my $closes   = spy('Sentry::Client', 'close');
       stub('Sentry::Internal::Client::Core',
         'setup_integrations', sub { die "broken\n" });
       local $My::Application::OPTIONS{release} = 'late';
-      run_app_with_stderr('My::Application');
+      my (undef, $stderr) = run_app_with_stderr('My::Application');
 
       is_deeply [
         scalar(
           grep { refaddr $_->[0] == refaddr $previous } $closes->calls->@*
         ),
-        !!Sentry::SDK->get_client->is_active
+        !!Sentry::SDK->get_client->is_active,
+        [$stderr =~ /^(\[Sentry\] ERROR: .*)$/mg]
         ],
-        [1, !!0];
+        [1, !!1,
+          ['[Sentry] ERROR: Setting up the integrations failed: broken']];
     };
 
     it 'initializes the SDK again once the options are fixed' => sub {
@@ -963,7 +965,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
   };
 
   describe 'exceptions' => sub {
-    my $mechanism = { type => 'auto.http.cgi_application', handled => 0 };
+    my $mechanism = { type => 'auto.http.cgi_application', handled => !!0 };
 
     it 'are captured as unhandled with error_mode' => sub {
       my $out

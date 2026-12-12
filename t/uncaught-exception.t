@@ -268,6 +268,15 @@ PERL
       [255, 'generic'], "$exception, captured before it is thrown";
   }
 
+  # E.g. by a job the program runs in scopes of its own
+  my $in_scope = run_program(<<'PERL');
+Sentry::SDK->with_isolation_scope(sub {
+  eval { die "in a job\n" } or do { Sentry::SDK->capture_exception($@); die $@ };
+});
+PERL
+  is_deeply [map { $_->{exceptions}[0]{mechanism}{type} }
+      $in_scope->{events}->@*], ['generic'], 'captured in other scopes';
+
   # The same message thrown again elsewhere is another error
   my $result = run_program(<<'PERL');
 sub fails { die "again\n" }

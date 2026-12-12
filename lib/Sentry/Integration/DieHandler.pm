@@ -14,6 +14,8 @@ use Sentry::Internal::Process                ();
 use Sentry::Scope                            ();
 use Sentry::Internal::ReleaseHealth::Session qw(CRASHED);
 use Sentry::Internal::Stacktrace             ();
+use Sentry::Internal::ReportedExceptions     ();
+use Sentry::Internal::Unhandled              ();
 use Sentry::Internal::Stacktrace::Registry   ();
 use Sentry::Internal::Signal                 qw(signal_handler);
 use Sentry::Internal::Try                    qw(try_catch);
@@ -22,8 +24,7 @@ use Sentry::Instrumentation::Web::Request    ();
 has capture_uncaught => (default => 1);
 
 # Spec: telemetry/errors/#mechanism-type-naming
-use constant _UNCAUGHT_MECHANISM =>
-  { type => 'auto.perl.uncaught_exception', handled => 0 };
+use constant _UNCAUGHT_MECHANISM => 'auto.perl.uncaught_exception';
 
 # Perl's string exceptions, and objects of classes that keep none, carry no
 # stack trace. Record it when they are thrown, so that capturing them later
@@ -155,7 +156,7 @@ sub _on_die ($exception, $frames) {
 
     # Also when the application rethrows it once more. Before its wrapping
     # is recorded: the exception in $@ it may wrap was not reported with it.
-    Sentry::Internal::Stacktrace::Registry->mark_reported($exception,
+    Sentry::Internal::ReportedExceptions->mark($exception,
       Sentry::Scope->get_isolation_scope)
       if $Rethrowing_reported;
     _record_wrapping($exception, $caught, $frames) if !ref $exception;
@@ -258,9 +259,8 @@ sub _capture_uncaught ($exception) {
   my $request = Sentry::Instrumentation::Web::Request->current;
   $request->fail if $request;
 
-  Sentry::Scope->get_current_scope->capture_exception($exception,
-    { mechanism => { _UNCAUGHT_MECHANISM->%* } })
-    if !Sentry::Internal::Stacktrace::Registry->is_reported($exception);
+  Sentry::Internal::Unhandled->capture($exception, _UNCAUGHT_MECHANISM,
+    reported_anywhere => !!1);
   return;
 }
 

@@ -27,14 +27,16 @@ Sentry::Internal::Init - Internal: what learns of the client init makes
 
   Sentry::Internal::Init->on_client(sub ($client) { ... });
 
-  # Sentry::SDK->init
+  # Sentry::Internal::Initializer
   Sentry::Internal::Init->client_made($client);
 
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice.
 C<on_client> registers code that L<Sentry::SDK/"init"> calls with the
-client it made, before it sets up the integrations; C<client_made> calls
-it, in the order of registration.
+client it made, once it is in effect and before it sets up the
+integrations; C<client_made> calls it, in the order of registration. A
+leaf: integrations loaded by C<Sentry::Internal::Initializer> register
+here.
 
 =cut

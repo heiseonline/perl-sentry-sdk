@@ -6,11 +6,13 @@ use Fixture::Rethrow ();
 
 use Sentry::SDK;
 use Sentry::Internal::Stacktrace::Registry;
+use Sentry::Internal::ReportedExceptions;
 use Sentry::Transport::Memory;
 use Try::Tiny;
 use Sentry::Internal::Process ();
 
 my $Registry = 'Sentry::Internal::Stacktrace::Registry';
+my $Reported = 'Sentry::Internal::ReportedExceptions';
 
 # Evaluates a fixture of code as a string, for its error
 sub eval_fixture ($name) {
@@ -66,9 +68,9 @@ describe 'A rethrow from a catch block' => sub {
   it 'stays reported' => sub {
     eval {
       try { die "reported\n" }
-      catch { $Registry->mark_reported($_); die $_ };
+      catch { $Reported->mark($_); die $_ };
     };
-    ok $Registry->is_reported($@);
+    ok $Reported->was_captured($@);
   };
 
   it 'is a new throw of a message a sibling function threw before' => sub {
@@ -83,16 +85,16 @@ describe 'A rethrow from a catch block' => sub {
       eval {
         try { die "again\n" } catch { die $_ };
       };
-      push @reported, $Registry->is_reported($@);
-      $Registry->mark_reported($@);
+      push @reported, $Reported->was_captured($@);
+      $Reported->mark($@);
     }
     is_deeply \@reported, [!!0, !!0];
   };
 
   it 'is a new throw of a message a catch block was not handed' => sub {
     Fixture::Rethrow::throws_message_not_handed();
-    is_deeply [thrown_at("repeated\n"), $Registry->is_reported("repeated\n")],
-      [56, !!0];
+    is_deeply [thrown_at("repeated\n"),
+      $Reported->was_captured("repeated\n")], [56, !!0];
   };
 };
 

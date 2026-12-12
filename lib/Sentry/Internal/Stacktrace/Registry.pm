@@ -1,14 +1,15 @@
 package Sentry::Internal::Stacktrace::Registry;
 use Sentry::Internal::Base;
 
-use Hash::Util::FieldHash        qw(fieldhash);
-use List::Util                   qw(all any first);
-use Scalar::Util                 qw(refaddr weaken);
-use Sentry::Internal::Stacktrace ();
+use Hash::Util::FieldHash               qw(fieldhash);
+use List::Util                          qw(all any first);
+use Scalar::Util                        qw(refaddr);
+use Sentry::Internal::Stacktrace        ();
+use Sentry::Internal::Stacktrace::Throw ();
 
 # Remembers the throws of recent exceptions: the call stack, for exceptions
-# that carry none themselves, and whether the exception was reported to
-# Sentry since. Strings have no identity, so a later capture_exception($@)
+# that carry none themselves; whether one was reported since is
+# Sentry::Internal::ReportedExceptions'. Strings have no identity, so a later capture_exception($@)
 # finds their throw by comparing the message; references (objects without a
 # stack trace, e.g. Template::Exception, or plain hashes) by identity.
 #
@@ -51,13 +52,13 @@ sub record ($package, $exception, $frames, $variables = undef) {
   my $existing = _entry_for($exception);
   my $entry
     = $existing
-    && (!$existing->{frames}
-      || _is_rethrow($exception, $existing->{frames}, $frames))
+    && (!$existing->frames
+      || _is_rethrow($exception, $existing->frames, $frames))
     ? $existing
-    : {};
-  if (!$entry->{frames}) {
-    $entry->{frames}    = $frames;
-    $entry->{variables} = $variables && $variables->();
+    : Sentry::Internal::Stacktrace::Throw->new;
+  if (!$entry->frames) {
+    $entry->frames($frames);
+    $entry->variables($variables && $variables->());
   }
   _store($exception, $entry);
   return;
@@ -65,20 +66,22 @@ sub record ($package, $exception, $frames, $variables = undef) {
 
 sub frames_for ($package, $exception) {
   my $entry = _entry_for($exception);
-  return $entry && $entry->{frames};
+  return $entry && $entry->frames;
 }
 
 sub variables_for ($package, $exception) {
   my $entry = _entry_for($exception);
-  return $entry && $entry->{variables};
+  return $entry && $entry->variables;
 }
 
 # A framework that handed the exception to an error handler knows that the
 # handler's `die $error` rethrows it, which record cannot tell from a new
 # throw: the handler runs outside the stack the exception was thrown in.
 sub restore_throw ($package, $exception, $frames, $variables = undef) {
-  my $entry = _entry_for($exception) // {};
-  $entry->@{qw(frames variables)} = ($frames, $variables);
+  my $entry = _entry_for($exception)
+    // Sentry::Internal::Stacktrace::Throw->new;
+  $entry->frames($frames);
+  $entry->variables($variables);
   _store($exception, $entry);
   return;
 }
@@ -94,9 +97,7 @@ sub restore_throw ($package, $exception, $frames, $variables = undef) {
 sub record_wrapping ($package, $wrapper, $wrapped) {
   return $Wrapped{$wrapper} = $wrapped if ref $wrapper;
 
-  my $entry = _entry_for($wrapper);
-  _store($wrapper, $entry = {}) if !$entry;
-  $entry->{wrapped} = $wrapped;
+  $package->record_throw($wrapper)->wrapped($wrapped);
   return;
 }
 
@@ -107,10 +108,10 @@ sub wrapped ($package, $exception) {
   return $Wrapped{$exception} if ref $exception;
 
   my $entry   = _entry_for_message($exception) or return undef;
-  my $wrapped = $entry->{wrapped} // return undef;
+  my $wrapped = $entry->wrapped // return undef;
   return $wrapped if ref $wrapped;
   my $wrapped_entry = _entry_for_message($wrapped);
-  return $wrapped_entry && $wrapped_entry->{frames} ? $wrapped : undef;
+  return $wrapped_entry && $wrapped_entry->frames ? $wrapped : undef;
 }
 
 # For an integration at the end of its unit of work (e.g. a request), which
@@ -118,7 +119,7 @@ sub wrapped ($package, $exception) {
 # the application), and would live until their messages are forgotten.
 # Drops all links: only for the outermost unit of work.
 sub release_wrappings ($package) {
-  delete $_->{wrapped} for @Entries;
+  $_->wrapped(undef) for @Entries;
   return;
 }
 
@@ -138,9 +139,7 @@ sub innermost ($package, $exception) {
 sub record_type ($package, $exception, $type) {
   return $Type_of_object{$exception} = $type if ref $exception;
 
-  my $entry = _entry_for($exception);
-  _store($exception, $entry = {}) if !$entry;
-  $entry->{type} = $type;
+  $package->record_throw($exception)->type($type);
   return;
 }
 
@@ -148,44 +147,35 @@ sub type_for ($package, $exception) {
   return $Type_of_object{$exception} if ref $exception;
 
   my $entry = _entry_for($exception);
-  return $entry && $entry->{type};
+  return $entry && $entry->type;
 }
 
-# The exception was captured: rethrowing it must not report it again. One
-# captured before it is thrown (`capture_exception($e); die $e`) has no
-# throw yet; its first throw is this one. $unit is what it was reported in
-# (e.g. the isolation scope of a request), kept as long as it lives.
-sub mark_reported ($package, $exception, $unit = undef) {
-  my $entry = _entry_for($exception);
-  _store($exception, $entry = {}) if !$entry;
-  _set_reported($entry, $unit);
+# The Sentry::Internal::Stacktrace::Throw of $exception, undef if none is
+# known
+sub throw_of ($package, $exception) {
+  return _entry_for($exception);
+}
 
-  # What it wraps was reported with it, also if logged on its own: the
-  # throws known, a later one is another exception
+# The throw of $exception and those of what it wraps, as far as known
+sub throws_of ($package, $exception) {
+  my $entry  = _entry_for($exception) // return;
+  my @throws = ($entry);
   for (2 .. _MAX_WRAPPINGS) {
-    $exception = (ref $exception ? $Wrapped{$exception} : $entry->{wrapped})
+    $exception = (ref $exception ? $Wrapped{$exception} : $entry->wrapped)
       // last;
     $entry = _entry_for($exception) or last;
-    _set_reported($entry, $unit);
+    push @throws, $entry;
   }
-  return;
+  return @throws;
 }
 
-sub _set_reported ($entry, $unit) {
-  $entry->{reported}    = 1;
-  $entry->{reported_in} = $unit;
-  weaken $entry->{reported_in} if ref $unit;
-  return;
-}
-
-# Whether the exception was captured since it was thrown; with $unit, in
-# that unit
-sub is_reported ($package, $exception, $unit = undef) {
+# The throw of $exception, recorded now if none is known: one captured or
+# typed before it is thrown has its throw continued by its first die
+sub record_throw ($package, $exception) {
   my $entry = _entry_for($exception);
-  return !!0 if !$entry || !$entry->{reported};
-  return !!1 if !defined $unit;
-  my $reported_in = $entry->{reported_in};
-  return !!($reported_in && refaddr $reported_in == refaddr $unit);
+  _store($exception, $entry = Sentry::Internal::Stacktrace::Throw->new)
+    if !$entry;
+  return $entry;
 }
 
 # Whether the exception was thrown or captured recently
@@ -200,7 +190,7 @@ sub knows ($package, $exception) {
 # would be found in "connect timeout\n".
 sub message_ending ($package, $text) {
   for my $entry (reverse @Entries) {
-    my $message = $entry->{message};
+    my $message = $entry->message;
     return $message if $text eq $message;
 
     my $length = length $message;
@@ -217,8 +207,8 @@ sub message_ending ($package, $text) {
 sub _store ($exception, $entry) {
   return $By_reference{$exception} = $entry if ref $exception;
 
-  $entry->{message} = $exception;
-  @Entries = ((grep { $_->{message} ne $exception } @Entries), $entry);
+  $entry->message($exception);
+  @Entries = ((grep { $_->message ne $exception } @Entries), $entry);
   shift @Entries while @Entries > _MAX_ENTRIES;
   return;
 }
@@ -229,7 +219,7 @@ sub _entry_for ($exception) {
 }
 
 sub _entry_for_message ($message) {
-  return first { $_->{message} eq $message } @Entries;
+  return first { $_->message eq $message } @Entries;
 }
 
 # Catching needs an eval, so a rethrow happens further out than the original
@@ -364,8 +354,8 @@ Sentry::Internal::Stacktrace::Registry - Internal: where recent exceptions were 
 Internal; not part of the public API, may change without notice. Remembers
 the call stack of recently thrown exceptions that carry none themselves
 (recorded by L<Sentry::Integration::DieHandler>), the variables of its
-frames, whether an exception was captured since, so that a rethrown
-exception is not reported twice, the types integrations found out (e.g. of
+frames, the throws by which C<Sentry::Internal::ReportedExceptions> keeps
+which exceptions were captured, the types integrations found out (e.g. of
 DBI errors) and the exceptions others were made of.
 
 =cut

@@ -19,13 +19,14 @@ use Scalar::Util                                     qw(blessed weaken);
 use Sentry::Internal::Deadline                       ();
 use Sentry::Internal::Tracing::PropagationTargets    ();
 use Sentry::Instrumentation::Patcher                 ();
+use Sentry::Internal::Runtime                        ();
 use Sentry::Internal::Logger                         qw(logger);
 use Sentry::Severity                                 ();
 use Sentry::Options                                  ();
 use Sentry::Internal::Stacktrace                     ();
 use Sentry::Internal::Stacktrace::LocalVariables     ();
 use Sentry::Internal::Stacktrace::Origin             ();
-use Sentry::Internal::Stacktrace::Registry           ();
+use Sentry::Internal::ReportedExceptions             ();
 use Sentry::Internal::Try                            qw(try_catch);
 use Sentry::Internal::Type                           qw(instance_of);
 
@@ -228,6 +229,13 @@ sub dynamic_sampling_context ($self, %trace) {
       keys %context };
 }
 
+# See Sentry::Internal::Initializer: created before the client is in
+# effect, set up once it is
+sub prepare_integrations ($self) {
+  $self->integrations->prepare;
+  return;
+}
+
 sub setup_integrations ($self) {
   $self->integrations->setup($self->client);
   return;
@@ -328,7 +336,7 @@ has local_variables => (
 # Rethrown, the exception may end the program: it is reported once. In the
 # isolation scope in effect: $scope is the merged data of the scopes.
 sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
-  Sentry::Internal::Stacktrace::Registry->mark_reported($exception,
+  Sentry::Internal::ReportedExceptions->mark($exception,
     Sentry::Scope->get_isolation_scope);
   $hint = { original_exception => $exception, ($hint // {})->%* };
   my $event = $self->event_from_exception($exception, $hint);
@@ -447,6 +455,15 @@ sub close ($self, $timeout = undef) {
 # Release health, see Sentry::Internal::ReleaseHealth
 sub start_session ($self, $scope, @mode) {
   return $self->_release_health->start_session($scope, @mode);
+}
+
+# The session of the program, see Sentry::SDK->start_session. A web
+# application has none: it would replace the session of the request.
+sub start_application_session ($self, $scope) {
+  return logger->log('A web application has no session of its own')
+    if Sentry::Internal::Runtime->is_web_application;
+  $self->start_session($scope);
+  return;
 }
 
 # $previous: the core of the client before, see Sentry::SDK->init
@@ -573,7 +590,7 @@ Sends a C<Sentry::Internal::CheckIn> with release and environment of the
 client and the dynamic sampling context of its trace (optional) as
 C<trace> envelope header, see L<Sentry::SDK/"capture_check_in">.
 
-=head2 start_session, continue_application_session, end_session, end_application_session, capture_session
+=head2 start_session, start_application_session, continue_application_session, end_session, end_application_session, capture_session
 
   my $session = $core->start_session($isolation_scope, $mode);
   $core->end_session($session, $status);
@@ -592,11 +609,11 @@ returns C<undef> without release.
 
 The L<Sentry::Client> of the core; the integrations' hooks get it.
 
-=head2 transport, integrations, setup_integrations
+=head2 transport, integrations, prepare_integrations, setup_integrations
 
 The transport and the integrations of the client (a
-C<Sentry::Internal::Client::Integrations>), and installing the
-integrations.
+C<Sentry::Internal::Client::Integrations>), created before the client is
+in effect and set up once it is.
 
 =head2 buffers
 

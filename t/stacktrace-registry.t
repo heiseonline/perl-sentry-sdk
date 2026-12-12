@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Internal::Stacktrace::Registry;
+use Scalar::Util              qw(refaddr);
 use Sentry::Internal::Process ();
 
 my $Registry = 'Sentry::Internal::Stacktrace::Registry';
@@ -194,49 +195,6 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
     is_deeply $Registry->frames_for($exception), $other;
   };
 
-  describe 'reported exceptions' => sub {
-    my $exception;
-
-    before each => sub {
-      $exception = bless {}, 'My::Error';
-      $Registry->record($exception, $original);
-      $Registry->mark_reported($_) for "boom\n", $exception;
-    };
-
-    it 'stay reported when rethrown' => sub {
-      my $rethrow = [['My', 'My.pm', 9, '__ANON__'], [@In_outer]];
-      $Registry->record($_, $rethrow) for "boom\n", $exception;
-
-      is_deeply [
-        map { $Registry->is_reported($_) } "boom\n", $exception,
-        bless({}, 'My::Error'),                      "other\n"
-        ],
-        [!!1, !!1, !!0, !!0];
-    };
-
-    it 'stay reported when captured before they are thrown' => sub {
-      Sentry::Internal::Process->reset_for_tests;
-      my $unthrown = bless {}, 'My::Error';
-      $Registry->mark_reported($_)     for "unthrown\n", $unthrown;
-      $Registry->record($_, $original) for "unthrown\n", $unthrown;
-
-      is_deeply [
-        map { [$Registry->is_reported($_), $Registry->frames_for($_)] }
-          "unthrown\n",
-        $unthrown
-        ],
-        [[!!1, $original], [!!1, $original]];
-    };
-
-    it 'are new ones when thrown again elsewhere' => sub {
-      my $other = [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']];
-      $Registry->record($_, $other) for "boom\n", $exception;
-
-      is_deeply [map { $Registry->is_reported($_) } "boom\n", $exception],
-        [!!0, !!0];
-    };
-  };
-
   describe 'wrappings' => sub {
     my $exception;
 
@@ -274,16 +232,6 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
         [undef, "boom\n"];
     };
 
-    it 'are reported with the wrapper, as thrown' => sub {
-      $Registry->record($exception, $original);
-      $Registry->mark_reported("failed: boom\n");
-      is_deeply [
-        map { $Registry->is_reported($_) } "failed: boom\n",
-        $exception, bless({}, 'My::Error')
-        ],
-        [!!1, !!1, !!0];
-    };
-
     # Without its stack, the wrapper's is the better one
     it 'of a message count only while its throw is known' => sub {
       $Registry->record("failed: inner\n",        $original);
@@ -303,10 +251,38 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
     };
   };
 
+  it 'looks up the throws of an exception and of what it wraps' => sub {
+    my $wrapped = bless {}, 'My::Error';
+    $Registry->record($wrapped, $original);
+    $Registry->record_wrapping("boom\n", $wrapped);
+    my $unthrown = bless {}, 'My::Error';
+
+    is_deeply [
+      [map { refaddr $_ } $Registry->throws_of("boom\n")],
+      [$Registry->throws_of($unthrown)],
+      $Registry->throw_of($unthrown),
+      ],
+      [[map { refaddr $Registry->throw_of($_) } "boom\n", $wrapped], [], undef];
+  };
+
+  # E.g. captured before it is thrown: its first die continues the throw
+  it 'records a throw for an exception not thrown yet' => sub {
+    my $unthrown = bless {}, 'My::Error';
+    my $throw    = $Registry->record_throw($unthrown);
+    $Registry->record($unthrown, $original);
+
+    is_deeply [
+      refaddr $Registry->throw_of($unthrown),
+      refaddr $Registry->record_throw($unthrown),
+      $throw->frames
+      ],
+      [refaddr $throw, refaddr $throw, $original];
+  };
+
   it 'knows recent exceptions, thrown or captured' => sub {
     my ($thrown, $captured, $other) = map { bless {}, 'My::Error' } 1 .. 3;
     $Registry->record($thrown, [[@Die]]);
-    $Registry->mark_reported($captured);
+    $Registry->record_throw($captured);
 
     is_deeply [map { $Registry->knows($_) } "boom\n",
       'x', $thrown, $captured, $other],

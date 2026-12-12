@@ -77,6 +77,10 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Plack::Middleware::SentrySDK and the CGI::Application integration
+      reported an exception again that the application had captured
+      itself before rethrowing it.
+
     - Failed requests of non-blocking Mojo::UserAgent and AnyEvent::HTTP
       were captured with the event loop's stack, which showed no code of
       the application. They now have the stack where the request was sent.
@@ -116,6 +120,15 @@ Revision history for Sentry-SDK
       operation. Such errors start new issues once.
 
   Other changes
+
+    - An integration whose setup dies is turned off with a warning; init
+      and the other integrations go on. init died before.
+
+    - Sentry::SDK::Version holds the version of the SDK without loading
+      it, for tools.
+
+    - Sentry::Scope->dynamic_sampling_context_of is deprecated and warns
+      once: the spec hands out no such context; get_baggage carries it.
 
     - record_lost_event of a transport ignores a data category Sentry
       does not know, with a warning, instead of reporting it.

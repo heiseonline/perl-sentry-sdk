@@ -76,7 +76,6 @@ Sentry::Internal::Process->register_test_reset(
     # Not tried again with the same options: the request is no place to die
     # over the configuration, nor to retry it at every request
     $initialized_with = $dump;
-    my $previous = Sentry::Scope->get_global_scope->client;
     try_catch(
       sub {
         Sentry::SDK->init({
@@ -86,22 +85,20 @@ Sentry::Internal::Process->register_test_reset(
       },
       sub ($error) {
         _report_failed_init($error);
-        _turn_off($previous);
+        _turn_off();
       }
     );
     return;
   }
 }
 
-# A client of earlier options would go on as if configured. init may have
-# replaced the previous one before it died, without closing it.
-sub _turn_off ($previous) {
-  my $global = Sentry::Scope->get_global_scope;
-  my %open
-    = map { (refaddr $_ => $_) } grep { $_ && $_->is_active } $global->client,
-    $previous;
+# A client of earlier options would go on as if configured: a failed init
+# leaves it in effect
+sub _turn_off () {
+  my $global   = Sentry::Scope->get_global_scope;
+  my $previous = $global->client;
   $global->set_client(undef);
-  $_->close for values %open;
+  $previous->close if $previous->is_active;
   return;
 }
 

@@ -28,9 +28,11 @@ sub default_options () {
     _metadata => {
       sdk => {
         name     => 'sentry.perl',
-        packages =>
-          [{ name => 'cpan:Sentry-SDK', version => "$Sentry::SDK::VERSION" }],
-        version => "$Sentry::SDK::VERSION"
+        packages => [{
+          name    => 'cpan:Sentry-SDK',
+          version => "$Sentry::SDK::Version::VERSION"
+        }],
+        version => "$Sentry::SDK::Version::VERSION"
       }
     },
     default_integrations        => !!1,
@@ -99,9 +101,12 @@ describe 'Sentry::SDK' => sub {
   };
 
   describe 'init()' => sub {
-    before each => sub {
-      $Sentry::SDK::VERSION = version->declare('v1.1.1');
+    around sub ($example) {
+      local $Sentry::SDK::Version::VERSION = 'v1.1.1';
+      $example->();
+    };
 
+    before each => sub {
       # Its session would be sent by the next init, to example.com
       Sentry::SDK->init({
         release               => 'my release',

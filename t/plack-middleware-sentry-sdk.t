@@ -113,6 +113,11 @@ our $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
     $scope->set_transaction_name('GET My::Page');
   }) if $path =~ m{\A/renamed};
   die "app died\n" if $path eq '/dies' || $path eq '/renamed-dies';
+  if ($path eq '/captured-dies') {
+    eval { die "captured\n" };
+    Sentry::SDK->capture_exception($@);
+    die $@;
+  }
   if ($path eq '/routed') {
     local $ENV{CGI_APP_RETURN_ONLY} = 1;
     My::Routed->new(QUERY => CGI->new({}))->run;
@@ -369,6 +374,17 @@ describe 'Plack::Middleware::SentrySDK' => sub {
         "app died\n",
         ['event', 'app died', 'auto.http.plack', undef],
         ['root',  undef,      undef,             'error'],
+      ];
+  };
+
+  it 'does not capture again what the application captured' => sub {
+    eval { serve(uri => '/captured-dies') };
+
+    is_deeply [map { [$_->@{qw(type message mechanism status)}] }
+        summaries->@*],
+      [
+        ['event', 'captured', 'generic', undef],
+        ['root',  undef,      undef,     'error'],
       ];
   };
 

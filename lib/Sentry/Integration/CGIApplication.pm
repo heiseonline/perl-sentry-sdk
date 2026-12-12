@@ -13,6 +13,7 @@ use Sentry::Internal::Route                        qw(route_of_pattern);
 use Sentry::Internal::Runtime                      qw(PSGI);
 use Sentry::Scope                                  ();
 use Sentry::Internal::Stacktrace                   ();
+use Sentry::Internal::Unhandled                    ();
 use Sentry::Internal::Stacktrace::Registry         ();
 use Sentry::Internal::TransactionSource            ();
 use Sentry::Internal::Try                          qw(try_catch);
@@ -533,8 +534,7 @@ sub _release_wrappings (@) {
 }
 
 sub _capture_unhandled ($error) {
-  Sentry::Scope->get_current_scope->capture_exception($error,
-    { mechanism => { type => __PACKAGE__->origin, handled => 0 } });
+  Sentry::Internal::Unhandled->capture($error, __PACKAGE__->origin);
   return;
 }
 

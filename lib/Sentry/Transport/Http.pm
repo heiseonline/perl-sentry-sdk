@@ -8,6 +8,7 @@ use Sentry::Options            ();
 use Sentry::Envelope           ();
 use Sentry::Internal::Logger   qw(logger);
 use Sentry::Internal::Runtime  ();
+use Sentry::SDK::Version       ();
 use Sentry::Internal::Transport::ClientReports
   qw(BUFFER_OVERFLOW QUEUE_OVERFLOW);
 use Sentry::Internal::Transport::Connection         ();
@@ -106,15 +107,8 @@ has _protocol => (
   }
 );
 
-# Loaded here, not at compile time: the sender process gets the name from
-# the worker and must not load the whole SDK
-has _sentry_client => (
-  is      => 'lazy',
-  default => sub {
-    require Sentry::SDK;
-    'sentry.perl/' . Sentry::SDK->VERSION;
-  }
-);
+has _sentry_client =>
+  (default => sub {"sentry.perl/$Sentry::SDK::Version::VERSION"});
 
 has _sentry_url => (
   is      => 'lazy',

@@ -11,6 +11,7 @@ use Sentry::Scope                                  ();
 use Sentry::Scope::Context                         ();
 use Sentry::SDK                                    ();
 use Sentry::Internal::Stacktrace                   ();
+use Sentry::Internal::Unhandled                    ();
 use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
@@ -100,8 +101,7 @@ sub call ($self, $env) {
 # error page: held back until another request, they would come late or be
 # lost with the process.
 sub _fail ($env, $request, $error) {
-  Sentry::Scope->get_current_scope->capture_exception($error,
-    { mechanism => { type => __PACKAGE__->origin, handled => 0 } })
+  Sentry::Internal::Unhandled->capture($error, __PACKAGE__->origin)
     if defined $error && !$request->failed;
   $request->fail->finish(INTERNAL_SERVER_ERROR);
   return _release_after_response($env, $request)

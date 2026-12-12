@@ -1,11 +1,11 @@
 package Sentry::Internal::Guard;
 use Sentry::Internal::Base;
 
-use Scalar::Util                           qw(refaddr weaken);
-use Sentry::Internal::Logger               qw(logger);
-use Sentry::Scope                          ();
-use Sentry::Internal::Stacktrace::Registry ();
-use Sentry::Internal::Try                  qw(try_catch);
+use Scalar::Util                         qw(refaddr weaken);
+use Sentry::Internal::Logger             qw(logger);
+use Sentry::Scope                        ();
+use Sentry::Internal::ReportedExceptions ();
+use Sentry::Internal::Try                qw(try_catch);
 
 # Its frames sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -150,7 +150,7 @@ sub capturing ($class, $code, $on_unwind, $on_return = undef) {
     $code,
     sub ($failed, $error, @) {
       $on_unwind->($failed, $error);
-      Sentry::Internal::Stacktrace::Registry->mark_reported($error,
+      Sentry::Internal::ReportedExceptions->mark($error,
         Sentry::Scope->get_isolation_scope)
         if defined $error;
     },

@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Local::Capture qw(capture);
 use Sentry::Internal::Guard;
-use Sentry::Internal::Stacktrace::Registry;
+use Sentry::Internal::ReportedExceptions;
 use Sentry::Scope;
 
 describe 'Sentry::Internal::Guard->call' => sub {
@@ -145,12 +145,12 @@ describe 'Sentry::Internal::Guard->capturing' => sub {
           Sentry::Internal::Guard->capturing(sub { die $error }, sub (@) { });
         };
         $in_isolation
-        = Sentry::Internal::Stacktrace::Registry->is_reported($error,
+        = Sentry::Internal::ReportedExceptions->was_captured($error,
           $isolation);
       });
       Sentry::Scope->with_isolation_scope(sub ($other) {
         $in_other
-        = Sentry::Internal::Stacktrace::Registry->is_reported($error, $other);
+        = Sentry::Internal::ReportedExceptions->was_captured($error, $other);
       });
 
       is_deeply [$in_isolation, $in_other], [!!1, !!0];

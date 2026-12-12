@@ -272,11 +272,17 @@ my %API = (
       sub {
         my $trace_id
           = $scope->()->apply_to_event({})->{contexts}{trace}{trace_id};
-        return (
-          defined $scope->()->dynamic_sampling_context_of($trace_id)
-            ->{trace_id},
-          $scope->()->dynamic_sampling_context_of('other')
-        );
+
+        # Deprecated: its warning is t/scope.t's
+        my @result;
+        stderr_of {
+          @result = (
+            defined $scope->()->dynamic_sampling_context_of($trace_id)
+              ->{trace_id},
+            $scope->()->dynamic_sampling_context_of('other')
+          );
+        };
+        return @result;
       },
       [!!1, undef]
     ],
