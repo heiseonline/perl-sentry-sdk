@@ -12,6 +12,7 @@ use Sentry::Internal::Logger               qw(logger);
 use Sentry::Scope                          ();
 use Sentry::Severity                       ();
 use Sentry::Internal::Severity             ();
+use Sentry::Internal::ReportedExceptions   ();
 use Sentry::Internal::Stacktrace::Registry ();
 
 has level => (default => Sentry::Severity::INFO);
@@ -169,7 +170,7 @@ sub _capture ($self, $instrumentation, $logger, $severity, $message, $parts,
     ? $instrumentation->context->core->event_from_exception($exception,
       { mechanism => { type => $self->origin, handled => !!1 } })
     : {};
-  Sentry::Internal::Stacktrace::Registry->mark_reported($exception,
+  Sentry::Internal::ReportedExceptions->mark($exception,
     Sentry::Scope->get_isolation_scope)
     if defined $exception;
 
@@ -200,22 +201,21 @@ sub _carried_exception ($parts) {
       my $thrown
         = Sentry::Internal::Stacktrace::Registry->message_ending($part) // next;
       return ($thrown,
-        Sentry::Internal::Stacktrace::Registry->is_reported($thrown));
+        Sentry::Internal::ReportedExceptions->was_captured($thrown));
     }
     if (!blessed $part) {
       next if !Sentry::Internal::Stacktrace::Registry->knows($part);
-      return ($part,
-        Sentry::Internal::Stacktrace::Registry->is_reported($part));
+      return ($part, Sentry::Internal::ReportedExceptions->was_captured($part));
     }
 
     # Mojolicious logs a string exception it caught wrapped in a new
     # Mojo::Exception
     my $text = $part->can('message') && $part->message;
     return ($part, 1)
-      if Sentry::Internal::Stacktrace::Registry->is_reported($part)
+      if Sentry::Internal::ReportedExceptions->was_captured($part)
       || ( defined $text
         && !ref $text
-        && Sentry::Internal::Stacktrace::Registry->is_reported($text));
+        && Sentry::Internal::ReportedExceptions->was_captured($text));
     return ($part, 0)
       if Sentry::Internal::Stacktrace::Registry->knows($part)
       || Sentry::Internal::Exception->new(thrown => $part)->caller_frames;

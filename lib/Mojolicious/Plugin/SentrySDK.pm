@@ -20,7 +20,8 @@ use Sentry::Instrumentation::Web::RequestData::Mojo ();
 use Sentry::Internal::Exception                     ();
 use Sentry::Internal::Guard                         ();
 use Sentry::Internal::Stacktrace                    ();
-use Sentry::Internal::Stacktrace::Registry          ();
+use Sentry::Internal::ReportedExceptions            ();
+use Sentry::Internal::Unhandled                     ();
 use Sentry::Internal::TransactionSource             ();
 use Sub::Util                                       qw(set_subname subname);
 
@@ -135,11 +136,8 @@ sub register ($self, $app, $conf) {
           # the page failed the same way before. Long-lived exception
           # objects (e.g. in a constant) may be reported by every request.
           guarded(sub {
-            return
-              if Sentry::Internal::Exception->new(thrown => $exception)
-              ->is_reported(Sentry::Scope->get_isolation_scope);
-            Sentry::Scope->get_current_scope->capture_exception($exception,
-              { mechanism => { type => __PACKAGE__->origin, handled => 0 } });
+            Sentry::Internal::Unhandled->capture($exception,
+              __PACKAGE__->origin);
           }) if defined $exception;
 
           # Rendering the page may fail, too: the exception leaves the
@@ -415,7 +413,7 @@ sub _route_name ($route) {
 # Failing again the same way, e.g. in a layout both pages use, is no
 # failure of its own. Others are reported by the reactor, in the request.
 sub _on_failed_exception_page ($error, $shown) {
-  Sentry::Internal::Stacktrace::Registry->mark_reported($error,
+  Sentry::Internal::ReportedExceptions->mark($error,
     Sentry::Scope->get_isolation_scope)
     if $shown && ($shown eq (_failure_of($error) // ''));
   Sentry::Integration::MojoIOLoop->note_failure($error);

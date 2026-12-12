@@ -3,190 +3,36 @@ use Sentry::Internal::Base;
 
 use Carp ();
 
-use version 0.77                             ();
-use Sentry::Internal::AtExit                 ();
-use Sentry::Internal::CheckIn                ();
-use Sentry::Internal::CheckIn::MonitorConfig ();
-use Sentry::Internal::Client::Cores          ();
-use Sentry::Internal::Client::Integrations   ();
-use Sentry::Internal::Clock                  ();
-use Sentry::Env                              ();
-use Sentry::FeatureFlags                     ();
-use Sentry::LogEntry                         ();
-use Sentry::Internal::Logger                 ();
-use Sentry::Internal::Process                ();
-use Sentry::Logs                             ();
-use Sentry::Metrics                          ();
-use Sentry::Options                          ();
-use Sentry::Internal::Runtime                ();
-use Sentry::Internal::Guard                  ();
-use Sentry::Internal::Id::CheckIn            ();
-use Sentry::Internal::Init                   ();
-use Sentry::Scope                            ();
-use Sentry::Internal::Tracing::Baggage       ();
-use Sentry::Internal::Try                    ();
-use Sentry::Uwe                              ();
-use Sentry::Instrumentation                  ();
-use Sentry::Instrumentation::Web::Request    ();
+use version 0.77                           ();
+use Sentry::Internal::AtExit               ();
+use Sentry::Internal::CheckIn::Capture     ();
+use Sentry::Internal::Initializer          ();
+use Sentry::Internal::Logger               ();
+use Sentry::Internal::ScopeApi             ();
+use Sentry::Internal::Tracing::Propagation ();
+use Sentry::Internal::Client::Cores        ();
+use Sentry::Instrumentation                ();
+use Sentry::Instrumentation::Web::Request  ();
+use Sentry::LogEntry                       ();
+use Sentry::Logs                           ();
+use Sentry::Metrics                        ();
+use Sentry::Scope                          ();
 
+# Bumped by the release together with Sentry::SDK::Version, which holds it
+# for code that must not load the SDK
 our $VERSION = version->declare('2.1.4');
 
+# A facade: each function checks its arguments and hands the call to the
+# scopes, the client or the internal module doing it. New logic goes there.
 # Applications mock these class methods in their tests; code of the SDK
 # therefore uses Sentry::Scope, never Sentry::SDK.
 
 sub init ($package, $given_options = {}) {
   $given_options //= {};
-
-  # Before the options are read: reading them has things to tell, too. An
-  # invalid value dies below.
-  Sentry::Internal::Logger::logger()
-    ->set_debug(Sentry::Env::flag($given_options->{debug}));
-
-  my $options = Sentry::Options->for_init({
-    $given_options->%*,
-    _metadata => {
-      ($given_options->{_metadata} // {})->%*,
-      sdk => {
-        name     => 'sentry.perl',
-        packages => [{ name => 'cpan:Sentry-SDK', version => "$VERSION" }],
-        version  => "$VERSION",
-      },
-    },
-  });
-
-  my $client = ($options->dsn || $options->transport)
-    && !_held_back($options) ? _new_client($options) : undef;
-  my $core     = $client && Sentry::Internal::Client::Cores->of($client);
-  my $global   = Sentry::Scope->get_global_scope;
-  my $previous = $global->client;
-  $global->set_client($client);
-
-  # What waits for a client, e.g. a request a server integration began
-  # without (CGI::Application::Plugin::Sentry initializes in it). Before
-  # SENTRY_TRACE, as when the request began with a client: SENTRY_TRACE
-  # then replaces the trace of its scope, not of its span.
-  Sentry::Internal::Init->client_made($client) if $client;
-
-  # A process started by a traced one, e.g. a job runner, continues its
-  # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/).
-  # Before the integrations: one may enter the scopes of a request.
-  my $trace = Sentry::Env::get('SENTRY_TRACE');
-  Sentry::Scope->get_isolation_scope->continue_trace({
-    'sentry-trace' => $trace,
-    baggage        => Sentry::Env::get('SENTRY_BAGGAGE')
-  })
-    if defined $trace;
-
-  $core->setup_integrations      if $client;
-  Sentry::Uwe->join_in($options) if $client;
-
-  # The session of the program. A program serving requests has none, also
-  # if found out only later (see capture_session of the core); one
-  # initialized during a request (e.g. under mod_perl) would replace the
-  # session of the request.
-  if ( $client
-    && $options->auto_session_tracking
-    && !Sentry::Internal::Runtime->is_web_application) {
-    $core->continue_application_session(Sentry::Scope->get_isolation_scope,
-      Sentry::Internal::Client::Cores->of($previous));
-  }
-
-  # An empty DSN turns the SDK off on purpose
-  _report_missing_dsn($options)
-    if !$client && !defined $options->dsn && !$options->transport;
-
-  # Events still queued in the previous client would be lost otherwise
-  $previous->close;
+  Carp::croak('init takes a hash reference of options')
+    if ref $given_options ne 'HASH';
+  Sentry::Internal::Initializer->init($given_options);
   return;
-}
-
-# A client whose transport cannot be created would lose every event: the
-# SDK stays off instead, as without DSN. Once per transport class:
-# CGI::Application applications initialize per request, and errors may
-# differ in details like addresses.
-{
-  my %warned;
-  Sentry::Internal::Process->register_test_reset(
-    Sentry::Internal::Process::RESET_WARNINGS,
-    'Sentry::SDK: transports warned about',
-    sub { %warned = () }
-  );
-
-  sub _new_client ($options) {
-    # Outside: a broken installation dies, as loading the SDK did
-    require Sentry::Client;
-    return Sentry::Internal::Try::try_catch(
-      sub { Sentry::Client->new(options => $options) },
-      sub ($error) {
-        my $transport = $options->transport;
-        chomp(my $message = "Sentry::SDK sends nothing: $error");
-        Sentry::Internal::Logger::logger()->warn($message)
-          if !$warned{ ref $transport || $transport // '' }++;
-        return undef;
-      }
-    );
-  }
-}
-
-# Tests must not fill a project with their errors because the environment
-# they run in has a DSN (a developer's shell, CI). A transport of their
-# own (Sentry::Test's) and a Sentry on the test's host
-# (Sentry::Test::Server) are what tests send to: those are left alone.
-# Held back, the SDK is disabled as without DSN
-# (https://develop.sentry.dev/sdk/foundations/client/#concepts).
-{
-  my $logged;
-  Sentry::Internal::Process->register_test_reset(
-    Sentry::Internal::Process::RESET_WARNINGS,
-    'Sentry::SDK: tests running logged',
-    sub { undef $logged }
-  );
-
-  sub _held_back ($options) {
-    return !!0
-      if $options->transport
-      || !$options->is_test_run
-      || $options->parsed_dsn->is_on_loopback;
-    my $logger = Sentry::Internal::Logger::logger();
-    if (!$logged && $logger->is_logging) {
-      $logged = 1;
-      $logger->log('Sentry::SDK sends nothing: tests run (HARNESS_ACTIVE)'
-          . ' and the DSN is not on this host; send_in_tests sends all the same'
-      );
-    }
-    return !!1;
-  }
-}
-
-use constant _NO_DSN => 'Sentry::SDK sends nothing: it has no DSN';
-
-# Without a DSN outside of web requests is common (development, tests,
-# commands); in a CGI or FastCGI request, or where an integration knows why
-# it is missing, the DSN was meant to be there. Once per process:
-# CGI::Application applications initialize per request, and children forked
-# after an init in a startup file inherit the flag.
-{
-  my $warned;
-  Sentry::Internal::Process->register_test_reset(
-    Sentry::Internal::Process::RESET_WARNINGS,
-    'Sentry::SDK: missing DSN warned about',
-    sub { undef $warned }
-  );
-
-  sub _report_missing_dsn ($options) {
-    my $hint = Sentry::Internal::Client::Integrations->from_options($options)
-      ->missing_dsn_hint;
-    my $message
-      = _NO_DSN
-      . (
-        defined $hint
-        ? ". $hint"
-        : ' (option dsn or environment variable SENTRY_DSN)');
-    return Sentry::Internal::Logger::logger()->log($message)
-      if !defined $hint && !exists $ENV{GATEWAY_INTERFACE};
-    Sentry::Internal::Logger::logger()->warn($message) if !$warned++;
-    return;
-  }
 }
 
 sub get_client ($package) {
@@ -266,12 +112,8 @@ sub last_event_id ($package) {
   return Sentry::Scope->get_isolation_scope->last_event_id;
 }
 
-# The isolation scope: what applications configure belongs to the whole
-# request (or job), not only to the innermost with_scope block. Not while
-# the SDK is disabled, as the spec says.
 sub configure_scope ($package, $cb) {
-  $cb->(Sentry::Scope->get_isolation_scope)
-    if Sentry::Scope->get_client->is_active;
+  Sentry::Internal::ScopeApi->configure($cb);
   return;
 }
 
@@ -280,17 +122,13 @@ sub add_breadcrumb ($package, $crumb, $hint = undef) {
   return;
 }
 
-# Errors of the whole request get the flags, the active span those
-# evaluated in it
-# Spec: foundations/client/integrations/feature-flags/#tracking-feature-flag-evaluations
 sub add_feature_flag ($package, $flag, $result) {
-  $result = Sentry::FeatureFlags->checked($flag, $result) // return;
-  Sentry::Scope->get_isolation_scope->add_feature_flag($flag, $result);
-  my $span = Sentry::Scope->get_active_span;
-  $span->set_flag($flag, $result) if $span;
+  Sentry::Internal::ScopeApi->add_feature_flag($flag, $result);
   return;
 }
 
+# What applications set belongs to the whole request (or job): the
+# isolation scope
 sub _configure_isolation_scope ($method, @args) {
   Sentry::Scope->get_isolation_scope->$method(@args);
   return;
@@ -343,8 +181,7 @@ sub get_current_span ($package) {
 }
 
 sub ignore_current_request ($package) {
-  my $span = Sentry::Scope->get_active_span or return;
-  $span->root_span->ignore;
+  Sentry::Internal::ScopeApi->ignore_current_request;
   return;
 }
 
@@ -359,150 +196,35 @@ sub start_span ($package, $options, $code = undef) {
 }
 
 sub continue_trace ($package, $headers, $cb) {
-  return Sentry::Scope->with_isolation_scope(sub ($scope) {
-
-    # A span of the enclosing code would take precedence over the trace
-    $_->set_span(undef)->set_transaction_name(undef)
-      for $scope, Sentry::Scope->get_current_scope;
-    $scope->continue_trace($headers);
-    return $cb->($scope);
-  });
+  return Sentry::Internal::Tracing::Propagation->continue_trace($headers, $cb);
 }
 
-# Like continue_trace, with a trace of its own
 sub new_trace ($package, $cb) {
-  return Sentry::Scope->with_isolation_scope(sub ($scope) {
-    $_->set_span(undef)->set_transaction_name(undef)
-      for $scope, Sentry::Scope->get_current_scope;
-    $scope->set_new_propagation_context;
-    return $cb->($scope);
-  });
+  return Sentry::Internal::Tracing::Propagation->new_trace($cb);
 }
 
 sub get_traceparent ($package) {
-  return undef if !Sentry::Scope->get_client->is_active;
-  my ($trace_parent) = Sentry::Scope->trace_propagation;
-  return $trace_parent;
+  return Sentry::Internal::Tracing::Propagation->traceparent;
 }
 
 sub get_baggage ($package) {
-  return undef if !Sentry::Scope->get_client->is_active;
-  my (undef, $sampling_context) = Sentry::Scope->trace_propagation;
-  return Sentry::Internal::Tracing::Baggage::with_sentry_entries(undef,
-    $sampling_context);
+  return Sentry::Internal::Tracing::Propagation->baggage;
 }
 
-# Returns the id of the check-in, or undef if it was not sent. Invalid
-# arguments are reported, not thrown: the job with a typo in its monitor
-# configuration must still run.
-# Spec: telemetry/check-ins/#capture-check-in
 sub capture_check_in ($package, $check_in, $monitor_config = undef) {
-  return _invalid_check_in('capture_check_in takes a hash reference')
-    if ref $check_in ne 'HASH';
-  return _invalid_check_in('trace_id is set by the SDK')
-    if exists $check_in->{trace_id};
-  return _invalid_check_in('monitor_config is given twice')
-    if exists $check_in->{monitor_config} && defined $monitor_config;
-  return _capture_check_in($check_in->%*,
-    defined $monitor_config ? (monitor_config => $monitor_config) : ());
-}
-
-sub _invalid_check_in ($reason) {
-  _warn_check_in("Not sending the check-in: $reason");
-  return undef;
-}
-
-# Naming the caller of Sentry::SDK
-sub _warn_check_in ($warning) {
-  chomp(my $message = Carp::shortmess($warning =~ s/\n\z//r));
-  Sentry::Internal::Logger::logger()->warn($message);
-  return;
-}
-
-# A mistake in the monitor configuration costs only the mistaken part:
-# without the check-in, Sentry would report the job as missed
-sub _capture_check_in (%arguments) {
-  my @problems;
-  if (defined(my $given = $arguments{monitor_config})) {
-    ($arguments{monitor_config}, @problems)
-      = Sentry::Internal::CheckIn::MonitorConfig->parse($given);
-  }
-
-  # Outside of try_catch, which Carp skips, so would not name the caller
-  my $invalid;
-  my $check_in = Sentry::Internal::Try::try_catch(
-    sub {
-      Sentry::Internal::CheckIn->new(%arguments,
-        trace_id => Sentry::Scope->trace_id);
-    },
-    sub ($error) { $invalid = $error; undef }
-  );
-  return _invalid_check_in($invalid) if defined $invalid;
-  _warn_check_in($_) for @problems;
-  return Sentry::Internal::Try::try_catch(
-    sub {
-      my (undef, $dynamic_sampling_context)
-        = Sentry::Scope->trace_propagation;
-      Sentry::Scope->get_client->capture_check_in($check_in,
-        $dynamic_sampling_context);
-    },
-    sub ($error) {
-      Sentry::Internal::Logger::logger()
-        ->error("Capturing the check-in failed: $error");
-      return undef;
-    }
-  );
-}
-
-# Runs $cb between check-ins in_progress and ok, or error if it dies or
-# exits with an error status. Returns what
-# $cb returns; what it dies with passes. Invalid arguments only cost the
-# check-ins.
-# Microseconds are more than Sentry shows; finer digits are floating point
-# noise (0.30000000000000004)
-sub _microseconds ($seconds) {
-  return 0+ sprintf '%.6f', $seconds;
+  return Sentry::Internal::CheckIn::Capture->capture($check_in,
+    $monitor_config);
 }
 
 sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
-  my %check_in = (
-    monitor_slug => $monitor_slug,
-    check_in_id  => Sentry::Internal::Id::CheckIn->generate->to_string
-  );
-  my $id = _capture_check_in(
-    %check_in,
-    status => Sentry::Internal::CheckIn::IN_PROGRESS,
-    defined $monitor_config ? (monitor_config => $monitor_config) : (),
-  );
-
-  my $started = Sentry::Internal::Clock::monotonic();
-  my $ended   = sub ($status) {
-    _capture_check_in(
-      %check_in,
-      status   => $status,
-      duration =>
-        _microseconds(Sentry::Internal::Clock::monotonic() - $started),
-    ) if defined $id;
-  };
-  return Sentry::Internal::Guard->call(
-    $cb,
-    sub ($failed, $) {
-      $ended->($failed
-        ? Sentry::Internal::CheckIn::ERROR
-        : Sentry::Internal::CheckIn::OK);
-    },
-    sub (@) { $ended->(Sentry::Internal::CheckIn::OK) },
-  );
+  return Sentry::Internal::CheckIn::Capture->monitor($monitor_slug, $cb,
+    $monitor_config);
 }
 
-# The session of the program, see "RELEASE HEALTH". A web application has
-# none: it would replace the session of the request.
+# The session of the program, see "RELEASE HEALTH"
 sub start_session ($package) {
-  return Sentry::Internal::Logger::logger()
-    ->log('A web application has no session of its own')
-    if Sentry::Internal::Runtime->is_web_application;
-  Sentry::Internal::Client::Cores->current->start_session(
+  Sentry::Internal::Client::Cores->current->start_application_session(
     Sentry::Scope->get_isolation_scope);
   return;
 }
@@ -520,31 +242,10 @@ sub close ($package, $timeout = undef) {
   return Sentry::Scope->get_client->close($timeout);
 }
 
-# What is still pending is sent within shutdown_timeout when the process
-# exits normally, also when a prefork worker is stopped gracefully
-# Spec: foundations/transport/#background-sending
-Sentry::Internal::AtExit->register(
-  Sentry::Internal::AtExit::END_SESSIONS,
-  'Sentry::SDK session',
-  sub {
-    Sentry::Internal::Client::Cores->of(
-      Sentry::Scope->get_global_scope->client)->end_application_session;
-  }
-);
-Sentry::Internal::AtExit->register(
-  Sentry::Internal::AtExit::FLUSH,
-  'Sentry::SDK flush',
-  sub {
-    my $client = Sentry::Scope->get_global_scope->client;
-    Sentry::Internal::Logger::logger()
-      ->warn('Not all events were sent before exit')
-      if !$client->flush;
-  }
-);
-
-# Where the SDK's END block was before: perl runs it before the END blocks
-# of the modules loaded above (e.g. Cpanel::JSON::XS), which sending needs.
-# Exits that skip END blocks (POSIX::_exit, exec, kill -9) skip the steps.
+# The exit steps (e.g. of Sentry::Internal::Initializer), where the SDK's
+# END block was before: perl runs it before the END blocks of the modules
+# loaded above (e.g. Cpanel::JSON::XS), which sending needs. Exits that
+# skip END blocks (POSIX::_exit, exec, kill -9) skip the steps.
 END {
   Sentry::Internal::AtExit->run;
 }
@@ -1451,7 +1152,11 @@ L<CGI::Application::Plugin::Sentry>, L<Plack::Middleware::SentrySDK>).
 L<Sentry::SDK::Manual> shows the setup for each kind of application.
 
 Calling C<init> again replaces the client; the previous one is flushed
-and closed.
+and closed. The new client, its transport and integrations are built
+before it replaces the one in effect: code running meanwhile (e.g. a
+request) keeps using the previous client, and if C<init> dies, that one
+stays in effect. An integration whose setup dies is turned off for the
+process, with a warning; the other integrations and the client work on.
 
 Options not given are read from C<SENTRY_*> environment variables where
 noted (C<SENTRY_DSN>, C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT>,
@@ -3354,7 +3059,7 @@ major version, is what the documentation of these modules describes:
 
 =item *
 
-this module, L<Sentry::SDK::Auto> and the plugins
+this module, L<Sentry::SDK::Version>, L<Sentry::SDK::Auto> and the plugins
 L<Mojolicious::Plugin::SentrySDK>, L<CGI::Application::Plugin::Sentry> and
 L<Plack::Middleware::SentrySDK>;
 

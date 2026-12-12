@@ -5,7 +5,7 @@ use Sentry::Internal::Base;
 # asserts their lines literally; change both together.
 
 use Sentry::Internal::Try qw(try_catch);
-use Sentry::Internal::Stacktrace::Registry;
+use Sentry::Internal::ReportedExceptions;
 use Try::Tiny;
 
 sub try_tiny_rethrows {
@@ -52,7 +52,7 @@ sub throws_message_not_handed () {
     eval {
       try { die $round == 1 ? "repeated\n" : "first\n" }
       catch {
-        Sentry::Internal::Stacktrace::Registry->mark_reported($_);
+        Sentry::Internal::ReportedExceptions->mark($_);
         if ($round == 2) { die "repeated\n" }
       };
     };

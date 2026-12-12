@@ -63,7 +63,7 @@ sub matches_golden_file ($name, $bytes) {
 
 describe 'The envelope of' => sub {
   around sub ($example) {
-    local $Sentry::SDK::VERSION = '0.0.0';
+    local $Sentry::SDK::Version::VERSION = '0.0.0';
     $example->();
   };
 

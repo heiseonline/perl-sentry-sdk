@@ -92,6 +92,9 @@ my %Waiting;
 # Integrations that failed to compile, logged once
 my %Unloadable;
 
+# Integrations whose setup died, turned off
+my %Failed;
+
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_INSTALLED,
   __PACKAGE__,
@@ -99,6 +102,7 @@ Sentry::Internal::Process->register_test_reset(
     %Installed  = ();
     %Waiting    = ();
     %Unloadable = ();
+    %Failed     = ();
   }
 );
 
@@ -178,12 +182,31 @@ sub _loaded ($package, $class) {
 
 # Patches are process-wide and installed once per integration class (which
 # options apply is decided per call by the current client); setup runs for
-# every client
+# every client. Both may act on the client in effect (e.g. begin the
+# request a FastCGI loop accepted before init): $client is.
 sub setup ($package, $integrations, $client = undef) {
   for my $integration ($integrations->@*) {
-    $integration->setup_once     if !$Installed{ ref $integration }++;
-    $integration->setup($client) if $client;
+    _run_step($integration, 'setup_once') if !$Installed{ ref $integration }++;
+    _run_step($integration, setup => $client)
+      if $client && !$Failed{ ref $integration };
   }
+  return;
+}
+
+# An integration failing to set up must not take init and the other
+# integrations down: it is turned off for the process, and says so once
+sub _run_step ($integration, $step, @arguments) {
+  try_catch(
+    sub { $integration->$step(@arguments) },
+    sub ($error) {
+      my $class = ref $integration;
+      return if $Failed{$class}++;
+      my $reason = "its $step failed: $error";
+      return $integration->disable($reason) if $integration->can('disable');
+      chomp $reason;
+      logger->error("$class $reason");
+    }
+  );
   return;
 }
 

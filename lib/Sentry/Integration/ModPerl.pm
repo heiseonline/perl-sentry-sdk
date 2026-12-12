@@ -7,6 +7,8 @@ use Sentry::Internal::Logger               qw(logger);
 use Sentry::Internal::Runtime              qw(MOD_PERL);
 use Sentry::Scope                          ();
 use Sentry::Scope::Context                 ();
+use Sentry::Internal::ReportedExceptions   ();
+use Sentry::Internal::Unhandled            ();
 use Sentry::Internal::Stacktrace::Registry ();
 use Sentry::Internal::Try                  qw(try_catch);
 use Sentry::Instrumentation                qw(guarded);
@@ -247,8 +249,7 @@ sub _finish ($r, $request) {
 # instrumented on their own (e.g. CGI::Application) failed the request.
 sub _capture_handler_error ($last, $r, $request) {
   my $error = _unreported_error($last) // _unreported_error($r) // return;
-  Sentry::Scope->get_current_scope->capture_exception($error,
-    { mechanism => { type => __PACKAGE__->origin, handled => 0 } });
+  Sentry::Internal::Unhandled->capture($error, __PACKAGE__->origin);
   $request->fail;
   return;
 }
@@ -270,7 +271,7 @@ sub _unreported_error ($r) {
   my $thrown = Sentry::Internal::Stacktrace::Registry->message_ending($error);
   return undef
     if defined $thrown
-    && Sentry::Internal::Stacktrace::Registry->is_reported($thrown);
+    && Sentry::Internal::ReportedExceptions->was_captured($thrown);
   return $thrown // (_PERL_HANDLERS->{ $r->handler // '' } ? $error : undef);
 }
 

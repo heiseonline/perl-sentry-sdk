@@ -18,7 +18,9 @@ use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Internal::TransactionSource;
+use Sentry::Internal::Client::Cores ();
 use Sentry::Internal::Scope::Attributes;
+use Sentry::Internal::Scope::Trace ();
 use Sentry::Severity;
 use Local::Fork qw(in_child);
 use Sentry::Internal::Tracing::PropagationContext;
@@ -68,6 +70,17 @@ sub root_span (%fields) {
     $self->scope($args[-1]);
     return undef;
   }
+}
+
+# Of the trace events are linked by, as the client sends it
+sub dynamic_sampling_context_of ($scope, $trace_id) {
+  return Sentry::Internal::Scope::Trace::dynamic_sampling_context_of(
+    $scope,
+    Sentry::Internal::Client::Cores->of(
+      $scope->client // Sentry::Scope->get_client
+    ),
+    $trace_id
+  );
 }
 
 describe 'Sentry::Scope' => sub {
@@ -160,18 +173,33 @@ describe 'Sentry::Scope' => sub {
 
       my $trace = $scope->apply_to_event({})->{contexts}{trace};
 
-      is_deeply [$trace,
-        $scope->dynamic_sampling_context_of($trace->{trace_id})],
+      # Deprecated: warns once
+      my @contexts;
+      my $stderr = stderr_of {
+        push @contexts,
+          $scope->dynamic_sampling_context_of($trace->{trace_id})
+          for 1 .. 2;
+      };
+      my $context = {
+        trace_id    => $tx->trace_id->to_string,
+        sample_rand => sprintf('%.6f', $tx->propagation_context->sample_rand),
+        sample_rate => '1',
+        sampled     => 'true',
+        transaction => '/users',
+      };
+
+      is_deeply [
+        $trace, \@contexts,
+        [$stderr =~ /^\[Sentry\] WARNING: (.*) at \S+ line \d+\.$/mg]
+        ],
         [
           $span->get_trace_context,
-          {
-            trace_id    => $tx->trace_id->to_string,
-            sample_rand =>
-            sprintf('%.6f', $tx->propagation_context->sample_rand),
-            sample_rate => '1',
-            sampled     => 'true',
-            transaction => '/users',
-          },
+          [$context, $context],
+          [
+              'Sentry::Scope->dynamic_sampling_context_of is deprecated and'
+            . ' will be removed; Sentry::SDK->get_baggage carries the'
+            . ' dynamic sampling context'
+          ]
         ];
     };
 
@@ -181,7 +209,7 @@ describe 'Sentry::Scope' => sub {
 
       is_deeply [
         $scope->apply_to_event({})->{contexts}{trace},
-        $scope->dynamic_sampling_context_of($context->trace_id->to_string),
+        dynamic_sampling_context_of($scope, $context->trace_id->to_string),
         map { /\A[0-9a-f]+\z/ ? length : 0 } $context->trace_id,
         $context->span_id
         ],
@@ -205,7 +233,7 @@ describe 'Sentry::Scope' => sub {
 
       is_deeply [
         $scope->apply_to_event({})->{contexts}{trace},
-        $scope->dynamic_sampling_context_of($context->trace_id->to_string)
+        dynamic_sampling_context_of($scope, $context->trace_id->to_string)
         ],
         [
           {

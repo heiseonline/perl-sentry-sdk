@@ -19,6 +19,8 @@ sub integrations ($self) {
 
 sub buffers ($self) {undef}
 
+sub prepare_integrations ($self) {return}
+
 sub setup_integrations ($self) {return}
 
 sub local_variables ($self) {undef}
@@ -58,6 +60,8 @@ sub disconnect ($self) {return}
 sub record_lost_event ($self, @) {return}
 
 sub start_session ($self, @) {undef}
+
+sub start_application_session ($self, @) {return}
 
 sub continue_application_session ($self, @) {undef}
 

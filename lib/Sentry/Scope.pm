@@ -1,6 +1,7 @@
 package Sentry::Scope;
 use Sentry::Internal::Base -base;
 
+use Carp                                          ();
 use List::Util                                    qw(first);
 use Sentry::Attachment                            ();
 use Sentry::Client::NoOp                          ();
@@ -307,9 +308,28 @@ sub continue_trace ($self, $headers) {
   return $self;
 }
 
-sub dynamic_sampling_context_of ($self, $trace_id) {
-  return Sentry::Internal::Scope::Trace::dynamic_sampling_context_of($self,
-    Sentry::Internal::Client::Cores->of($self->_client), $trace_id);
+# Deprecated: the spec has no such API, and the SDK no longer calls it.
+# The baggage of Sentry::SDK->get_baggage carries the context.
+{
+  my $warned;
+  Sentry::Internal::Process->register_test_reset(
+    Sentry::Internal::Process::RESET_WARNINGS,
+    'Sentry::Scope: dynamic_sampling_context_of warned about',
+    sub { undef $warned }
+  );
+
+  sub dynamic_sampling_context_of ($self, $trace_id) {
+    chomp(
+      my $warning = Carp::shortmess(
+            'Sentry::Scope->dynamic_sampling_context_of is deprecated and will'
+          . ' be removed; Sentry::SDK->get_baggage carries the dynamic sampling'
+          . ' context'
+      )
+    );
+    logger->warn($warning) if !$warned++;
+    return Sentry::Internal::Scope::Trace::dynamic_sampling_context_of($self,
+      Sentry::Internal::Client::Cores->of($self->_client), $trace_id);
+  }
 }
 
 # The trace of the code running now, as trace_propagation tells it
@@ -872,9 +892,13 @@ the error processors and the global event processors.
 
   my $context = $scope->dynamic_sampling_context_of($trace_id);
 
+Deprecated, warns once and will be removed: the
+L<spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/>
+has the dynamic sampling context sent as baggage and envelope header, not
+handed out. L<Sentry::SDK/"get_baggage"> carries it for outgoing requests.
+
 The dynamic sampling context of the trace C<apply_to_event> links events
-by, if it is the trace of C<$trace_id> (else C<undef>): the envelope of an
-event linked by it carries it as header.
+by, if it is the trace of C<$trace_id> (else C<undef>).
 
 =head2 update
 

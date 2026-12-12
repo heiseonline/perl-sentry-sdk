@@ -88,8 +88,15 @@ sub instance ($self, $class) {
   return $self->{_by_class}{$class} = $slots->[$index] = $class->new;
 }
 
-# Installs the integrations for $client: those due now, the others once
-# their module is loaded
+# Creates the integrations due now, compiling their modules: before the
+# client is in effect (see Sentry::Internal::Initializer)
+sub prepare ($self) {
+  $self->_instantiate_due;
+  return;
+}
+
+# Sets the integrations up for $client, in effect now: those due now, the
+# others once their module is loaded
 sub setup ($self, $client) {
   $self->_instantiate_due;
   Sentry::Internal::Integration->setup([$self->all], $client);
@@ -166,12 +173,16 @@ instruments, also after C<init>; until then, it is not part of the list.
 The instances, the one of a class, and the one of a default class, created
 now if it was waiting.
 
-=head2 setup
+=head2 prepare, setup
 
+  $integrations->prepare;
   $integrations->setup($client);
 
-Installs the integrations for the client, the waiting ones once their
-module is loaded (see L<Sentry::Internal::Integration>).
+C<prepare> creates the integrations due now, before C<init> puts the
+client in effect; C<setup> installs and sets them up for the client in
+effect, the waiting ones once their module is loaded (see
+L<Sentry::Internal::Integration>). An integration whose setup dies is
+turned off; the others are set up all the same.
 
 =head2 overriding, active, missing_dsn_hint
 
