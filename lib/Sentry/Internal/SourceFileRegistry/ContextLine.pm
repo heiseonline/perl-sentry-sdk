@@ -8,7 +8,6 @@ has line_count => 5;
 has _lines     => sub ($self) { [split(/\r?\n/, $self->content // '')] };
 
 sub _get_lower_bound ($self, $line) {
-  return [] if $line < 0;
   my $lower_bound = max(0, $line - $self->line_count);
   my $from        = $lower_bound - 1;
   my $to          = $line - 2;
@@ -24,13 +23,15 @@ sub _get_lower_bound ($self, $line) {
 }
 
 sub _get_upper_bound ($self, $line) {
-  return [] if $line < 0;
   my $upper_bound = min($line + $self->line_count, scalar $self->_lines->@*);
   return [@{ $self->_lines }[$line .. $upper_bound - 1]];
 }
 
+# Lines count from 1: below, a negative index would take lines from the
+# end of the file
 sub get ($self, $line) {
-  my $line_count = $self->line_count;
+  return { pre_context => [], context_line => undef, post_context => [] }
+    if $line < 1;
   return {
     pre_context  => $self->_get_lower_bound($line),
     context_line => $self->_lines->[$line - 1],

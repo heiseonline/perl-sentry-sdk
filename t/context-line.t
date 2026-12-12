@@ -35,6 +35,13 @@ describe 'Sentry::Internal::SourceFileRegistry::ContextLine' => sub {
       [[], [qw(line2 line3)], [qw(line8 line9)], [qw(line9)], []];
   };
 
+  # Lines count from 1: a frame of line 0 or below (e.g. of an eval
+  # perl knows no line of) must not show lines from the end of the file
+  it 'has no line below 1' => sub {
+    is_deeply [map { $context->get($_) } 0, -1],
+      [({ pre_context => [], context_line => undef, post_context => [] }) x 2];
+  };
+
   it 'get' => sub {
     is_deeply(
       $context->get(5),

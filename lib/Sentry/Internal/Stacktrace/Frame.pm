@@ -58,7 +58,7 @@ sub to_payload ($self) {
   return \%frame;
 }
 
-# Line 0 would be the last line of the file
+# Code of no line (0) has no source context, nor has that of no file
 sub _has_source_context ($self) {
   return
        $self->include_source_context
