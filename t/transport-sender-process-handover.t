@@ -5,11 +5,11 @@ use Local::Spec;
 use Local::Capture qw(stderr_of);
 use Local::HttpServer;
 use Local::Wait          qw(wait_until);
-use Local::Mock          qw(stub);
 use Local::SenderProcess qw(:all);
 use POSIX                ();
 use Sentry::Envelope;
 use Sentry::Internal::JSON qw(decode_json);
+use Sentry::Internal::Process;
 use Sentry::Envelope::Item;
 use Sentry::Internal::Runtime qw(FASTCGI MOD_PERL MOJO PSGI);
 use Sentry::SDK;
@@ -25,6 +25,12 @@ sub is_gone ($pid) {
 }
 
 # Where a sender is used, and how envelopes get to it and are sent
+package Local::NoPerl {
+  use parent -norequire, 'Sentry::Internal::Transport::SenderProcess::Command';
+
+  sub perl ($class) { return undef }
+}
+
 describe_sender_process sub {
   describe 'in a process serving requests' => sub {
     before each => sub {
@@ -71,7 +77,7 @@ describe_sender_process sub {
         });
       }
       # Not queued: neither waiting behind events nor taking their place
-      my @queued = (sender()->_handed, sender()->is_healthy);
+      my @queued = (sender()->pending, sender()->is_healthy);
       Sentry::SDK->flush(5);
       my @sessions
         = map { decode_json($_->payload) }
@@ -97,8 +103,7 @@ describe_sender_process sub {
       local $0 = 'my worker';
       Sentry::SDK->capture_message('named');
       Sentry::SDK->flush(5);
-      my %names
-        = ($$ => 'my worker', sender()->_child => "sentry sender of $$");
+      my %names = ($$ => 'my worker', sender()->pid => "sentry sender of $$");
 
       # Only whether: some systems show the environment after the name.
       # Unrecorded, the breadcrumb would end up in the events of later tests.
@@ -151,7 +156,7 @@ describe_sender_process sub {
           $pid = started(sender());
           $sentry->wait_for_request or die "Sentry got no request\n";
           ($ending) = timed(sub {
-            Sentry::Internal::Transport::SenderProcess->reset_all;
+            Sentry::Internal::Process->reset_for_tests;
             wait_until(sub { is_gone($pid) }, 20);
           });
         };
@@ -177,7 +182,7 @@ describe_sender_process sub {
       Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
       Sentry::SDK->capture_message('parent');
       Sentry::SDK->flush(5);
-      my $parents = sender()->_child;
+      my $parents = sender()->pid;
 
       pipe my $reader, my $writer or die "pipe: $!";
       my $pid = fork // die "fork: $!";
@@ -188,7 +193,7 @@ describe_sender_process sub {
         Sentry::Internal::Runtime->serves_requests(FASTCGI);
         Sentry::SDK->capture_message('child');
         Sentry::SDK->flush(5);
-        print {$writer} sender()->_child;
+        print {$writer} sender()->pid;
         close $writer;
         POSIX::_exit(0);
       }
@@ -216,7 +221,7 @@ describe_sender_process sub {
       my $stderr
         = stderr_of { $transport->send_envelope($logs->(400)) for 1 .. 3 };
       my $discarded = discarded();
-      kill 'CONT', $sender->_child;
+      kill 'CONT', $sender->pid;
       Sentry::SDK->flush(5);
 
       is_deeply [
@@ -246,7 +251,7 @@ describe_sender_process sub {
       my $stderr = stderr_of {
         Sentry::SDK->capture_message($_) for qw(sent dropped dropped);
       };
-      kill 'CONT', $sender->_child;
+      kill 'CONT', $sender->pid;
       Sentry::SDK->flush(5);
 
       is_deeply [discarded(), sent($sentry), $stderr =~ /busy, dropping/],
@@ -265,19 +270,18 @@ describe_sender_process sub {
         Sentry::Envelope::Item->new(type => 'transaction'));
       $transport->send_envelope($_)
         for $transaction, event('first'), $transaction, event('second');
-      kill 'CONT', $sender->_child;
+      kill 'CONT', $sender->pid;
       my $flushed = Sentry::SDK->flush(10);
 
-      is_deeply [$flushed, $sender->_inflight, sent($sentry)],
-        [1, [], [qw(first second transaction transaction)]];
+      is_deeply [$flushed, $sender->pending, sent($sentry)],
+        [1, 0, [qw(first second transaction transaction)]];
     };
 
     it 'sends without a sender that cannot start' => sub {
       my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
       Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
 
-      stub('Sentry::Internal::Transport::SenderProcess',
-        '_perl', sub () {'/nonexistent/perl'});
+      local @INC = (sender_lib('die "broken\\n";'), @INC);
       my $stderr = stderr_of {
         Sentry::SDK->capture_message($_) for qw(first second);
         Sentry::SDK->flush(5);
@@ -285,6 +289,26 @@ describe_sender_process sub {
 
       is_deeply [sent($sentry), [$stderr =~ /(could not start)/]],
         [[qw(first second)], ['could not start']];
+    };
+
+    # E.g. under mod_perl, $^X being the web server, with perl moved away
+    # from where it was configured to be installed
+    it 'sends without a sender where it finds no perl to run' => sub {
+      my $sender = Sentry::Internal::Transport::SenderProcess->new(
+        config  => {},
+        command => 'Local::NoPerl'
+      );
+      my $taken;
+      my $stderr = stderr_of { $taken = $sender->send(event('here')) };
+
+      is_deeply [$taken, $sender->failed, $sender->is_usable, $stderr],
+        [
+          !!0,
+          'No perl to run found',
+          !!0,
+          '[Sentry::Transport::SenderProcess] WARNING: No perl to run found;'
+          . " sending without sender process\n"
+        ];
     };
 
     it 'is not used with background_sender off' => sub {
@@ -299,13 +323,13 @@ describe_sender_process sub {
     sub {
       my %used;
       for my $server (MOD_PERL, MOJO, PSGI) {
-        Sentry::Internal::Runtime->serves_requests($server);
         for my $on (undef, 1) {
+          Sentry::Internal::Runtime->serves_requests($server);
           Sentry::SDK->init({
             dsn => 'http://key@127.0.0.1:9/1', background_sender => $on, });
           my $transport = Sentry::SDK->get_client->transport;
-          $used{$server}{ $on // 'default' } = !!$transport->_sender_process(1);
-          Sentry::Internal::Transport::SenderProcess->reset_all;
+          $used{$server}{ $on // 'default' } = !!$transport->sender_process(1);
+          Sentry::Internal::Process->reset_for_tests;
         }
       }
 

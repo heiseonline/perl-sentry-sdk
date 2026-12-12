@@ -89,20 +89,19 @@ describe_sender_process sub {
         my (undef, $sender) = running_sender($sentry);
         Sentry::SDK->init(sender_options($sentry));
         my $transport = Sentry::SDK->get_client->transport;
-        kill 'STOP', $sender->_child;
+        kill 'STOP', $sender->pid;
 
         $transport->send_envelope(unwritable_event('unwritten'));
         kill_sender($sender);
         stderr_of { Sentry::Internal::Transport::SenderProcess->pump_all };
 
-        is_deeply [$transport->_sender_process == $sender, sent($sentry)],
-        [!!1, ['unwritten']];
+        is_deeply [sender() == $sender, sent($sentry)], [!!1, ['unwritten']];
       };
 
     it 'sends itself what a disconnected sender did not get' => sub {
       my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
       my ($transport, $sender) = stopped_sender($sentry);
-      my $child = $sender->_child;
+      my $child = $sender->pid;
 
       $transport->send_envelope(unwritable_event('unwritten'));
       $transport->disconnect;

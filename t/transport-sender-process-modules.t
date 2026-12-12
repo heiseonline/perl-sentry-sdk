@@ -8,10 +8,11 @@ use POSIX ();
 use Sentry::DSN;
 use Sentry::Envelope;
 use Sentry::Internal::Event;
-use Sentry::Internal::JSON qw(encode_json);
+use Sentry::Internal::Process;
+use Sentry::Internal::Runtime qw(FASTCGI);
 use Sentry::Transport::Http;
 use Sentry::Internal::Transport::SenderProcess::Frame
-  qw(CONFIG ENVELOPE FLUSH frame);
+  qw(CONFIG config_payload ENVELOPE FLUSH frame);
 use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
 
 # The sender process runs once per worker: every module it loads costs
@@ -116,6 +117,11 @@ sub modules_of_sender ($sentry, %options) {
     send_client_reports => 0,
     %options,
   );
+
+  # Configured as a worker serving requests configures its sender
+  Sentry::Internal::Runtime->serves_requests(FASTCGI);
+  my $config = $transport->sender_process(1)->config;
+  Sentry::Internal::Process->reset_for_tests;
   my @envelopes = map {
     Sentry::Internal::Event->from_hash({ message => $_ })
       ->to_envelope($transport->dsn)
@@ -137,8 +143,7 @@ sub modules_of_sender ($sentry, %options) {
   close $writer;
 
   # The sender ends once it got everything and sent it
-  my $frames = join '',
-    frame(CONFIG, encode_json($transport->_sender_process_config)),
+  my $frames = join '', frame(CONFIG, config_payload($config)),
     (map { frame(ENVELOPE, $_) } @envelopes), frame(FLUSH, 1);
   syswrite($worker, $frames) == length $frames or die "syswrite: $!";
   shutdown $worker, 1;

@@ -5,7 +5,6 @@ use Local::Spec;
 use Local::HttpServer;
 use Local::SenderProcess      qw(:all);
 use Sentry::Internal::Runtime qw(FASTCGI);
-use Sentry::Internal::Clock;
 use Sentry::SDK;
 use Sentry::Test::Clock;
 
@@ -27,7 +26,7 @@ describe_sender_process sub {
       push @healthy, $transport->is_healthy;
       $transport->send_envelope(event('full'));
       push @healthy, $transport->is_healthy;
-      kill 'CONT', $sender->_child;
+      kill 'CONT', $sender->pid;
       Sentry::SDK->flush(5);
 
       is_deeply [@healthy, $transport->is_healthy, sent($sentry)],
@@ -40,7 +39,7 @@ describe_sender_process sub {
 
       $transport->send_envelope(unwritable_event('unwritten'));
       my $healthy = $transport->is_healthy;
-      kill 'CONT', $sender->_child;
+      kill 'CONT', $sender->pid;
       Sentry::SDK->flush(5);
 
       is_deeply [$healthy, $transport->is_healthy, sent($sentry)],
@@ -68,12 +67,15 @@ describe_sender_process sub {
 
     # Its state is a new one's: it tells once it is throttled itself
     it 'forgets what a previous sender told about throttling' => sub {
-      my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
+      my $sentry = Local::HttpServer->start(
+        "HTTP/1.1 200 OK\r\nX-Sentry-Rate-Limits: 60:span:organization\r\n"
+          . "Content-Length: 0\r\n\r\n",
+        Local::HttpServer->ok
+      );
       Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
       my $transport = Sentry::SDK->get_client->transport;
       Sentry::SDK->capture_message('first');
       Sentry::SDK->flush(5);
-      sender()->_throttled_until(Sentry::Internal::Clock::monotonic() + 60);
       my $throttled = $transport->is_healthy;
 
       $transport->disconnect;

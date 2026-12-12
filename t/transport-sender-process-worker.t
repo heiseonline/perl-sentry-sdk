@@ -60,8 +60,8 @@ describe_sender_process sub {
     Sentry::SDK->init({ dsn => $ARGV[0], send_client_reports => 0 });
     Sentry::SDK->capture_message('worker');
     Sentry::SDK->flush(5);
-    my $sender = Sentry::SDK->get_client->transport->_sender_process;
-    print $sender->failed // ($sender->_child ? 'sender' : 'none');
+    my $sender = Sentry::SDK->get_client->transport->sender_process;
+    print $sender->failed // ($sender->pid ? 'sender' : 'none');
     PERL
 
   it 'works under taint mode' => sub {
@@ -85,7 +85,7 @@ describe_sender_process sub {
     return pass 'needs to run in the distribution' if $lib =~ /\A\.\./;
 
     my $elsewhere = tempdir(CLEANUP => 1);
-    my $decoy     = "$elsewhere/$lib/Sentry/Transport/SenderProcess";
+    my $decoy     = "$elsewhere/$lib/Sentry/Internal/Transport/SenderProcess";
     make_path($decoy);
     open my $fh, '>', "$decoy/Main.pm" or die "Cannot write: $!";
     print $fh qq{die "the decoy was loaded\\n";\n};

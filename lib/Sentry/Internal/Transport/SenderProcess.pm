@@ -2,30 +2,38 @@ package Sentry::Internal::Transport::SenderProcess;
 use Sentry::Internal::Base -base;
 
 use Config                                              qw(%Config);
-use File::Basename                                      qw(basename);
-use File::Spec                                          ();
 use IO::Select                                          ();
-use List::Util                                          qw(any first min sum0);
+use List::Util                                          qw(any min sum0);
 use POSIX                                               ();
 use Sentry::Internal::Clock                             ();
+use Sentry::Internal::Deadline                          ();
 use Sentry::Internal::JSON                              qw(encode_json);
 use Sentry::Internal::Logger                            qw(logger);
 use Sentry::Internal::Process                           ();
-use Sentry::Internal::Runtime                           ();
 use Sentry::Internal::Transport::ClientReports          qw(INTERNAL_SDK_ERROR);
 use Sentry::Internal::Transport::Protocol               ();
 use Sentry::Internal::Transport::SenderProcess::Batches ();
-use Sentry::Internal::Transport::SenderProcess::Frame   qw(
+## no perlimports
+use Sentry::Internal::Transport::SenderProcess::Command ();    # see command
+## use perlimports
+use Sentry::Internal::Transport::SenderProcess::Frame qw(
   BATCHED
   CONFIG
+  config_payload
   DONE
   ENVELOPE
   FLUSH
   FLUSHED
   frame
+  NEWEST_PROTOCOL
+  OLDEST_PROTOCOL
+  parse_ready
+  READ_END
+  read_frames
+  READ_NOTHING_YET
+  READ_SOME
   READY
   SESSIONS
-  take_frames
   THROTTLED_FOR
 );
 use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
@@ -42,8 +50,6 @@ use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
 # twice, it is no child of the worker: no zombie, and the application's
 # wait() never sees it. It ends when its socket does, i.e. with the worker.
 
-use constant _READ_SIZE => 65_536;
-
 # Larger socket buffers take bigger envelopes at once (the system may cap
 # them, e.g. Linux at twice net.core.wmem_max)
 use constant _SOCKET_BUFFER => 4 * 1024 * 1024;
@@ -55,7 +61,6 @@ use constant _RESTART_INTERVAL => 30;
 use constant _MAX_FD       => 65_536;
 use constant _EXEC_FAILED  => 127;
 use constant _STANDARD_FDS => 3;
-use constant _SAFE_PATH    => '/usr/bin:/bin';
 
 # Servers signal their process group (systemd, Apache) or terminal (Ctrl-C)
 # to stop: the sender ends with its socket, after sending what it got.
@@ -77,6 +82,10 @@ has config => sub { {} };
 # Envelopes handed over and not yet done, at most
 has queue_size => 100;
 
+# How it starts the sender process: Sentry::Internal::Transport::SenderProcess::Command
+# or a subclass
+has command => 'Sentry::Internal::Transport::SenderProcess::Command';
+
 # Called with the sender when a request ends and it has envelopes it lost
 # or did not get (see take_lost, take_unsent)
 has on_pending => undef;
@@ -95,10 +104,14 @@ has _inflight =>
 # with only these: lost if it dies, but no longer in its queue; it sent
 # the rest
 has _batched => sub { [] };
-has _handed  => 0;             # envelopes handed to this sender
-has _flushes => 0;
-has _flushed => 0;
-has _lost    => sub { [] };    # [reason, envelope]
+
+# Envelopes of session counts handed over before the sender was ready,
+# which it took as it read them: lost if it declines
+has _early_sessions => sub { [] };
+has _handed         => 0;             # envelopes handed to this sender
+has _flushes        => 0;
+has _flushed        => 0;
+has _lost           => sub { [] };    # [reason, envelope]
 
 # Until when (monotonic) the sender drops envelopes on its own, as it told.
 # A new sender starts unthrottled and tells once it is not.
@@ -143,13 +156,6 @@ sub pump_all ($class) {
   return;
 }
 
-# For tests: forgets the senders, which end
-sub reset_all ($class) {
-  $_->_close for values $Senders->get->%*;
-  $Senders->clear;
-  return;
-}
-
 # Like a delivery (see Sentry::Internal::Transport::Delivery), for envelopes: returns
 # true if it took the envelope. False if not: if still usable, its queue
 # is full, else the caller sends the envelope itself.
@@ -179,6 +185,7 @@ sub send_sessions ($self, $envelope) {
   $self->_poll;
   return !!0 if !$self->is_usable;
   return !!0 if !$self->_socket && !$self->_start;
+  push $self->_early_sessions->@*, $envelope if !$self->_ready;
   push $self->_out->@*, frame(SESSIONS, $envelope->serialize);
   $self->_write;
   return !!1;
@@ -205,6 +212,26 @@ sub is_usable ($self) {
 sub is_running ($self) {
   $self->_poll;
   return !!$self->_socket;
+}
+
+# For tests: the sender's process id, once it told it is ready
+sub pid ($self) {
+  $self->_poll;
+  return $self->_child;
+}
+
+# For tests: how many envelopes it handed over are not done yet, those
+# whose logs or metrics wait in the sender's batches included
+sub pending ($self) {
+  $self->_poll;
+  return $self->_inflight->@* + $self->_batched->@*;
+}
+
+# For tests: waits up to $timeout seconds until the sender tells something
+# or ends, which is left to be read. Returns whether it did.
+sub wait_readable ($self, $timeout) {
+  my $socket = $self->_socket or return !!0;
+  return !!IO::Select->new($socket)->can_read($timeout);
 }
 
 # Spec: telemetry/traces/backpressure/#conditions. Whether the sender keeps
@@ -259,14 +286,29 @@ sub flush ($self, $deadline) {
 }
 
 # The sender ends once it has sent what it got (e.g. before a server forks
-# its workers). What it could not get yet is left to the caller.
+# its workers). What it could not get yet is left to the caller, and what
+# it got if it declines: it is ready or declines within shutdown_timeout.
 sub stop ($self) {
   $self->_poll;
+  $self->_await_ready(
+    Sentry::Internal::Deadline->after($self->config->{shutdown_timeout} // 0))
+    if !$self->_ready;
   return if !$self->_socket;
   $self->_ended('stopped', 1);
 
   # Not ended unexpectedly: the next envelope starts a new one at once
   $self->_started_at(undef);
+  return;
+}
+
+sub _await_ready ($self, $deadline) {
+  while (my $socket = $self->_socket) {
+    last if $self->_ready || $deadline->has_passed;
+    my $select = IO::Select->new($socket);
+    IO::Select->select($select, $self->_out->@* ? $select : undef,
+      undef, $deadline->remaining);
+    $self->_poll;
+  }
   return;
 }
 
@@ -278,8 +320,10 @@ sub _start ($self) {
   setsockopt($mine,   SOL_SOCKET, SO_SNDBUF, _SOCKET_BUFFER);
   setsockopt($theirs, SOL_SOCKET, SO_RCVBUF, _SOCKET_BUFFER);
 
-  my $perl    = _perl() // return $self->_fail('No perl to run found');
-  my @command = _command($perl);
+  my $perl = $self->command->perl
+    // return $self->_fail('No perl to run found');
+  my @command     = $self->command->argv($perl);
+  my %environment = $self->command->environment;
 
   # With CHLD ignored (as daemons do), waitpid would wait for all children
   local $SIG{CHLD} = 'DEFAULT';
@@ -292,8 +336,8 @@ sub _start ($self) {
   my $pid = fork;
   POSIX::sigprocmask(POSIX::SIG_SETMASK(), $worker_mask)
     if !defined $pid || $pid;
-  return $self->_fail("Cannot fork: $!")                if !defined $pid;
-  _run_detached($mine, $theirs, $worker_mask, @command) if !$pid;
+  return $self->_fail("Cannot fork: $!") if !defined $pid;
+  _run_detached($mine, $theirs, $worker_mask, \%environment, @command) if !$pid;
 
   waitpid $pid, 0;
   undef $theirs;
@@ -302,26 +346,26 @@ sub _start ($self) {
   $self->_socket($mine)
     ->_started_at(Sentry::Internal::Clock::system_monotonic());
   $self->_ready(0)->_child(undef)->_in('');
-  $self->_handed(0)->_throttled_until(0);
-  $self->_out([frame(CONFIG, encode_json($self->config))])->_offset(0);
+  $self->_handed(0)->_throttled_until(0)->_early_sessions([]);
+  $self->_out([frame(CONFIG, config_payload($self->config))])->_offset(0);
   logger->log("Started the sender process for $$", __PACKAGE__);
   return 1;
 }
 
 # In the first child, which exits at once, so that its child, the sender,
 # is reparented to init. Never returns.
-sub _run_detached ($mine, $theirs, $worker_mask, @command) {
+sub _run_detached ($mine, $theirs, $worker_mask, $environment, @command) {
   my $pid = fork;
   POSIX::_exit(defined $pid ? 0 : 1) if !defined $pid || $pid;
 
   # Whatever dies here must not return into the worker's code: this copy
   # would serve its request a second time
-  eval { _exec($mine, $theirs, $worker_mask, @command); 1 }
+  eval { _exec($mine, $theirs, $worker_mask, $environment, @command); 1 }
     or POSIX::_exit(_EXEC_FAILED);
   POSIX::_exit(_EXEC_FAILED);
 }
 
-sub _exec ($mine, $theirs, $worker_mask, @command) {
+sub _exec ($mine, $theirs, $worker_mask, $environment, @command) {
 
   # Until exec, a signal must not run a handler of the worker. Ignored
   # ones stay ignored in the program exec runs.
@@ -342,67 +386,13 @@ sub _exec ($mine, $theirs, $worker_mask, @command) {
     if any { $_ == 2 } fileno($mine), $fd;
   POSIX::close($_) for grep { $_ > 2 } _open_fds();
 
-  local %ENV = _environment();
+  local %ENV = $environment->%*;
   exec { $command[0] } @command or die "exec: $!\n";
-}
-
-# The worker's perl and @INC, with its taint mode, which perl only takes
-# from its command line. Relative directories are meant as of the SDK's
-# loading: the worker may have changed its directory since.
-sub _command ($perl) {
-  my $directory = Sentry::Internal::Runtime->load_directory;
-  return (
-    $perl,
-    (${^TAINT} ? (${^TAINT} > 0 ? '-T' : '-t') : ()),
-    (map { '-I' . _untainted(_absolute($_, $directory)) } grep { !ref } @INC),
-    '-MSentry::Internal::Transport::SenderProcess::Main',
-    '-e',
-    'Sentry::Internal::Transport::SenderProcess::Main->run(@ARGV)',
-    $$,
-  );
-}
-
-# Relative to $directory; unknown (e.g. removed), as perl itself would
-# read it
-sub _absolute ($path, $directory) {
-  return defined $directory ? File::Spec->rel2abs($path, $directory) : $path;
-}
-
-# Taint mode: what the command consists of is the worker's own perl and
-# @INC, not input
-sub _untainted ($value) {
-  return $value =~ /\A(.*)\z/s ? $1 : $value;
 }
 
 sub _exit_unless ($ok) {
   POSIX::_exit(_EXEC_FAILED) if !$ok;
   return;
-}
-
-# Absolute, for taint mode and the worker's changing directory. mod_perl's
-# $^X is the web server. perlpath, where perl was configured to be
-# installed, is no more than a fallback: a relocated perl lacks it.
-sub _perl () {
-  for my $perl (_running_perl(), $Config{perlpath}) {
-    next if !defined $perl || basename($perl) !~ /perl/i;
-    my ($path) = $perl =~ m{\A(/[^\0]+)\z} or next;
-    return $path if -x $path;
-  }
-  return undef;
-}
-
-# Some systems leave $^X to argv[0]: relative to the directory the process
-# started in (taken to be the SDK's), or a name the shell found in PATH.
-# Under taint mode, PATH is the environment's, not to be trusted.
-sub _running_perl () {
-  return $^X if File::Spec->file_name_is_absolute($^X);
-  return _absolute($^X, Sentry::Internal::Runtime->load_directory)
-    if $^X =~ m{/};
-  return undef if ${^TAINT};
-  return
-    first { -f && -x }
-    map { File::Spec->catfile($_, $^X) }
-    grep { File::Spec->file_name_is_absolute($_) } File::Spec->path;
 }
 
 sub _open_fds () {
@@ -418,25 +408,6 @@ sub _open_fds () {
   return 0 .. min($max, _MAX_FD) - 1;
 }
 
-# Without what describes a request (CGI, FastCGI): its headers, HTTP_PROXY
-# among them. The proxy is part of the configuration. Without PERL5OPT,
-# whose modules (e.g. Sentry::SDK::Auto, setting up the whole SDK) are the
-# worker's business. The rest is kept, e.g. what TLS libraries read. Under
-# taint mode, what perl refuses to exec with: the sender looks up no
-# program.
-sub _environment () {
-  my %environment = map { ($_ => $ENV{$_}) } grep {
-    !/\A(?:HTTP_|CONTENT_|REQUEST_|REMOTE_|SERVER_|SCRIPT_|PATH_INFO|PATH_TRANSLATED|QUERY_STRING|GATEWAY_INTERFACE|AUTH_TYPE|DOCUMENT_|HTTPS|FCGI_|MOD_PERL)/
-      && !/_proxy\z/i
-      && $_ ne 'PERL5OPT'
-  } keys %ENV;
-  if (${^TAINT}) {
-    delete @environment{qw(IFS CDPATH ENV BASH_ENV)};
-    $environment{PATH} = _SAFE_PATH;
-  }
-  return %environment;
-}
-
 sub _fail ($self, $reason) {
   logger->warn("$reason; sending without sender process", __PACKAGE__);
   $self->failed($reason);
@@ -445,7 +416,7 @@ sub _fail ($self, $reason) {
 
 # What the sender tells, by message type
 use constant _HEARD => {
-  READY()   => sub ($self, $pid) { $self->_ready(1)->_child($pid) },
+  READY()   => sub ($self, $payload) { $self->_greet(parse_ready($payload)) },
   DONE()    => sub ($self, $number) { $self->_done($number) },
   BATCHED() => sub ($self, $number) { $self->_batch($number) },
   FLUSHED() => sub ($self, $flush) { $self->_flushed($flush) },
@@ -460,31 +431,40 @@ use constant _HEARD => {
 # Reads the sender's messages and writes what is pending
 sub _poll ($self) {
   my $socket = $self->_socket or return;
-  my $ended;
+  my ($ended, @frames);
   while (1) {
-    my $read = sysread $socket, my $chunk, _READ_SIZE;
-    if (!defined $read) {
-      next if $!{EINTR};
-      last if $!{EAGAIN} || $!{EWOULDBLOCK};
-      $ended = "reading failed: $!";
-      last;
-    }
-    if (!$read) {
-      $ended = 'it ended';
-      last;
-    }
-    $self->{_in} .= $chunk;
+    my ($read, @read) = read_frames($socket, \$self->{_in});
+    push @frames, @read;
+    next if $read eq READ_SOME;
+    last if $read eq READ_NOTHING_YET;
+    $ended = $read eq READ_END ? 'it ended' : "reading failed: $!";
+    last;
   }
 
-  # Also what it told before it ended
-  for my $frame (take_frames(\$self->{_in})) {
+  # Also what it told before it ended, unless given up meanwhile
+  for my $frame (@frames) {
+    last if !$self->_socket;
     my ($type, $payload) = $frame->@*;
     my $heard = _HEARD->{$type} or next;
     $self->$heard($payload);
   }
+  return                       if !$self->_socket;
   return $self->_ended($ended) if defined $ended;
   $self->_write;
   return;
+}
+
+# Ready in a protocol of this process, or declining it for sharing none
+sub _greet ($self, $ready) {
+  my $protocol = $ready->{protocol};
+  return $self->_ready(1)->_child($ready->{pid})->_early_sessions([])
+    if defined $protocol
+    && $protocol >= OLDEST_PROTOCOL
+    && $protocol <= NEWEST_PROTOCOL;
+  my $theirs = join ' to ', ($ready->{protocols} // [])->@*;
+  return $self->_give_up(
+        "The sender process speaks protocols @{[$theirs || 'unknown']}, this"
+      . " process @{[OLDEST_PROTOCOL]} to @{[NEWEST_PROTOCOL]}");
 }
 
 sub _done ($self, $number) {
@@ -530,32 +510,46 @@ sub _write ($self) {
 }
 
 # Ending unexpectedly before it was ready, the sender cannot work here
-# (e.g. perl cannot load the SDK): the caller sends what it had. Else the
-# caller sends what it did not get, its last envelopes, whose frames are not
-# (completely) written. What it got, it sent unless it ended unexpectedly:
-# possibly not, but sending again could send twice; what it batched it
-# had not sent. A new one starts with
-# the next envelope (see _RESTART_INTERVAL).
+# (e.g. perl cannot load the SDK). Else the caller sends what it did not
+# get, its last envelopes, whose frames are not (completely) written. What
+# it got, it sent unless it ended unexpectedly: possibly not, but sending
+# again could send twice; what it batched it had not sent. A new one starts
+# with the next envelope (see _RESTART_INTERVAL).
 sub _ended ($self, $why, $stopped = 0) {
-  $self->_close;
+  return $self->_give_up("The sender process could not start ($why)")
+    if !$self->_ready && !$stopped;
   my @inflight  = map  { $_->[1] } $self->_inflight->@*;
   my @batched   = map  { $_->[1] } $self->_batched->@*;
   my $unwritten = grep { substr($_, 0, 1) eq ENVELOPE } $self->_out->@*;
-  $self->_inflight([])->_batched([]);
-  $self->_out([])->_offset(0);
-  $self->_in('')->_flushed($self->_flushes);
+  $self->_forget;
 
-  if (!$self->_ready && !$stopped) {
-    $self->_fail("The sender process could not start ($why)");
-    push $self->_unsent->@*, @inflight;
-    return;
-  }
   my @got = splice @inflight, 0, @inflight - $unwritten;
   push $self->_unsent->@*, @inflight;
   return if $stopped;
 
   logger->warn("The sender process ended ($why)", __PACKAGE__);
   push $self->_lost->@*, map { [INTERNAL_SDK_ERROR, $_] } @batched, @got;
+  return;
+}
+
+# Not ready, the sender handled nothing: the caller sends what it had, also
+# from now on
+sub _give_up ($self, $reason) {
+  my @inflight
+    = ((map { $_->[1] } $self->_inflight->@*), $self->_early_sessions->@*);
+  $self->_early_sessions([]);
+  $self->_forget;
+  $self->_fail($reason);
+  push $self->_unsent->@*, @inflight;
+  return;
+}
+
+# Closes the socket, forgetting what was handed over and told
+sub _forget ($self) {
+  $self->_close;
+  $self->_inflight([])->_batched([]);
+  $self->_out([])->_offset(0);
+  $self->_in('')->_flushed($self->_flushes);
   return;
 }
 
@@ -578,5 +572,36 @@ Sentry::Internal::Transport::SenderProcess - Internal: sends envelopes in a proc
 Internal sender of L<Sentry::Transport::Http> for processes serving many
 requests: hands envelopes to a sender process through a socket and returns
 at once. See L<Sentry::SDK/"SENDING">.
+
+=head1 FOR TESTS
+
+=head2 command
+
+  my $sender = Sentry::Internal::Transport::SenderProcess->new(
+    command => 'My::Command');
+
+How it starts the sender process: a subclass of
+L<Sentry::Internal::Transport::SenderProcess::Command>, e.g. one that finds
+no perl.
+
+=head2 pid
+
+  my $pid = $sender->pid;
+
+The process id of the sender process, once it told it is ready.
+
+=head2 pending
+
+  my $count = $sender->pending;
+
+How many envelopes it handed over are not done yet, those whose logs or
+metrics wait in the sender's batches included.
+
+=head2 wait_readable
+
+  my $told = $sender->wait_readable($seconds);
+
+Waits until the sender process tells something or ends, leaving it to be
+read; returns whether it did in time.
 
 =cut

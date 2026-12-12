@@ -82,13 +82,6 @@ sub is_current ($self) {
   return Sentry::Internal::Process->owns($self->owner);
 }
 
-# TODO: goes once t/lib/Local/SenderProcess.pm, which the change of the
-# sender's protocol rewrites, calls Sentry::Internal::Process->reset_for_tests
-sub reset_all ($class) {
-  Sentry::Internal::Process->reset_for_tests;
-  return;
-}
-
 1;
 
 =encoding utf8

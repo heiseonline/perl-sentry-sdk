@@ -1,13 +1,16 @@
 package Local::SenderProcess;
 use Sentry::Internal::Base;
 
-use Exporter qw(import);
-use IO::Select;
+use Exporter    qw(import);
+use File::Path  qw(make_path);
+use File::Spec  ();
+use File::Temp  qw(tempdir);
 use Local::Mock qw(spy);
 use Local::Spec ();
 use Local::Wait qw(wait_until);
 use Sentry::Envelope;
-use Sentry::Internal::Runtime;
+use Sentry::Internal::Deadline;
+use Sentry::Internal::Process;
 use Sentry::SDK;
 use Sentry::Internal::Transport::ClientReports;
 use Sentry::Internal::Transport::Protocol;
@@ -23,6 +26,8 @@ our @EXPORT_OK = qw(
   kill_sender
   running_sender
   sender
+  sender_lib
+  sender_lib_speaking
   sender_options
   sent
   started
@@ -52,16 +57,13 @@ sub describe_sender_process ($code) {
         each => sub {
           $Losses
             = spy('Sentry::Internal::Transport::Protocol', 'record_lost');
-          Sentry::Internal::Transport::SenderProcess->reset_all;
-          Sentry::Internal::Transport::State->reset_all;
-          Sentry::Internal::Runtime->reset;
+          Sentry::Internal::Process->reset_for_tests;
         }
       );
       Local::Spec::after(
         each => sub {
           kill 'CONT', splice @Stopped;
-          Sentry::Internal::Transport::SenderProcess->reset_all;
-          Sentry::Internal::Runtime->reset;
+          Sentry::Internal::Process->reset_for_tests;
           Sentry::SDK->init({});
         }
       );
@@ -89,8 +91,9 @@ sub timed ($cb) {
   return (Time::HiRes::time - $start, @result);
 }
 
+# The sender of the client's transport, if any
 sub sender () {
-  return Sentry::SDK->get_client->transport->_sender_process;
+  return Sentry::SDK->get_client->transport->sender_process;
 }
 
 # The envelopes the transport counted as lost since the example started
@@ -104,17 +107,45 @@ sub discarded () {
 
 # The pid of the sender, once it told it is ready
 sub started ($sender) {
-  return wait_until(sub { $sender->_poll; $sender->_child }, 5)
+  return wait_until(sub { $sender->pid }, 5)
     || die "The sender did not start\n";
 }
 
 # Kills the sender and waits until the socket tells it ended, as the
 # transport finds out next. It tells nothing else meanwhile.
 sub kill_sender ($sender) {
-  kill 'KILL', $sender->_child;
-  IO::Select->new($sender->_socket)->can_read(5)
-    or die "The killed sender's socket stays open\n";
+  kill 'KILL', $sender->pid;
+  $sender->wait_readable(5) or die "The killed sender's socket stays open\n";
   return;
+}
+
+# A directory for the front of @INC: the senders started meanwhile load
+# their code from there, as after an upgrade on disk. Its
+# Sentry::Internal::Transport::SenderProcess::Main is $code, which may load
+# the real one from $REAL_MAIN first.
+sub sender_lib ($code) {
+  my $lib       = tempdir(CLEANUP => 1);
+  my $directory = "$lib/Sentry/Internal/Transport/SenderProcess";
+  my $real_main
+    = File::Spec->rel2abs($INC{'Sentry/Internal/Transport/SenderProcess.pm'}
+      =~ s{\.pm\z}{/Main.pm}r);
+  make_path($directory);
+  open my $fh, '>', "$directory/Main.pm" or die "Cannot write: $!";
+  print $fh "my \$REAL_MAIN = '$real_main';\n$code\n1;\n";
+  close $fh;
+  return $lib;
+}
+
+# Where senders speak the protocols $oldest to $newest (see
+# Sentry::Internal::Transport::SenderProcess::Frame), as one of another SDK
+# version would
+sub sender_lib_speaking ($oldest, $newest) {
+  return sender_lib(<<~"PERL");
+    do \$REAL_MAIN or die \$@ || \$!;
+    no warnings 'redefine';
+    *Sentry::Internal::Transport::SenderProcess::Main::protocols
+      = sub { ($oldest, $newest) };
+    PERL
 }
 
 # Uncompressed: what the socket's buffers take is known by size
@@ -132,15 +163,10 @@ sub sender_options ($sentry, %options) {
 sub running_sender ($sentry, %options) {
   Sentry::SDK->init(sender_options($sentry, %options));
   my $transport = Sentry::SDK->get_client->transport;
-  my $sender    = $transport->_sender_process(1);
   $transport->send_envelope(Sentry::Envelope->new);
-  wait_until(
-    sub {
-      $sender->_poll;
-      $sender->_child && !$sender->_inflight->@*;
-    },
-    5
-  ) or die "The sender did not get ready\n";
+  my $sender = sender();
+  $sender->flush(Sentry::Internal::Deadline->after(5)) && $sender->pid
+    or die "The sender did not get ready\n";
   return ($transport, $sender);
 }
 
@@ -148,8 +174,8 @@ sub running_sender ($sentry, %options) {
 # buffers do not take stays unwritten
 sub stopped_sender ($sentry, %options) {
   my ($transport, $sender) = running_sender($sentry, %options);
-  push @Stopped, $sender->_child;
-  kill 'STOP', $sender->_child;
+  push @Stopped, $sender->pid;
+  kill 'STOP', $sender->pid;
   return ($transport, $sender);
 }
 
