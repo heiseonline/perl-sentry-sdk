@@ -6,6 +6,7 @@ use Scalar::Util             qw(refaddr);
 use Sentry::Internal::Clock  ();
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Try    qw(try_catch);
+use Sentry::Internal::Value  qw(is_finite_number);
 
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/breadcrumbs/
 
@@ -24,6 +25,10 @@ sub add ($scope, $breadcrumb, $hint, $client) {
   my $options = $client->get_options;
   $breadcrumb
     = { timestamp => Sentry::Internal::Clock::now(), $breadcrumb->%* };
+
+  # Seconds read from text as number: the JSON codecs would write a string
+  my $timestamp = $breadcrumb->{timestamp};
+  $breadcrumb->{timestamp} = 0+ $timestamp if is_finite_number($timestamp);
 
   if (my $before_breadcrumb = $options->{before_breadcrumb}) {
     $breadcrumb = try_catch(

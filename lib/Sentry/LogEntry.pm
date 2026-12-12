@@ -11,10 +11,15 @@ use Sentry::Internal::Try qw(try_catch);
 has template   => '';
 has parameters => sub { [] };
 
-# A copy: the caller may reuse its list until the event is sent
+# A copy: the caller may reuse its list until the event is sent. The
+# template as text, also if it is digits perl holds as number.
 sub new ($class, %args) {
-  return $class->SUPER::new(%args,
-    parameters => [($args{parameters} // [])->@*]);
+  my $template = $args{template};
+  return $class->SUPER::new(
+    %args,
+    parameters => [($args{parameters} // [])->@*],
+    defined $template && !ref $template ? (template => "$template") : (),
+  );
 }
 
 # A template that does not match its parameters, or parameters that are no

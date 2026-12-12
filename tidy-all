@@ -6,5 +6,5 @@
 set -e
 
 cpanm -nq -L local --installdeps --with-develop .
-git ls-files -- lib t xt/author xt/bench | grep -E '\.(pm|pl|t|PL)$' \
+git ls-files -- lib t schema xt/author xt/bench xt/conformance | grep -E '\.(pm|pl|t|PL)$' \
   | PERL5LIB=local/lib/perl5 xargs local/bin/perltidy -b -bext='/' -bm=move

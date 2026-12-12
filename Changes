@@ -63,6 +63,10 @@ Revision history for Sentry-SDK
       (e.g. systemd stopping the service) while it started was killed with
       what the worker had handed over. It now sends that, too.
 
+    - A release or environment made of digits could be sent as a number,
+      and Sentry then dropped sessions; user ids, span names and messages
+      of digits could be sent as numbers.
+
   Grouping
 
     - GraphQL::Client: a request that got no response (a timeout, a

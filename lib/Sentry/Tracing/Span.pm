@@ -82,6 +82,7 @@ has _drop_reason => undef;
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
   $self->{_owner} //= Sentry::Internal::Process->id;
+  $self->{name}            = "$self->{name}" if defined $self->{name};
   $self->{start_timestamp} = _epoch(start => $self->{start_timestamp})
     if defined $self->{start_timestamp};
   if (!defined $self->{start_timestamp}) {

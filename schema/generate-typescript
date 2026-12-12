@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Writes typescript/sentry-core.schema.json: the JSON Schema of the types
+# typescript/entry.ts exports, from the TypeScript types of @sentry/core, at
+# the versions of versions.json. Needs Docker; nothing of it is kept.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+version() {
+  perl -MJSON::PP -e '
+    local $/; open my $fh, "<", "versions.json" or die "versions.json: $!\n";
+    print JSON::PP->new->decode(<$fh>)->{$ARGV[0]} // die "no $ARGV[0]\n"' "$1"
+}
+
+# typescript: the one the generator compiles with, which its own range
+# would otherwise pick anew on every run
+docker run --rm --network bridge \
+  -v "$PWD/typescript:/schema" \
+  -e SENTRY_CORE="$(version sentry_core)" \
+  -e GENERATOR="$(version ts_json_schema_generator)" \
+  -e TYPESCRIPT="$(version typescript)" \
+  "$(version node_image)" sh -euc '
+    mkdir /work && cd /work
+    cp /schema/entry.ts /schema/tsconfig.json .
+    cat >package.json <<EOF
+{ "private": true, "overrides": { "typescript": "$TYPESCRIPT" } }
+EOF
+    npm install --silent --ignore-scripts --no-audit --no-fund --save-exact \
+      "@sentry/core@$SENTRY_CORE" "ts-json-schema-generator@$GENERATOR" \
+      "typescript@$TYPESCRIPT"
+    npx --no-install ts-json-schema-generator --path entry.ts \
+      --tsconfig tsconfig.json --type "*" --no-type-check \
+      --out /schema/sentry-core.schema.json
+  '

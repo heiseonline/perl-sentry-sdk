@@ -8,9 +8,10 @@ name = "Sentry-SDK"
 # (sentry-spec-compliance.json describes the repository, not a release; the
 # tests of xt/cookbook run the recipes of the README, which it leaves out),
 # also the style tests of xt/author, which judge with the repository's
-# configuration and the pinned tool versions
+# configuration and the pinned tool versions, and schema/ and xt/conformance/,
+# which check the payloads against schemas
 [FileGatherer]
-exclude_match = ['^tidy-all$', '^perlimports\.toml$', '^xt/author/', '^xt/mod_perl/', '^xt/e2e/', '^xt/bench/', '^sentry-spec-compliance\.json$', '^xt/cookbook/']
+exclude_match = ['^tidy-all$', '^perlimports\.toml$', '^xt/author/', '^xt/mod_perl/', '^xt/e2e/', '^xt/bench/', '^sentry-spec-compliance\.json$', '^xt/cookbook/', '^xt/conformance/', '^schema/']
 
 # Sentry::Internal:: is not public API: PAUSE and MetaCPAN leave it out
 [no_index]

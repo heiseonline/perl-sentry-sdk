@@ -216,7 +216,7 @@ sub event_from_message ($self, $message, $level = undef, $hint = undef) {
     level    => $level // Sentry::Severity::INFO,
     blessed $message && $message->isa('Sentry::LogEntry')
     ? (logentry => $message->to_payload)
-    : (message => $message),
+    : (message => defined $message && !ref $message ? "$message" : $message),
   );
 
   return \%event;
