@@ -143,7 +143,7 @@ sub _root_attributes ($self, $root, $scope, $request) {
   my $runtime  = $contexts->{runtime}  // _runtime();
   my $response = $contexts->{response} // {};
   return (
-    'sentry.segment.name.source' => $root->name_source
+    Sentry::Internal::TransactionSource::ATTRIBUTE() => $root->name_source
       // Sentry::Internal::TransactionSource::CUSTOM->value,
     'server.address'            => $options->{server_name},
     'sentry.dist'               => $options->{dist},

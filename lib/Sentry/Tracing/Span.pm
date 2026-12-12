@@ -257,16 +257,12 @@ sub set_http_status ($self, $status) {
 }
 
 # The source of the name of a root span is its name_source
-use constant _NAME_SOURCE => 'sentry.segment.name.source';
-
 sub get_attributes ($self) {
   return {
     $self->_attributes->%*,
     $self->is_root_span
-    ? (
-      _NAME_SOURCE,
-      $self->name_source // Sentry::Internal::TransactionSource::CUSTOM->value
-      )
+    ? (Sentry::Internal::TransactionSource::ATTRIBUTE() => $self->name_source
+        // Sentry::Internal::TransactionSource::CUSTOM->value)
     : (),
   };
 }
@@ -278,7 +274,7 @@ sub set_attribute ($self, $key, $value) {
   return $self->remove_attribute($key) if !defined $value;
 
   # The spec allows it on root spans only
-  if ($key eq _NAME_SOURCE) {
+  if ($key eq Sentry::Internal::TransactionSource::ATTRIBUTE) {
     $self->name_source(Sentry::Internal::TransactionSource->of($value)->value)
       if $self->is_root_span;
     return $self;
@@ -294,7 +290,8 @@ sub set_attributes ($self, $attributes) {
 
 sub remove_attribute ($self, $key) {
   return $self->name_source(undef)
-    if $key eq _NAME_SOURCE && $self->is_root_span;
+    if $key eq Sentry::Internal::TransactionSource::ATTRIBUTE
+    && $self->is_root_span;
   delete $self->_attributes->{$key};
   return $self;
 }

@@ -206,9 +206,9 @@ sub _start_span ($self, $current, $isolation, $start) {
     parent_span => undef,
     attributes  => {
       $self->_start_attributes($options)->%*,
-      'sentry.op'                  => 'http.server',
-      'sentry.origin'              => $start->{origin},
-      'sentry.segment.name.source' => $start->{source},
+      'sentry.op'                                      => 'http.server',
+      'sentry.origin'                                  => $start->{origin},
+      Sentry::Internal::TransactionSource::ATTRIBUTE() => $start->{source},
       defined $start->{route} ? ('http.route' => $start->{route}) : (),
     },
     propagation_context => $isolation->propagation_context,

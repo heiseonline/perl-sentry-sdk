@@ -5,6 +5,7 @@ use Exporter                                  qw(import);
 use Sentry::Internal::Logger                  qw(logger);
 use Sentry::Options                           ();
 use Sentry::Internal::Tracing::SamplingMethod ();
+use Sentry::Internal::TransactionSource       ();
 use Sentry::Internal::Transport::ClientReports
   qw(BACKPRESSURE CALLBACK_ERROR SAMPLE_RATE);
 use Sentry::Internal::Try   qw(try_catch);
@@ -117,9 +118,10 @@ sub _transaction_context ($root, $parent_sampled) {
   my $attributes  = $root->{attributes} // {};
   my $propagation = $root->{propagation_context};
   return without_empty({
-    name           => $root->{name},
-    op             => $attributes->{'sentry.op'},
-    source         => $attributes->{'sentry.segment.name.source'},
+    name   => $root->{name},
+    op     => $attributes->{'sentry.op'},
+    source =>
+      $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE },
     origin         => $attributes->{'sentry.origin'},
     data           => { $attributes->%* },
     parent_sampled => $parent_sampled,

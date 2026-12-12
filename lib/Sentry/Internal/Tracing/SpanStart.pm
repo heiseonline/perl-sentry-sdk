@@ -89,9 +89,9 @@ sub _root_span ($client, $name, $attributes, %internal) {
   $propagation //= $isolation->propagation_context
     if $isolation->propagation_context->is_continued;
   $propagation //= Sentry::Internal::Tracing::PropagationContext->new;
-  $attributes->{'sentry.segment.name.source'}
+  $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE }
     = Sentry::Internal::TransactionSource->of(
-      $attributes->{'sentry.segment.name.source'})->value;
+      $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE })->value;
 
   my $options = $client->get_options;
   if (ignores_root_span($options, $name, $attributes)) {
@@ -130,7 +130,8 @@ sub _root_span ($client, $name, $attributes, %internal) {
   return Sentry::Tracing::Span->new(
     %root,
     name        => $name,
-    name_source => $attributes->{'sentry.segment.name.source'}
+    name_source =>
+      $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE }
   ) if $decision{sampled};
   return Sentry::Tracing::NoopSpan->new(
     %root,
