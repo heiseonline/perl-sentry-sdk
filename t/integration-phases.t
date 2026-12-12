@@ -404,21 +404,14 @@ describe 'An exception of the application through instrumented layers' =>
       is_deeply host_exception(1, 'cgi-carp'), host_exception(0, 'cgi-carp');
     };
 
-    it 'leaves Plack::Middleware::StackTrace the stack where it was thrown' =>
-    sub {
+    it 'leaves Plack::Middleware::StackTrace the message and stack of the throw'
+    => sub {
       my ($with, $without) = map { [
         split /\n/,
         host_exception($_, 'stacktrace')->[0]{trace} =~ s/0x[0-9a-f]+/0x.../gr
       ] } 1, 0;
 
-      is_deeply [grep {/^\t/} @$with], [grep {/^\t/} @$without];
-    TODO: {
-        local $TODO
-        = 'the SDK calls the handler from its own frame, which '
-        . 'keeps Plack::Middleware::StackTrace from taking the place '
-        . 'perl appended off the message';
-        is $with->[0], $without->[0], 'the message';
-      }
+      is_deeply $with, $without;
     };
   };
 

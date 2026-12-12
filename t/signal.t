@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Internal::Signal qw(signal_handler);
+use Sentry::Internal::Signal qw(is_skipped_running signal_handler);
 
 it 'signal_handler()' => sub {
   my $code = sub { };
@@ -18,6 +18,23 @@ it 'signal_handler()' => sub {
     'main::no_such_handler'
     ],
     [undef, undef, undef, undef, $code, $code, undef];
+};
+
+# What perl does with a handler called directly that dies: before 5.42 it
+# skips it as it runs, from 5.42 on it calls it once more
+it 'is_skipped_running()' => sub {
+  my @running;
+  my $calls = 0;
+  my $handler;
+  $handler = sub (@) {
+    push @running, is_skipped_running($handler);
+    CORE::die "probe\n" if !$calls++;
+  };
+  local $SIG{__DIE__} = $handler;
+  eval { $handler->() };
+
+  # Called directly, it predicts whether perl called it again
+  is_deeply [is_skipped_running($handler), $running[0]], [!!0, $calls == 1];
 };
 
 runtests;

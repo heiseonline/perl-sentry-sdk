@@ -164,7 +164,8 @@ sub visible_frames ($package, $frame_at) {
     my $run;
     while (my $frame = $frame_at->($index)) {
       my $at = $index++;
-      if (!$package->is_sdk_call($frame)) {
+      if (!$package->is_sdk_call($frame) && !_is_relayed($frame_at->($index)))
+      {
         return ($at, $run // $at) if !defined $run || !_calls_sdk_api($frame);
         last;
       }
@@ -175,6 +176,15 @@ sub visible_frames ($package, $frame_at) {
     ($kept_until, $index) = ($index, $run + 1);
     return ($run, $run);
   };
+}
+
+# A call the SDK's relay made from the application's statement (see
+# Sentry::Instrumentation::Patcher's _call_from_statement): it names the
+# application's place, but would not be on the stack without the SDK
+sub _is_relayed ($outer) {
+  return !!$outer
+    && Sentry::Instrumentation::Patcher::is_relay($outer->[CALLER_SUBROUTINE]
+      // '');
 }
 
 # Of those, the helpers: an exception thrown in one (croak, CGI::Carp's
@@ -466,7 +476,10 @@ sub _build_frames ($self) {
         function        => $function,
         vars            => $vars,
         source_scrubber => $self->source_scrubber,
-      ) if !exists $Layer_entries{$subroutine} && $index != $boundary;
+      )
+      if !exists $Layer_entries{$subroutine}
+      && $index != $boundary
+      && !Sentry::Instrumentation::Patcher::is_relay($enclosing // '');
 
     ($outer, $enclosing) = ($enclosing, $subroutine eq '' ? undef : $subroutine)
       if $subroutine ne '(eval)';

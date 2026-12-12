@@ -11,7 +11,7 @@ use Sentry::Internal::Process ();
 use Scalar::Util              qw(set_prototype);
 use Sub::Util                 qw(set_subname);
 use Sentry::Internal::Try     qw(try_catch);
-use Sentry::Internal::Signal  qw(signal_handler);
+use Sentry::Internal::Signal  qw(is_skipped_running signal_handler);
 
 # Its wrappers sit between the application and the code it calls: carp,
 # croak and DBIx::Class report the application's frames, as without the SDK
@@ -27,6 +27,7 @@ my %Inherited;    # "Package::method" => 1, wrapped where it was inherited
 my %Wrapped;      # "Package::method owner" => 1
 my %Imported;     # "Package::function" => original, copies of wrapped ones
 my $Hook_installed;
+my %Relays;       # statement => relay, see _relay
 
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_INSTALLED,
@@ -255,27 +256,115 @@ sub _foreign ($handler, $own) {
   return ref $handler && $handler == $own ? undef : $handler;
 }
 
-# Outside of a call (a handler the application saved and reinstalled), the
-# message stays as it is
+# The message naming the place of the call in effect instead of the shim's,
+# undef if it names no such place. Outside of a call (a handler the
+# application saved and reinstalled), there is none.
 sub _relocated ($message) {
-  return $message if ref $message || !defined $Location;
-  return $message =~ s/$Location/ at $Call_file line $Call_line/r;
+  return undef if ref $message || !defined $Location;
+  my $relocated = $message =~ s/$Location/ at $Call_file line $Call_line/r;
+  return $relocated eq $message ? undef : $relocated;
 }
 
-# CORE::die: an override of die (CGI::Carp's) would treat the message as
-# one more exception, e.g. stamp it once more
-sub _relocating_die ($message, @) {
-  $message = _relocated($message);
-  if (my $handler = signal_handler($Previous_die)) {
-    $handler->($message);
+# The handlers in effect before see the message as if perl gave it to them
+# without the SDK: called by perl in this one's place, a relocated message
+# from the application's statement (see _call_from_statement). As perl,
+# this one skips a handler that is running already (see
+# is_skipped_running). CORE::die: an override of die (CGI::Carp's) would
+# treat the message as one more exception, e.g. stamp it once more.
+sub _relocating_die {    ## no critic (Subroutines::RequireArgUnpacking)
+  my $relocated = _relocated($_[0]);
+  my $handler   = _idle(signal_handler($Previous_die));
+  if (!defined $relocated) {
+    goto &$handler if $handler;
+    return;
   }
-  CORE::die $message;
+  _call_from_statement($handler, $relocated) if $handler;
+  CORE::die $relocated;
 }
 
-sub _relocating_warn ($message, @) {
-  $message = _relocated($message);
-  my $handler = signal_handler($Previous_warn);
-  return $handler ? $handler->($message) : warn $message;
+# Without a handler, perl prints the warning: also from inside this one
+sub _relocating_warn {    ## no critic (Subroutines::RequireArgUnpacking)
+  my $relocated = _relocated($_[0]);
+  my $handler   = _idle(signal_handler($Previous_warn));
+  if (!defined $relocated) {
+    goto &$handler if $handler;
+    return warn $_[0];
+  }
+  return $handler
+    ? _call_from_statement($handler, $relocated)
+    : warn $relocated;
+}
+
+sub _idle ($handler) {
+  return $handler && !is_skipped_running($handler) ? $handler : undef;
+}
+
+# The relay's frames, which stack traces leave out with the call it makes
+use constant _RELAY => __PACKAGE__ . '::__RELAY__';
+
+# caller(): $^H, ${^WARNING_BITS} and %^H of the place
+use constant _CALLER_PRAGMAS => (8 .. 10);
+
+# Calls $handler with $message from the application's statement that made
+# the call in effect, in scalar context, as perl calls handlers: caller()
+# in the handler names its package, place and pragmas. From the shim's
+# frame, its frames would not match the message (e.g.
+# Plack::Middleware::StackTrace takes the place off the message by them).
+sub _call_from_statement ($handler, $message) {
+  my $statement = _statement_frame();
+  my $relay     = $statement && _relay($statement->@[0 .. 2, _CALLER_PRAGMAS])
+    or return scalar $handler->($message);
+  $relay->($handler, $message);
+  return;
+}
+
+# One is compiled per statement, a C warning in a loop (e.g. DBI's
+# PrintWarn per row) reuses it
+use constant _MAX_RELAYS => 100;
+
+sub _relay ($package, $file, $line, $hints, $warnings, $hint_hash) {
+  # #line takes a name with a quote unquoted, if it has no space
+  my $name
+    = $file !~ /["\n]/ ? qq{"$file"} : $file !~ /\s/ ? $file : return undef;
+  my $key = join "\0", $package, $file, $line, $hints, $warnings // '',
+    map { ($_, $hint_hash->{$_} // '') } sort keys(($hint_hash // {})->%*);
+  return $Relays{$key} if $Relays{$key};
+
+  # $@ as at the die, for the handler
+  my ($relay, $error);
+  {
+    local $@;                   ## no critic (Variables::RequireInitializationForLocalVars)
+    $relay = eval <<~"PERL";    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+      package $package;
+      BEGIN {
+        (\$^H, \${^WARNING_BITS}, %^H)
+          = (\$hints, \$warnings, %{ \$hint_hash // {} });
+      }
+      #line $line $name
+      sub { my \$handler = shift; scalar \$handler->(\@_) }
+      PERL
+    $error = $@;
+  }
+  if (!$relay) {
+    logger->log(__PACKAGE__
+        . ": no relay for $file line $line, handlers"
+        . " are called from the SDK's frame: $error");
+    return undef;
+  }
+  %Relays = () if keys %Relays >= _MAX_RELAYS;
+  return $Relays{$key} = set_subname(_RELAY, $relay);
+}
+
+sub is_relay ($subroutine) {
+  return $subroutine eq _RELAY;
+}
+
+# The innermost frame of the statement the call in effect is made from
+sub _statement_frame () {
+  for (my $level = 1; my @frame = caller $level; $level++) {    ## no critic (ControlStructures::ProhibitCStyleForLoops)
+    return \@frame if $frame[1] eq $Call_file && $frame[2] == $Call_line;
+  }
+  return undef;
 }
 
 # Takes all wrappers off, for tests: the integrations are installed again
@@ -292,6 +381,7 @@ sub _restore_all () {
   _redefine($_, delete $Imported{$_}) for keys %Imported;
   %Pending = ();
   %Wrapped = ();
+  %Relays  = ();
   return;
 }
 
@@ -401,6 +491,15 @@ Whether a frame of C<caller()> belongs to a wrapper, although its package
 is the wrapped one: wrappers are called from code compiled in that package,
 so that Carp reports errors where it would without them.
 
+=head2 is_relay
+
+  my $relayed = Sentry::Instrumentation::Patcher::is_relay($subroutine);
+
+Whether the subroutine of a frame of C<caller()> is the relay calling a
+C<__DIE__> or C<__WARN__> handler from the application's statement (see
+L</call_with_messages_at>): the next inner frame names that statement, but
+belongs to the SDK.
+
 =head2 wrapped_method
 
   my $name = Sentry::Instrumentation::Patcher::wrapped_method($code);
@@ -422,7 +521,9 @@ at that line.
 Calls C<< $code->(@args) >> in the caller's context; warnings and errors
 naming the location C<$at> name C<$file> and C<$line> instead, e.g. the
 application's statement that called a wrapper. Handlers of C<__WARN__> and
-C<__DIE__> get the relocated messages.
+C<__DIE__> get the relocated messages, called from that statement as perl
+calls them without the SDK (see L</is_relay>); other messages reach them
+as perl calls them.
 
 =head2 run_pending
 

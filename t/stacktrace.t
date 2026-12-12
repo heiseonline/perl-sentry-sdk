@@ -659,6 +659,32 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         [[undef, 4, undef], [undef, 3, 'main::serve']];
     };
 
+    # A handler the SDK calls from the statement C code died in, as perl
+    # does without the SDK (see Sentry::Instrumentation::Patcher)
+    my $relay   = 'Sentry::Instrumentation::Patcher::__RELAY__';
+    my @relayed = (
+      ['My::App',                          'app.pl', 1, 'My::App::handler'],
+      ['Sentry::Instrumentation::Patcher', $wrapper_file, 2, $relay],
+      [
+        'My::Lib', $wrapper_file,
+        3,         'Sentry::Instrumentation::Patcher::__ANON__'
+      ],
+      ['My::App', 'app.pl', 1, 'My::Lib::query'],
+      ['main',    'app.pl', 4, 'My::App::run'],
+    );
+
+    it 'folds the call of a relay into the statement it names' => sub {
+      is_deeply $visible->(@relayed), [[3, 0], [4, 4]];
+    };
+
+    it 'leaves the call of a relay out of Sentry\'s frames' => sub {
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
+        caller_frames => [map { [$_->@*] } @relayed]);
+
+      is_deeply summary($stacktrace),
+        [[undef, 4, undef], ['My::App', 1, 'My::App::run']];
+    };
+
     it 'knows only the subroutines of a layer the framework calls' => sub {
       is_deeply $visible->(
         ['My::App', 'app.pl', 1, 'My::Layer::__ANON__'],

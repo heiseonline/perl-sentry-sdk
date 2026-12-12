@@ -10,6 +10,7 @@ use Fixture::InstrumentationPatcher ();
 use Local::Capture                  qw(stderr_of);
 use Local::Scopes                   qw(fresh_scopes);
 use List::Util                      ();
+use POSIX                           ();
 use Sentry::Scope                   ();
 use Sentry::SDK                     ();
 use Sentry::Internal::Stacktrace    ();
@@ -254,6 +255,74 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
 
       is_deeply [$error, \@handled, \@warned],
         ["inner\n", ["inner\n"], ["careful\n"]];
+    };
+
+    # As perl calls them without the SDK: caller() names the place the
+    # message does, e.g. for Plack::Middleware::StackTrace
+    describe 'calls the application\'s handlers' => sub {
+      # Hints, warnings and hint hash of the fixture's statements
+      my @pragmas     = Fixture::InstrumentationPatcher::pragmas()->@*;
+      my $caller_seen = sub ($seen) {
+        return sub ($message) {
+          push @$seen, [(caller 0)[0 .. 2, 8 .. 10], $message];
+        };
+      };
+
+      before each => sub {
+        no strict 'refs';
+        no warnings 'redefine';
+        *{'My::Counter::floor'} = \&POSIX::floor;
+        *{'My::Counter::sum'}   = \&List::Util::sum;
+        *{'My::Counter::first'} = \&List::Util::first;
+        patch_around('My::Counter', $_, sub ($orig, @args) { $orig->(@args) })
+          for qw(floor sum first);
+      };
+
+      it 'with relocated errors from the statement that called' => sub {
+        local $SIG{__DIE__} = $caller_seen->(my $seen = []);
+        eval { Fixture::InstrumentationPatcher::floors() };
+
+        my $message = "Usage: POSIX::floor(x) at $FIXTURE line 17.\n";
+        is_deeply [$@, $seen],
+          [
+            $message,
+            [[
+              'Fixture::InstrumentationPatcher',
+              $FIXTURE, 17, @pragmas, $message
+            ]]
+          ];
+      };
+
+      it 'with relocated warnings from the statement that called' => sub {
+        local $SIG{__WARN__} = $caller_seen->(my $seen = []);
+        Fixture::InstrumentationPatcher::sums('many');
+
+        my $message = qq{Argument "many" isn't numeric in subroutine entry}
+          . " at $FIXTURE line 21.\n";
+        is_deeply $seen,
+          [[
+            'Fixture::InstrumentationPatcher', $FIXTURE, 21, @pragmas, $message
+          ]];
+      };
+
+      it 'with errors of the application\'s code where perl calls them' =>
+        sub {
+          local $SIG{__DIE__} = $caller_seen->(my $seen = []);
+          eval { Fixture::InstrumentationPatcher::calls_back_failing() };
+
+          # The callback's pragmas differ from those of the file's subs
+          is_deeply [map { [$_->@[0 .. 2, -1]] } @$seen],
+          [['Fixture::InstrumentationPatcher', $FIXTURE, 26, "failed\n"]];
+        };
+      it 'with relocated errors from a file with a quote in its name' => sub {
+        local $SIG{__DIE__} = $caller_seen->(my $seen = []);
+        eval qq{\n#line 7 odd"name.pl\nMy::Counter::floor(); 1}    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+          and die 'no error';
+
+        my $message = qq{Usage: POSIX::floor(x) at odd"name.pl line 7.\n};
+        is_deeply [map { [$_->@[1, 2, -1]] } @$seen],
+          [['odd"name.pl', 7, $message]];
+      };
     };
 
     it 'runs the original alone for calls it does not record' => sub {
