@@ -4,12 +4,14 @@ use Sentry::Internal::Base -base;
 use Carp                                 qw(croak);
 use List::Util                           qw(any);
 use Hash::Util::FieldHash                qw(fieldhash);
+use B                                    ();
 use Scalar::Util                         qw(blessed);
-use Sub::Util                            qw(set_subname subname);
+use Sub::Util                            qw(subname);
 use Sentry::DataScrubber                 ();
 use Sentry::Instrumentation::Patcher     ();
 use Sentry::Internal::Stacktrace::Frame  ();
 use Sentry::Internal::Stacktrace::Origin ();
+use Sentry::Internal::Process            ();
 use Sentry::Internal::JSON               qw(true);
 
 # Indexes in caller() layout: [package, filename, line, subroutine, hasargs,
@@ -178,8 +180,8 @@ sub visible_frames ($package, $frame_at) {
   };
 }
 
-# A call the SDK's relay made from the application's statement (see
-# Sentry::Instrumentation::Patcher's _call_from_statement): it names the
+# A call made by one of the SDK's relays, from the application's statement
+# (see Sentry::Instrumentation::Patcher's _from_statement): it names the
 # application's place, but would not be on the stack without the SDK
 sub _is_relayed ($outer) {
   return !!$outer
@@ -209,23 +211,62 @@ sub is_dying_package ($package, $name) {
 # subroutines of a package look alike. Integrations name the application's
 # callbacks they know by what they are for (a route, a run mode), which
 # stays when the code is edited. Named ones keep their name, also those
-# named already.
-fieldhash my %Named_anonymous;
+# named already. The name is the SDK's: caller() and the application's
+# stack traces keep showing __ANON__. caller() tells the subroutine of a
+# frame by its name only, so its frames are told by the statements in it.
+#
+# Closures of one subroutine share its code (optree): it is named once, the
+# first time, so that run modes named per request add nothing.
+my %Named_code;          # address of the code => 1
+my %Named_statements;    # "file\0line" => {package => {name => 1}}
+
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_INSTALLED,
+  __PACKAGE__ . ' anonymous names',
+  sub { %Named_statements = %Named_code = () }
+);
 
 sub name_anonymous_sub ($package, $code, $name) {
   return
     if ref $code ne 'CODE'
     || defined Sentry::Instrumentation::Patcher::wrapped_method($code);
   my ($code_package) = subname($code) =~ /\A(.*)::__ANON__\z/s or return;
-  set_subname("${code_package}::$name", $code);
-  $Named_anonymous{$code} = 1;
+  return if $Named_code{ ${ B::svref_2object($code)->ROOT } }++;
+  $Named_statements{$_}{$code_package}{"${code_package}::$name"} = 1
+    for _statements($code);
   return;
 }
 
+# The places ("file\0line") of the statements of $code, not of the
+# subroutines declared in it
+sub _statements ($code) {
+  my %statements;
+  my @ops = B::svref_2object($code)->ROOT;
+  while (defined(my $op = shift @ops)) {
+    next                                            if !$$op;
+    $statements{ $op->file . "\0" . $op->line } = 1 if $op->isa('B::COP');
+    next if !($op->flags & B::OPf_KIDS);
+    for (my $kid = $op->first; $$kid; $kid = $kid->sibling) {    ## no critic (ControlStructures::ProhibitCStyleForLoops)
+      push @ops, $kid;
+    }
+  }
+  return keys %statements;
+}
+
+# The name an integration gave the anonymous subroutine $subroutine (as
+# caller() names it) running the statement at $file and $line; undef if
+# none or several could
+sub _anonymous ($subroutine, $file, $line) {
+  my ($package) = $subroutine =~ /\A(.*)::__ANON__\z/s or return undef;
+  my $names = ($Named_statements{"$file\0$line"} // return undef)->{$package}
+    // return undef;
+  return keys $names->%* == 1 ? (keys $names->%*)[0] : undef;
+}
+
 # The fully qualified name the code was declared with; undef for anonymous
-# subroutines, also those name_anonymous_sub named for their frames
+# subroutines
 sub declared_name ($package, $code) {
-  return undef if ref $code ne 'CODE' || $Named_anonymous{$code};
+  return undef if ref $code ne 'CODE';
   my $name = subname($code);
   return $name =~ /::__ANON__\z/ ? undef : $name;
 }
@@ -459,7 +500,12 @@ sub _build_frames ($self) {
     $subroutine //= '';
     next if _is_eval_block($caller_frame);
 
-    my $function = _function($enclosing, $outer);
+    my $function = _function(
+      defined $enclosing && $enclosing =~ /::__ANON__\z/
+      ? _anonymous($enclosing, $filename, $line) // $enclosing
+      : $enclosing,
+      $outer
+    );
     my $location
       = $self->_location($module, $filename, $line, $function, $eval_in_app);
 

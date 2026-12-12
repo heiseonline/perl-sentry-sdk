@@ -53,9 +53,10 @@ sub is_exiting () {
 # A failing step must neither keep the others from running nor change the
 # exit status
 sub run ($class) {
-  # Restored when left; "local $? = $?" would end the process with 0, as
-  # local resets $? before the copy is taken
-  local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
+  # Restored when left, for END blocks run later and the exit status;
+  # "local $? = $?" would end the process with 0, as local resets $?
+  # before the copy is taken
+  local ($?, $!, $@);    ## no critic (Variables::RequireInitializationForLocalVars)
 
   local $Exiting = 1;    ## no critic (Variables::ProhibitLocalVars)
 

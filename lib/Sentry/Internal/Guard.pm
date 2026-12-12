@@ -67,7 +67,7 @@ sub DESTROY ($self) {
   # Hooks it runs see $@ as a destructor does without the SDK: the
   # exception perl unwinds with, or what the caller had.
   local $@ = $@;
-  local ($!, $?);                                                     ## no critic (Variables::RequireInitializationForLocalVars)
+  local ($!, $?, $.);                                                 ## no critic (Variables::RequireInitializationForLocalVars)
   local ($Thrown, $Catching_height) = ($Thrown, $Catching_height);    ## no critic (Variables::ProhibitLocalVars)
   my $arguments = $self->[_ARGUMENTS];
   try_catch(
@@ -119,7 +119,7 @@ sub _thrown ($before) {
 
 # Calls $code in the caller's context. If it fails, $on_unwind runs while
 # perl unwinds (see new), otherwise $on_return->(@result) before the result
-# is returned. The code's $! and $? are what the caller gets.
+# is returned. The code's $!, $?, $@ and $. are what the caller gets.
 sub call ($class, $code, $on_unwind, $on_return = undef) {
   my $want  = wantarray;
   my $guard = $class->new($on_unwind);
@@ -130,10 +130,10 @@ sub call ($class, $code, $on_unwind, $on_return = undef) {
   $guard->dismiss;
 
   if ($on_return) {
-    my ($errno, $child_error) = (0+ $!, $?);
+    my @code = ($!, $?, $@);
+    local ($!, $?, $@, $.) = (@code, $.);
     try_catch(sub { $on_return->(@result) },
       sub ($e) { logger->error("Integration failed: $e") });
-    ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
   }
   return $want ? @result : $result[0];
 }

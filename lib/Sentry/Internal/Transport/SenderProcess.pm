@@ -318,7 +318,10 @@ sub _await_ready ($self, $deadline) {
   return;
 }
 
+# Started whenever an event is due, maybe from no call of the application:
+# its fork and waitpid leave the application's $! and $? alone
 sub _start ($self) {
+  local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
   my ($mine, $theirs);
   if (!socketpair($mine, $theirs, AF_UNIX, SOCK_STREAM, PF_UNSPEC)) {
     return $self->_fail("Cannot create a socket: $!");

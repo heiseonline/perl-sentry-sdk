@@ -99,6 +99,13 @@ Revision history for Sentry-SDK
       place of the message: Plack::Middleware::StackTrace showed it in
       every error. caller() now names it, as without the SDK.
 
+    - The SDK no longer changes what the application observes: calls of
+      its API keep $!, $? and $@ (an uncaught die exited with 255 instead
+      of $!), %SIG shows the application's handlers during instrumented
+      C methods, whose warnings follow the caller's `no warnings`, and
+      anonymous Mojolicious routes and CGI::Application run modes keep
+      their names (Sentry's frames still name them).
+
     - Failed requests of non-blocking Mojo::UserAgent and AnyEvent::HTTP
       were captured with the event loop's stack, which showed no code of
       the application. They now have the stack where the request was sent.

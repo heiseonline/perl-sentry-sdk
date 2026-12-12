@@ -562,9 +562,13 @@ sub host_handler ($with_sdk, $scenario) {
       "$FindBin::RealBin/lib/Fixture/DieHandler/host-handler.pl",
       $with_sdk ? 1 : 0, $scenario;
   };
+  # CGI::Carp's stamps name the second, also in the page from perl 5.42 on
+  my $stamp = qr/\[\w{3} \w{3} [^\]]+\]/;
   return {
-    seen   => $stdout =~ /\A\{/ ? JSON::PP->new->decode($stdout) : $stdout,
-    stderr => $stderr =~ s/\[\w{3} \w{3} [^\]]+\]/[time]/gr,
+      seen => $stdout =~ /\A\{/
+    ? JSON::PP->new->decode($stdout)
+    : $stdout =~ s/$stamp/[time]/gr,
+    stderr => $stderr =~ s/$stamp/[time]/gr,
   };
 }
 

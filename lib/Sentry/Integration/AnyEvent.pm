@@ -159,10 +159,8 @@ sub _patch_backend ($self) {
   _restore_wrappers();
   AnyEvent->condvar;
 
-  # Hot, and C code with EV: its messages need no relocating
-  $self->patch(AnyEvent => 'AE', $_, _WATCHER, relocate_messages => 0)
-    for _WATCHERS;
-  $self->patch(AnyEvent => 'AE', cv => _KEPT, relocate_messages => 0);
+  $self->patch(AnyEvent => 'AE', $_, _WATCHER) for _WATCHERS;
+  $self->patch(AnyEvent => 'AE', cv => _KEPT);
   return;
 }
 

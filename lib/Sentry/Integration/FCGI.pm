@@ -76,13 +76,9 @@ sub install ($self) {
         [DESTROY => _phased('FCGI::DESTROY', \&_take_destroyed)];
 
       # Every print of the response passes here: only while a CGI header is
-      # read the SDK is called at all; no message relocation, whose cost
-      # would be paid per print
-      Sentry::Instrumentation::Patcher::around(
-        'FCGI::Stream', $_->@*, __PACKAGE__,
-        relocate_messages => 0,
-        records           => sub (@) { !!%Reading_header },
-        )
+      # read the SDK is called at all
+      Sentry::Instrumentation::Patcher::around('FCGI::Stream', $_->@*,
+        __PACKAGE__, records => sub (@) { !!%Reading_header },)
         for [PRINT => _reading('FCGI::Stream::PRINT', \&_printed)],
         [WRITE => _reading('FCGI::Stream::WRITE', \&_written)];
       $self->activate;

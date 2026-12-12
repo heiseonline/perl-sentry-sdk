@@ -666,11 +666,12 @@ L<CGI::Application::Plugin::Sentry/Routes>):
     ],
   });
 
-Run modes given as anonymous subroutines are named after them with
-L<Sub::Util/set_subname>, e.g. C<My::App::start (run mode)>: Sentry groups
-stack frames by function, and the frames of all anonymous subroutines of
-a package look alike. One of several run modes is named after the first of
-them in alphabetical order.
+In Sentry's stack frames, run modes given as anonymous subroutines are
+named after them, e.g. C<My::App::start (run mode)>: Sentry groups stack
+frames by function, and in one package the frames of all anonymous
+subroutines look alike. One of several run modes is named after the first
+of them in alphabetical order. The subroutines themselves keep their
+names.
 
 =head1 ARGUMENTS
 

@@ -11,7 +11,7 @@ sub origin ($self) {'auto.function.coro'}
 use constant _CREATORS => qw(async async_pool);
 
 sub install ($self) {
-  my %options = (imported => 1, relocate_messages => 0);
+  my %options = (imported => 1);
   $self->patch(
     Coro => 'Coro',
     $_, { arguments => \&_with_own_scopes }, %options
@@ -22,10 +22,7 @@ sub install ($self) {
     Coro => 'Coro',
     'unblock_sub', { around => \&_unblocked_in_own_scopes }, %options
   );
-  $self->patch(
-    Coro => 'Coro',
-    'new', { arguments => \&_new_with_own_scopes }, relocate_messages => 0
-  );
+  $self->patch(Coro => 'Coro', 'new', { arguments => \&_new_with_own_scopes });
   return;
 }
 
