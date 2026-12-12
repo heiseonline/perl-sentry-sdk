@@ -27,7 +27,7 @@ my $init = sub (%options) {
   my $pii = delete $options{send_default_pii};
   $integration = Sentry::Integration::Redis->new(%options);
   Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-    _options => {
+    options => {
       integrations       => [$integration],
       traces_sample_rate => 1,
       transport          => Sentry::Transport::Memory->new,
@@ -508,7 +508,7 @@ for my $client (@clients) {
 
     it 'is inactive when the client does not use it' => sub {
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-        _options => {
+        options => {
           default_integrations => 0,
           transport            => Sentry::Transport::Memory->new
         }

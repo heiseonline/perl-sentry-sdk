@@ -115,7 +115,7 @@ sub init ($package, $given_options = {}) {
     # Outside: a broken installation dies, as loading the SDK did
     require Sentry::Client;
     return Sentry::Internal::Try::try_catch(
-      sub { Sentry::Client->new(_options => $options) },
+      sub { Sentry::Client->new(options => $options) },
       sub ($error) {
         my $transport = $options->{transport};
         chomp(my $message = "Sentry::SDK sends nothing: $error");

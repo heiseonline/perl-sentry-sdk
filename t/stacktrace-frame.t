@@ -13,13 +13,13 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
   before each => sub {
     $registry = Mock::Sentry::SourceFileRegistry->new;
     $frame    = Sentry::Internal::Stacktrace::Frame->new(
-      _source_file_registry => $registry,
-      module                => 'My::Module',
-      abs_path              => '/app/lib/My/Module.pm',
-      filename              => 'lib/My/Module.pm',
-      line                  => 12,
-      function              => 'My::Module::run',
-      in_app                => 1,
+      source_file_registry => $registry,
+      module               => 'My::Module',
+      abs_path             => '/app/lib/My/Module.pm',
+      filename             => 'lib/My/Module.pm',
+      line                 => 12,
+      function             => 'My::Module::run',
+      in_app               => 1,
     );
   };
 
@@ -103,13 +103,13 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
 
   it 'sends neither line nor source context of a line that is none' => sub {
     $frame = Sentry::Internal::Stacktrace::Frame->new(
-      _source_file_registry => $registry,
-      module                => 'My::Module',
-      abs_path              => '/app/lib/My/Module.pm',
-      filename              => 'lib/My/Module.pm',
-      line                  => '30 or so',
-      function              => 'My::Module::run',
-      in_app                => 1,
+      source_file_registry => $registry,
+      module               => 'My::Module',
+      abs_path             => '/app/lib/My/Module.pm',
+      filename             => 'lib/My/Module.pm',
+      line                 => '30 or so',
+      function             => 'My::Module::run',
+      in_app               => 1,
     );
     is_deeply [encode_json($frame), $registry->requests],
       [

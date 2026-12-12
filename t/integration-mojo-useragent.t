@@ -62,7 +62,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
 
   before each => sub {
     fresh_scopes(Sentry::Client->new(
-      _options => {
+      options => {
         traces_sample_rate => 1,
         transport          => Sentry::Transport::Memory->new,
       }
@@ -280,7 +280,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
 
   it 'adds the trace headers, keeping baggage of others' => sub {
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _options => { dsn => 'https://public@example.com/1' }
+      options => { dsn => 'https://public@example.com/1' }
     ));
     my $context = Sentry::Scope->get_isolation_scope->propagation_context;
 

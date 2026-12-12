@@ -1,6 +1,9 @@
 package Sentry::Transport;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::DataCategory             ();
+use Sentry::Internal::Logger                   qw(logger);
+use Sentry::Internal::Process                  ();
 use Sentry::Internal::Transport::ClientReports ();
 
 # The discards of this transport; transports sharing state with others of
@@ -54,9 +57,28 @@ sub is_healthy ($self) {
   return !!1;
 }
 
-sub record_lost_event ($self, $reason, $category, $quantity = 1) {
-  $self->client_reports->record($reason, $category, $quantity);
-  return;
+# Transports applications write get the category as string, as Sentry
+# does; the SDK counts known ones only. One warning per category: a
+# transport may lose such data with every event.
+{
+  my %warned;
+  Sentry::Internal::Process->register_test_reset(
+    Sentry::Internal::Process::RESET_WARNINGS,
+    'Sentry::Transport: unknown data categories warned about',
+    sub { %warned = () }
+  );
+
+  sub record_lost_event ($self, $reason, $category, $quantity = 1) {
+    my $known = Sentry::Internal::DataCategory->parse($category);
+    if (!$known) {
+      $category //= 'undef';
+      logger->warn("Ignoring discarded data of unknown category $category")
+        if !$warned{$category}++;
+      return;
+    }
+    $self->client_reports->record($reason, $known, $quantity);
+    return;
+  }
 }
 
 sub record_lost_item ($self, $reason, $item) {
@@ -198,8 +220,9 @@ itself. The default returns false.
   $transport->record_lost_event($reason, $category, $quantity);
 
 Records discarded events for the client reports: the reason (e.g.
-C<before_send>), the data category (e.g. C<error>, C<span>, C<log_item>)
-and their number (default 1).
+C<before_send>), the data category as string (e.g. C<error>, C<span>,
+C<log_item>) and their number (default 1). A category Sentry does not
+know is ignored with a warning.
 
 =head2 record_lost_item, record_lost_envelope
 

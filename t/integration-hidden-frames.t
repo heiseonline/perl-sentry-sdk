@@ -219,7 +219,7 @@ sub sent_exceptions ($request) {
 sub with_plain_client ($code) {
   my $global = Sentry::Scope->get_global_scope;
   $global->set_client(
-    Sentry::Client->new(_options => { default_integrations => 0 }));
+    Sentry::Client->new(options => { default_integrations => 0 }));
   my @result = $code->();
   $global->set_client(undef);
   return @result;

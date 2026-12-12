@@ -3,11 +3,12 @@ use Sentry::Internal::Base -base;
 
 # https://develop.sentry.dev/sdk/telemetry/client-reports/
 
-use Exporter                   qw(import);
-use Sentry::Internal::Clock    ();
-use Sentry::Envelope::Item     ();
-use Sentry::Internal::ItemType ();
-use Sentry::Internal::JSON     qw(encode_json);
+use Exporter                       qw(import);
+use Sentry::Internal::Clock        ();
+use Sentry::Internal::DataCategory ();
+use Sentry::Envelope::Item         ();
+use Sentry::Internal::ItemType     ();
+use Sentry::Internal::JSON         qw(encode_json);
 
 # The discard reasons of the protocol the SDK uses
 use constant {
@@ -36,16 +37,17 @@ use constant _MAX_ITEM_SIZE => 4 * 1024;
 
 has _quantities => sub { {} };    # reason => category => quantity
 
+# $category: a Sentry::Internal::DataCategory
 sub record ($self, $reason, $category, $quantity = 1) {
-  $self->_quantities->{$reason}{$category} += $quantity if $quantity > 0;
+  $self->_quantities->{$reason}{ $category->value } += $quantity
+    if $quantity > 0;
   return $self;
 }
 
 # Reports about reports would never end
 sub record_item ($self, $reason, $item) {
   return $self if $item->data_category->is_internal;
-  my %quantities = $item->quantities;
-  $self->record($reason, $_, $quantities{$_}) for sort keys %quantities;
+  $self->record($reason, @$_) for $item->quantities;
   return $self;
 }
 
@@ -106,8 +108,11 @@ sub _forget ($self, $discard) {
 
 # Puts the discards of a report item that could not be sent back
 sub restore_item ($self, $item) {
-  $self->record($_->@{qw(reason category quantity)})
-    for $item->payload->{discarded_events}->@*;
+  for my $discard ($item->payload->{discarded_events}->@*) {
+    $self->record($discard->{reason},
+      Sentry::Internal::DataCategory->parse($discard->{category}),
+      $discard->{quantity});
+  }
   return $self;
 }
 

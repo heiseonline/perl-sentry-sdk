@@ -90,6 +90,11 @@ sub filename ($self, $filename) {
     : $file->{name_in_root} // $filename;
 }
 
+# For tests: what keeps memory bounded is not to be seen otherwise
+sub remembered_files ($self) {
+  return scalar keys(($self->{_files} // {})->%*);
+}
+
 sub _file ($self, $filename) {
   my $files = $self->{_files} //= {};
   my $file  = $files->{$filename};
@@ -241,5 +246,11 @@ whether the file of a stack trace frame belongs to the application or to a
 library and how to name the file: relative to the project root or to its
 library directory. See L<Sentry::SDK/"project_root"> and
 L<Sentry::SDK/"in_app_include, in_app_exclude">.
+
+=head1 FOR TESTS
+
+=head2 remembered_files
+
+How many files it remembers what they tell of, at most 1000.
 
 =cut

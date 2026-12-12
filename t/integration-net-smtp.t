@@ -78,7 +78,7 @@ describe 'Sentry::Integration::NetSMTP' => sub {
     fresh_scopes();
     my $integration = Sentry::Integration::NetSMTP->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _options => {
+      options => {
         integrations       => [$integration],
         traces_sample_rate => 1,
         transport          => Sentry::Transport::Memory->new,

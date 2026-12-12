@@ -188,9 +188,9 @@ describe 'Sentry::Options' => sub {
       my $code = $_;
       eval { $code->(); 1 } ? undef : $@ =~ s/ at .*//sr;
       } sub { push $options->{in_app_include}->@*, 'Other' },
-      sub { $options->{in_app_include}[0]                 = 'Other' },
-      sub { $options->{_metadata}{sdk}{packages}[0]{name} = 'other' },
-      sub { $options->{_metadata}{other}                  = 1 };
+      sub { $options->{in_app_include}[0]               = 'Other' },
+      sub { $options->sdk_metadata->{packages}[0]{name} = 'other' },
+      sub { $options->sdk_metadata->{other}             = 1 };
 
     is_deeply [$options->{in_app_include}, $options->sdk_metadata, @errors],
       [

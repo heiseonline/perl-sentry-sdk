@@ -172,7 +172,7 @@ describe 'Sentry::Tracing::Span->set_flag' => sub {
   };
 
   it 'records the first MAX_FLAGS flags, and new results of those' => sub {
-    my $child = Sentry::Tracing::Span->new(_root => $span);
+    my $child = $span->new_child('work');
     $child->set_flag("flag$_" => 1) for 1 .. Sentry::Tracing::Span::MAX_FLAGS;
     $child->set_flag(late     => 1);
     $child->set_flag(flag1    => 0);
@@ -188,7 +188,7 @@ describe 'Sentry::Tracing::Span->set_flag' => sub {
   };
 
   it 'rejects results that are no booleans' => sub {
-    my $child = Sentry::Tracing::Span->new(_root => $span);
+    my $child = $span->new_child('work');
     Sentry::Internal::Process->reset_for_tests;
     my $warning
       = stderr_of { $child->set_flag(a => 'off')->set_flag(b => !!1) };
@@ -201,7 +201,7 @@ describe 'Sentry::Tracing::Span->set_flag' => sub {
   };
 
   it 'lets an attribute set later win over a flag of the same key' => sub {
-    my $child = Sentry::Tracing::Span->new(_root => $span);
+    my $child = $span->new_child('work');
     $child->set_flag(a => 1)->set_attribute('flag.evaluation.a' => 'mine');
 
     is_deeply $child->get_attributes, { 'flag.evaluation.a' => 'mine' };

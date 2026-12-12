@@ -5,7 +5,7 @@ use Exporter     qw(import);
 use PPI          ();
 use Scalar::Util qw(refaddr);
 
-our @EXPORT_OK = qw(foreign_private_calls);
+our @EXPORT_OK = qw(foreign_private_calls foreign_private_data);
 
 # Subroutines and methods with a leading underscore belong to their package:
 # no other package calls them, not even a subclass, and no subclass
@@ -27,6 +27,121 @@ sub foreign_private_calls ($files, $library = $files) {
     sort { $a->{file} cmp $b->{file} || $a->{line} <=> $b->{line} }
     map({ _calls_in($_, \%packages) } @$files),
     _overrides(\%packages, \%called, $files);
+}
+
+# The private data of other packages that the tests in @$files use, judged
+# against the packages of @$library and of the files: arguments named
+# with a leading underscore given to a constructor (->new(_x => ...)) of
+# another package, stubs, spies, wraps and hides of private methods of
+# the SDK's or the tests' packages (stub('Class', '_x', ...)), and hash
+# entries with a leading underscore of objects other than $self
+# ($object->{_x}, $$object{_x}, $data->{a}{_x}). Returns { file, line,
+# name, message } like foreign_private_calls. Finds what the source shows:
+# arguments in variables or computed escape it, as do constructors called
+# on a variable named $class, $package or $self outside of main.
+sub foreign_private_data ($files, $library = $files) {
+  my %packages;
+  _collect(\%packages, {}, $_)
+    for @$library, grep { !_contains($library, $_) } @$files;
+  return
+    sort { $a->{file} cmp $b->{file} || $a->{line} <=> $b->{line} }
+    map { _private_data_in($_, \%packages) } @$files;
+}
+
+use constant _MOCKS => { map { ($_ => 1) } qw(stub spy wrap hide) };
+
+sub _private_data_in ($file, $packages) {
+  my @found;
+  for my $token (_tokens($file)) {
+    my ($package, $element, $previous) = @$token;
+    my $line = $element->line_number;
+    if ($element eq 'new' && $previous eq '->') {
+      next if _is_own_invocant($element, $package, $packages);
+      push @found,
+        map { _found($file, $line, $_, "$package gives $_ to a constructor") }
+        _private_arguments($element->snext_sibling);
+    } elsif ($element->isa('PPI::Token::Word') && _MOCKS->{"$element"}) {
+      my $list = $element->snext_sibling;
+      next if !$list || !$list->isa('PPI::Structure::List');
+      my $arguments = $list->schild(0) or next;
+      my ($class, $method)
+        = grep { $_->isa('PPI::Token::Quote') } $arguments->schildren;
+      next if !$method || $method->string !~ /\A_/;
+      next if !$packages->{ $class->string };
+      push @found,
+        _found($file, $line, $method->string,
+          "$package mocks " . $class->string . '::' . $method->string);
+    } elsif ($element eq '{'
+      && $element->parent->isa('PPI::Structure::Subscript')) {
+      my $name = _private_key($element->parent) // next;
+      next if _is_own_entry($element->parent);
+      push @found,
+        _found($file, $line, $name, "$package reads $name of an object");
+    }
+  }
+  return @found;
+}
+
+# The name of {_x} or {'_x'} that subscripts a reference: after ->, after
+# another subscript or after $$object
+sub _private_key ($subscript) {
+  return undef if $subscript->start ne '{';
+  my $before = $subscript->sprevious_sibling // return undef;
+  return undef
+    if !($before eq '->' || $before->isa('PPI::Structure::Subscript'))
+    && !($before->isa('PPI::Token::Symbol')
+      && ($before->sprevious_sibling // '') eq '$');
+  my ($key) = $subscript->schildren;
+  $key = $key->schild(0) if $key && $key->isa('PPI::Statement');
+  return undef if !$key;
+  my $name = $key->isa('PPI::Token::Quote') ? $key->string : "$key";
+  return $name =~ /\A_\w+\z/ ? $name : undef;
+}
+
+# $self->{_x}: a package's own object. Entries below it are data of others.
+sub _is_own_entry ($subscript) {
+  my $arrow = $subscript->sprevious_sibling;
+  return $arrow eq '->' && ($arrow->sprevious_sibling // '') eq '$self';
+}
+
+# Own::Package->new and __PACKAGE__->new, in a package other than main also
+# $class->new, $package->new, $self->new and ref($self)->new. Constructors
+# of packages that are neither the SDK's nor the tests' are not judged.
+sub _is_own_invocant ($new, $package, $packages) {
+  my $arrow    = $new->sprevious_sibling;
+  my $invocant = $arrow && $arrow->sprevious_sibling;
+  return !!0 if !$invocant;
+  return !!1 if "$invocant" eq $package || $invocant eq '__PACKAGE__';
+  return !$packages->{"$invocant"} if $invocant->isa('PPI::Token::Word');
+  return !!0                       if $package eq 'main';
+  return !!1
+    if $invocant->isa('PPI::Structure::List')
+    && "$invocant" =~ /\A\(\s*\$self\s*\)\z/
+    && ($invocant->sprevious_sibling // '') eq 'ref';
+  return !!grep { "$invocant" eq $_ } '$class', '$package', '$self';
+}
+
+# The names with a leading underscore before => among the arguments, given
+# as list or as hash reference
+sub _private_arguments ($list) {
+  return () if !$list || !$list->isa('PPI::Structure::List');
+  my $expression = $list->schild(0) // return ();
+  my @children   = $expression->schildren;
+  if (@children == 1 && $children[0]->isa('PPI::Structure::Constructor')) {
+    $expression = $children[0]->schild(0) // return ();
+    @children   = $expression->schildren;
+  }
+  my @names;
+  for my $index (0 .. $#children - 1) {
+    my $child = $children[$index];
+    next if $children[$index + 1] ne '=>';
+    my $name
+      = $child->isa('PPI::Token::Quote') ? $child->string
+      : $child->isa('PPI::Token::Word')  ? "$child"
+      :                                    next;
+    push @names, $name if $name =~ /\A_\w/;
+  }
+  return @names;
 }
 
 sub _found ($file, $line, $name, $message) {

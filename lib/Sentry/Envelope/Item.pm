@@ -77,20 +77,20 @@ sub category ($self) {
 # count what they hold, batches their size as well, attachments their size
 sub quantities ($self) {
   my $type     = $self->item_type;
-  my $category = $self->category;
-  return ($category => $self->headers->{item_count} // 0)
+  my $category = $self->data_category;
+  return [$category, $self->headers->{item_count} // 0]
     if $self->has_type(Sentry::Internal::ItemType::SPAN);
   if ($type && $type->is_batch) {
     return (
-      $category                   => $self->headers->{item_count} // 0,
-      $type->byte_category->value => length $self->_bytes,
+      [$category,            $self->headers->{item_count} // 0],
+      [$type->byte_category, length $self->_bytes],
     );
   }
 
   # Empty attachments count, too
-  return ($category => length($self->_bytes) || 1)
+  return [$category, length($self->_bytes) || 1]
     if $self->has_type(Sentry::Internal::ItemType::ATTACHMENT);
-  return ($category => 1);
+  return [$category, 1];
 }
 
 sub _bytes ($self) {
@@ -189,9 +189,12 @@ C<Sentry::Internal::DataCategory>.
 
 =head2 quantities
 
-What a discarded item counts as in client reports: the spans of a span
-item, the logs or metrics of a batch and their size in bytes, the size in
-bytes of an attachment.
+  my @quantities = $item->quantities;    # ([$data_category, $quantity], ...)
+
+What a discarded item counts as in client reports, per
+C<Sentry::Internal::DataCategory>: the spans of a span item, the logs or
+metrics of a batch and their size in bytes, the size in bytes of an
+attachment.
 
 =head2 MAX_SPANS
 

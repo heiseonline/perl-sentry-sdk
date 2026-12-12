@@ -74,7 +74,7 @@ my %EXEMPT = (
     '$Dying'  => 'the process dies: nothing comes after',
   },
   'lib/Sentry/Internal/Random.pm' =>
-    { '$urandom' => CACHE, '$device' => CACHE },
+    { '$urandom' => CACHE, '$device' => CACHE, '$path' => TRANSIENT },
   'lib/Sentry/Internal/Release.pm'           => { '%Of_root' => CACHE },
   'lib/Sentry/Internal/Scope/Breadcrumbs.pm' => { '$Added'   => COUNTER },
   'lib/Sentry/Internal/Stacktrace.pm'        => {

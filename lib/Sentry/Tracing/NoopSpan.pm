@@ -47,6 +47,11 @@ sub start_untraced ($class, %args) {
   Sentry::Scope->get_client->before_start_root_span;
   return $class->new(%args)->start_in($isolation, $current, !!1);
 }
+# A span of the tree of $root that is not recorded
+sub in_tree_of ($class, $root) {
+  return $class->new(_root => $root, reason => $root->reason);
+}
+
 sub sampled      ($self) { !!0 }
 sub is_recording ($self) { !!0 }
 
@@ -171,6 +176,13 @@ Used by the SDK; not part of the public API, may change without notice.
 The recorded span an ignored span stands in for, the discard reason of
 the client reports, and whether the trace of a root passes on a negative
 sampling decision.
+
+=head2 in_tree_of
+
+  my $span = Sentry::Tracing::NoopSpan->in_tree_of($root);
+
+A span of the tree of C<$root> that is not recorded, with its discard
+reason.
 
 =head2 start_untraced
 

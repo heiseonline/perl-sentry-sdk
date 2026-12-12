@@ -207,7 +207,7 @@ describe 'Sentry::Test' => sub {
     my $sentry = Sentry::Test->start;
     Sentry::SDK->capture_message('hello');
     $sentry->transport->record_lost_event(BEFORE_SEND,
-      Sentry::Internal::DataCategory::ERROR->value);
+      Sentry::Internal::DataCategory::ERROR);
     $sentry->clear;
 
     is_deeply [

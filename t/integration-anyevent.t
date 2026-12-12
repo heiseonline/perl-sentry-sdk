@@ -33,7 +33,7 @@ sub with_client () {
   fresh_scopes();
   $integration = Sentry::Integration::AnyEvent->new;
   Sentry::Scope->get_global_scope->set_client(
-    Sentry::Client->new(_options => { integrations => [$integration] }));
+    Sentry::Client->new(options => { integrations => [$integration] }));
   return;
 }
 with_client();
@@ -369,7 +369,7 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
       my $send_due    = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
       my $client_with = sub ($interval) {
         Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-          _options => { batch_flush_interval => $interval }
+          options => { batch_flush_interval => $interval }
         ));
       };
 

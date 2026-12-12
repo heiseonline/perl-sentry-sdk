@@ -97,7 +97,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
     $transport = Mock::Sentry::Transport::HTTP->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
       transport => $transport,
-      _options  => { integrations => [$integration] }
+      options   => { integrations => [$integration] }
     ));
   };
 
@@ -244,7 +244,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
 
   it 'leaves callbacks alone with async_context disabled' => sub {
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _options => {
+      options => {
         integrations =>
           [Sentry::Integration::MojoIOLoop->new(async_context => 0)]
       }
@@ -261,7 +261,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
 
   it 'leaves callbacks alone when the client does not use it' => sub {
     Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { default_integrations => 0 }));
+      Sentry::Client->new(options => { default_integrations => 0 }));
 
     is_deeply seen_by_callbacks(
       1,
@@ -676,7 +676,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
     it 'with capture_errors disabled' => sub {
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
         transport => $transport,
-        _options  => {
+        options   => {
           integrations =>
             [Sentry::Integration::MojoIOLoop->new(capture_errors => 0)]
         }
@@ -690,7 +690,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
     it 'when the client does not use it' => sub {
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
         transport => $transport,
-        _options  => { default_integrations => 0 }
+        options   => { default_integrations => 0 }
       ));
 
       is_deeply [scalar $warnings_of_failing_timer->()->@*,
@@ -729,8 +729,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
     my $run_traced = sub ($child) {
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
         transport => $transport,
-        _options  =>
-          { integrations => [$integration], traces_sample_rate => 1 }
+        options   => { integrations => [$integration], traces_sample_rate => 1 }
       ));
       my $root = Sentry::Scope->get_current_scope->start_span(
         { name => 'job', parent_span => undef });
@@ -860,7 +859,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
           delivery => $sender,
           loop_delivery => $sender->loop,
         ),
-        _options => { integrations => [$integration] }
+        options => { integrations => [$integration] }
       ));
       my $hold = Sentry::Internal::Transport::Queue->hold;
       Sentry::Scope->get_current_scope->capture_message('held by the parent');

@@ -20,7 +20,7 @@ my $init = sub (%options) {
   fresh_scopes();
   $integration = Sentry::Integration::NetAmazonS3->new;
   Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-    _options => {
+    options => {
       integrations => [$integration, Sentry::Integration::LwpUserAgent->new],
       traces_sample_rate => 1,
       transport          => Sentry::Transport::Memory->new,

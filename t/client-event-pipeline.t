@@ -22,7 +22,7 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
     $transport = Mock::Sentry::Transport::HTTP->new;
     $client    = Sentry::Client->new(
       transport => $transport,
-      _options  => { default_integrations => 0 }
+      options   => { default_integrations => 0 }
     );
   };
 
@@ -59,7 +59,7 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
   it 'names the step dropping an event in the debug log' => sub {
     $client = Sentry::Client->new(
       transport => $transport,
-      _options  => { default_integrations => 0, sample_rate => 0 }
+      options   => { default_integrations => 0, sample_rate => 0 }
     );
 
     is_deeply $outcome->(sub { $client->capture_message('sampled out') }),
@@ -88,7 +88,7 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
       my @seen;
       $client = Sentry::Client->new(
         transport => $memory,
-        _options  => {
+        options   => {
           default_integrations => 0,
           release              => '1.0',
           before_send          => sub ($event, $) {
@@ -156,7 +156,7 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
   it 'does not take a message with attach_stacktrace for an error' => sub {
     $client = Sentry::Client->new(
       transport => $transport,
-      _options  => {
+      options   => {
         default_integrations => 0,
         attach_stacktrace    => 1,
         ignore_errors        => [qr/low stock/],

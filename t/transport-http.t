@@ -70,12 +70,13 @@ sub send_event ($transport, $event) {
 # $http sent
 sub discarded ($transport, $http) {
   my $reports = Sentry::Internal::Transport::ClientReports->new;
-  $reports->record($_->@{qw(reason category quantity)})
-    for map { $_->{payload}{discarded_events}->@* }
-    grep    { $_->{header}{type} eq 'client_report' }
-    map     { $_->{envelope}{items}->@* } $http->requests->@*;
-  $reports->record($_->@{qw(reason category quantity)})
-    for $transport->client_reports->discarded_events->@*;
+  $reports->record($_->{reason},
+    Sentry::Internal::DataCategory->parse($_->{category}),
+    $_->{quantity})
+    for (map { $_->{payload}{discarded_events}->@* }
+    grep { $_->{header}{type} eq 'client_report' }
+    map  { $_->{envelope}{items}->@* } $http->requests->@*),
+    $transport->client_reports->discarded_events->@*;
   return $reports->discarded_events;
 }
 
@@ -565,7 +566,7 @@ describe 'Sentry::Transport::Http' => sub {
       $http->next_response(response(status => 429));
       stderr_of { send_event($transport, {}) };
       $transport->record_lost_event(SAMPLE_RATE,
-        Sentry::Internal::DataCategory::ERROR->value);
+        Sentry::Internal::DataCategory::ERROR);
 
       my $other_http = Mock::Sentry::Delivery->new;
       my $other      = Sentry::Transport::Http->new(
@@ -758,7 +759,7 @@ describe 'Sentry::Transport::Http' => sub {
     before each => sub {
       $clock = Sentry::Test::Clock->freeze(EPOCH);
       $transport->record_lost_event(SAMPLE_RATE,
-        Sentry::Internal::DataCategory::ERROR->value, 2);
+        Sentry::Internal::DataCategory::ERROR, 2);
     };
 
     after each => sub { $clock->unfreeze };
@@ -769,7 +770,7 @@ describe 'Sentry::Transport::Http' => sub {
     it 'travel with the next envelope, then at most every 30 seconds' => sub {
       send_event($transport, {});
       $transport->record_lost_event(BEFORE_SEND,
-        Sentry::Internal::DataCategory::ERROR->value);
+        Sentry::Internal::DataCategory::ERROR);
       send_event($transport, {});
       $clock->advance(30);
       send_event($transport, {});
@@ -811,7 +812,7 @@ describe 'Sentry::Transport::Http' => sub {
     it 'go by the monotonic clock, with timestamps of the wall clock' => sub {
       send_event($transport, {});
       $transport->record_lost_event(SAMPLE_RATE,
-        Sentry::Internal::DataCategory::ERROR->value, 2);
+        Sentry::Internal::DataCategory::ERROR, 2);
       $clock->set_wall_clock(EPOCH - 3600)->advance(30);
       send_event($transport, {});
 
@@ -830,7 +831,7 @@ describe 'Sentry::Transport::Http' => sub {
       $http->next_response(response(rate_limits => '60::organization'));
       send_event($transport, {});
       $transport->record_lost_event(BEFORE_SEND,
-        Sentry::Internal::DataCategory::ERROR->value);
+        Sentry::Internal::DataCategory::ERROR);
       $transport->flush;
       $transport->flush;
 
@@ -869,7 +870,7 @@ describe 'Sentry::Transport::Http' => sub {
       my @discarded = map {
         my $transport = transport_with($http, send_client_reports => $_);
         $transport->record_lost_event(BEFORE_SEND,
-          Sentry::Internal::DataCategory::ERROR->value);
+          Sentry::Internal::DataCategory::ERROR);
         $http->next_response(network_error());
         stderr_of { send_event($transport, {}) };
         $transport->client_reports->discarded_events;
@@ -900,8 +901,7 @@ describe 'Sentry::Transport::Http' => sub {
   # discarded as internal_sdk_error
   describe 'when sending dies in the SDK' => sub {
     before each => sub {
-      stub('Sentry::Internal::Transport::Protocol',
-        '_encode', sub (@) { die "broken\n" });
+      stub('Sentry::Envelope', 'serialize', sub (@) { die "broken\n" });
     };
 
     it 'counts the envelope lost' => sub {

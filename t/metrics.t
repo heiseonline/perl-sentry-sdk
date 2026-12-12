@@ -6,7 +6,8 @@ use Local::Capture  qw(stderr_of);
 use Local::Recorded qw(discards);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Envelope::Item;
-use Sentry::Internal::JSON qw(decode_json encode_json false);
+use Sentry::Internal::DataCategory ();
+use Sentry::Internal::JSON         qw(decode_json encode_json false);
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test::Clock;
@@ -349,17 +350,20 @@ describe 'Sentry::SDK->metrics' => sub {
       sent_metrics;
       my ($item) = map { $_->items->@* } $transport->envelopes->@*;
 
-      is_deeply [$item->headers, $item->category, { $item->quantities }],
+      is_deeply [$item->headers, $item->category, [$item->quantities]],
       [
         {
           content_type => 'application/vnd.sentry.items.trace-metric+json',
           item_count   => 1
         },
         'trace_metric',
-        {
-          trace_metric      => 1,
-          trace_metric_byte => length encode_json($item->payload)
-        }
+        [
+          [Sentry::Internal::DataCategory::TRACE_METRIC, 1],
+          [
+            Sentry::Internal::DataCategory::TRACE_METRIC_BYTE,
+            length encode_json($item->payload)
+          ]
+        ]
       ];
     };
 };

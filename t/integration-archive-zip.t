@@ -25,7 +25,7 @@ sub with_client () {
   $integration = Sentry::Integration::ArchiveZip->new;
   $transport   = Sentry::Transport::Memory->new;
   Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-    _options => {
+    options => {
       integrations       => [$integration],
       traces_sample_rate => 1,
       transport          => $transport,

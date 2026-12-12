@@ -2,7 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Mock               qw(stub);
+use File::Temp                qw(tempfile);
+use Local::Capture            qw(stderr_of);
 use POSIX                     ();
 use Sentry::Internal::Process ();
 use Sentry::Internal::Random  qw(random random_bytes);
@@ -49,12 +50,48 @@ it 'reads /dev/urandom again once its descriptor is closed' => sub {
 };
 
 it 'random_bytes() falls back to rand() without /dev/urandom' => sub {
-  stub('Sentry::Internal::Random', '_urandom_bytes', sub (@) {undef});
-
-  my @bytes = map { srand 42; hex_of(random_bytes(8)) } 1 .. 2;
+  my @bytes = Sentry::Internal::Random::with_device(
+    '/nonexistent/urandom',
+    sub {
+      map { srand 42; hex_of(random_bytes(8)) } 1 .. 2;
+    }
+  );
 
   is_deeply [length $bytes[0], $bytes[0] eq $bytes[1]], [16, !!1];
 };
+
+it 'random_bytes() reads the device given' => sub {
+  my $file = device_of('abcdefgh');
+
+  is Sentry::Internal::Random::with_device($file, sub { random_bytes(8) }),
+    'abcdefgh';
+};
+
+it 'random_bytes() warns and falls back to rand() when the device runs dry' =>
+  sub {
+    my $file   = device_of('abc');
+    my $bytes  = '';
+    my $stderr = stderr_of {
+      $bytes
+      = Sentry::Internal::Random::with_device($file, sub { random_bytes(8) })
+    };
+
+    is_deeply [
+      length $bytes,
+      !!(
+        $stderr
+        =~ /\A\[Sentry::Random\] WARNING: Cannot read \Q$file\E, ids are predictable/
+      )
+    ],
+    [8, !!1];
+  };
+
+sub device_of ($content) {
+  my ($handle, $file) = tempfile(UNLINK => 1);
+  print {$handle} $content;
+  close $handle or die "$file: $!\n";
+  return $file;
+}
 
 sub in_child ($cb) {
   pipe my $reader, my $writer or die $!;

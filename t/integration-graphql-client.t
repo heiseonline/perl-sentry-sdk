@@ -13,6 +13,7 @@ use Local::HttpServer;
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Mock::Sentry::Transport::HTTP;
+use Sentry::Internal::Process ();
 use Sentry::Client;
 use Sentry::Integration::GraphQLClient;
 use Sentry::Integration::HttpTiny;
@@ -36,7 +37,6 @@ my @integrations = (
   Sentry::Integration::GraphQLClient->new,
   Sentry::Integration::HttpTiny->new
 );
-$_->setup_once for @integrations;
 
 use constant QUERY =>
   'query GetUser($id: ID!, $password: String) { user(id: $id) { name } }';
@@ -73,7 +73,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
     $transport = Mock::Sentry::Transport::HTTP->new;
     fresh_scopes(Sentry::Client->new(
       transport => $transport,
-      _options  => {
+      options   => {
         dsn                => 'https://public@o42.ingest.example.com/1',
         traces_sample_rate => 1,
         integrations       => [@integrations],
@@ -107,14 +107,16 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
     ];
   };
 
+  # A program just started, with the integrations installed
   before each => sub {
+    Sentry::Internal::Process->reset_for_tests;
+    $_->setup_once for @integrations;
     $clock = Sentry::Test::Clock->freeze(EPOCH);
     $init->();
   };
 
   after each => sub {
     fresh_scopes();
-    splice Sentry::Scope::get_global_event_processors()->@*, 0;
     $clock->unfreeze;
   };
 
@@ -878,7 +880,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
     it 'not to events of a client without the integration' => sub {
       my $other = Sentry::Client->new(
         transport => $transport,
-        _options  => {
+        options   => {
           dsn                   => 'https://public@o42.ingest.example.com/1',
           integrations          => [@integrations],
           disabled_integrations => ['Sentry::Integration::GraphQLClient'],
@@ -1061,7 +1063,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
     };
     my $error = $call->();
     Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { default_integrations => 0 }));
+      Sentry::Client->new(options => { default_integrations => 0 }));
 
     is_deeply [$error, $transport->events_sent], [$call->(), []];
   };

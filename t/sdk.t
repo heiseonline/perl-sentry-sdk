@@ -138,6 +138,7 @@ describe 'Sentry::SDK' => sub {
         _metadata                 => { custom => 1 },
       );
       Sentry::SDK->init(\%options);
+      my %default = default_options();
 
       is_deeply [
         \%options,
@@ -150,7 +151,7 @@ describe 'Sentry::SDK' => sub {
             _metadata                 => { custom => 1 }
           },
           ['example'],
-          { custom => 1, +{ default_options() }->{_metadata}->%* },
+          { custom => 1, $default{_metadata}->%* },
         ];
     };
 
@@ -682,7 +683,7 @@ describe 'Sentry::SDK' => sub {
 
   it 'add_breadcrumb() passes the hint to before_breadcrumb' => sub {
     bind_client(Sentry::Client->new(
-      _options => {
+      options => {
         before_breadcrumb => sub ($crumb, $hint) {
           return { $crumb->%*, hinted => $hint->{value} };
         }

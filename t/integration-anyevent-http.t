@@ -121,7 +121,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
     fresh_scopes();
     $integration = Sentry::Integration::AnyEventHTTP->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _options => {
+      options => {
         dsn                => 'https://public@o42.ingest.example.com/1',
         release            => '1.0',
         traces_sample_rate => 1,
@@ -515,7 +515,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
 
   it 'records nothing without the integration' => sub {
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _options => {
+      options => {
         default_integrations => 0,
         transport            => Sentry::Transport::Memory->new
       }

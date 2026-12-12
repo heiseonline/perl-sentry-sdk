@@ -2,7 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Scopes qw(fresh_scopes);
+use Local::Capture qw(stderr_of);
+use Local::Scopes  qw(fresh_scopes);
 use Sentry::Envelope;
 use Sentry::Internal::Event;
 use Sentry::Envelope::Item;
@@ -116,9 +117,9 @@ describe 'Sentry::Transport::Memory' => sub {
       Sentry::Envelope::Item->for_spans([{}, {}]));
     $transport->record_lost_envelope(SAMPLE_RATE, $spans);
     $transport->record_lost_event(BEFORE_SEND,
-      Sentry::Internal::DataCategory::ERROR->value);
+      Sentry::Internal::DataCategory::ERROR);
     $transport->record_lost_event(BEFORE_SEND,
-      Sentry::Internal::DataCategory::ERROR->value, 2);
+      Sentry::Internal::DataCategory::ERROR, 2);
 
     is_deeply $transport->discarded_events,
       [
@@ -127,11 +128,29 @@ describe 'Sentry::Transport::Memory' => sub {
       ];
   };
 
+  # As a transport of the application's gets them: strings
+  it
+    'takes the categories Sentry knows as strings, warns once about others' =>
+    sub {
+      my $stderr = stderr_of {
+        $transport->record_lost_event(BEFORE_SEND, 'error');
+        $transport->record_lost_event(BEFORE_SEND, 'errors', 2) for 1 .. 2;
+        $transport->record_lost_event(BEFORE_SEND, undef);
+      };
+
+      is_deeply [$transport->discarded_events, $stderr],
+      [
+        [{ reason => 'before_send', category => 'error', quantity => 1 }],
+        "[Sentry] WARNING: Ignoring discarded data of unknown category errors\n"
+        . "[Sentry] WARNING: Ignoring discarded data of unknown category undef\n"
+      ];
+    };
+
   it 'forgets everything on clear' => sub {
     $transport->send_envelope(
       Sentry::Internal::Event->from_hash({})->to_envelope(undef));
     $transport->record_lost_event(BEFORE_SEND,
-      Sentry::Internal::DataCategory::ERROR->value);
+      Sentry::Internal::DataCategory::ERROR);
     $transport->clear;
 
     is_deeply [$transport->envelopes, $transport->discarded_events], [[], []];

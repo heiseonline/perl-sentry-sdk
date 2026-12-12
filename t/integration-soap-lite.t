@@ -62,7 +62,7 @@ describe 'Sentry::Integration::SoapLite' => sub {
     my @integrations = map { $_->new } qw(Sentry::Integration::SoapLite
       Sentry::Integration::LwpUserAgent);
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _options => {
+      options => {
         integrations       => \@integrations,
         traces_sample_rate => 1,
         transport          => Sentry::Transport::Memory->new,

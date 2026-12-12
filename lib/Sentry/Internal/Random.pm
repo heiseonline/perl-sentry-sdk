@@ -7,7 +7,6 @@ use Sentry::Internal::Process ();
 
 our @EXPORT_OK = qw(random random_bytes);
 
-use constant _URANDOM     => '/dev/urandom';
 use constant _BYTE_VALUES => 256;
 use constant _STAT_RDEV   => 6;
 
@@ -43,18 +42,19 @@ sub random_bytes ($length) {
 # handle is kept: opening it per id costs more than the read. Systems without
 # /dev/urandom (Windows) get rand().
 {
+  my $path = '/dev/urandom';
   my $urandom;
   my $device;
 
   sub _urandom_bytes ($length) {
-    return undef if !-e _URANDOM;
+    return undef if !-e $path;
 
     # A second attempt for a handle closed behind our back (daemonizing).
     # Its descriptor may since belong to another file, e.g. /dev/null.
     for (1 .. 2) {
       undef $urandom if $urandom && !_is_device($urandom, $device);
       if (!$urandom) {
-        open $urandom, '<:raw', _URANDOM or last;    ## no critic (InputOutput::RequireBriefOpen)
+        open $urandom, '<:raw', $path or last;    ## no critic (InputOutput::RequireBriefOpen)
         $device = (stat $urandom)[_STAT_RDEV];
       }
 
@@ -64,9 +64,19 @@ sub random_bytes ($length) {
       undef $urandom;
     }
 
-    logger->warn('Cannot read ' . _URANDOM . ", ids are predictable: $!",
-      __PACKAGE__);
+    logger->warn("Cannot read $path, ids are predictable: $!", __PACKAGE__);
     return undef;
+  }
+
+  sub with_device ($other, $code) {
+    my @saved = ($path, $urandom, $device);
+    ($path, $urandom) = ($other, undef);
+    my @result;
+    my $ok    = eval { @result = $code->(); 1 };
+    my $error = $@;
+    ($path, $urandom, $device) = @saved;
+    die $error if !$ok;
+    return wantarray ? @result : $result[-1];
   }
 }
 
@@ -103,5 +113,16 @@ application is kept until then.
 Unpredictable bytes from F</dev/urandom>, or of C<rand> where there is
 none. Ids take theirs from L<Sentry::Internal::Id>, which tests can make
 reproducible.
+
+=head1 FOR TESTS
+
+=head2 with_device
+
+  my $bytes = Sentry::Internal::Random::with_device('/nonexistent', sub {
+    random_bytes(8);
+  });
+
+Runs the code with C<random_bytes> reading the given file instead of
+F</dev/urandom>, and returns what it returns.
 
 =cut
