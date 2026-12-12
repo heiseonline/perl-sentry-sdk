@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Fixture::CheckIn          ();
 use Local::Capture            qw(stderr_of);
 use Local::Scopes             qw(fresh_scopes);
 use Local::IncomingTrace      qw(HEAD_PUBLIC_KEY);
@@ -16,6 +17,10 @@ use Sentry::Transport::Memory;
 use Sentry::Internal::Process ();
 
 my $transport;
+
+# Where Fixture::CheckIn calls the SDK
+my $FIXTURE = $INC{'Fixture/CheckIn.pm'};
+use constant { CAPTURE_LINE => 10, MONITOR_LINE => 14 };
 
 # Item type and payload of each envelope, as JSON gets them
 sub sent () {
@@ -38,15 +43,15 @@ sub check_in (%payload) {
   ]];
 }
 
-# What the callback returns, and the reason of the warning naming the
-# line of the caller
-sub warns_at ($cb, $line = (caller)[2]) {
+# What the callback returns, and the reason of the warning naming line
+# $line of the fixture
+sub warns_at ($line, $cb) {
   Sentry::Internal::Process->reset_for_tests;
   my $result;
   my $stderr = stderr_of { $result = $cb->() };
   return [$result,
     $stderr =~ s/\A\[Sentry\] WARNING: Not sending the check-in: //r
-      =~ s/ at \Q${\ __FILE__}\E line $line\.\n\z//r];
+      =~ s/ at \Q$FIXTURE\E line $line\.\n\z//r];
 }
 
 describe 'Cron monitoring' => sub {
@@ -282,7 +287,11 @@ describe 'Cron monitoring' => sub {
         it $case => sub {
           my ($args, $message) = $cases{$case}->@*;
           is_deeply [
-            warns_at(sub { Sentry::SDK->capture_check_in($args->@*) }), sent
+            warns_at(
+              CAPTURE_LINE,
+              sub { Fixture::CheckIn::capture_check_in($args->@*) }
+            ),
+            sent
             ],
             [[undef, $message], []];
         };
@@ -301,21 +310,20 @@ describe 'Cron monitoring' => sub {
       # The monitor_config sent, and the warnings, naming the caller
       my $sent_with = sub ($config) {
         Sentry::Internal::Process->reset_for_tests;
+        my @check_in = (
+          { monitor_slug => 'a', status => Sentry::Internal::CheckIn::OK },
+          $config
+        );
         my $id;
-        my $line   = __LINE__ + 2;
-        my $stderr = stderr_of {
-          $id
-          = Sentry::SDK->capture_check_in(
-            { monitor_slug => 'a', status => Sentry::Internal::CheckIn::OK },
-            $config)
-        };
+        my $stderr
+        = stderr_of { $id = Fixture::CheckIn::capture_check_in(@check_in) };
         my $check_ins = sent;
         return [
           $check_ins->[0][0][1]{monitor_config},
           [
             map {
               s/\A\[Sentry\] WARNING: //r
-              =~ s/ at \Q${\ __FILE__}\E line $line\.\z//r
+              =~ s/ at \Q$FIXTURE\E line ${\ CAPTURE_LINE}\.\z//r
             } split /\n/,
             $stderr
           ],
@@ -523,21 +531,22 @@ describe 'Cron monitoring' => sub {
 
     it 'runs the code without check-ins if they are invalid' => sub {
       my $ran;
-      my $job  = sub { $ran = 1 };
-      my $line = __LINE__ + 2;
-      my $warned
-        = warns_at(sub { Sentry::SDK->monitor('', $job, $config) }, $line);
+      my $job    = sub { $ran = 1 };
+      my $warned = warns_at(MONITOR_LINE,
+        sub { Fixture::CheckIn::monitor('', $job, $config) });
 
       is_deeply [$warned, $ran, sent],
         [[1, 'A check-in needs a monitor_slug'], 1, []];
     };
 
     it 'dies without code to run' => sub {
-      my $line = __LINE__ + 1;
-      eval { Sentry::SDK->monitor('nightly', 'run') };
+      eval { Fixture::CheckIn::monitor('nightly', 'run') };
 
       is_deeply [$@, sent],
-        ["monitor needs a code reference at ${\ __FILE__} line $line.\n", []];
+        [
+          "monitor needs a code reference at $FIXTURE line ${\ MONITOR_LINE}.\n",
+          []
+        ];
     };
 
     # Setting the system's time while the code runs must not change it

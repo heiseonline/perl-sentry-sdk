@@ -3,6 +3,8 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Errno                       ();
+use File::Spec                  ();
+use Fixture::Instrumentation    ();
 use Local::Capture              qw(debug_log_of);
 use Local::Recorded             qw(attributes_of sent_spans start_root_span);
 use Local::Scopes               qw(fresh_scopes);
@@ -340,7 +342,6 @@ describe 'parent_span()' => sub {
       fresh_scopes(Sentry::SDK->get_client);
       my $instrumentation
       = Sentry::Instrumentation->new(origin => 'auto.test.orphans');
-      my @lines;
       my $log = debug_log_of {
         for my $span_context (
           { op => 'orphan.a' },
@@ -348,21 +349,23 @@ describe 'parent_span()' => sub {
           { op => 'orphan.b' },
           { op => 'orphan.a', origin => 'auto.test.b' }
         ) {
-          push @lines, __LINE__ + 1;
-          $instrumentation->in_span($span_context, sub ($) {1});
+          Fixture::Instrumentation::in_span($instrumentation, $span_context);
         }
       };
 
-      my $place = sub ($op, $origin, $line) {
+      my $place = sub ($op, $origin) {
         "[Sentry::Instrumentation] No parent span for op $op (origin $origin)"
-        . " at ${\ __FILE__} line $line in main::__ANON__:"
+        . ' at '
+        . File::Spec->abs2rel($INC{'Fixture/Instrumentation.pm'})
+        . ' line 8'
+        . ' in Fixture::Instrumentation::in_span:'
         . ' its spans are dropped; start a root span around such work';
       };
       is_deeply [grep {/No parent span/} split /\n/, $log],
       [
-        $place->('orphan.a', 'auto.test.orphans', $lines[0]),
-        $place->('orphan.b', 'auto.test.orphans', $lines[2]),
-        $place->('orphan.a', 'auto.test.b',       $lines[3]),
+        $place->('orphan.a', 'auto.test.orphans'),
+        $place->('orphan.b', 'auto.test.orphans'),
+        $place->('orphan.a', 'auto.test.b'),
       ];
     };
 
@@ -525,12 +528,14 @@ describe 'A call in a span of an integration' => sub {
   after each => sub { Sentry::Test->stop };
 
   it "croaks at the application's line, as without the SDK" => sub {
-    my $root  = start_root_span();
-    my $line  = __LINE__ + 1;
-    my $error = eval { My::Remote->new->fetch; 1 } ? undef : $@;
+    my $root = start_root_span();
+    my $error
+      = eval { Fixture::Instrumentation::fetch(My::Remote->new); 1 }
+      ? undef
+      : $@;
     $root->end;
 
-    is $error, "no answer at @{[ __FILE__ ]} line $line.\n";
+    is $error, "no answer at $INC{'Fixture/Instrumentation.pm'} line 12.\n";
   };
 };
 

@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Fixture::NetFTP;
 use File::Temp qw(tempdir);
 use Local::LineServer;
 use Local::Options  qw(with_options);
@@ -239,13 +240,15 @@ describe 'Sentry::Integration::NetFTP' => sub {
   };
 
   it 'croaks at the caller on wrong arguments, as without the SDK' => sub {
-    my $ftp   = $connect->();
-    my $line  = __LINE__ + 1;
-    my $error = eval { $ftp->cwd(1, 2); 1 } ? undef : $@;
+    my $ftp = $connect->();
+    my $error
+      = eval { Fixture::NetFTP::change_directory_wrongly($ftp); 1 }
+      ? undef
+      : $@;
 
     # The usage text differs between Net::FTP versions
     like $error,
-      qr{\Ausage: \$ftp->cwd\(.*\) at \Q${\ __FILE__}\E line $line\.\n\z};
+      qr{\Ausage: \$ftp->cwd\(.*\) at \Q$INC{'Fixture/NetFTP.pm'}\E line 9\.\n\z};
   };
 };
 

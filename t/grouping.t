@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Event qw(throw_frames throw_frame);
 use Local::Spec;
 
-use Local::Grouping::App;
+use Fixture::Grouping::App;
 use Local::Mock qw(spy);
 use Sentry::SDK;
 use Sentry::Test;
@@ -19,7 +19,7 @@ my $sentry;
 sub start (%options) {
   $sentry = Sentry::Test->start({
     dsn                => 'https://key@example.com/1',
-    project_root       => "$FindBin::RealBin/lib/Local/Grouping",
+    project_root       => "$FindBin::RealBin/lib/Fixture/Grouping",
     in_app_exclude     => ['main'],    # the test, run by a relative name
     traces_sample_rate => 0,
     %options,
@@ -47,7 +47,7 @@ describe 'Grouping' => sub {
   after each => sub { Sentry::Test->stop };
 
   it 'tells anonymous subroutines apart by their code' => sub {
-    Local::Grouping::App::anonymous_subs();
+    Fixture::Grouping::App::anonymous_subs();
 
     is_deeply fingerprints(),
       [
@@ -65,7 +65,7 @@ describe 'Grouping' => sub {
   };
 
   it 'tells blocks of Try::Tiny apart by their code' => sub {
-    Local::Grouping::App::try_blocks();
+    Fixture::Grouping::App::try_blocks();
 
     my $order   = 'try { die "order failed\n" } catch { capture($_) };';
     my $payment = 'try { die "payment failed\n" } catch { capture($_) };';
@@ -76,7 +76,7 @@ describe 'Grouping' => sub {
 
   it 'tells callbacks of Mojo::Promise apart by their code' => sub {
     return pass 'Mojolicious is not installed' if !has_mojolicious();
-    Local::Grouping::App::promise_callbacks();
+    Fixture::Grouping::App::promise_callbacks();
 
     my $outer = '$_->catch(\&capture)->wait for $order, $payment;';
     is_deeply fingerprints(),
@@ -96,7 +96,7 @@ describe 'Grouping' => sub {
 
   it 'tells callbacks of AnyEvent apart by their code' => sub {
     return pass 'AnyEvent is not installed' if !eval { require AnyEvent; 1 };
-    Local::Grouping::App::anyevent_callbacks();
+    Fixture::Grouping::App::anyevent_callbacks();
 
     my @outer = ('$done->recv;', 'eval { $callback->(); 1 } or capture($@);');
     is_deeply fingerprints(),
@@ -111,7 +111,7 @@ describe 'Grouping' => sub {
 
   # Like the source lines of the event
   it 'masks secrets in the lines' => sub {
-    Local::Grouping::App::hard_coded_secret();
+    Fixture::Grouping::App::hard_coded_secret();
 
     is_deeply fingerprints(),
       [[
@@ -124,7 +124,7 @@ describe 'Grouping' => sub {
   it 'leaves a fingerprint of the application alone' => sub {
     Sentry::SDK->with_scope(sub ($scope) {
       $scope->set_fingerprint(['expired']);
-      Local::Grouping::App::anonymous_subs();
+      Fixture::Grouping::App::anonymous_subs();
     });
 
     is_deeply fingerprints(), [['expired'], ['expired']];
@@ -132,21 +132,21 @@ describe 'Grouping' => sub {
 
   it 'can be left to Sentry' => sub {
     start(group_by_context_line => 0);
-    Local::Grouping::App::anonymous_subs();
+    Fixture::Grouping::App::anonymous_subs();
 
     is_deeply fingerprints(), [undef, undef];
   };
 
   it 'tells messages apart by the code they were captured at' => sub {
     start(attach_stacktrace => 1);
-    Local::Grouping::App::message();
+    Fixture::Grouping::App::message();
 
     is_deeply fingerprints(),
       [['{{ default }}', q{Sentry::SDK->capture_message('stock low');}]];
   };
 
   it 'leaves messages without stack trace alone' => sub {
-    Local::Grouping::App::message();
+    Fixture::Grouping::App::message();
 
     is_deeply fingerprints(), [undef];
   };
@@ -158,7 +158,7 @@ describe 'Grouping' => sub {
         return $event;
       }
     );
-    Local::Grouping::App::anonymous_subs();
+    Fixture::Grouping::App::anonymous_subs();
 
     is_deeply fingerprints(), [['mine'], ['mine']];
   };
@@ -171,7 +171,7 @@ describe 'Grouping' => sub {
         return $event;
       }
     );
-    Local::Grouping::App::anonymous_subs();
+    Fixture::Grouping::App::anonymous_subs();
 
     is_deeply fingerprints(), [undef, undef];
   };
@@ -197,7 +197,7 @@ describe 'Grouping' => sub {
 
     before each => sub {
       return if !has_mojolicious();
-      $t = Test::Mojo->new(Local::Grouping::App::mojolicious_app());
+      $t = Test::Mojo->new(Fixture::Grouping::App::mojolicious_app());
     };
 
     it 'tells route callbacks apart by their code' => sub {
@@ -251,7 +251,7 @@ describe 'Grouping' => sub {
 
       is_deeply functions(),
         [
-          map {"Local::Grouping::App::$_"} 'GET /orders/:id',
+          map {"Fixture::Grouping::App::$_"} 'GET /orders/:id',
           'ANY /payments',
           'GET /admin/users',
           'GET /old', 'GET /old', '_checkout',
@@ -287,7 +287,7 @@ describe 'Grouping' => sub {
       my ($under)
         = grep { $_->to_string eq '/admin' } $t->app->routes->children->@*;
       is Sub::Util::subname($under->to->{cb}),
-        'Local::Grouping::App::ANY /admin';
+        'Fixture::Grouping::App::ANY /admin';
     };
   };
 };

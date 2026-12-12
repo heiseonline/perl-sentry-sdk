@@ -3,9 +3,10 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::NeedsMojolicious;
 
-use Local::Event      qw(throw_frames);
-use Local::HttpStatus qw(HTTP_CREATED);
-use Local::Match      qw(is_matching timestamp);
+use Fixture::MojoUserAgent ();
+use Local::Event           qw(throw_frames);
+use Local::HttpStatus      qw(HTTP_CREATED);
+use Local::Match           qw(is_matching timestamp);
 use Local::Recorded
   qw(attributes_of http_attributes sent_spans start_root_span);
 use Local::Options qw(with_options);
@@ -49,11 +50,12 @@ sub sent_headers ($tx) {
   return $headers->%*;
 }
 
-# The line of this file the event's stack is innermost at
+# The function and line of the fixture the event's stack is innermost at
 sub sent_at ($event) {
   my ($frame)
-    = grep { $_->{filename} eq __FILE__ } reverse throw_frames($event)->@*;
-  return $frame && $frame->{lineno};
+    = grep { ($_->{module} // '') =~ /\AFixture::/ }
+    reverse throw_frames($event)->@*;
+  return $frame && [$frame->@{qw(function lineno)}];
 }
 
 describe 'Sentry::Integration::MojoUserAgent' => sub {
@@ -202,16 +204,18 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
   # Where the request was sent: a non-blocking one's response arrives in the
   # event loop, whose stack says nothing of the request
   it 'captures a failed request with the stack that sent it' => sub {
-    my $stop = sub (@) { Mojo::IOLoop->stop };
-    my @lines;
-    push @lines, __LINE__ + 1;
-    $ua->get($ua->server->url->path('/failing'));
-    push @lines, __LINE__ + 1;
-    $ua->get($ua->server->nb_url->path('/failing') => $stop);
+    my $stop             = sub (@) { Mojo::IOLoop->stop };
+    my $non_blocking_url = $ua->server->nb_url->path('/failing');
+    Fixture::MojoUserAgent::get($ua, $ua->server->url->path('/failing'));
+    Fixture::MojoUserAgent::get_non_blocking($ua, $non_blocking_url, $stop);
     Mojo::IOLoop->start;
 
     is_deeply [map { sent_at($_) }
-        Sentry::Scope->get_client->transport->events->@*], \@lines;
+        Sentry::Scope->get_client->transport->events->@*],
+      [
+        ['Fixture::MojoUserAgent::get',              9],
+        ['Fixture::MojoUserAgent::get_non_blocking', 14],
+      ];
   };
 
   # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:

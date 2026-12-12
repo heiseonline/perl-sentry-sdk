@@ -8,6 +8,7 @@ BEGIN {
 }
 
 use DBI;
+use Fixture::DBIxClass;
 use Local::Client   qw(init_db_client);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
@@ -308,7 +309,7 @@ describe 'Sentry::Integration::DBIxClass' => sub {
   };
 
   describe 'transactions' => sub {
-    my $file   = __FILE__;
+    my $file   = $INC{'Fixture/DBIxClass.pm'};
     my $UPDATE = 'UPDATE users SET name = name';
 
     # [op, name, origin, status, children] of each span below the one with
@@ -476,13 +477,12 @@ describe 'Sentry::Integration::DBIxClass' => sub {
         integrations         =>
           [Sentry::Integration::DBI->new, Sentry::Integration::DBIxClass->new],
       });
-      my ($error, $line);
+      my $error;
       Sentry::SDK->with_scope(sub ($scope) {
         my $root
           = Sentry::SDK->start_span({ name => 'job', parent_span => undef });
         try {
-          $line = __LINE__ + 1;
-          $schema->txn_do(\&Local::Schema::fail, $schema);
+          Fixture::DBIxClass::in_transaction($schema, \&Local::Schema::fail);
         } catch {
           $error = $_
         };
@@ -498,7 +498,7 @@ describe 'Sentry::Integration::DBIxClass' => sub {
         ]
         ],
         [
-          "{UNKNOWN}: failed at $file line $line\n",
+          "{UNKNOWN}: failed at $file line 8\n",
           [],
           [
             ['BEGIN', 'ok'], [$UPDATE, 'ok'], ['ROLLBACK', 'ok'],
@@ -515,21 +515,15 @@ describe 'Sentry::Integration::DBIxClass' => sub {
       my $users = $schema->resultset('User');
       my $jane  = { id => 1, name => 'jane' };
       $users->create($jane);
-      my ($line, $txn_line);
-      my $error = eval {
-        $line = __LINE__ + 1;
-        $users->create($jane);
-      } ? undef : "$@";
+      my $error
+        = eval { Fixture::DBIxClass::create($users, $jane) } ? undef : "$@";
       my $txn_error = eval {
-        $schema->txn_do(sub {
-          $txn_line = __LINE__ + 1;
-          $users->create($jane);
-        });
+        Fixture::DBIxClass::create_in_transaction($schema, $users, $jane);
       } ? undef : "$@";
 
       is_deeply [map {s/.*UNIQUE.* at (\S+ line \d+)\n\z/$1/sr} $error,
         $txn_error],
-        ["$file line $line", "$file line $txn_line"];
+        ["$file line 12", "$file line 16"];
     };
   };
 };

@@ -7,8 +7,9 @@ BEGIN {
     or Test::More::plan(skip_all => 'XML::LibXSLT is not installed');
 }
 
-use File::Temp      qw(tempdir);
-use Local::Recorded qw(recorded_spans);
+use Fixture::LibXSLT ();
+use File::Temp       qw(tempdir);
+use Local::Recorded  qw(recorded_spans);
 use Sentry::SDK;
 use Sentry::Test;
 
@@ -95,11 +96,13 @@ describe 'Sentry::Integration::LibXSLT' => sub {
 
   it 'marks failing transformations and leaves the error unchanged' => sub {
     my $stylesheet = $xslt->parse_stylesheet(document($xsl));
-    my $line       = __LINE__ + 2;
+    my $failing    = document('<fail/>');
     my $error
-      = eval { $stylesheet->transform(document('<fail/>')); 1 } ? undef : $@;
+      = eval { Fixture::LibXSLT::transform($stylesheet, $failing); 1 }
+      ? undef
+      : $@;
 
-    like $error, qr/stop.* at \Q${\ __FILE__}\E line $line\.?\n\z/s;
+    like $error, qr/stop.* at \Q$INC{'Fixture\/LibXSLT.pm'}\E line 9\.?\n\z/s;
     is_deeply recorded_spans(sub {
       eval { $stylesheet->transform(document('<fail/>')) };
       return;

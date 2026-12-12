@@ -2,11 +2,12 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Cwd        qw(getcwd);
-use File::Find ();
-use File::Path qw(make_path);
-use File::Spec ();
-use File::Temp qw(tempdir);
+use Cwd                 qw(getcwd);
+use File::Find          ();
+use File::Path          qw(make_path);
+use File::Spec          ();
+use File::Temp          qw(tempdir);
+use Fixture::Stacktrace ();
 use Sentry::Internal::AtExit;
 use Sentry::Internal::Guard;
 use Sentry::Internal::JSON qw(decode_json encode_json false true);
@@ -29,8 +30,6 @@ sub summary ($stacktrace) {
   return [map { [$_->module, $_->line, $_->function] } $stacktrace->frames->@*];
 }
 
-my $CALL_LINE;
-
 # The frames as sent, of an application in /app with libraries in /perl/lib
 sub payloads (@caller_frames) {
   my $stacktrace = Sentry::Internal::Stacktrace->new(
@@ -47,9 +46,6 @@ sub payloads (@caller_frames) {
 my $no_source
   = { pre_context => [], context_line => undef, post_context => [] };
 my $script = { filename => 'script', abs_path => '/app/script', %$no_source };
-
-sub inner_sub { return Sentry::Internal::Stacktrace->from_caller }
-sub outer_sub { $CALL_LINE = __LINE__; return inner_sub() }
 
 describe 'Sentry::Internal::Stacktrace' => sub {
   # Paths relative to the project root, or regexes
@@ -184,13 +180,12 @@ describe 'Sentry::Internal::Stacktrace' => sub {
     };
 
     it 'leaves out the frames of real eval blocks' => sub {
-      my $line;
-      my $stacktrace
-        = eval { $line = __LINE__; Sentry::Internal::Stacktrace->from_caller };
+      my $stacktrace = Fixture::Stacktrace::calls_from_caller_in_eval();
 
-      my $file = File::Spec->rel2abs(__FILE__);
-      is_deeply [grep { $_->abs_path eq $file && $_->line == $line }
-          $stacktrace->frames->@*], [];
+      my $file = File::Spec->rel2abs($INC{'Fixture/Stacktrace.pm'});
+      is_deeply [map { [$_->abs_path, $_->line, $_->function] }
+        grep { $_->abs_path eq $file } $stacktrace->frames->@*],
+        [[$file, 17, 'Fixture::Stacktrace::calls_from_caller_in_eval']];
     };
 
     # Sentry groups by module where a frame has one, else by the file's
@@ -1159,12 +1154,14 @@ describe 'Sentry::Internal::Stacktrace' => sub {
       my $anonymous = sub {1};
       Sentry::Internal::Stacktrace->name_anonymous_sub($anonymous,
         'GET /users/:id');
-      Sentry::Internal::Stacktrace->name_anonymous_sub(\&outer_sub, 'GET /');
-      Sentry::Internal::Stacktrace->name_anonymous_sub('main::outer_sub',
+      my $named = \&Fixture::Stacktrace::outer_sub;
+      Sentry::Internal::Stacktrace->name_anonymous_sub($named, 'GET /');
+      Sentry::Internal::Stacktrace->name_anonymous_sub(
+        'Fixture::Stacktrace::outer_sub',
         'GET /');
 
-      is_deeply [map { Sub::Util::subname($_) } $anonymous, \&outer_sub],
-        ['main::GET /users/:id', 'main::outer_sub'];
+      is_deeply [map { Sub::Util::subname($_) } $anonymous, $named],
+        ['main::GET /users/:id', 'Fixture::Stacktrace::outer_sub'];
     };
 
     it 'keeps the first name' => sub {
@@ -1178,10 +1175,13 @@ describe 'Sentry::Internal::Stacktrace' => sub {
 
   describe 'from_caller()' => sub {
     it 'starts at the place the calling subroutine was called' => sub {
-      my $innermost = outer_sub()->caller_frames->[0];
+      my $innermost = Fixture::Stacktrace::outer_sub()->caller_frames->[0];
 
       is_deeply [$innermost->@[0 .. 3]],
-        ['main', __FILE__, $CALL_LINE, 'main::inner_sub'];
+        [
+          'Fixture::Stacktrace', $INC{'Fixture/Stacktrace.pm'},
+          10,                    'Fixture::Stacktrace::inner_sub'
+        ];
     };
   };
 

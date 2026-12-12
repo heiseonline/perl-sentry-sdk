@@ -2,10 +2,11 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture  qw(capture);
-use IPC::Cmd        ();
-use IPC::Open2      qw(open2);
-use IPC::Open3      qw(open3);
+use Local::Capture      qw(capture);
+use IPC::Cmd            ();
+use IPC::Open2          qw(open2);
+use Fixture::Subprocess ();
+use IPC::Open3          qw(open3);
 use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
@@ -173,12 +174,10 @@ describe 'IPC::Open3' => sub {
   };
 
   it "croaks at the application's call if the program cannot be run" => sub {
-    my $open3 = sub { open3(my $in, my $out, undef, '/nonexistent/program') };
-    my $line  = __LINE__ - 1;
-    my $error = eval { $open3->(); 1 } ? undef : $@;
+    my $error = eval { Fixture::Subprocess::open3_missing(); 1 } ? undef : $@;
 
     like $error,
-      qr/\Aopen3: exec of \/nonexistent\/program failed: .* at \Q${\ __FILE__}\E line $line\.\n\z/;
+      qr/\Aopen3: exec of \/nonexistent\/program failed: .* at \Q$INC{'Fixture\/Subprocess.pm'}\E line 11\.\n\z/;
   };
 };
 

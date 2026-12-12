@@ -6,10 +6,11 @@ use Local::Spec;
 use Local::Options qw(with_options);
 use Local::NeedsMojolicious;
 
-use Local::Capture    qw(stderr_of);
-use Local::Match      qw(anything is_matching timestamp);
-use Local::Mock       qw(spy stub);
-use Local::HttpStatus qw(HTTP_CREATED HTTP_INTERNAL_SERVER_ERROR HTTP_OK);
+use Fixture::Mojolicious ();
+use Local::Capture       qw(stderr_of);
+use Local::Match         qw(anything is_matching timestamp);
+use Local::Mock          qw(spy stub);
+use Local::HttpStatus    qw(HTTP_CREATED HTTP_INTERNAL_SERVER_ERROR HTTP_OK);
 use IO::Select;
 use IO::Socket::IP;
 use Mock::Sentry::Delivery;
@@ -42,6 +43,7 @@ my $slow_started;
   use Mojo::UserAgent;
 
   sub startup ($self) {
+    my @fixture = (namespace => 'Fixture', controller => 'mojolicious');
     $self->plugin(
       'SentrySDK',
       {
@@ -53,15 +55,7 @@ my $slow_started;
     );
 
     $self->hook(
-      before_dispatch => sub ($c) {
-        my $path = $c->req->url->path->to_string;
-        $MyApp::HOOK_DIE_LINE = __LINE__ + 1;
-        die 'hook boom' if $path eq '/hook-dies';
-        Sentry::SDK->get_isolation_scope->set_transaction_name('GET My::Page')
-          if $path eq '/renamed-in-hook';
-        Sentry::SDK->add_breadcrumb({ category => 'hook', message => $path });
-      }
-    );
+      before_dispatch => Fixture::Mojolicious::before_dispatch_hook());
 
     # Rendering the exception page fails as well: the exception escapes
     # Mojolicious and reaches the reactor of the server
@@ -77,11 +71,12 @@ my $slow_started;
     $self->routes->get('/renamed-in-hook')->to('foo#index');
     $self->routes->get('/renamed-dies')->to('foo#renamed_dies');
     $self->routes->get('/delayed')->to('foo#delayed');
-    $self->routes->get('/throws')->to('foo#throws');
+    $self->routes->get('/throws')->to(@fixture, action => 'throws');
     $self->routes->get('/error-page-repeats')->to('foo#error_page_repeats');
-    $self->routes->get('/error-page-fails')->to('foo#error_page_fails');
+    $self->routes->get('/error-page-fails')
+      ->to(@fixture, action => 'error_page_fails');
     $self->routes->get('/error-page-fails-alike/:kind')
-      ->to('foo#error_page_fails_alike');
+      ->to(@fixture, action => 'error_page_fails_alike');
     $self->routes->get('/captures-and-replies')->to('foo#captures_and_replies');
     $self->routes->get('/dies-constant')->to('foo#dies_constant');
     $self->routes->get('/replies-constant')->to('foo#replies_constant');
@@ -126,7 +121,7 @@ my $slow_started;
       }
     )->get('/:id')->to('foo#adds_breadcrumb');
     $self->routes->get('/adds-breadcrumb')->to('foo#adds_breadcrumb');
-    my $route = $self->routes->get('/dies')->to(controller => 'foo');
+    my $route = $self->routes->get('/dies')->to(@fixture);
     $route->get('')->to(action => 'dies');
     $route->get('/nested/:foo')->to(action => 'dies');
   }
@@ -266,49 +261,11 @@ my $slow_started;
     );
   }
 
-  our ($DIE_LINE, $THROW_LINE);
-
-  sub dies ($self) {
-    my $order_id = 42;
-    $DIE_LINE = __LINE__ + 1;
-    die 'boom';
-  }
-
-  sub throws ($self) {
-    $THROW_LINE = __LINE__ + 1;
-    Mojo::Exception->throw('thrown');
-  }
-
-  our ($ERROR_PAGE_DIE_LINE, $ERROR_PAGE_FAILS_DIE_LINE);
-
   # The same failure again, e.g. of a layout both pages use
   sub error_page_repeats ($self) {
     my $look_up_session = sub { die 'unknown session' };
     $self->stash(error_page_fails => $look_up_session);
     $look_up_session->();
-  }
-
-  # The same message, thrown at another place
-  our %UNAVAILABLE_LINE;
-
-  sub error_page_fails_alike ($self) {
-    my $kind = $self->param('kind');
-    $self->stash(error_page_fails => sub { unavailable_in_page($kind) });
-    unavailable_in_action($kind);
-  }
-
-  sub unavailable_in_action ($kind) {
-    $UNAVAILABLE_LINE{action} = __LINE__ + 1;
-    $kind eq 'string'
-      ? die "unavailable\n"
-      : Mojo::Exception->throw('unavailable');
-  }
-
-  sub unavailable_in_page ($kind) {
-    $UNAVAILABLE_LINE{page} = __LINE__ + 1;
-    $kind eq 'string'
-      ? die "unavailable\n"
-      : Mojo::Exception->throw('unavailable');
   }
 
   # Long-lived, as in a constant
@@ -327,17 +284,6 @@ my $slow_started;
     my $look_up_session = sub { die 'unknown session' };
     $self->stash(error_page_fails => $look_up_session);
     eval { $look_up_session->(); 1 } or $self->reply->exception($@);
-  }
-
-  sub error_page_fails ($self) {
-    $self->stash(
-      error_page_fails => sub {
-        $ERROR_PAGE_DIE_LINE = __LINE__ + 1;
-        die 'error page failed';
-      }
-    );
-    $ERROR_PAGE_FAILS_DIE_LINE = __LINE__ + 1;
-    die 'boom';
   }
 }
 
@@ -485,8 +431,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     $vars{'$self'} =~ s/\(0x\w+\)\z//;
     is_deeply [$innermost->{function}, \%vars],
       [
-        'MyApp::Controller::Foo::dies',
-        { '$order_id' => 42, '$self' => 'MyApp::Controller::Foo=HASH' }
+        'Fixture::Mojolicious::dies',
+        { '$order_id' => 42, '$self' => 'Fixture::Mojolicious=HASH' }
       ];
   };
 
@@ -544,7 +490,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     is_deeply [map { [$_->{name}, $_->{attributes}{'code.function.name'}] }
         root_spans($http->requests)->@*],
       [
-        ['GET /dies/nested/:foo', 'MyApp::Controller::Foo::dies'],
+        ['GET /dies/nested/:foo', 'Fixture::Mojolicious::dies'],
         ['GET /bridged',          'MyApp::Controller::Foo::adds_breadcrumb'],
         ['GET /named-callback',   'MyApp::status'],
         ['GET /pong',             undef],
@@ -662,12 +608,9 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
           ['Mojo::Exception', 'thrown',    'Mojo::Exception'],
         ],
         [
-          ['MyApp::Controller::Foo::dies', $MyApp::Controller::Foo::DIE_LINE],
-          ['MyApp::__ANON__',              $MyApp::HOOK_DIE_LINE],
-          [
-            'MyApp::Controller::Foo::throws',
-            $MyApp::Controller::Foo::THROW_LINE
-          ],
+          ['Fixture::Mojolicious::dies',     23],
+          ['Fixture::Mojolicious::__ANON__', 14],
+          ['Fixture::Mojolicious::throws',   27],
         ],
       ];
   };
@@ -727,20 +670,14 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
             value       => 'boom',
             mechanism   => $in_request,
             transaction => 'GET /error-page-fails',
-            throw_frame => [
-              'MyApp::Controller::Foo::error_page_fails',
-              $MyApp::Controller::Foo::ERROR_PAGE_FAILS_DIE_LINE
-            ],
+            throw_frame => ['Fixture::Mojolicious::error_page_fails', 55],
           },
           {
             type        => 'Error',
             value       => 'error page failed',
             mechanism   => $in_reactor,
             transaction => 'GET /error-page-fails',
-            throw_frame => [
-              'MyApp::Controller::Foo::__ANON__',
-              $MyApp::Controller::Foo::ERROR_PAGE_DIE_LINE
-            ],
+            throw_frame => ['Fixture::Mojolicious::__ANON__', 52],
           },
         ];
     };
@@ -754,8 +691,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
             mechanism   => $mechanism,
             transaction => 'GET /error-page-fails-alike/:kind',
             throw_frame => [
-              "MyApp::Controller::Foo::unavailable_in_$where",
-              $MyApp::Controller::Foo::UNAVAILABLE_LINE{$where}
+              "Fixture::Mojolicious::unavailable_in_$where",
+              { action => 38, page => 44 }->{$where}
             ],
           };
         };

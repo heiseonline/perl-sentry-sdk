@@ -7,6 +7,7 @@ use Local::NeedsMojolicious;
 use File::Temp qw(tempdir);
 use Mojo::Template;
 use Mojolicious;
+use Fixture::MojoTemplateFrames ();
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 
@@ -23,17 +24,6 @@ for my $name (keys %templates) {
 }
 
 my $transport;
-my (%THROW_LINE, %HELPER_LINE);
-
-{
-
-  package My::Error;
-  sub new ($class) { bless {}, $class }
-
-  package My::Shop;
-  sub fail_with_object { $THROW_LINE{object} = __LINE__; die My::Error->new }
-  sub fail_with_string { $THROW_LINE{string} = __LINE__; die "no stock\n" }
-}
 
 # The in-app frames of the events of failed renders by the same app (which
 # caches the compiled template), from the template on
@@ -41,12 +31,7 @@ sub frames_of_renders ($template, $renders = 1) {
   my $app = Mojolicious->new;
   $app->log->level('fatal');
   $app->renderer->paths([$template_dir]);
-  $app->helper(fail_with_object =>
-      sub ($c) { $HELPER_LINE{object} = __LINE__; My::Shop::fail_with_object() }
-  );
-  $app->helper(fail_with_string =>
-      sub ($c) { $HELPER_LINE{string} = __LINE__; My::Shop::fail_with_string() }
-  );
+  Fixture::MojoTemplateFrames::add_helpers($app);
 
   $transport->clear;
   for (1 .. $renders) {
@@ -64,11 +49,20 @@ sub _from_template ($template, $exception) {
   return [map { [$_->@{qw(module function lineno)}] } @frames];
 }
 
+# The lines of Fixture::MojoTemplateFrames: the helper's call, the throw
+my %Fixture_lines = (object => [11, 27], string => [16, 28]);
+
 sub frames_from_template ($kind) {
+  my ($helper_line, $throw_line) = $Fixture_lines{$kind}->@*;
+  my $shop = 'Fixture::MojoTemplateFrames::Shop';
   return [
-    ["$kind.html.ep", undef,                       2],
-    [undef,           'main::__ANON__',            $HELPER_LINE{$kind}],
-    ['My::Shop',      "My::Shop::fail_with_$kind", $THROW_LINE{$kind}],
+    ["$kind.html.ep", undef, 2],
+    [
+      'Fixture::MojoTemplateFrames',
+      'Fixture::MojoTemplateFrames::__ANON__',
+      $helper_line
+    ],
+    [$shop, "${shop}::fail_with_$kind", $throw_line],
   ];
 }
 

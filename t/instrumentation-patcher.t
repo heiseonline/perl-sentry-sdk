@@ -6,15 +6,16 @@ use Sentry::Instrumentation::Patcher qw(when_loaded);
 
 # Local::Spec exports its own around()
 sub patch_around { Sentry::Instrumentation::Patcher::around(@_) }
-use Local::Capture               qw(stderr_of);
-use Local::Scopes                qw(fresh_scopes);
-use List::Util                   ();
-use Sentry::Scope                ();
-use Sentry::SDK                  ();
-use Sentry::Internal::Stacktrace ();
-use Sub::Util                    ();
-use Sentry::Transport::Memory    ();
-use Sentry::Internal::Process    ();
+use Fixture::InstrumentationPatcher ();
+use Local::Capture                  qw(stderr_of);
+use Local::Scopes                   qw(fresh_scopes);
+use List::Util                      ();
+use Sentry::Scope                   ();
+use Sentry::SDK                     ();
+use Sentry::Internal::Stacktrace    ();
+use Sub::Util                       ();
+use Sentry::Transport::Memory       ();
+use Sentry::Internal::Process       ();
 
 {
 
@@ -55,6 +56,9 @@ use Sentry::Internal::Process    ();
   Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
   sub wrapper ($orig, @args) { return $orig->(@args) }
 }
+
+# Where Fixture::InstrumentationPatcher calls the clients
+my $FIXTURE = $INC{'Fixture/InstrumentationPatcher.pm'};
 
 describe 'Sentry::Instrumentation::Patcher' => sub {
   after each => sub { Sentry::Internal::Process->reset_for_tests };
@@ -155,19 +159,21 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     it 'keeps croak of modules calling their own wrapped methods' => sub {
       patch_around('My::Client', 'dispatch', \&My::Integration::wrapper);
 
-      my $line  = __LINE__ + 1;
-      my $error = eval { My::Client->new->command } // $@;
+      my $error
+        = eval { Fixture::InstrumentationPatcher::command(My::Client->new) }
+        // $@;
 
-      is $error, "failed at @{[__FILE__]} line $line.\n";
+      is $error, "failed at $FIXTURE line 8.\n";
     };
 
     it 'keeps croak of methods subclasses call' => sub {
       patch_around('My::Client', 'dispatch', \&My::Integration::wrapper);
 
-      my $line  = __LINE__ + 1;
-      my $error = eval { My::SubClient->new->serve } // $@;
+      my $error
+        = eval { Fixture::InstrumentationPatcher::serve(My::SubClient->new) }
+        // $@;
 
-      is $error, "failed at @{[__FILE__]} line $line.\n";
+      is $error, "failed at $FIXTURE line 12.\n";
     };
 
     # The subroutines on the stack name the place of an error, as

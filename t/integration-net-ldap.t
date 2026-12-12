@@ -6,6 +6,8 @@ BEGIN {
   plan skip_all => 'Net::LDAP not installed' if !eval { require Net::LDAP; 1 };
 }
 
+use File::Spec ();
+use Fixture::NetLDAP;
 use Local::FakeServer;
 use Local::Mock     qw(stub);
 use Local::Client   qw(init_db_client);
@@ -160,16 +162,15 @@ describe 'Sentry::Integration::NetLDAP' => sub {
 
   it 'names the code of slow operations' => sub {
     client(enable_db_query_source => 1, db_query_source_threshold_ms => 0);
-    my $line = __LINE__ + 1;
-    $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
+    Fixture::NetLDAP::find_user($ldap, 'jane');
 
     my %data = attributes_of((children($span))[0])->%*;
     my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
     is_deeply \%code,
       {
-        'code.file.path'     => 't/integration-net-ldap.t',
-        'code.line.number'   => $line,
-        'code.function.name' => 'main::__ANON__',
+        'code.file.path'     => File::Spec->abs2rel($INC{'Fixture/NetLDAP.pm'}),
+        'code.line.number'   => 9,
+        'code.function.name' => 'Fixture::NetLDAP::find_user',
       };
   };
 

@@ -15,6 +15,17 @@ reset registered there (`xt/author/module-state.t` checks it). Tests start
 from a fresh program with `Sentry::Internal::Process->reset_for_tests`,
 never by resetting single modules.
 
+Code whose lines or source a test asserts (what dies, warns, croaks at its
+caller or captures, the calls a span's code location names, and the frames
+and source lines around them) lives in a fixture file under
+`t/lib/Fixture/`: modules `Fixture::<Topic>`, scripts, templates and other
+files below `t/lib/Fixture/<Topic>/`. A test about the main program runs a
+fixture script as one. Tests assert the fixture's lines and source
+literally; whoever changes a fixture adjusts the tests asserting it.
+Fixtures keep their layout (`xt/author/tidy.t` skips them), so adding a
+line to a test or reformatting it shifts nothing asserted. Tests do not
+measure lines with `__LINE__` (`xt/author/line-numbers.t`).
+
 What a test gives the SDK uses the SDK's constants and enums, so that a
 renamed or misspelled value fails at compile time:
 

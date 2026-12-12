@@ -2,6 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use File::Spec                         ();
+use Fixture::InstrumentationHttpClient ();
 use Local::Recorded      qw(breadcrumbs sent_spans start_root_span);
 use Local::Match         qw(is_matching anything);
 use Sentry::Client::NoOp ();
@@ -228,7 +230,7 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
   # asynchronous client arrives in the event loop, without that code)
   describe 'request source' => sub {
     # The code.* attributes of the span of a request whose response took
-    # $seconds, and the line the request started at
+    # $seconds
     my $source = sub ($seconds, %options) {
       my $how = delete $options{how} // {};
       start({ traces_sample_rate => 1, %options });
@@ -236,8 +238,11 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
       my $span
         = Sentry::SDK->start_span({ name => 'GET https://example.com/a' });
       my $http    = http();
-      my $line    = __LINE__ + 1;
-      my $request = $http->request(GET => 'https://example.com/a', $how->%*);
+      my $request = Fixture::InstrumentationHttpClient::request(
+        $http,
+        GET => 'https://example.com/a',
+        $how->%*
+      );
       $clock->advance($seconds);
       $http->record_response($span, $request, status => 200);
       $span->end;
@@ -245,17 +250,16 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
       my ($sent) = grep { $_->{span_id} eq $span->span_id } sent_spans()->@*;
       my %attributes = $sent->{attributes}->%*;
       return { map { ($_ => $attributes{$_}) }
-        grep {/^code\./} keys %attributes }, $line;
+        grep {/^code\./} keys %attributes };
     };
 
     it 'names the code that sent a slow request' => sub {
-      my ($attributes, $line) = $source->(0.2);
-
-      is_deeply $attributes,
+      is_deeply $source->(0.2),
         {
-          'code.file.path'     => 't/instrumentation-http-client.t',
-          'code.line.number'   => $line,
-          'code.function.name' => 'main::__ANON__',
+          'code.file.path' =>
+          File::Spec->abs2rel($INC{'Fixture/InstrumentationHttpClient.pm'}),
+          'code.line.number'   => 8,
+          'code.function.name' => 'Fixture::InstrumentationHttpClient::request',
         };
     };
 
