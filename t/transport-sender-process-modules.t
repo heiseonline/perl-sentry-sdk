@@ -33,6 +33,7 @@ use constant SENTRY_MODULES => [
     Internal/Deadline
     Internal/Enum
     Internal/HttpStatus
+    Internal/HttpTiny
     Internal/ItemType
     Internal/JSON
     Internal/Logger
