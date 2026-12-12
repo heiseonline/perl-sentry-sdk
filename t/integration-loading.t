@@ -8,6 +8,7 @@ use Local::Capture                         qw(capture);
 use Local::Mock                            qw(stub stub_env);
 use Sentry::Internal::Client::Integrations ();
 use Sentry::Internal::Integration          ();
+use Sentry::Options                        ();
 
 # Integrations are loaded once the application loads a module they
 # instrument. Most examples run in a perl of their own: this test has
@@ -321,9 +322,12 @@ describe 'Sentry::Internal::Client::Integrations' => sub {
   it 'has the mod_perl integration under mod_perl only' => sub {
     my @classes = map {
       stub_env(MOD_PERL => $_);
-      [grep { $_ eq 'Sentry::Integration::ModPerl' }
-        map { ref $_ }
-          Sentry::Internal::Client::Integrations->from_options({})->all];
+      [
+        grep { $_ eq 'Sentry::Integration::ModPerl' }
+        map  { ref $_ } Sentry::Internal::Client::Integrations->from_options(
+          Sentry::Options->new
+        )->all
+      ];
     } 'mod_perl/2.0.12', undef;
 
     is_deeply \@classes, [['Sentry::Integration::ModPerl'], []];

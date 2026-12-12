@@ -24,7 +24,7 @@ sub distribution ($self, @args) {
   return _capture(distribution => @args);
 }
 
-# Wrong arguments are reported (see Sentry::Client->capture_metric),
+# Wrong arguments are reported (see capture_metric of the client core),
 # recording a metric must not die
 sub _capture ($type, $name = undef, $value = undef, $options = {}, @extra) {
   # Sending a full batch must not change them

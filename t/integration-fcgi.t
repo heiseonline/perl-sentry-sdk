@@ -190,8 +190,11 @@ sub serve_cgi_fast ($socket, $count) {
 # What was sent: events, and the spans of span envelopes one by one, the
 # root spans (of requests) as root_span
 sub summaries () {
-  return [map { $_->{type} eq 'span' ? span_summaries($_) : event_summary($_) }
-      sent->@*];
+  return [map { summaries_of($_) } sent->@*];
+}
+
+sub summaries_of ($sent) {
+  return $sent->{type} eq 'span' ? span_summaries($sent) : event_summary($sent);
 }
 
 sub event_summary ($sent) {
@@ -1022,6 +1025,75 @@ describe 'Sentry::Integration::FCGI' => sub {
         'after the response',
         ['event',     'GET My::App#hello', undef, { id => 'jane' }],
         ['root_span', 'GET My::App#hello', 'ok',  { id => 'jane' }],
+      ];
+    };
+
+  # An application loop as frameworks around CGI::Application run it: an
+  # application object per request, its failures caught and answered with
+  # a 500, %ENV restored after each request, the SDK initialized by the
+  # plugin in the first one. The request began without client: what its
+  # end does (its logs, its span) needs the client init made meanwhile.
+  it 'ends the request that initialized the SDK with the client of init' =>
+    sub {
+      my ($pid, $port) = start_worker(
+        2,
+        sub ($socket, $count) {
+          local $ENV{FCGI_SOCKET_PATH} = undef;
+          my %process_env = %ENV;
+          CGI::Fast->file_handles({ fcgi_input_file_handle => \*STDIN });
+          $CGI::Fast::Ext_Request
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \%ENV, $socket);
+          while ($count-- && (my $q = CGI::Fast->new)) {
+            Try::Tiny::try { My::App->new(QUERY => $q)->run }
+            Try::Tiny::catch { print "Status: 500\r\n\r\nfailed" };
+            %ENV = %process_env;
+          }
+          $CGI::Fast::Ext_Request->Finish;
+        },
+        init_in_request => sub ($options) {
+          require CGI::Application::Plugin::Sentry;
+          My::App->add_callback(
+            init => sub ($c, @) {
+              $c->param(sentry_options => $options);
+            }
+          );
+          My::App->add_callback(
+            prerun => sub ($c, @) {
+              Sentry::SDK->logger->info('run mode ' . $c->get_current_runmode);
+            }
+          );
+        },
+      );
+      my ($failed) = fastcgi_request(
+        $port, %request,
+        REQUEST_URI  => '/app.fcgi?rm=dies',
+        QUERY_STRING => 'rm=dies'
+      );
+      my ($hello) = fastcgi_request($port, %request);
+      waitpid $pid, 0;
+
+      # The logs of a request are sent as it ends, before the next one
+      is_deeply [
+        $failed =~ /(Status: 500|failed)/g,
+        $hello  =~ /(hello)\z/,
+        map {
+          my $sent = $_;
+          $sent->{type} eq 'log'
+          ? [log => map { $_->{body} } $sent->{body}{items}->@*]
+          : map { [$_->@{qw(type name status)}] }
+          summaries_of($sent)
+        } sent->@*
+      ],
+      [
+        'Status: 500',
+        'failed',
+        'hello',
+        ['event',     'GET My::App#dies', undef],
+        ['root_span', 'GET My::App#dies', 'error'],
+        [log => 'run mode dies'],
+        ['event',     'GET My::App#hello', undef],
+        ['root_span', 'GET My::App#hello', 'ok'],
+        [log => 'run mode hello'],
       ];
     };
 

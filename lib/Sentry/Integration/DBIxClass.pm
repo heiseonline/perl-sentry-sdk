@@ -3,9 +3,9 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Scalar::Util                     qw(blessed);
 use Sentry::Instrumentation          qw(guarded);
+use Sentry::Instrumentation::Db      ();
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Integration::DBI         ();
-use Sentry::Scope                    ();
 use Sub::Util                        qw(subname);
 
 # The statements of DBIx::Class are recorded by the DBI integration; this
@@ -43,10 +43,11 @@ sub install ($self) {
       'DBIx::Class::Storage::DBI',
       'DBIx::Class::Storage::DBI',
       $method,
-      sub ($integration, $orig, $storage, @args) {
+      sub ($integration, $context, $orig, $storage, @args) {
         ## no critic (Variables::ProhibitLocalVars, Variables::ProhibitPackageVars)
-        local $Sentry::Integration::DBI::Context = guarded(
-          sub { $integration->_context($args[$SOURCE_INDEX{$method}]) });
+        local $Sentry::Integration::DBI::Context = guarded(sub {
+          $integration->_span_context_of($args[$SOURCE_INDEX{$method}]);
+        });
         ## use critic
         return $orig->($storage, @args);
       }
@@ -59,9 +60,9 @@ sub install ($self) {
     'DBIx::Class::Storage',
     'DBIx::Class::Storage',
     'txn_do',
-    sub ($integration, $orig, $storage, @args) {
+    sub ($integration, $context, $orig, $storage, @args) {
       my $dbh = guarded(sub { _connected_dbh($storage) });
-      return $integration->instrumentation->in_active_span(
+      return $integration->instrumentation($context)->in_active_span(
         {
           op          => 'db.sql.transaction',
           description => _code_name($args[0]) // 'txn_do',
@@ -77,12 +78,11 @@ sub install ($self) {
       'DBIx::Class::Storage',
       'DBIx::Class::Storage',
       $method,
-      sub ($integration, $orig, $storage, @args) {
+      sub ($integration, $context, $orig, $storage, @args) {
         my $code = sub { $orig->($storage, @args) };
 
         # Recorded like the statements, by the DBI integration
-        my $dbi = Sentry::Scope->get_client->get_integration(
-          'Sentry::Integration::DBI');
+        my $dbi = $context->integration('Sentry::Integration::DBI');
         my $dbh = guarded(sub { _connected_dbh($storage) });
         return $code->() if !$dbi || !$dbh;
 
@@ -93,7 +93,7 @@ sub install ($self) {
         local $Sentry::Integration::DBI::Context
           = { origin => $integration->origin };
         ## use critic
-        return $dbi->record_operation($dbh, $operation, $code,
+        return $dbi->record_operation($context, $dbh, $operation, $code,
           defined $name ? "$operation $name" : $operation);
       }
     );
@@ -128,12 +128,12 @@ sub incompatibility ($self, $module) {
     map { ['DBIx::Class::Storage', $_] } qw(_svp_generate_name savepoints));
 }
 
-sub _context ($self, $ident) {
+sub _span_context_of ($self, $ident) {
   my $source = _source($ident) or return undef;
   my $table  = $source->name;
   return {
     origin => $self->origin,
-    data   => $self->instrumentation->span_data(collection => $table),
+    data   => Sentry::Instrumentation::Db->span_data(collection => $table),
   };
 }
 

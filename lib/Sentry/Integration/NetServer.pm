@@ -3,8 +3,6 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use Sentry::Scope ();
-
 # The parent of a preforking Net::Server (e.g. Starman's master) serves no
 # requests: without this, what it logs would wait for its exit. Its loop
 # calls idle_loop_hook whenever a child reports or check_for_waiting
@@ -14,8 +12,8 @@ sub install ($self) {
     'Net::Server::PreForkSimple',
     'Net::Server::PreForkSimple',
     'idle_loop_hook',
-    sub ($integration, $orig, @args) {
-      guarded(sub { Sentry::Scope->get_client->send_due });
+    sub ($integration, $context, $orig, @args) {
+      guarded(sub { $context->core->send_due });
       return $orig->(@args);
     }
   );
@@ -26,8 +24,8 @@ sub install ($self) {
     'Net::Server',
     'Net::Server',
     'pre_fork_hook',
-    sub ($integration, $orig, @args) {
-      guarded(sub { Sentry::Scope->get_client->disconnect });
+    sub ($integration, $context, $orig, @args) {
+      guarded(sub { $context->core->disconnect });
       return $orig->(@args);
     }
   );
@@ -52,7 +50,7 @@ Enabled by default. The parent process of a preforking L<Net::Server>
 on them, e.g. the master of L<Starman> with C<--preload-app>) serves no
 requests, so the logs and metrics it buffers would be sent only when it
 exits. The integration sends them from the parent's loop once they are
-due (see L<Sentry::Client/send_due>). Before each fork, it closes the
+due. Before each fork, it closes the
 connection the parent opened, which each child would keep a copy of.
 
 The loop calls C<idle_loop_hook> whenever a child reports and otherwise

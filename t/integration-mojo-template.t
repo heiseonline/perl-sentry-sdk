@@ -9,8 +9,9 @@ use Local::Mock qw(stub);
 use Mojo::Exception;
 use Mojo::Template;
 use Mojolicious;
-use File::Spec            ();
-use Fixture::MojoTemplate ();
+use File::Spec                      ();
+use Fixture::MojoTemplate           ();
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Internal::Exception;
 use Sentry::Internal::JSON qw(decode_json encode_json true);
@@ -111,11 +112,13 @@ sub template_frames_of_render (@rendering) {
 describe 'Sentry::Integration::MojoTemplate' => sub {
   my $integration;
 
-  before each => sub {
-    fresh_scopes();
+  # A client using an instance configured by %args. The wrappers are
+  # installed once; each call asks the client for its instance.
+  my $use_integration = sub (%args) {
     $integration = Sentry::Integration::MojoTemplate->new(
       tracing        => 1,
       fix_stacktrace => 1,
+      %args,
     );
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
       options => {
@@ -124,7 +127,11 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
         transport          => Sentry::Transport::Memory->new,
       }
     ));
+  };
 
+  before each => sub {
+    fresh_scopes();
+    $use_integration->();
     $integration->setup_once;
   };
 
@@ -147,7 +154,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
           sent_spans()->@*
       ],
       $output,
-      Sentry::Scope->get_client->transport->discarded_events
+      Sentry::Internal::Client::Cores->current->transport->discarded_events
       ],
       [
         # The root span is not sent: it has not ended
@@ -384,7 +391,6 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   for my $name ('template "foo.html.ep"',
     'template "foo.html.ep" from DATA section') {
     it "fixes the stack trace of $name" => sub {
-      $integration->fix_stacktrace(1);
       my $scope = Sentry::Scope->get_current_scope;
       my $span  = start_root_span();
 
@@ -476,7 +482,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   };
 
   it 'does not fix stacktrace when fix_stacktrace is false' => sub {
-    $integration->fix_stacktrace(0);
+    $use_integration->(fix_stacktrace => 0);
     my $scope = Sentry::Scope->get_current_scope;
     my $span  = start_root_span();
 

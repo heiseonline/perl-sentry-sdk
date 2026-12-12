@@ -1,6 +1,7 @@
 package Sentry::Internal::Tracing::SpanStart;
 use Sentry::Internal::Base;
 
+use Sentry::Internal::Client::Cores               ();
 use Sentry::Internal::Logger                      qw(logger);
 use Sentry::Internal::Tracing::HealthChecks       qw(is_health_check);
 use Sentry::Internal::Tracing::IgnoreSpans        ();
@@ -21,9 +22,13 @@ use Sentry::Tracing::Span                         ();
 # and those of traces not sampled are not recorded.
 #
 # Sentry::Scope is loaded already: it calls this.
-sub start ($scope, $options) {
+#
+# $client: of the call starting it (an integration's, see
+# Sentry::Internal::CallContext), whose options decide (e.g. ignore_spans)
+# and which sends it, even if it ends after the application changed
+# clients
+sub start ($scope, $options, $client = Sentry::Scope->get_client) {
   my %options = $options->%*;
-  my $client  = Sentry::Scope->get_client;
   my $parent
     = exists $options{parent_span}
     ? delete $options{parent_span}
@@ -43,7 +48,8 @@ sub start ($scope, $options) {
     ? _child_span($client, $parent, $name, $attributes)
     : _root_span($client, $name, $attributes, %internal);
   $span->set_attributes($attributes)->add_links($links) if $span->is_recording;
-  return $span->start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
+  return $span->started_by($client)
+    ->start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
 }
 
 # A span ignored stands in for its parent
@@ -56,8 +62,10 @@ sub standing_parent ($parent) {
 # $parent (whose standing_parent does not record), started without
 # describing it. It records nothing, counts as discarded when it ends and
 # passes the trace on, as any span of the tree.
-sub start_unrecorded ($scope, $parent, $active) {
+sub start_unrecorded ($scope, $parent, $active,
+  $client = Sentry::Scope->get_client) {
   return _unrecorded_child($parent)
+    ->started_by($client)
     ->start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
 }
 
@@ -81,7 +89,8 @@ sub _child_span ($client, $parent, $name, $attributes) {
 # %internal: propagation_context (the trace of an integration's unit of
 # work) and sampling_context (for traces_sampler)
 sub _root_span ($client, $name, $attributes, %internal) {
-  $client->before_start_root_span;
+  my $core = Sentry::Internal::Client::Cores->of($client);
+  $core->before_start_root_span;
   my $propagation = $internal{propagation_context};
   my $isolation   = Sentry::Scope->get_isolation_scope;
   $propagation //= $isolation->propagation_context
@@ -113,7 +122,7 @@ sub _root_span ($client, $name, $attributes, %internal) {
     attributes          => $attributes,
     propagation_context => $propagation,
     sampling_context    => $internal{sampling_context},
-    downsample_factor   => $client->downsample_factor,
+    downsample_factor   => $core->downsample_factor,
   );
 
   $propagation->adopt_sampling_decision(\%decision);
@@ -145,11 +154,11 @@ sub _root_span ($client, $name, $attributes, %internal) {
 # /users/up for GET /users/:name) is dropped as well.
 sub ignores_root_span ($options, $name, $attributes) {
   return _is_ignored($options, $name, $attributes)
-    || (!$options->{trace_health_checks} && is_health_check($name));
+    || (!$options->trace_health_checks && is_health_check($name));
 }
 
 sub _is_ignored ($options, $name, $attributes) {
-  my $patterns = $options->{ignore_spans};
+  my $patterns = $options->ignore_spans;
   return
        $patterns
     && $patterns->@*

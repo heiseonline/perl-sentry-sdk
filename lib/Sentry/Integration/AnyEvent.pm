@@ -7,13 +7,13 @@ use Hash::Util::FieldHash            qw(fieldhash);
 use List::Util                       qw(min pairmap);
 use Scalar::Util                     ();
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Scope                    ();
+use Sentry::Internal::CallContext    ();
 use Sentry::Scope::Context           ();
 
 sub origin ($self) {'auto.function.anyevent'}
 
 # Seconds between two checks for buffered data that is due
-has send_due_interval => (is => 'rw', default => 5);
+has send_due_interval => (default => 5);
 
 # One per process, as setup_once runs once: not owned by the integration,
 # which goes with its client when the SDK is initialized again
@@ -104,14 +104,16 @@ sub _send_due_while_waiting ($self) {
 
 # Armed again after each check, as the client and with it its
 # batch_flush_interval may change: shorter batches must not wait for $max
-sub check_due_after ($max, $new_timer) {
-  my $batches = Sentry::Scope->get_client->get_options->{batch_flush_interval};
+sub check_due_after ($max, $new_timer,
+  $context = Sentry::Internal::CallContext->current) {
+  my $batches = $context->options->batch_flush_interval;
   my $timer   = $new_timer->(
     min($max, $batches // $max),
     0,
     sub {
-      guarded(sub { Sentry::Scope->get_client->send_due });
-      check_due_after($max, $new_timer);
+      my $now = Sentry::Internal::CallContext->current;
+      guarded(sub { $now->core->send_due });
+      check_due_after($max, $new_timer, $now);
     }
   );
 
@@ -166,11 +168,11 @@ sub _restore_wrappers () {
   return;
 }
 
-sub _with_bound_callbacks ($integration, $orig, @args) {
+sub _with_bound_callbacks ($integration, $context, $orig, @args) {
   return $orig->(map { _bind($_) } @args);
 }
 
-sub _with_bound_watcher ($integration, $orig, @args) {
+sub _with_bound_watcher ($integration, $context, $orig, @args) {
   return $orig->(@args) if _registered_by_anyevent();
   return $orig->(map { _bind($_) } @args);
 }
@@ -189,12 +191,12 @@ sub _registered_by_anyevent () {
   return !!0;
 }
 
-sub _with_bound_last ($integration, $orig, @args) {
+sub _with_bound_last ($integration, $context, $orig, @args) {
   $args[-1] = _bind($args[-1]) if @args > 1;
   return $orig->(@args);
 }
 
-sub _with_kept_callbacks ($integration, $orig, @args) {
+sub _with_kept_callbacks ($integration, $context, $orig, @args) {
   my @bound = map { _bind_kept($_) } @args;
   return
     wantarray
@@ -203,7 +205,7 @@ sub _with_kept_callbacks ($integration, $orig, @args) {
 }
 
 # AnyEvent::Handle->new(on_read => $cb, connect => [...], ...)
-sub _new_handle ($integration, $orig, $class, @args) {
+sub _new_handle ($integration, $context, $orig, $class, @args) {
   return $orig->($class, @args) if @args % 2;
   return $orig->($class,
     pairmap { ($a, $a =~ /\Aon_/ ? _bind_kept($b) : $b) } @args);
@@ -281,7 +283,7 @@ those of the call; others can be bound with L<Sentry::Scope/"bind_scopes">.
 
 While the loop waits, the integration checks every 5 seconds (or every
 L<Sentry::SDK/"batch_flush_interval"> if shorter) for buffered data that
-is due (see L<Sentry::Client/"send_due">): the ended sessions of
+is due: the ended sessions of
 requests, logs and metrics, which a process waiting for requests (Twiggy)
 would otherwise keep until its next request or its exit. Its timer keeps
 no loop running (C<EV::run> returns once the application's watchers are

@@ -7,6 +7,7 @@ use version 0.77                             ();
 use Sentry::Internal::AtExit                 ();
 use Sentry::Internal::CheckIn                ();
 use Sentry::Internal::CheckIn::MonitorConfig ();
+use Sentry::Internal::Client::Cores          ();
 use Sentry::Internal::Client::Integrations   ();
 use Sentry::Internal::Clock                  ();
 use Sentry::Env                              ();
@@ -53,8 +54,9 @@ sub init ($package, $given_options = {}) {
     },
   });
 
-  my $client = ($options->{dsn} || $options->{transport})
+  my $client = ($options->dsn || $options->transport)
     && !_held_back($options) ? _new_client($options) : undef;
+  my $core     = $client && Sentry::Internal::Client::Cores->of($client);
   my $global   = Sentry::Scope->get_global_scope;
   my $previous = $global->client;
   $global->set_client($client);
@@ -75,18 +77,18 @@ sub init ($package, $given_options = {}) {
   })
     if defined $trace;
 
-  $client->setup_integrations    if $client;
+  $core->setup_integrations      if $client;
   Sentry::Uwe->join_in($options) if $client;
 
   # The session of the program. A program serving requests has none, also
-  # if found out only later (see Sentry::Client->capture_session); one
+  # if found out only later (see capture_session of the core); one
   # initialized during a request (e.g. under mod_perl) would replace the
   # session of the request.
   if ( $client
-    && $options->{auto_session_tracking}
+    && $options->auto_session_tracking
     && !Sentry::Internal::Runtime->is_web_application) {
-    $client->continue_application_session(Sentry::Scope->get_isolation_scope,
-      $previous);
+    $core->continue_application_session(Sentry::Scope->get_isolation_scope,
+      Sentry::Internal::Client::Cores->of($previous));
   }
 
   # An empty DSN turns the SDK off on purpose
@@ -116,7 +118,7 @@ sub init ($package, $given_options = {}) {
     return Sentry::Internal::Try::try_catch(
       sub { Sentry::Client->new(options => $options) },
       sub ($error) {
-        my $transport = $options->{transport};
+        my $transport = $options->transport;
         chomp(my $message = "Sentry::SDK sends nothing: $error");
         Sentry::Internal::Logger::logger()->warn($message)
           if !$warned{ ref $transport || $transport // '' }++;
@@ -142,7 +144,7 @@ sub init ($package, $given_options = {}) {
 
   sub _held_back ($options) {
     return !!0
-      if $options->{transport}
+      if $options->transport
       || !$options->is_test_run
       || $options->parsed_dsn->is_on_loopback;
     my $logger = Sentry::Internal::Logger::logger();
@@ -500,12 +502,13 @@ sub start_session ($package) {
   return Sentry::Internal::Logger::logger()
     ->log('A web application has no session of its own')
     if Sentry::Internal::Runtime->is_web_application;
-  Sentry::Scope->get_client->start_session(Sentry::Scope->get_isolation_scope);
+  Sentry::Internal::Client::Cores->current->start_session(
+    Sentry::Scope->get_isolation_scope);
   return;
 }
 
 sub end_session ($package) {
-  Sentry::Scope->get_client->end_application_session;
+  Sentry::Internal::Client::Cores->current->end_application_session;
   return;
 }
 
@@ -524,7 +527,8 @@ Sentry::Internal::AtExit->register(
   Sentry::Internal::AtExit::END_SESSIONS,
   'Sentry::SDK session',
   sub {
-    Sentry::Scope->get_global_scope->client->end_application_session;
+    Sentry::Internal::Client::Cores->of(
+      Sentry::Scope->get_global_scope->client)->end_application_session;
   }
 );
 Sentry::Internal::AtExit->register(
@@ -708,7 +712,7 @@ has ended (e.g. as a request ends), once it holds 1000 spans or about
 1 MB, and all of it once its oldest span has waited
 L</batch_flush_interval> (5 seconds by default). Perl has no flusher
 thread: the interval is checked whenever a span ends and where
-integrations wait for work (see L<Sentry::Client/"send_due">), and
+integrations wait for work, and
 L</flush> and L</close> (also at exit) send what is left. An envelope carries spans of one trace only, with
 its dynamic sampling context frozen when they are sent, and at most 1000
 spans and about 1 MB: Relay rejects all spans of an envelope beyond its
@@ -1319,8 +1323,7 @@ uncaught exception, which ends it at once; it counts the errors captured
 meanwhile. Its state is sent as C<session> items: its start a minute
 after it began (by then a program serving requests has told so), and from
 then on with each event that changes it, and at exit (or by L</close>).
-The SDK has no timer: event loops send the start while they wait (see
-L<Sentry::Client/"send_due">), else the next event or L</flush> does. A
+The SDK has no timer: event loops send the start while they wait, else the next event or L</flush> does. A
 crash goes with the event of the exception at once: both arrive, also if
 sending at exit fails. Sentry takes no update of a session that started
 more than five days before, so the session of a long-running program (a

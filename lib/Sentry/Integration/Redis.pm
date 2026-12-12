@@ -8,7 +8,6 @@ use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
 use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port ttl);
-use Sentry::DataScrubber                     ();
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
 use Sentry::Internal::Clock                  ();
 use Sentry::Internal::Guard                  ();
@@ -102,10 +101,12 @@ sub install ($self) {
     $self->patch(
       $client, $client,
       '__std_cmd',
-      sub ($integration, $orig, $redis, $command, @args) {
+      sub ($integration, $context, $orig, $redis, $command, @args) {
         my $cb = _callback(\@args);
         my ($name, @words) = split /_/, uc $command;
-        return $integration->_command($client, $redis, $name, [@words, @args],
+        my $db = $integration->instrumentation($context);
+        return $integration->_command($db, $client, $redis, $name,
+          [@words, @args],
           $cb, sub (@cb) { $orig->($redis, $command, @args, @cb) });
       }
     );
@@ -114,10 +115,11 @@ sub install ($self) {
     for my $method (qw(info keys)) {
       $self->patch(
         $client, $client, $method,
-        sub ($integration, $orig, $redis, @args) {
+        sub ($integration, $context, $orig, $redis, @args) {
           my $cb = _callback(\@args);
-          return $integration->_command($client, $redis, uc $method, \@args,
-            $cb, sub (@cb) { $orig->($redis, @args, @cb) },
+          my $db = $integration->instrumentation($context);
+          return $integration->_command($db, $client, $redis, uc $method,
+            \@args, $cb, sub (@cb) { $orig->($redis, @args, @cb) },
             \&_dies_on_error);
         }
       );
@@ -158,17 +160,16 @@ sub _callback ($args) {
   return $args->@* && ref $args->[-1] eq 'CODE' ? pop $args->@* : undef;
 }
 
-sub _command ($self, $client, $redis, $name, $args, $cb, $call,
+sub _command ($self, $db, $client, $redis, $name, $args, $cb, $call,
   $reply_of = $CLIENT{$client}{reply}) {
-  my $instrumentation = $self->instrumentation;
-  my $parent          = $instrumentation->parent_span;
+  my $parent = $db->parent_span;
 
   # Commands may be sent by the thousand: described only for what records
   # them
   my $command = ($parent || $self->breadcrumbs) && guarded(sub {
     my $described
-      = $self->_describe($client, $redis, $name, $args, !!$parent);
-    $self->instrumentation->add_breadcrumb({
+      = $self->_describe($db, $client, $redis, $name, $args, !!$parent);
+    $db->add_breadcrumb({
       type     => 'query',
       category => 'redis',
       message  => $described->{query},
@@ -182,14 +183,14 @@ sub _command ($self, $client, $redis, $name, $args, $cb, $call,
   });
   return $cb ? $call->($cb) : $call->() if !$parent || !$command;
 
-  return $self->_send_non_blocking($command, $parent, $cb, $call) if $cb;
+  return $self->_send_non_blocking($db, $command, $parent, $cb, $call) if $cb;
 
-  return $self->_send($command, $call, $reply_of)
+  return $self->_send($db, $command, $call, $reply_of)
     if defined wantarray || !$command->{cache};
 
   # Redis returns its reply alike in void and scalar context; without it,
   # the cache span could not tell whether it hit or wrote
-  my $reply = $self->_send($command, $call, $reply_of);
+  my $reply = $self->_send($db, $command, $call, $reply_of);
   return;
 }
 
@@ -197,13 +198,13 @@ sub _command ($self, $client, $redis, $name, $args, $cb, $call,
 # (sending died, the connection was lost and the client dropped its
 # callbacks, the client went away before reading the replies) ends them as
 # failed when it is freed.
-sub _send_non_blocking ($self, $command, $parent, $cb, $call) {
-  my $on_reply = guarded(sub { $self->_start($command, $parent, $cb) });
+sub _send_non_blocking ($self, $db, $command, $parent, $cb, $call) {
+  my $on_reply = guarded(sub { $self->_start($db, $command, $parent, $cb) });
   return $call->($on_reply // $cb);
 }
 
 # A blocking command
-sub _send ($self, $command, $call, $reply_of) {
+sub _send ($self, $db, $command, $call, $reply_of) {
   my ($name, $args, $cache) = $command->@{qw(name args cache)};
   my $want = wantarray;
   my $send = sub ($span) { $call->() };
@@ -213,14 +214,12 @@ sub _send ($self, $command, $call, $reply_of) {
     $span->set_status(Sentry::Internal::SpanStatus::ERROR)
       if $span && defined $reply_error;
   };
-  return $self->instrumentation->in_span($command->{db}, $send, $on_db_finish)
-    if !$cache;
+  return $db->in_span($command->{db}, $send, $on_db_finish) if !$cache;
 
-  return $self->instrumentation->in_span(
+  return $db->in_span(
     $cache,
     sub ($cache_span) {
-      $self->instrumentation->in_child_span($cache_span, $command->{db},
-        $send, $on_db_finish);
+      $db->in_child_span($cache_span, $command->{db}, $send, $on_db_finish);
     },
     sub ($span, $error, @result) {
       return if !$span;
@@ -235,11 +234,10 @@ sub _send ($self, $command, $call, $reply_of) {
 
 # A non-blocking command: its spans end when the reply arrives. Returns
 # the callback ending them.
-sub _start ($self, $command, $parent, $cb) {
-  my $cache_span = $command->{cache}
-    && $self->instrumentation->start_child_span($parent, $command->{cache});
-  my $db_span = $self->instrumentation->start_child_span($cache_span || $parent,
-    $command->{db});
+sub _start ($self, $db, $command, $parent, $cb) {
+  my $cache_span
+    = $command->{cache} && $db->start_child_span($parent, $command->{cache});
+  my $db_span = $db->start_child_span($cache_span || $parent, $command->{db});
 
   my $finish = sub ($failed, $reply = undef) {
     _set_cache_data($cache_span, $command->{name}, $command->{args}, $failed,
@@ -261,7 +259,7 @@ sub _start ($self, $command, $parent, $cb) {
 
 # The command's name, arguments and description, and with $spans the span
 # contexts
-sub _describe ($self, $client, $redis, $name, $args, $spans) {
+sub _describe ($self, $db, $client, $redis, $name, $args, $spans) {
   if ($CONTAINER{$name} && $args->@*) {
     my ($subcommand, @rest) = $args->@*;
     ($name, $args) = ("$name " . uc($subcommand // ''), \@rest);
@@ -269,7 +267,7 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
   # Without send_default_pii, the query is parameterized and not scrubbed:
   # Spec: foundations/data-scrubbing/#parameterization-in-the-sdk
   my $parameterized = _safe_command($name, $args, \&parameterize_key);
-  my $as_is = !Sentry::DataScrubber->from_current_client->send_default_pii;
+  my $as_is         = !$db->context->options->send_default_pii;
   my $query
     = $as_is ? $parameterized : _safe_command($name, $args, sub ($key) {$key});
   my %command
@@ -283,7 +281,7 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
     op          => 'db.query',
     description => $parameterized,
     data        => {
-      $self->instrumentation->span_data(
+      $db->span_data(
         system    => 'redis',
         driver    => $client,
         operation => $name,
@@ -300,10 +298,15 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
   my @keys     = !$op ? () : $MULTI_KEY{$name} ? $args->@* : $args->[0];
   my $prefixes = $self->cache_prefixes;
   $command{cache} = {
-    cache_span_context($op, \@keys, $as_is ? () : %text,
+    cache_span_context(
+      $db->scrubber,
+      $op,
+      \@keys,
+      $as_is ? () : %text,
       defined $host
       ? ('network.peer.address' => $host, 'network.peer.port' => $port)
-      : ())->%*,
+      : ()
+    )->%*,
     parameterized => $as_is ? \%text : {},
     }
     if any {

@@ -15,7 +15,7 @@ use constant {
 # of the global scope, which all events carry. Once per process, also if
 # init runs again.
 sub join_in ($class, $options) {
-  return if !$options->{debug};
+  return if !$options->debug;
   my (undef, undef, undef, $day, $month)
     = localtime Sentry::Internal::Clock::now();
   return if $month != APRIL || $day != 1;

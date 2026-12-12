@@ -21,17 +21,20 @@ sub protocol ($self) {
 sub op ($self) { $self->protocol . '.client' }
 
 # Records the connection (new) and the given methods of $class, a Net::Cmd
-# client: $methods->{$name} = { describe => sub ($name, $client, @args)
-# {...}, breadcrumb => $bool }, described by their name without describe. A method fails if it leaves an error code (4xx,
-# 5xx), as Net::Cmd->ok tells.
+# client: $methods->{$name} = { describe => sub ($instrumentation, $name,
+# $client, @args) {...}, breadcrumb => $bool }, described by their name
+# without describe. describe gets the instrumentation of the call: what it
+# shows depends on the options of its client. A method fails if it leaves
+# an error code (4xx, 5xx), as Net::Cmd->ok tells.
 sub record_client ($self, $class, $methods) {
 
   # Connecting includes the greeting, and the hello of Net::SMTP. The
   # client knows the host it got connected to.
   $self->patch(
     $class, $class, 'new',
-    sub ($integration, $orig, $package, @args) {
+    sub ($integration, $context, $orig, $package, @args) {
       return $integration->_in_command_span(
+        $integration->instrumentation($context),
         description => 'connect',
         server      => sub { _connect_data(@args) },
         call        => sub { $orig->($package, @args) },
@@ -46,11 +49,13 @@ sub record_client ($self, $class, $methods) {
     my $method = $methods->{$name};
     $self->patch(
       $class, $class, $name,
-      sub ($integration, $orig, $client, @args) {
+      sub ($integration, $context, $orig, $client, @args) {
+        my $instrumentation = $integration->instrumentation($context);
         return $integration->_in_command_span(
+          $instrumentation,
           description => sub {
             my $describe = $method->{describe} or return $name;
-            return $describe->($name, $client, @args);
+            return $describe->($instrumentation, $name, $client, @args);
           },
           server     => sub { _server_data($client) },
           call       => sub { $orig->($client, @args) },
@@ -65,25 +70,25 @@ sub record_client ($self, $class, $methods) {
 
 # description and server are code, as what they read may fail: recording
 # must never break the call
-sub _in_command_span ($self, %command) {
+sub _in_command_span ($self, $instrumentation, %command) {
   my $description = $command{description};
   $description = guarded($description) // $self->protocol if ref $description;
   my $server = guarded($command{server}) // {};
 
   # Methods built on others (e.g. Net::FTP's rmdir with $recurse) get child
   # spans for them
-  return $self->instrumentation->in_active_span(
+  return $instrumentation->in_active_span(
     { op => $self->op, description => $description, data => $server, },
     sub ($) { $command{call}->() },
     sub ($span, $error, @result) {
       my $ok = !defined $error && !$command{failed}->(@result);
       $server = { $server->%*, $command{connected}->($result[0])->%* }
         if $ok && $command{connected};
-      $self->instrumentation->set_attributes($span, $server);
+      $instrumentation->set_attributes($span, $server);
       $span->set_status(Sentry::Internal::SpanStatus->from_failed(!$ok))
         if $span;
 
-      $self->instrumentation->add_breadcrumb({
+      $instrumentation->add_breadcrumb({
         category => $self->protocol,
         message  => $description,
         data     => $server,
@@ -144,7 +149,11 @@ The op of the spans, by default C<E<lt>protocolE<gt>.client>.
 =head2 record_client
 
   $self->record_client('Net::FTP', {
-    cwd  => { describe => sub ($name, $ftp, $dir = '/') {"$name $dir"} },
+    cwd => {
+      describe => sub ($instrumentation, $name, $ftp, $dir = '/') {
+        "$name $dir";
+      },
+    },
     quit => { breadcrumb => 1 },
   });
 

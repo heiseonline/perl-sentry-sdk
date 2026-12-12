@@ -105,9 +105,17 @@ has reported => (
   }
 );
 
+# What scrubs the dump of an unblessed reference: that of the client's
+# options for an event, else by the defaults
+has scrubber => (is => 'lazy', default => sub { Sentry::DataScrubber->new });
+
 # Value and message of an unblessed reference
-has _dump =>
-  (is => 'lazy', default => sub ($self) { _dump_reference($self->reported) });
+has _dump => (
+  is      => 'lazy',
+  default => sub ($self) {
+    _dump_reference($self->scrubber, $self->reported);
+  }
+);
 
 # An integration may know more than the class (e.g. the SQLSTATE of the DBI
 # error an object of DBIx::Class stands for)
@@ -261,15 +269,21 @@ sub cause ($self) {
   return undef if !blessed $thrown;
 
   my ($adapted, $source) = $self->_call_adapter('cause');
-  return __PACKAGE__->new(thrown => $adapted, source => $source)
-    if _has_cause($adapted);
+  return __PACKAGE__->new(
+    thrown   => $adapted,
+    source   => $source,
+    scrubber => $self->scrubber
+  ) if _has_cause($adapted);
 
   for my $accessor (_CAUSE_ACCESSORS) {
     next if !$thrown->can($accessor);
 
     my $cause = _call($thrown, $accessor);
-    return __PACKAGE__->new(thrown => $cause, source => $accessor)
-      if _has_cause($cause);
+    return __PACKAGE__->new(
+      thrown   => $cause,
+      source   => $accessor,
+      scrubber => $self->scrubber
+    ) if _has_cause($cause);
   }
 
   return undef;
@@ -400,9 +414,8 @@ sub _is_propagated ($line) {
 
 # Unblessed references (`die { code => 42 }`): the structure is all there is
 # to tell, but it may contain credentials
-sub _dump_reference ($reference) {
-  my $scrubbed = Sentry::DataScrubber->from_current_client->data(
-    _limit_depth($reference, _MAX_DUMP_DEPTH));
+sub _dump_reference ($scrubber, $reference) {
+  my $scrubbed = $scrubber->data(_limit_depth($reference, _MAX_DUMP_DEPTH));
 
   return Data::Dumper->new([$scrubbed])
     ->Indent(1)

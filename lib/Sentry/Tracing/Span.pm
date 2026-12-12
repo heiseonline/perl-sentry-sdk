@@ -1,7 +1,9 @@
 package Sentry::Tracing::Span;
 use Sentry::Internal::Base -base;
 
+use Carp                                       ();
 use Scalar::Util                               qw(blessed weaken);
+use Sentry::Internal::Client::Cores            ();
 use Sentry::Internal::Clock                    ();
 use Sentry::FeatureFlags                       ();
 use Sentry::Internal::Id::Span                 ();
@@ -69,7 +71,6 @@ has [qw(_active_in _previous_span _previous_context _isolation_scope
 # request data the application set
 has 'name_source';
 has propagation_context => (
-  is      => 'rw',
   default => sub ($self) {
     return undef if !$self->is_root_span;
     require Sentry::Internal::Tracing::PropagationContext;
@@ -173,6 +174,16 @@ sub is_own ($self) {
 
 sub is_root_span ($self) { return !$self->_root }
 
+# A root recording nothing that began before the SDK had a client (a
+# request, see Sentry::Instrumentation::Web::Request) joins the trace its
+# scopes continue once init made one
+sub join_trace ($self, $propagation_context) {
+  Carp::croak('Only a root span that records nothing joins another trace')
+    if !$self->is_root_span || $self->is_recording;
+  $self->{propagation_context} = $propagation_context;
+  return $self;
+}
+
 # A recorded child of this span, started now
 sub new_child ($self, $name) {
   $self->{_kept_children}++;
@@ -203,6 +214,24 @@ sub ignore ($self) {
   return $self->drop(Sentry::Internal::Transport::ClientReports::IGNORED);
 }
 
+# The client of the call that started it: it sends the span or counts it
+# as discarded, also if the span ends after the application changed
+# clients. Not weakly: a weak reference per span costs more than the
+# span's own bookkeeping, and spans end. Once that client is closed (e.g.
+# by init again during a request), or if it was none (without DSN, before
+# init), the client in effect: a request spanning init ends with the
+# client init made.
+sub started_by ($self, $client) {
+  $self->{_client} = $client;
+  return $self;
+}
+
+sub client ($self) {
+  my $client = $self->{_client};
+  return $client if $client && $client->is_active;
+  return Sentry::Internal::Client::Cores->current_client;
+}
+
 # Of a root span: it and its children are not sent, which the client
 # reports count under $reason. Before it ends, while they wait in the
 # buffer. Of another span: it alone, if nothing refers to it.
@@ -218,7 +247,8 @@ sub drop ($self, $reason) {
   $self->_drop_reason($reason);
 
   # A forked child drops what it buffered: the spans it started in it
-  Sentry::Scope->get_client->drop_buffered_spans_of($self);
+  Sentry::Internal::Client::Cores->of($self->client)
+    ->drop_buffered_spans_of($self);
   return $self;
 }
 
@@ -484,7 +514,7 @@ sub get_trace_context ($self) {
 # Negative once it or its root span was dropped: callees would record
 # spans whose parents are never sent. Requests sent before cannot be
 # recalled.
-sub to_trace_parent ($self, $client = undef) {
+sub to_trace_parent ($self, $core = undef) {
   $self->_referenced(!!1);
   return join '-', $self->trace_id, $self->span_id, $self->is_ignored ? 0 : 1;
 }
@@ -493,7 +523,7 @@ sub to_trace_parent ($self, $client = undef) {
 # trace, frozen once made. Names made from URLs are left out: they may carry
 # ids and are no good for sampling rules. Not sampled once the root span
 # was dropped, as to_trace_parent says.
-sub dynamic_sampling_context ($self, $client) {
+sub dynamic_sampling_context ($self, $core) {
   my $root        = $self->root_span;
   my $name        = $root->name;
   my $propagation = $root->propagation_context;
@@ -506,8 +536,8 @@ sub dynamic_sampling_context ($self, $client) {
       && length $name ? (transaction => $name) : (),
   );
   return $root->is_ignored
-    ? $propagation->not_sampled_dynamic_sampling_context($client, %trace)
-    : $propagation->freeze_dynamic_sampling_context($client, %trace);
+    ? $propagation->not_sampled_dynamic_sampling_context($core, %trace)
+    : $propagation->freeze_dynamic_sampling_context($core, %trace);
 }
 
 # The span as sent (span v2), attributes as plain values
@@ -701,6 +731,15 @@ Used by the SDK; not part of the public API, may change without notice.
 
 Spans are started with L<Sentry::SDK/"start_span">.
 
+=head2 started_by, client
+
+  $span->started_by($client);
+  my $client = $span->client;
+
+The client of the call that started the span, which sends it (see
+C<Sentry::Internal::Tracing::SpanStart>); the client in effect for a span
+started otherwise.
+
 =head2 new_child, has_dependents
 
   my $child = $span->new_child($name);
@@ -736,11 +775,11 @@ forked child, which has copies of its parent's spans.
 =head2 get_trace_context, to_trace_parent, dynamic_sampling_context
 
   my $sentry_trace = $span->to_trace_parent;
-  my $context      = $span->dynamic_sampling_context($client);
+  my $context      = $span->dynamic_sampling_context($core);
 
 The C<trace> context of events, the C<sentry-trace> header and the
-dynamic sampling context of the trace. C<to_trace_parent> takes the
-client as well, optionally: the options of the one in effect decide what
+dynamic sampling context of the trace. C<$core> is the C<Sentry::Internal::Client::Core> of the client
+in effect; C<to_trace_parent> takes it as well, optionally: its options decide what
 a span that is not recorded passes on (see L<Sentry::Tracing::NoopSpan>).
 
 =head2 to_payload
@@ -761,6 +800,14 @@ C<release_scopes> lets go of them and returns them.
 
 Of a root span: its trace, its sampling decision, and request data set by
 the application, sent instead of the one of the request served.
+
+=head2 join_trace
+
+  $root->join_trace($isolation_scope->propagation_context);
+
+Of a root span that records nothing and began before the SDK had a
+client: puts it in the trace its scopes continue once
+L<Sentry::SDK/"init"> made one. Dies for other spans.
 
 =head1 SEE ALSO
 

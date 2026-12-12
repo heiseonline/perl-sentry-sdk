@@ -5,9 +5,10 @@ use Local::Spec;
 use Local::Capture qw(capture);
 use Local::Fork    qw(in_child);
 use Local::HttpServer;
-use Local::Mock            qw(stub);
-use Local::Scopes          qw(fresh_scopes);
-use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Local::Mock                     qw(stub);
+use Local::Scopes                   qw(fresh_scopes);
+use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::JSON          qw(decode_json encode_json false true);
 use Sentry::Internal::Runtime;
 use Sentry::Internal::TransactionSource;
 use Sentry::Internal::ReleaseHealth::Session qw(CRASHED);
@@ -203,11 +204,13 @@ describe 'Release health' => sub {
       init();
       Sentry::SDK->capture_exception("handled\n");
       $clock->advance(59);
-      my $not_yet = Sentry::SDK->get_client->send_due;
+      my $not_yet = Sentry::Internal::Client::Cores->current->send_due;
       $clock->advance(1);
 
-      is_deeply [$not_yet, Sentry::SDK->get_client->send_due,
-        envelopes, sessions],
+      is_deeply [
+        $not_yet,  Sentry::Internal::Client::Cores->current->send_due,
+        envelopes, sessions
+        ],
         [
           !!0,
           !!1,
@@ -229,7 +232,7 @@ describe 'Release health' => sub {
         Sentry::SDK->capture_exception("at start\n");
         Sentry::Internal::Runtime->runs_web_application;
         $clock->advance(60);
-        Sentry::SDK->get_client->send_due;
+        Sentry::Internal::Client::Cores->current->send_due;
         Sentry::SDK->close;
 
         is_deeply envelopes, [['event']];
@@ -239,7 +242,7 @@ describe 'Release health' => sub {
     it 'starts anew with a user set after its first update' => sub {
       init();
       $clock->advance(60);
-      Sentry::SDK->get_client->send_due;
+      Sentry::Internal::Client::Cores->current->send_due;
       Sentry::SDK->set_user({ id => 42 });
       Sentry::SDK->capture_exception("for the user\n");
       Sentry::SDK->close;
@@ -300,13 +303,13 @@ describe 'Release health' => sub {
     it 'is a new one each day while an event loop waits' => sub {
       init();
       $clock->advance(86_399);
-      Sentry::SDK->get_client->send_due;
+      Sentry::Internal::Client::Cores->current->send_due;
       $transport->clear;
       $clock->advance(1);
-      Sentry::SDK->get_client->send_due;
+      Sentry::Internal::Client::Cores->current->send_due;
       my $not_yet = sessions;
       $clock->advance(60);
-      Sentry::SDK->get_client->send_due;
+      Sentry::Internal::Client::Cores->current->send_due;
 
       is_deeply [$not_yet, sessions],
         [
@@ -330,7 +333,7 @@ describe 'Release health' => sub {
       init();
       $clock->advance(86_400);
       my @in_child = in_child(sub {
-        Sentry::SDK->get_client->send_due;
+        Sentry::Internal::Client::Cores->current->send_due;
         return "@{[ Sentry::Scope->get_isolation_scope->session->sid ]}";
       });
 
@@ -441,7 +444,8 @@ describe 'Release health' => sub {
       my $session = Sentry::Scope->get_isolation_scope->session;
       $client->close;
       $transport->clear;
-      $client->end_session($session, CRASHED);
+      Sentry::Internal::Client::Cores->of($client)
+        ->end_session($session, CRASHED);
 
       is_deeply envelopes, [];
     };
@@ -550,12 +554,12 @@ describe 'Release health' => sub {
 
     it 'is not started by a closed client' => sub {
       init();
-      my $client = Sentry::SDK->get_client;
-      $client->close;
+      my $core = Sentry::Internal::Client::Cores->current;
+      $core->close;
 
       is_deeply [
-        $client->start_session(Sentry::Scope->new),
-        $client->continue_application_session(Sentry::Scope->new, $client)
+        $core->start_session(Sentry::Scope->new),
+        $core->continue_application_session(Sentry::Scope->new, $core)
         ],
         [undef, undef];
     };
@@ -756,7 +760,7 @@ describe 'Release health' => sub {
     # the second one, which goes on with it
     it 'sends a session another client goes on with once' => sub {
       my $continued = $run->(<<~'PERL');
-        Sentry::SDK->get_client->send_due;
+        Sentry::Internal::Client::Cores->current->send_due;
         Sentry::SDK->init({ transport => $transport, release => 'app@1.0' });
         PERL
 

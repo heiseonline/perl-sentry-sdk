@@ -63,14 +63,14 @@ fieldhash my %Captured;
 # later events. Dropped ones count like those of a dedupe event processor.
 # Outside of units of work (a script, a daemon) that would be once for
 # good: each is captured.
-sub capture_once ($class, $failure, $capture) {
-  my $client = Sentry::Scope->get_client;
-  return if !$client->is_active;
+sub capture_once ($class, $context, $failure, $capture) {
+  my $core = $context->core;
+  return if !$core->is_active;
   my $isolation = Sentry::Scope->get_isolation_scope;
   my $unit      = $isolation->unit_of_work // return $capture->();
   my $key       = join "\0", $failure->@*;
   if (($Captured{$unit} //= {})->{$key}++) {
-    $client->record_lost_event(EVENT_PROCESSOR,
+    $core->record_lost_event(EVENT_PROCESSOR,
       Sentry::Internal::DataCategory::ERROR);
     return;
   }
@@ -130,13 +130,14 @@ L<Sentry::SDK/"capture_failed_requests">).
 =head2 capture_once
 
   Sentry::Instrumentation::HttpClient::FailedRequests->capture_once(
-    $failure, sub { ...capture the event... });
+    $context, $failure, sub { ...capture the event... });
 
 For integrations of the SDK; may change. Calls the code unless the failure
 (a list of strings naming it, e.g. the fingerprint of its event) was
 captured in the unit of work in effect before (see
 L<Sentry::SDK/"capture_failed_requests">). Such repeats count as dropped by
 an event processor in the client reports. Outside of units of work, it
-always calls it; without active client, never.
+always calls it; if the client of the call (of the
+C<Sentry::Internal::CallContext> C<$context>) is not active, never.
 
 =cut

@@ -4,9 +4,10 @@ use Local::Event qw(thrown_exception throw_frames throw_frame);
 use Local::Spec;
 
 use CGI;
-use Fixture::CGIApplication ();
-use Local::Capture          qw(capture stderr_of);
-use Local::Recorded         qw(discards sent_spans spans_of);
+use Fixture::CGIApplication         ();
+use Local::Capture                  qw(capture stderr_of);
+use Local::Recorded                 qw(discards sent_spans spans_of);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Instrumentation;
 use Sentry::Integration::CGIApplication;
 use Sentry::Internal::Runtime;
@@ -424,7 +425,7 @@ sub run_app ($class, %env) {
 # The events and root spans (type root, attributes as plain values) sent,
 # in this order
 sub sent () {
-  Sentry::SDK->get_client->send_buffered('span');
+  Sentry::Internal::Client::Cores->current->send_buffered('span');
   return [
     map {
           $_->type eq 'event' ? $_->payload
@@ -456,7 +457,7 @@ sub http_status_of ($sent) {
 
 # The spans sent, by name, with the name of their parent
 sub spans () {
-  Sentry::SDK->get_client->send_buffered('span');
+  Sentry::Internal::Client::Cores->current->send_buffered('span');
   my @spans = map { $_->payload->{items}->@* }
     grep { $_->type eq 'span' } map { $_->items->@* } $transport->envelopes->@*;
   my %name_of = map { ($_->{span_id} => $_->{name}) } @spans;

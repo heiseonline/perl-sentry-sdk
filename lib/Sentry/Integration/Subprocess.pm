@@ -5,7 +5,7 @@ use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
 use Exporter                                 qw(import);
-use Sentry::DataScrubber                     ();
+use Sentry::Internal::CallContext            ();
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
 use Sentry::Scope                            ();
 use Sentry::Internal::Tracing::Baggage       qw(with_sentry_entries);
@@ -107,15 +107,16 @@ sub install ($self) {
     # Without signature: open3 assigns the handles it creates to its
     # arguments, the caller's variables
     sub {
-      my ($integration, $orig, undef, undef, undef, undef, @command) = @_;
+      my ($integration, $context, $orig) = (shift, shift, shift);
+      my (undef, undef, undef, undef, @command) = @_;
       my $args = \@_;
-      my $open = sub { $orig->($args->@[2 .. $args->$#*]) };
+      my $open = sub { $orig->($args->@*) };
       return $open->()
         if $In_command || !@command || ($command[0] // '') eq _OPEN3_FORKED;
 
-      return $integration->_record(_ORIGIN_OPEN3, \@command, $open,
-        sub ($pid = undef) { (pid => $pid) },
-      );
+      return $integration->_record($integration->instrumentation($context),
+        _ORIGIN_OPEN3, \@command, $open,
+        sub ($pid = undef) { (pid => $pid) });
     }
   );
 
@@ -125,9 +126,10 @@ sub install ($self) {
       'IPC::Cmd',
       'IPC::Cmd',
       $method,
-      sub ($integration, $orig, @args) {
+      sub ($integration, $context, $orig, @args) {
         my (undef, $command) = @args;
         return $integration->_record(
+          $integration->instrumentation($context),
           _ORIGIN_CMD,
           ref $command eq 'ARRAY' ? $command : [$command],
           sub { $orig->(@args) },
@@ -186,32 +188,41 @@ sub _readpipe : prototype(_) {    ## no critic (Subroutines::RequireArgUnpacking
     return $readpipe->(@_);
   };
 
-  my $integration = _current() or return $run->(@_);
-  my $command     = shift;
+  my ($integration, $context) = _current();
+  return $run->(@_) if !$integration;
+  my $command = shift;
   return $integration->_record(
+    $integration->instrumentation($context),
     _ORIGIN_READPIPE, [$command],
     sub { $run->($command) },
     sub (@) { (status => $?) },
   );
 }
 
-# Not while perl destroys everything at exit: the SDK's objects may be gone
+# The integration recording the call, and its context, resolved once at
+# the override's entry. Not while perl destroys everything at exit: the
+# SDK's objects may be gone.
 sub _current () {
-  return undef if is_sdk_io() || ${^GLOBAL_PHASE} eq 'DESTRUCT';
-  my $integration
-    = guarded(sub { Sentry::Scope->get_client->get_integration(__PACKAGE__) });
-  return $integration && !$integration->is_disabled ? $integration : undef;
+  return if is_sdk_io() || ${^GLOBAL_PHASE} eq 'DESTRUCT';
+  return guarded(sub {
+    my $context     = Sentry::Internal::CallContext->current;
+    my $integration = $context->integration(__PACKAGE__);
+    return () if !$integration || $integration->is_disabled;
+    return ($integration, $context);
+  });
 }
 
 # Runs $start (a command) in a span of op subprocess and records a
 # breadcrumb. $outcome->(@result) tells what is known when $start returned:
 # the process id, or the wait status.
-sub _record ($self, $origin, $command, $start, $outcome) {
+sub _record ($self, $instrumentation, $origin, $command, $start, $outcome) {
   return $start->() if $In_command;
 
-  my $description = guarded(sub { command_description($command) });
+  my $description = guarded(sub {
+    command_description($instrumentation->scrubber, $command);
+  });
 
-  return $self->instrumentation->in_span(
+  return $instrumentation->in_span(
     { op => _OP, description => $description, origin => $origin },
     sub ($span) {
       my $env = $self->_trace_env($span);
@@ -222,12 +233,12 @@ sub _record ($self, $origin, $command, $start, $outcome) {
     sub ($span, $error, @result) {
       my %outcome = defined $error ? () : $outcome->(@result);
       my $data    = _data(%outcome);
-      $self->instrumentation->set_attributes($span, _attributes($data));
+      $instrumentation->set_attributes($span, _attributes($data));
       $span->set_status(
         Sentry::Internal::SpanStatus->from_failed(_failed(%outcome)))
         if $span && exists $outcome{status};
 
-      $self->instrumentation->add_breadcrumb({
+      $instrumentation->add_breadcrumb({
         type     => _OP,
         category => _OP,
         message  => $description,
@@ -284,13 +295,12 @@ sub _trace_env ($self, $span) {
 # --user/-u and of header arguments (Authorization: ..., Cookie: ...), and
 # user info and sensitive query parameters of URLs. Best effort: what a
 # program makes of its arguments is up to it (e.g. mysql -psecret).
-sub command_description ($command) {
-  my $scrubber = Sentry::DataScrubber->from_current_client;
-  my $line     = $command->@* == 1 && !ref $command->[0];
+sub command_description ($scrubber, $command) {
+  my $line = $command->@* == 1 && !ref $command->[0];
   my @words
     = $line
     ? ($command->[0] // '') =~ /(\s+|${\ _WORD}|.)/gs
-    : map { ref $_ eq 'ARRAY' ? command_description($_) : $_ // '' }
+    : map { ref $_ eq 'ARRAY' ? command_description($scrubber, $_) : $_ // '' }
     $command->@*;
 
   my $previous = '';
@@ -442,10 +452,11 @@ See L<Sentry::Integration::Base/"setup_once">.
 
 =head2 command_description
 
-  my $text = command_description(['curl', '--token', $token, $url]);
+  my $text = command_description($instrumentation->scrubber,
+    ['curl', '--token', $token, $url]);
 
 Internal: the description of a command, a list of the program and its
-arguments or a command line, with credentials filtered.
+arguments or a command line, with credentials filtered by C<$scrubber>.
 
 =head1 SPAN ORIGIN
 

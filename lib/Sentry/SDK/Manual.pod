@@ -1384,7 +1384,7 @@ C<plugin SentrySDK>. Load it first (see L</Mojolicious>).
 =item Inspecting the options
 
   my $options = Sentry::SDK->get_client->get_options;
-  print $options->{release}, "\n";
+  print $options->release, "\n";
 
 =back
 

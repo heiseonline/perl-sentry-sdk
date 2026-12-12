@@ -52,7 +52,7 @@ describe 'Sentry::Internal::Normalizer' => sub {
   };
 
   it 'limits the depth' => sub {
-    $normalizer->depth(2);
+    $normalizer = Sentry::Internal::Normalizer->new(depth => 2);
 
     is_deeply $normalizer->normalize({
       a => { b => { c => 1 }, l => [[1]] } }),
@@ -60,7 +60,7 @@ describe 'Sentry::Internal::Normalizer' => sub {
   };
 
   it 'limits the breadth' => sub {
-    $normalizer->max_breadth(2);
+    $normalizer = Sentry::Internal::Normalizer->new(max_breadth => 2);
 
     is_deeply $normalizer->normalize({ list => [1, 2, 3], c => 3, a => 1 }),
       { a => 1, c => 3, '...' => '[MaxProperties ~]' };
@@ -68,7 +68,7 @@ describe 'Sentry::Internal::Normalizer' => sub {
   };
 
   it 'limits the length of strings, keeping numbers' => sub {
-    $normalizer->max_value_length(5);
+    $normalizer = Sentry::Internal::Normalizer->new(max_value_length => 5);
     my $number = 1234567;
 
     is encode_json($normalizer->normalize(

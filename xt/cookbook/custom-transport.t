@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib", "$FindBin::RealBin/../../t/lib";
 use Local::Spec;
 
 use Local::Recipe qw(recipe);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Envelope;
 use Sentry::SDK;
 
@@ -28,7 +29,7 @@ describe 'Recipe: send envelopes your own way' => sub {
 
     my $event_id = Sentry::SDK->capture_message('queued');
     Sentry::SDK->flush;
-    Sentry::SDK->get_client->disconnect;
+    Sentry::Internal::Client::Cores->current->disconnect;
 
     is_deeply [
       map { [$_->[0], Sentry::Envelope->parse($_->[1])->headers->{event_id}] }

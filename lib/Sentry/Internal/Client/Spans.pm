@@ -45,7 +45,7 @@ sub capture ($self, $span, $scope, $client) {
   }
 
   my $payload = $span->to_payload;
-  my $request = _request($root, $scope);
+  my $request = _request($options, $root, $scope);
 
 # The span's own first, then those of the scopes, then the SDK's:
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#scope-precedence
@@ -118,8 +118,8 @@ sub _common_attributes ($self, $root, $scope, $request) {
     'sentry.sdk.version'     => $sdk->{version},
     'sentry.origin'          => 'manual',
     'sentry.platform'        => 'perl',
-    'sentry.release'         => $options->{release},
-    'sentry.environment'     => $options->{environment},
+    'sentry.release'         => $options->release,
+    'sentry.environment'     => $options->environment,
     'sentry.is_localhost'    => _is_localhost($scope) ? true : false,
     'os.name'                => _os($scope)->{name},
     'user.id'                => defined $user->{id} ? "$user->{id}" : undef,
@@ -148,8 +148,8 @@ sub _root_attributes ($self, $root, $scope, $request) {
   return (
     Sentry::Internal::TransactionSource::ATTRIBUTE() => $root->name_source
       // Sentry::Internal::TransactionSource::CUSTOM->value,
-    'server.address'            => $options->{server_name},
-    'sentry.dist'               => $options->{dist},
+    'server.address'            => $options->server_name,
+    'sentry.dist'               => $options->dist,
     'sentry.sdk.integrations'   => [map { ref $_ } $self->integrations->active],
     'os.version'                => _os($scope)->{version},
     'process.runtime.name'      => $runtime->{name},
@@ -162,12 +162,12 @@ sub _root_attributes ($self, $root, $scope, $request) {
 # A request set on the root span by the application, else the one served:
 # the reduced request data (method, URL, query and the headers that
 # describe it), already scrubbed
-sub _request ($root, $scope) {
+sub _request ($options, $root, $scope) {
   return $root->request if ref $root->request eq 'HASH';
   my $request = $scope->request;
   my $data    = $request && $request->data or return undef;
   return try_catch(
-    sub { $data->reduced },
+    sub { $data->reduced($options) },
     sub ($error) {
       logger->error("Reading the request for a span failed: $error");
       return undef;
@@ -215,7 +215,7 @@ sub _normalized ($options, $attributes) {
 # The hook gets a deep copy with plain attributes and may change name and
 # attributes; it cannot drop the span. Spec: telemetry/spans/#data-scrubbing
 sub _before_send_span ($options, $payload) {
-  my $hook = $options->{before_send_span} or return $payload;
+  my $hook = $options->before_send_span or return $payload;
   my $copy = deep_copy($payload);
   my ($result, $failed)
     = call_hook(before_send_span => $hook, $copy, {}, 'its changes');
@@ -264,7 +264,7 @@ Sentry::Internal::Client::Spans - Internal: the spans of a client
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Backs
-L<Sentry::Client/"capture_span">: the
+C<capture_span> of C<Sentry::Internal::Client::Core>: the
 L<processing of a span|https://develop.sentry.dev/sdk/telemetry/spans/#single-span-processing-pipeline>
 that ended, from the attributes every span gets to the buffer (see
 L<Sentry::Internal::Client::Buffer::Spans>).

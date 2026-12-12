@@ -9,10 +9,11 @@ use Local::Match   qw(is_matching timestamp);
 use Local::Mock    qw(spy stub stub_env);
 use Mock::Sentry::Delivery;
 use Mock::Sentry::Transport::HTTP;
-use File::Temp             ();
-use POSIX                  ();
-use Sentry::Internal::JSON qw(false);
-use Scalar::Util           qw(refaddr weaken);
+use File::Temp                      ();
+use POSIX                           ();
+use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::JSON          qw(false);
+use Scalar::Util                    qw(refaddr weaken);
 use Sentry::Client;
 use Sentry::Internal::AtExit ();
 use Sentry::DSN;
@@ -30,8 +31,7 @@ my $transport;
 # The events and root spans sent, in this order; root spans (type root)
 # with their attributes as plain values
 sub events () {
-  my $client = Sentry::SDK->get_client;
-  $client->send_buffered('span') if $client->can('send_buffered');
+  Sentry::Internal::Client::Cores->current->send_buffered('span');
   return [
     map {
           $_->type eq 'event' ? $_->payload
@@ -406,7 +406,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     # A client of its own per case (the plugin initializes again when a
     # SENTRY_* variable changes): what a client sends in batches, such as
     # spans, goes to the transport it was created with
-    stub('Sentry::Client', 'transport', sub {$transport});
+    stub('Sentry::Internal::Client::Core', 'transport', sub {$transport});
     stub_env(SENTRY_DIST => 'case ' . ++$case);
   };
 
@@ -653,7 +653,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       run_app('My::Application');
       my $previous = Sentry::SDK->get_client;
       my $closes   = spy('Sentry::Client', 'close');
-      stub('Sentry::Client', 'setup_integrations', sub { die "broken\n" });
+      stub('Sentry::Internal::Client::Core',
+        'setup_integrations', sub { die "broken\n" });
       local $My::Application::OPTIONS{release} = 'late';
       run_app_with_stderr('My::Application');
 

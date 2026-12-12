@@ -2,9 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture  qw(stderr_of);
-use Local::Recorded qw(discards);
-use Local::Scopes   qw(fresh_scopes);
+use Local::Capture                  qw(stderr_of);
+use Local::Recorded                 qw(discards);
+use Local::Scopes                   qw(fresh_scopes);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::Internal::DataCategory ();
@@ -591,12 +592,17 @@ describe 'Sentry::Client->send_due' => sub {
     my $clock  = Sentry::Test::Clock->freeze;
     Sentry::SDK->logger->info('log');
     Sentry::SDK->metrics->count('metric');
-    my @before = ($client->send_due, $sent_types->());
+    my @before = (
+      Sentry::Internal::Client::Cores->of($client)->send_due,
+      $sent_types->()
+    );
     $clock->advance(5);
 
     is_deeply [
-      @before,         $client->send_due,
-      $sent_types->(), $client->send_due,
+      @before,
+      Sentry::Internal::Client::Cores->of($client)->send_due,
+      $sent_types->(),
+      Sentry::Internal::Client::Cores->of($client)->send_due,
       $sent_types->(),
       ],
       [!!0, [], !!1, [['log'], ['trace_metric']], !!0, []];

@@ -4,7 +4,6 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation qw(guarded);
 
 use Scalar::Util                   qw(blessed);
-use Sentry::Scope                  ();
 use Sentry::Internal::Parameterize qw(parameterize_segment);
 
 # Its wrappers sit between the application and Elasticsearch: croak of the
@@ -25,20 +24,20 @@ sub install ($self) {
     $self->patch(
       $class, $class,
       'perform_request',
-      sub ($integration, $orig, $cxn, $params, @args) {
-        return $integration->_request($cxn, $params,
-          sub { $orig->($cxn, $params, @args) });
+      sub ($integration, $context, $orig, $cxn, $params, @args) {
+        return $integration->_request($integration->instrumentation($context),
+          $cxn, $params, sub { $orig->($cxn, $params, @args) });
       }
     );
   }
   return;
 }
 
-sub _request ($self, $cxn, $params, $code) {
-  my $request = guarded(sub { $self->_describe($cxn, $params) })
+sub _request ($self, $db, $cxn, $params, $code) {
+  my $request = guarded(sub { $self->_describe($db, $cxn, $params) })
     or return $code->();
 
-  return $self->instrumentation->in_span(
+  return $db->in_span(
     $request,
     sub ($span) { $code->() },
     sub ($span, $error, $status = undef, @) {
@@ -48,8 +47,8 @@ sub _request ($self, $cxn, $params, $code) {
         if blessed $error && ref $error->{vars} eq 'HASH';
       $span->set_http_status($status)
         if $span && defined $status && $status =~ /\A\d+\z/;
-      $self->instrumentation->add_query_source($span);
-      $self->instrumentation->add_breadcrumb({
+      $db->add_query_source($span);
+      $db->add_breadcrumb({
         type     => 'query',
         category => 'elasticsearch',
         message  => $request->{description},
@@ -78,12 +77,12 @@ sub _without_ids (@path) {
 # and path segments that look like ids become "*", as server-side
 # scrubbing does not read names; with send_default_pii, url.path keeps
 # them.
-sub _describe ($self, $cxn, $params) {
+sub _describe ($self, $db, $cxn, $params) {
   my $method = uc($params->{method} // 'GET');
   my $path   = $params->{path} // '';
   my @path   = grep {length} split m{/}, $path;
   my @masked = _without_ids(@path);
-  my $pii    = Sentry::Scope->get_client->get_options->{send_default_pii};
+  my $pii    = $db->context->options->send_default_pii;
   @path = @masked if !$pii;
 
   my ($operation) = map {s/\A_//r} grep {/\A_\w/} @path;
@@ -94,7 +93,7 @@ sub _describe ($self, $cxn, $params) {
     op          => 'db',
     description => "$method /" . join('/', @masked),
     data        => {
-      $self->instrumentation->span_data(
+      $db->span_data(
         system     => 'elasticsearch',
         operation  => $operation,
         collection => $index,

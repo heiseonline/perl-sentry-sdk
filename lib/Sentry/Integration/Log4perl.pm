@@ -5,7 +5,7 @@ use Sentry::Instrumentation ();
 
 use Sentry::Internal::Integration::Log4perl::TracingCall ();
 use Sentry::Instrumentation::Patcher                     ();
-use Sentry::Scope                                        ();
+use Sentry::Internal::CallContext                        ();
 use Sentry::Internal::Severity                           ();
 
 # The origin of its Sentry logs
@@ -142,9 +142,9 @@ sub _on_log ($category, $level, $parts) {
 }
 
 sub _record ($category, $level, $parts, $stack = undef) {
-  my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__)
-    or return;
-  my $severity = _SEVERITY->{$level} // _custom_severity($level);
+  my $context     = Sentry::Internal::CallContext->current;
+  my $integration = $context->integration(__PACKAGE__) or return;
+  my $severity    = _SEVERITY->{$level} // _custom_severity($level);
   return
        if !$severity
     || $integration->is_disabled
@@ -153,6 +153,7 @@ sub _record ($category, $level, $parts, $stack = undef) {
   $integration->record(
     $category, $severity, $parts, $Log::Log4perl::JOIN_MSG_ARRAY_CHAR // '',
     breadcrumb_only => _may_die($integration, $severity),
+    context         => $context,
     $stack ? (stack => $stack) : ()
   );
   return;
@@ -165,7 +166,7 @@ sub _record ($category, $level, $parts, $stack = undef) {
 sub process_event ($self, $event, $hint, $client) {
   return $event if defined $event->{type} || !$INC{'Log/Log4perl/MDC.pm'};
   my %tags;
-  for my $key ($client->get_options->{context_tags}->@*) {
+  for my $key ($client->get_options->context_tags->@*) {
     my $value = Log::Log4perl::MDC->get($key);
     $tags{$key} = "$value" if defined $value && !ref $value;
   }

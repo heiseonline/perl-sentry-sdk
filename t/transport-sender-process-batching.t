@@ -6,6 +6,7 @@ use Local::Capture       qw(stderr_of);
 use Local::SenderProcess qw(describe_sender_process kill_sender sender);
 use Local::Wait          qw(wait_until);
 use POSIX                ();
+use Sentry::Internal::Client::Cores ();
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::Instrumentation::Web::Request;
@@ -177,7 +178,8 @@ describe_sender_process sub {
     $envelope->add_item(
       Sentry::Internal::Event->from_hash({ message => 'sent' })
         ->to_envelope_item);
-    Sentry::SDK->get_client->transport->send_envelope($envelope);
+    Sentry::Internal::Client::Cores->current->transport->send_envelope(
+      $envelope);
 
     my $sender = sender();
     wait_until(sub { $sender->is_healthy && $sentry->events->@* }, 5);

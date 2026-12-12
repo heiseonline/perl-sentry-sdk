@@ -1,13 +1,15 @@
 package Sentry::Internal::Client::ExceptionEvent;
 use Sentry::Internal::Base -base;
 
+use Sentry::DataScrubber         ();
 use Sentry::Internal::Exception  ();
 use Sentry::Internal::JSON       qw(false true);
 use Sentry::Internal::Stacktrace ();
 use Sentry::Severity             ();
 
-# The client whose stack traces and local variables the event gets
-has client => (required => 1);
+# The Sentry::Internal::Client::Core whose stack traces and local
+# variables the event gets
+has core => (required => 1);
 
 # Whether an exception whose throw is unknown gets the stack of the capture.
 # Code catching whatever fails (e.g. an event loop) has the same stack for
@@ -21,7 +23,10 @@ sub event ($self, $exception, $hint = undef) {
   my %mechanism = (type => 'generic', (($hint // {})->{mechanism} // {})->%*);
   $mechanism{handled} = ($mechanism{handled} // 1) ? true : false;
 
-  my @chain = Sentry::Internal::Exception->new(thrown => $exception)->chain;
+  my @chain = Sentry::Internal::Exception->new(
+    thrown   => $exception,
+    scrubber => Sentry::DataScrubber->of_options($self->core->get_options),
+  )->chain;
   my @values;
   for my $id (0 .. $#chain) {
     my $value = $self->_exception_value($chain[$id], $id == 0);
@@ -56,17 +61,17 @@ sub _exception_value ($self, $exception, $is_captured) {
 # Without a known stack the best we have is the capturing call site, which
 # an exception of other languages would have in its traceback, too
 sub _stacktrace_of ($self, $exception, $is_captured) {
-  my $client = $self->client;
+  my $core   = $self->core;
   my $frames = $exception->caller_frames
     or return $is_captured
-    && $self->capture_site_stack ? $client->current_stacktrace : undef;
+    && $self->capture_site_stack ? $core->current_stacktrace : undef;
 
-  my $local_variables = $client->local_variables;
+  my $local_variables = $core->local_variables;
   return Sentry::Internal::Stacktrace->new(
     caller_frames   => $frames,
     local_variables => $local_variables
       && $local_variables->admit($exception->local_variables),
-    $client->stacktrace_options,
+    $core->stacktrace_options,
   );
 }
 
@@ -81,7 +86,7 @@ Sentry::Internal::Client::ExceptionEvent - Internal: the event of an exception
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Backs
-L<Sentry::Client/"event_from_exception">, and the events of integrations
+C<Sentry::Internal::Client::Core-E<gt>event_from_exception>, and the events of integrations
 catching whatever fails (e.g. L<Sentry::Integration::MojoIOLoop>), which
 leave out the stack of the capture (C<< capture_site_stack => 0 >>).
 

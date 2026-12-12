@@ -12,6 +12,7 @@ use Local::Mock     qw(spy);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Scalar::Util    qw(refaddr weaken);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Scope;
 use Sentry::Integration::DBI;
 use Sentry::Integration::DieHandler;
@@ -57,7 +58,7 @@ sub children () {
 # Leaves out the spans sent so far
 sub forget_spans () {
   sent_spans();
-  Sentry::Scope->get_client->transport->clear;
+  Sentry::Internal::Client::Cores->current->transport->clear;
   return;
 }
 
@@ -487,9 +488,10 @@ describe 'Sentry::Integration::DBI' => sub {
       );
 
       my $client = Sentry::Scope->get_client;
-      $client->send_buffered('span');
+      Sentry::Internal::Client::Cores->of($client)->send_buffered('span');
       is_deeply [map { $_->{attributes}{'db.response.returned_rows'} }
-        grep { !$_->{is_segment} } $client->transport->spans->@*],
+        grep { !$_->{is_segment} }
+          Sentry::Internal::Client::Cores->of($client)->transport->spans->@*],
         [
           ({ type => 'integer', value => 2 }) x 3,
           ({ type => 'integer', value => 1 }) x 2
@@ -729,7 +731,8 @@ describe 'Sentry::Integration::DBI' => sub {
 
     my $reported = sub ($error) {
       my ($exception)
-        = reverse Sentry::Scope->get_client->event_from_exception($error)
+        = reverse
+        Sentry::Internal::Client::Cores->current->event_from_exception($error)
         ->{exception}{values}->@*;
       return [$exception->@{qw(type value)}];
     };

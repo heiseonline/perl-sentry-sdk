@@ -5,6 +5,7 @@ use Local::Spec;
 use Carp qw(carp croak);
 use CGI;
 use Devel::StackTrace;
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Integration::HiddenFrames;
 use Sentry::Internal::JSON qw(decode_json encode_json);
@@ -208,7 +209,8 @@ sub sent_exceptions ($request) {
   return [
     map {
       decode_json(_without_addresses(encode_json(
-        Sentry::Scope->get_client->event_from_exception($_)->{exception}
+        Sentry::Internal::Client::Cores->current->event_from_exception($_)
+          ->{exception}
       )))
     } @main::Errors
   ];

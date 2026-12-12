@@ -28,7 +28,7 @@ sub delivery ($url, %connection) {
   my %options = (
     timeout => 2,
     map { exists $connection{$_} ? ($_ => delete $connection{$_}) : () }
-      qw(timeout waited on_pause)
+      qw(timeout waited on_pause idle_timeout)
   );
   return Sentry::Internal::Transport::Delivery::HttpTiny->new(
     connection =>
@@ -633,9 +633,8 @@ it 'opens a new connection for a request after idle_timeout' => sub {
   my $server
     = Local::HttpServer->start(Local::HttpServer->ok, Local::HttpServer->ok);
   my $url      = $server->url('/api/1/envelope/');
-  my $delivery = delivery($url);
-  $delivery->idle_timeout(0);
-  my $made = spy('HTTP::Tiny', 'new');
+  my $delivery = delivery($url, idle_timeout => 0);
+  my $made     = spy('HTTP::Tiny', 'new');
   post_with($delivery, $url);
 
   my @responses = post_with($delivery, $url);

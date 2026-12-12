@@ -2,8 +2,8 @@ package Sentry::Integration::FunctionsToTrace;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation::Patcher ();
+use Sentry::Internal::CallContext    ();
 use Sentry::Internal::Logger         qw(logger);
-use Sentry::Scope                    ();
 use Sentry::Internal::Process        ();
 
 # The function specs of the option functions_to_trace, validated by
@@ -89,14 +89,15 @@ sub _wrap ($self, $package, $function) {
     # No signature: @_ keeps aliasing the caller's arguments, which
     # functions may change ($_[0] =~ s/...//)
     sub {
-      my $orig = shift;
-      my $integration
-        = Sentry::Scope->get_client->get_integration(__PACKAGE__);
-      my $spec = $integration && $integration->_by_name->{$name};
+      my $orig        = shift;
+      my $context     = Sentry::Internal::CallContext->current;
+      my $integration = $context->integration(__PACKAGE__);
+      my $spec        = $integration && $integration->_by_name->{$name};
 
-      my $parent = $spec && $integration->instrumentation->parent_span
+      my $instrumentation = $spec && $integration->instrumentation($context);
+      my $parent          = $instrumentation && $instrumentation->parent_span
         or return $orig->(@_);
-      return $integration->_traced($spec, $parent, $orig, \@_);
+      return _traced($instrumentation, $spec, $parent, $orig, \@_);
     },
     __PACKAGE__
   );
@@ -106,8 +107,8 @@ sub _wrap ($self, $package, $function) {
 
 # The span is the active one during the call, so that spans of what the
 # function calls (queries, requests, other traced functions) nest in it
-sub _traced ($self, $spec, $parent, $orig, $args) {
-  return $self->instrumentation->in_active_child_span(
+sub _traced ($instrumentation, $spec, $parent, $orig, $args) {
+  return $instrumentation->in_active_child_span(
     $parent,
     {
       op          => $spec->{op}          // 'function',

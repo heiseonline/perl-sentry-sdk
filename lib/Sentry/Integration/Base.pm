@@ -3,9 +3,9 @@ use Sentry::Internal::Base -base;
 
 use Sentry::Instrumentation          ();
 use Sentry::Instrumentation::Patcher ();
+use Sentry::Internal::CallContext    ();
 use Sentry::Internal::Logger         qw(logger);
 use Sentry::Internal::Process        ();
-use Sentry::Scope                    ();
 use Sentry::Internal::SdkIo          qw(is_sdk_io);
 
 # Its wrappers sit between the application and the code it calls: carp,
@@ -74,8 +74,10 @@ sub install ($self) {
 # one
 sub instrumentation_class ($class) {'Sentry::Instrumentation'}
 
-sub instrumentation ($self) {
-  return $self->{_instrumentation} //= do {
+# For the call of $context: the options of the client making it apply,
+# also to an integration two clients share. Without, for the call in effect.
+sub instrumentation ($self, $context = Sentry::Internal::CallContext->current) {
+  my $configured = $self->{_instrumentation} //= do {
     my $class = $self->instrumentation_class;
     require(($class =~ s{::}{/}gr) . '.pm');
     $class->new(
@@ -84,6 +86,7 @@ sub instrumentation ($self) {
       breadcrumbs => !!$self->breadcrumbs,
     );
   };
+  return $context->instrumentation($configured);
 }
 
 # Integrations whose preconditions failed, with the reason: their wrappers
@@ -106,8 +109,9 @@ Sentry::Internal::Process->register_test_reset(
 # Wraps $package::$method as soon as $module is loaded, if the module
 # provides what the integration relies on (see `incompatibility`). The
 # wrapper is only called while the current client has this integration
-# enabled:
-#   $wrapper->($integration, $orig, @args)
+# enabled, with the context of the call (see Sentry::Internal::CallContext),
+# resolved once:
+#   $wrapper->($integration, $context, $orig, @args)
 # %options go to Sentry::Instrumentation::Patcher::around.
 sub patch ($self, $module, $package, $method, $wrapper, %options) {
   my $class = ref $self;
@@ -131,11 +135,12 @@ sub patch ($self, $module, $package, $method, $wrapper, %options) {
         # handles)
         sub {
           my $orig = shift;
-          my $integration
+          my $context
             = !$Disabled{$class}
             && !is_sdk_io()
             && ${^GLOBAL_PHASE} ne 'DESTRUCT'
-            && Sentry::Scope->get_client->get_integration($class)
+            && Sentry::Internal::CallContext->current;
+          my $integration = $context && $context->integration($class)
             or return $orig->(@_);
 
           # What the wrapper does first must not change the $! and $? the
@@ -145,7 +150,7 @@ sub patch ($self, $module, $package, $method, $wrapper, %options) {
             ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
             goto &$orig;
           };
-          return $wrapper->($integration, $call_orig, @_);
+          return $wrapper->($integration, $context, $call_orig, @_);
         },
         $class,
         %options
@@ -221,8 +226,8 @@ Sentry::Integration::Base - Base class for integrations
   sub install ($self) {
     $self->patch(
       'Foo', 'Foo', 'fetch',
-      sub ($integration, $orig, $foo, $key) {
-        my $instrumentation = $integration->instrumentation;
+      sub ($integration, $context, $orig, $foo, $key) {
+        my $instrumentation = $integration->instrumentation($context);
         return $instrumentation->in_span(
           { op => 'cache.get', description => $key },
           sub ($span) { $orig->($foo, $key) },
@@ -442,14 +447,18 @@ The name of the integration, its class name.
 
 =head2 patch
 
-  $self->patch($module, $package, $method, sub ($integration, $orig, @args) { ... });
+  $self->patch($module, $package, $method,
+    sub ($integration, $context, $orig, @args) { ... });
 
 Wraps C<$package::$method> once C<$module> is loaded, whether that happens
 before or after C<init>. The module is never loaded by the SDK. If the
 method is missing or L</"incompatibility"> reports a problem, the
-integration is disabled instead. The arguments after C<$orig> are aliased
-to the caller's variables, as in C<@_>; a wrapper of a function that
-assigns to its arguments passes them on as C<@_[2 .. $#_]>.
+integration is disabled instead. C<$context> is what the call works with,
+resolved once when it starts: pass it to L</instrumentation>, whose
+L<Sentry::Instrumentation/"context"> tells its client and options. The
+arguments after C<$orig> are aliased to the caller's variables, as in
+C<@_>; a wrapper of a function that assigns to its arguments passes them
+on as C<@_[3 .. $#_]>.
 
   $self->patch($module, $package, $method, $wrapper, relocate_messages => 0);
 
@@ -507,12 +516,14 @@ Describes the methods missing of the given classes, or returns undef.
 
 =head2 instrumentation
 
-  $integration->instrumentation->in_span(\%span_context, $code);
+  $integration->instrumentation($context)->in_span(\%span_context, $code);
 
 The building block recording the integration's calls: spans, breadcrumbs
 and attributes, scrubbed when recorded (see L<Sentry::Instrumentation>),
-with the integration's L</origin>, L</tracing> and L</breadcrumbs>. Made
-once per integration object.
+with the integration's L</origin>, L</tracing> and L</breadcrumbs>, under
+the options of the client making the call. In a wrapper of L</patch>, pass
+its C<$context>; elsewhere (e.g. a listener the integration registers)
+without, it is resolved for the call in effect.
 
 =head2 instrumentation_class
 

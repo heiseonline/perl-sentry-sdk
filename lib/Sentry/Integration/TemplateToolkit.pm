@@ -18,8 +18,8 @@ use Sentry::Internal::Integration::TemplateFrames qw(
   restore_throw_in_template
   template_file
 );
+use Sentry::Internal::CallContext                ();
 use Sentry::Internal::Exception                  ();
-use Sentry::Scope                                ();
 use Sentry::Internal::Stacktrace                 ();
 use Sentry::Internal::Stacktrace::LocalVariables ();
 use Sentry::Internal::Stacktrace::Registry       ();
@@ -92,12 +92,13 @@ sub install ($self) {
     'Template::Service',
     'Template::Service',
     'process',
-    sub ($integration, $orig, $service, $template, @args) {
+    sub ($integration, $context, $orig, $service, $template, @args) {
       local $Service_records_document = 1;    ## no critic (Variables::ProhibitLocalVars)
       guarded(sub { _remember_include_dirs($service->context) })
         if $integration->fix_stacktrace;
 
       my $output = $integration->_render(
+        $integration->instrumentation($context),
         _description($template),
         sub ($span) {
 
@@ -123,7 +124,10 @@ sub install ($self) {
     'Template::Exception',
     'Template::Exception',
     'new',
-    sub ($integration, $orig, $class, $type = undef, $info = undef, @args) {
+    sub (
+      $integration,  $context,      $orig, $class,
+      $type = undef, $info = undef, @args
+    ) {
       my $exception = $orig->($class, $type, $info, @args);
       guarded(sub { _remember_throw($exception, $info) })
         if $integration->fix_stacktrace
@@ -136,7 +140,7 @@ sub install ($self) {
     'Template::Document',
     'Template::Document',
     'new',
-    sub ($integration, $orig, @args) {
+    sub ($integration, $context, $orig, @args) {
       my $document = $orig->(@args);
       guarded(sub { _name_blocks($document) })
         if $integration->fix_stacktrace && blessed $document;
@@ -150,24 +154,26 @@ sub install ($self) {
     'Template::Context',
     'Template::Context',
     'process',
-    sub ($integration, $orig, $context, $templates, @args) {
+    sub ($integration, $context, $orig, $tt_context, $templates, @args) {
       my $recorded
         = $Service_records_document
         && ref $templates
         && ref $templates ne 'ARRAY';
       local $Service_records_document = 0;    ## no critic (Variables::ProhibitLocalVars)
-      return $orig->($context, $templates, @args)
-        if $recorded
-        || !$integration->included_templates
-        || !$integration->_is_recording;
+      return $orig->($tt_context, $templates, @args)
+        if $recorded || !$integration->included_templates;
+      my $instrumentation = $integration->instrumentation($context);
+      return $orig->($tt_context, $templates, @args)
+        if !$instrumentation->parent_span;
 
-      my ($files, $resolved) = _resolve($context, $templates);
-      return $orig->($context, $templates, @args) if $files && !$files->@*;
+      my ($files, $resolved) = _resolve($tt_context, $templates);
+      return $orig->($tt_context, $templates, @args) if $files && !$files->@*;
 
       # A template that cannot be loaded fails again in $orig, in its span
       return $integration->_render(
+        $instrumentation,
         $files ? _description($files) : _description($templates),
-        sub ($) { $orig->($context, $resolved // $templates, @args) }
+        sub ($) { $orig->($tt_context, $resolved // $templates, @args) }
       );
     }
   );
@@ -182,17 +188,19 @@ sub install ($self) {
 # run. The integration of the current client tells.
 sub _frame_rewriter () {
   return undef if !$INC{'Template/Document.pm'};
-  my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__);
+  my $integration
+    = Sentry::Internal::CallContext->current->integration(__PACKAGE__);
   return undef if !$integration || !$integration->fix_stacktrace;
   return \&_template_frames;
 }
 
 # Renders in a span of the template, so that spans and errors of the code it
 # calls (nested templates, plugins, database queries) belong to it
-sub _render ($self, $description, $code) {
-  return $code->(undef) if !$self->_is_recording;
+sub _render ($self, $instrumentation, $description, $code) {
+  return $code->(undef) if !$instrumentation->parent_span;
 
   return $self->in_template_span(
+    $instrumentation,
     { op => RENDER_OP, description => $description },
     $code,
     sub ($span, $error, @) {
@@ -202,10 +210,6 @@ sub _render ($self, $description, $code) {
         if $span && _is_stop($error);
     },
   );
-}
-
-sub _is_recording ($self) {
-  return $self->instrumentation->parent_span;
 }
 
 # Compiles $templates as Template::Context->process would, and returns the

@@ -2,7 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(stderr_of);
+use Local::Capture                  qw(stderr_of);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Internal::Deadline;
 use Sentry::Internal::Runtime;
 use Sentry::SDK;
@@ -44,7 +45,8 @@ my %capture = (
     sub ($message) { Sentry::SDK->capture_message($message) },
   'a sender process' => sub ($message) {
     Sentry::SDK->capture_message($message);
-    my $process = Sentry::SDK->get_client->transport->sender_process;
+    my $process
+      = Sentry::Internal::Client::Cores->current->transport->sender_process;
     $Sender_process{$message} = !!($process && $process->is_running);
   },
   'Mojo::IOLoop' => sub ($message) {

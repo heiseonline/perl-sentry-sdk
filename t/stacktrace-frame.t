@@ -10,9 +10,9 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
   my $registry;
   my $frame;
 
-  before each => sub {
-    $registry = Mock::Sentry::SourceFileRegistry->new;
-    $frame    = Sentry::Internal::Stacktrace::Frame->new(
+  # The frame of the examples, with %args instead
+  my $frame_with = sub (%args) {
+    return Sentry::Internal::Stacktrace::Frame->new(
       source_file_registry => $registry,
       module               => 'My::Module',
       abs_path             => '/app/lib/My/Module.pm',
@@ -20,7 +20,13 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
       line                 => 12,
       function             => 'My::Module::run',
       in_app               => 1,
+      %args,
     );
+  };
+
+  before each => sub {
+    $registry = Mock::Sentry::SourceFileRegistry->new;
+    $frame    = $frame_with->();
   };
 
   it 'serializes to a Sentry frame with source context' => sub {
@@ -45,15 +51,14 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
   };
 
   it 'reads that of a template as one' => sub {
-    $frame->is_template(1);
-    encode_json($frame);
+    encode_json($frame_with->(is_template => 1));
     is_deeply $registry->requests,
       [{ file => '/app/lib/My/Module.pm', line => 12, is_template => 1 }];
   };
 
   it 'carries the variables of the frame' => sub {
-    $frame->vars({ '$id' => 7 });
-    is_deeply decode_json(encode_json($frame))->{vars}, { '$id' => 7 };
+    is_deeply decode_json(encode_json($frame_with->(vars => { '$id' => 7 })))
+      ->{vars}, { '$id' => 7 };
   };
 
   # E.g. a template whose engine tells no line: line 0 would show the last
@@ -125,10 +130,12 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
   };
 
   it 'sends no path and no source context of a frame without a file' => sub {
-    $frame->abs_path(undef)
-      ->filename('page.tmpl')
-      ->module('page.tmpl')
-      ->function(undef);
+    $frame = $frame_with->(
+      abs_path => undef,
+      filename => 'page.tmpl',
+      module   => 'page.tmpl',
+      function => undef
+    );
     is_deeply [decode_json(encode_json($frame)), $registry->requests],
       [
         {
@@ -143,8 +150,7 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
 
   # Sentry takes null as missing: no need to send it
   it 'sends no module of a frame without one' => sub {
-    $frame->module(undef);
-    is_deeply decode_json(encode_json($frame)),
+    is_deeply decode_json(encode_json($frame_with->(module => undef))),
       {
         in_app       => true,
         abs_path     => '/app/lib/My/Module.pm',
@@ -158,8 +164,8 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
   };
 
   it 'omits the function of code outside of subroutines' => sub {
-    $frame->function(undef)->in_app(0);
-    my $json = decode_json(encode_json($frame));
+    my $json
+      = decode_json(encode_json($frame_with->(function => undef, in_app => 0)));
 
     is_deeply [exists $json->{function}, $json->{in_app}], ['', false];
   };

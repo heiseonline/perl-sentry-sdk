@@ -15,14 +15,14 @@ sub install ($self) {
     'Mojo::UserAgent',
     'Mojo::UserAgent',
     'start',
-    sub ($integration, $orig, $ua, $tx, $cb = undef) {
+    sub ($integration, $context, $orig, $ua, $tx, $cb = undef) {
 
+      my $http = $integration->instrumentation($context);
       return $orig->($ua, $tx, $cb)
-        if $integration->instrumentation->is_to_sentry($tx->req->url->to_abs,
+        if $http->is_to_sentry($tx->req->url->to_abs,
           sub ($name) { $tx->req->headers->header($name) });
 
-      my $on_response = guarded(sub { $integration->_start($tx, !!$cb) })
-        // sub { };
+      my $on_response = guarded(sub { _start($http, $tx, !!$cb) }) // sub { };
 
       # Non-blocking: start() returns right away, the response arrives later.
       # The caller's callback must run even if recording fails, or promises
@@ -60,13 +60,12 @@ sub incompatibility ($self, $module) {
 }
 
 # Starts the span and returns the code recording the response
-sub _start ($self, $tx, $asynchronous) {
+sub _start ($http, $tx, $asynchronous) {
 
   # Callbacks of non-blocking requests may run in other scopes: the
   # breadcrumb goes to those of the request
   my @scopes
     = (Sentry::Scope->get_isolation_scope, Sentry::Scope->get_current_scope);
-  my $http    = $self->instrumentation;
   my $req     = $tx->req;
   my $request = $http->request($req->method, $req->url->to_string,
     asynchronous => $asynchronous);

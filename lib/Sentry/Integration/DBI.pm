@@ -9,7 +9,6 @@ use Sentry::Internal::Exception            ();
 use Sentry::Internal::Guard                ();
 use Sentry::Instrumentation::Db            ();
 use Sentry::Instrumentation::Db::Sql       qw(parameterize_sql sql_operation);
-use Sentry::Scope                          ();
 use Sentry::Internal::Stacktrace::Registry ();
 use Scalar::Util                           qw(blessed);
 use Sentry::Internal::Text                 qw(trim);
@@ -123,13 +122,14 @@ sub _patch_database_method ($self, $method) {
 
     # The arguments go to the driver as given: an attribute left out is
     # not the same as one passed as undef to every driver
-    sub ($integration, $orig, $dbh, @args) {
+    sub ($integration, $context, $orig, $dbh, @args) {
       return $orig->($dbh, @args) if $In_statement;
 
       my $statement = $args[0];
       my $sql       = ref $statement ? $statement->{Statement} : $statement;
       my $rows_of   = $SELECTED_ROWS{$method};
       return $integration->_record(
+        $integration->instrumentation($context),
         $dbh, $sql,
         [@args[$first_bind .. $#args]],
         sub { $orig->($dbh, @args) },
@@ -152,11 +152,13 @@ sub _patch_execute ($self) {
     'DBI',
     'DBI::st',
     'execute',
-    sub ($integration, $orig, $sth, @bind) {
+    sub ($integration, $context, $orig, $sth, @bind) {
       return $orig->($sth, @bind) if $In_statement;
 
-      return $integration->_record($sth->{Database}, $sth->{Statement},
-        \@bind, sub { $orig->($sth, @bind) },
+      return $integration->_record(
+        $integration->instrumentation($context),
+        $sth->{Database}, $sth->{Statement}, \@bind,
+        sub { $orig->($sth, @bind) },
       );
     }
   );
@@ -170,7 +172,7 @@ sub _patch_prepare ($self) {
     'DBI',
     'DBI::db',
     'prepare',
-    sub ($integration, $orig, $dbh, @args) {
+    sub ($integration, $context, $orig, $dbh, @args) {
       return $orig->($dbh, @args) if $In_statement;
       return _noting_error(sub { $orig->($dbh, @args) }, $dbh);
     }
@@ -189,13 +191,13 @@ sub _patch_transaction_method ($self, $method) {
     'DBI',
     'DBI::db',
     $method,
-    sub ($integration, $orig, $dbh, @args) {
+    sub ($integration, $context, $orig, $dbh, @args) {
       my $code = sub { $orig->($dbh, @args) };
 
       # Ineffective (DBI warns): there is no transaction to end
       return $code->()
         if $method ne 'begin_work' && _attribute($dbh, 'AutoCommit');
-      return $integration->record_operation($dbh,
+      return $integration->record_operation($context, $dbh,
         $TRANSACTION_METHODS{$method}, $code);
     }
   );
@@ -211,11 +213,11 @@ sub _patch_autocommit ($self) {
     'DBI',
     'DBI::common',
     'STORE',
-    sub ($integration, $orig, $handle, $key, $value) {
+    sub ($integration, $context, $orig, $handle, $key, $value) {
       my $code = sub { $orig->($handle, $key, $value) };
       my $was  = _fetch($handle, 'AutoCommit');
       return $code->() if !defined $was || !$was == !$value;
-      return $integration->record_operation($handle,
+      return $integration->record_operation($context, $handle,
         $value ? 'COMMIT' : 'BEGIN', $code);
     },
     records => sub ($handle, $key, @) {
@@ -239,7 +241,7 @@ sub _patch_dbi_connect ($self) {
   $self->patch(
     'DBI', 'DBI',
     'connect',
-    sub ($integration, $orig, @args) {
+    sub ($integration, $context, $orig, @args) {
       local $Connecting = 1;    ## no critic (Variables::ProhibitLocalVars)
       return _noting_error(sub { $orig->(@args) });
     }
@@ -254,9 +256,9 @@ sub _patch_driver_connect ($self) {
     'DBI',
     'DBI::dr',
     'connect',
-    sub ($integration, $orig, $drh, $source, @args) {
-      return $integration->_connect($drh, $source, $args[0],
-        sub { $orig->($drh, $source, @args) });
+    sub ($integration, $context, $orig, $drh, $source, @args) {
+      return $integration->_connect($integration->instrumentation($context),
+        $drh, $source, $args[0], sub { $orig->($drh, $source, @args) });
     }
   );
   return;
@@ -264,12 +266,12 @@ sub _patch_driver_connect ($self) {
 
 # A span "connect", with the data source of the statements' spans and the
 # user, but never the password
-sub _connect ($self, $drh, $source, $user, $code) {
-  return $self->instrumentation->in_span(
+sub _connect ($self, $db, $drh, $source, $user, $code) {
+  return $db->in_span(
     {
       op          => 'db',
       description => 'connect',
-      data        => $self->instrumentation->span_data(
+      data        => $db->span_data(
         _driver_fields(_attribute($drh, 'Name')),
         _connection_fields($source),
         user => $user,
@@ -297,14 +299,13 @@ sub _rows_of_hash ($hash, $key_fields) {
   return sum0 map { ref eq 'HASH' ? scalar keys $_->%* : 0 } @level;
 }
 
-sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
+sub _record ($self, $db, $dbh, $sql, $bind, $code, $on_result = undef) {
   local $In_statement = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   # Bind values may be credentials or personal data and, unlike request
   # parameters, have no names a scrubber could judge them by
-  my $db = $self->instrumentation;
   my %params
-    = Sentry::Scope->get_client->get_options->{record_sql_params}
+    = $db->context->options->record_sql_params
     ? $db->query_parameters($bind)->%*
     : ();
 
@@ -344,7 +345,7 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
       $db->add_query_source($span);
       $on_result->($span, $want, @result)
         if $span && $on_result && !defined $error;
-      $self->_add_breadcrumb($text, %params ? \%params : undef,
+      $self->_add_breadcrumb($db, $text, %params ? \%params : undef,
         $text_parameterized);
     }
   );
@@ -354,12 +355,13 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
 # application, named after the SQL it stands for. Statements and attributes
 # DBI runs and stores meanwhile (e.g. begin_work turning AutoCommit off) are
 # part of it. Spec: telemetry/traces/sql-transactions/
-sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
+sub record_operation ($self, $context, $dbh, $operation, $code,
+  $description = undef) {
   return $code->() if $In_statement;
   local $In_statement = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   $description //= $operation;
-  my $db   = $self->instrumentation;
+  my $db   = $self->instrumentation($context);
   my $want = wantarray;
   return $db->in_span(
     sub {
@@ -375,7 +377,7 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
       $span->set_status(Sentry::Internal::SpanStatus::ERROR)
         if $span && !defined $error && defined $want && !$result[0];
       $db->add_query_source($span);
-      $self->_add_breadcrumb($description);
+      $self->_add_breadcrumb($db, $description);
     }
   );
 }
@@ -479,9 +481,10 @@ sub _span_context ($db, $op, $data, $parameterized, $as_is) {
   };
 }
 
-sub _add_breadcrumb ($self, $message, $data = undef, $parameterized = !!0) {
+sub _add_breadcrumb ($self, $db, $message, $data = undef, $parameterized = !!0)
+{
   return unless $self->breadcrumbs;
-  $self->instrumentation->add_breadcrumb({
+  $db->add_breadcrumb({
     type     => 'query',
     category => 'query',
     message  => $message,
@@ -727,14 +730,16 @@ See L<Sentry::Integration::Base/"instrumentation_class">.
 
 =head2 record_operation
 
-  my $result = $integration->record_operation($dbh, 'SAVEPOINT',
+  my $result = $integration->record_operation($context, $dbh, 'SAVEPOINT',
     sub { $storage->_exec_svp_begin($name) }, "SAVEPOINT $name");
 
 Records C<$code>, which does on C<$dbh> what the SQL C<$operation> would
 (e.g. a method of the driver instead of SQL), as a span (op C<db>, the
 name defaulting to C<$operation>, which is its
 C<db.operation.name>) and breadcrumb, and returns its result in the
-caller's context. Statements and operations C<$code> runs are part of it,
+caller's context. C<$context> is the context the calling integration's
+wrapper got (see L<Sentry::Integration::Base/"patch">): the client of
+that call records it. Statements and operations C<$code> runs are part of it,
 not recorded on their own. For integrations of modules on top of DBI
 (see L<Sentry::Integration::DBIxClass>).
 

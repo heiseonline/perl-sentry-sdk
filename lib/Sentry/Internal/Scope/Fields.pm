@@ -40,7 +40,7 @@ my %FIELDS = (
     clone   => 'list',
     merge   => sub ($, $context) {
       Sentry::Internal::Scope::Breadcrumbs::merged($context->{scopes},
-        $context->{options}{max_breadcrumbs});
+        $context->{options}->max_breadcrumbs);
     },
     clear => 'clear_breadcrumbs',
   },

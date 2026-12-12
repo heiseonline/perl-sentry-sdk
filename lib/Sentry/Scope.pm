@@ -4,6 +4,8 @@ use Sentry::Internal::Base -base;
 use List::Util                                    qw(first);
 use Sentry::Attachment                            ();
 use Sentry::Client::NoOp                          ();
+use Sentry::Internal::CallContext::Epoch          ();
+use Sentry::Internal::Client::Cores               ();
 use Sentry::Internal::Logger                      qw(logger);
 use Sentry::Internal::Process                     ();
 use Sentry::Internal::Scope::Breadcrumbs          ();
@@ -101,6 +103,7 @@ sub bind_scopes ($class, $cb) {
 
 # Fresh scopes in place of those in effect, see Sentry::Test
 sub reset_scopes ($class = __PACKAGE__) {
+  Sentry::Internal::CallContext::Epoch::advance();
   # Spec: foundations/state-management/scopes/#global-scope
   $Global_scope = Sentry::Scope->new(client => Sentry::Client::NoOp->new);
   Sentry::Scope::Context->replace(Sentry::Scope::Context->new(
@@ -116,6 +119,7 @@ sub reset_scopes ($class = __PACKAGE__) {
 sub replace_global_scope ($class, $scope) {
   my $previous = $Global_scope;
   $Global_scope = $scope;
+  Sentry::Internal::CallContext::Epoch::advance();
   return $previous;
 }
 
@@ -124,6 +128,7 @@ sub replace_global_scope ($class, $scope) {
 sub set_client ($self, $client) {
   $self->client($client
       // ($self == $Global_scope ? Sentry::Client::NoOp->new : undef));
+  Sentry::Internal::CallContext::Epoch::advance();
   return $self;
 }
 
@@ -296,14 +301,15 @@ sub set_new_propagation_context ($self) {
 }
 
 sub continue_trace ($self, $headers) {
+  my $core = Sentry::Internal::Client::Cores->of($self->_client);
   $self->propagation_context(
-    Sentry::Internal::Scope::Trace::continued($headers, $self->_client));
+    Sentry::Internal::Scope::Trace::continued($headers, $core));
   return $self;
 }
 
 sub dynamic_sampling_context_of ($self, $trace_id) {
   return Sentry::Internal::Scope::Trace::dynamic_sampling_context_of($self,
-    $self->_client, $trace_id);
+    Sentry::Internal::Client::Cores->of($self->_client), $trace_id);
 }
 
 # The trace of the code running now, as trace_propagation tells it
@@ -312,22 +318,31 @@ sub trace_id ($class) {
 }
 
 sub trace_ids ($self) {
-  return Sentry::Internal::Scope::Trace::ids($self, $self->_client);
+  return Sentry::Internal::Scope::Trace::ids($self,
+    $self->_client->get_options);
 }
 
 # The sentry-trace header and the dynamic sampling context for an
 # outgoing request: of $span (e.g. the span of the request) or the active
-# span, or of the propagation context of the isolation scope
-sub trace_propagation ($class, $span = undef) {
-  my $trace  = $class->_active_trace($span);
-  my $client = $class->get_client;
-  return ($trace->to_trace_parent($client),
-    $trace->dynamic_sampling_context($client));
+# span, or of the propagation context of the isolation scope. $core: of
+# the client of the call sending it (its options), else the one in effect.
+sub trace_propagation (
+  $class,
+  $span = undef,
+  $core = Sentry::Internal::Client::Cores->current
+) {
+  my $trace = $class->_active_trace($span, $core->get_options);
+  return ($trace->to_trace_parent($core),
+    $trace->dynamic_sampling_context($core));
 }
 
-sub _active_trace ($class, $span = undef) {
+sub _active_trace (
+  $class,
+  $span = undef,
+  $options = $class->get_client->get_options
+) {
   return Sentry::Internal::Scope::Trace::of(
-    $class->get_client,
+    $options,
     $span // $class->get_active_span,
     Sentry::Scope->get_isolation_scope->propagation_context
   );
@@ -358,6 +373,13 @@ sub capture_event ($self, $event, $hint = undef) {
     $self->_capture(capture_event => $event, $hint));
 }
 
+# With the client of the call the event belongs to, e.g. the failed
+# response of a request a call started before the client changed
+sub capture_event_by ($self, $client, $event, $hint = undef) {
+  return $self->_remember_event_id($self->_call_client(
+    $client, \&_merged, capture_event => $event, $hint));
+}
+
 # Feedback is no event the user could refer to in feedback
 sub capture_feedback ($self, $feedback, $hint = undef) {
   return $self->_capture(capture_feedback => $feedback, $hint);
@@ -365,33 +387,34 @@ sub capture_feedback ($self, $feedback, $hint = undef) {
 
 # Logs and metrics with what they take of the scopes in effect
 sub capture_log ($self, $log) {
-  $self->_call_client(\&_telemetry_scope, capture_log => $log);
+  $self->_call_client($self->_client, \&_telemetry_scope, capture_log => $log);
   return;
 }
 
 sub capture_metric ($self, $metric) {
-  $self->_call_client(\&_telemetry_scope, capture_metric => $metric);
+  $self->_call_client($self->_client, \&_telemetry_scope,
+    capture_metric => $metric);
   return;
 }
 
 # A span that ended, with the data of the scopes in effect. Event
-# processors never see it (see Sentry::Client->capture_span).
+# processors never see it (see capture_span of the client core).
+# By the client of the call that started it, see Sentry::Tracing::Span
 sub capture_span ($self, $span) {
-  $self->_call_client(\&_span_scope, capture_span => $span);
+  $self->_call_client($span->client, \&_span_scope, capture_span => $span);
   return;
 }
 
 # Returns what the client returns, i.e. the event id unless the event was
 # dropped
 sub _capture ($self, $method, @args) {
-  return $self->_call_client(\&_merged, $method, @args);
+  return $self->_call_client($self->_client, \&_merged, $method, @args);
 }
 
 # Calls the client with the scope $merge makes. Capturing must never break
 # the application. Scalar context: a client returning an empty list (e.g. a
 # mock) means no event id.
-sub _call_client ($self, $merge, $method, @args) {
-  my $client = $self->_client;
+sub _call_client ($self, $client, $merge, $method, @args) {
   return undef if !$client->is_active;
 
   return scalar try_catch(
@@ -574,12 +597,13 @@ L<Sentry::Scope> objects. See L<Sentry::Scope::Context/"run">.
 =head2 trace_propagation
 
   my ($sentry_trace, $sampling_context)
-    = Sentry::Scope->trace_propagation($span);
+    = Sentry::Scope->trace_propagation($span, $core);
 
 Internal, for HTTP client integrations (see
 L<Sentry::Instrumentation::HttpClient/"propagate_trace">): the C<sentry-trace> value
 and the dynamic sampling context of C<$span> or the active span while
-tracing is enabled, else of the trace of the isolation scope.
+tracing is enabled, else of the trace of the isolation scope, under the
+client of C<$core> (by default the client in effect).
 
 =head2 trace_id
 
@@ -768,6 +792,15 @@ L</set_client>), else the one in effect (see L</get_client>).
 L<Sentry::SDK/"capture_exception"> etc. call them on the current scope. The message is text or a
 L<Sentry::LogEntry>.
 
+=head2 capture_event_by
+
+  $scope->capture_event_by($client, \%event, \%hint);
+
+Internal: like C<capture_event>, with the client given instead of the
+scope's. Integrations capture what a call carries on after it started
+(e.g. the failed response of a non-blocking request) by the client the
+call started with, even if the application changed the client meanwhile.
+
 =head2 capture_span
 
 Internal: L<Sentry::Tracing::Span/"end"> calls it with the span ended, in
@@ -780,8 +813,7 @@ environment, user and request.
   $scope->capture_metric({ type => 'counter', name => 'orders', value => 1 });
 
 Capture a log or metric with the trace, span and user of the scopes in
-effect, this one as current scope; see L<Sentry::Client/"capture_log"> for
-the fields. L<Sentry::SDK/"logger"> and L<Sentry::SDK/"metrics"> call them
+effect, this one as current scope. L<Sentry::SDK/"logger"> and L<Sentry::SDK/"metrics"> call them
 on the current scope.
 
 =head2 add_attachment

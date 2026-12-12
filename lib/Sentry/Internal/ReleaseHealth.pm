@@ -44,12 +44,12 @@ sub close ($self) {
 # undef without one, and once closed.
 sub start_session ($self, $scope, $mode = APPLICATION) {
   my $options = $self->options;
-  return undef if $self->_closed || !defined $options->{release};
+  return undef if $self->_closed || !defined $options->release;
 
   my $session = Sentry::Internal::ReleaseHealth::Session->start(
     mode        => $mode,
-    release     => $options->{release},
-    environment => $options->{environment},
+    release     => $options->release,
+    environment => $options->environment,
     user        => $scope->user,
   );
   if ($mode eq APPLICATION) {
@@ -63,7 +63,7 @@ sub start_session ($self, $scope, $mode = APPLICATION) {
 
 # A program's session older than MAX_APPLICATION_SESSION_AGE ends as
 # exited, and the program goes on in a new session; called before an event
-# is counted and while event loops wait (see Sentry::Client->send_due)
+# is counted and while event loops wait (see send_due of the client core)
 sub renew_application_session ($self) {
   my $session = $self->_application_session // return;
   return
@@ -85,9 +85,9 @@ sub continue_application_session ($self, $scope, $previous) {
   if ( $session
     && !$session->is_ended
     && $session->belongs_to_this_process
-    && defined $options->{release}
-    && $session->release eq $options->{release}
-    && $session->environment eq $options->{environment}) {
+    && defined $options->release
+    && $session->release eq $options->release
+    && $session->environment eq $options->environment) {
     $previous->_hand_over_application_session;
     $self->_application_session($session);
     $self->_send_later($session);
@@ -195,7 +195,7 @@ Sentry::Internal::ReleaseHealth - Internal: the sessions of a client
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Backs the
-session methods of L<Sentry::Client> (C<start_session>,
+session methods of C<Sentry::Internal::Client::Core> (C<start_session>,
 C<continue_application_session>, C<end_session>,
 C<end_application_session>, C<capture_session>), the session update of
 its event pipeline (C<record_event>) and C<renew_application_session>,

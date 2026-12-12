@@ -1,12 +1,13 @@
 package Sentry::Test;
 use Sentry::Internal::Base -base;
 
-use Carp                      qw(croak);
-use Sentry::Internal::Clock   ();
-use Sentry::Scope             ();
-use Sentry::Scope::Context    ();
-use Sentry::SDK               ();
-use Sentry::Transport::Memory ();
+use Carp                            qw(croak);
+use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::Clock         ();
+use Sentry::Scope                   ();
+use Sentry::Scope::Context          ();
+use Sentry::SDK                     ();
+use Sentry::Transport::Memory       ();
 
 has transport =>
   (is => 'lazy', default => sub { Sentry::Transport::Memory->new });
@@ -162,9 +163,9 @@ sub metrics ($self) {
 # Not while a test clock is frozen: then the test says when they are due.
 sub _send_buffered ($self, $type) {
   return if Sentry::Internal::Clock::source();
-  my $client = Sentry::SDK->get_client;
-  $client->send_buffered($type)
-    if $client->can('transport') && $client->transport == $self->transport;
+  my $core      = Sentry::Internal::Client::Cores->current;
+  my $transport = $core->transport;
+  $core->send_buffered($type) if $transport && $transport == $self->transport;
   return;
 }
 

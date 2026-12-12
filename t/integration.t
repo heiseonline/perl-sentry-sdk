@@ -5,6 +5,7 @@ use Local::Spec;
 use Local::Capture qw(stderr_of);
 use HTTP::Tiny;
 use LWP::UserAgent;
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Internal::Integration;
 use Sentry::Integration::Base;
@@ -75,7 +76,8 @@ describe 'disabled_integrations' => sub {
         disabled_integrations => ['Sentry::Integration::HttpTiny', $custom],
       }
     );
-    my %classes = map { (ref $_ => 1) } $client->integrations->all;
+    my %classes = map { (ref $_ => 1) }
+      Sentry::Internal::Client::Cores->of($client)->integrations->all;
 
     # Of the modules this test loaded
     is_deeply [
@@ -94,7 +96,9 @@ describe 'disabled_integrations' => sub {
       ],
     );
     my $stderr = stderr_of {
-      Sentry::Client->new(options => {@options})->integrations for 1 .. 2;
+      Sentry::Internal::Client::Cores->of(
+        Sentry::Client->new(options => {@options}))->integrations
+        for 1 .. 2;
     };
 
     is $stderr,

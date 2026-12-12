@@ -9,8 +9,9 @@ BEGIN {
 
 use CGI;
 use CGI::Application::Dispatch::Regexp;
-use Local::Capture  qw(capture);
-use Local::Recorded qw(discards sent_spans spans_of);
+use Local::Capture                  qw(capture);
+use Local::Recorded                 qw(discards sent_spans spans_of);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Instrumentation;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
@@ -175,7 +176,7 @@ sub dispatch ($class, $path, %env) {
 # Events and root spans in the order they were sent, as
 # [type, name, source, status]: root spans of the requests have type "root"
 sub sent () {
-  Sentry::SDK->get_client->send_buffered('span');
+  Sentry::Internal::Client::Cores->current->send_buffered('span');
   my @sent;
   for my $item (map { $_->items->@* } $transport->envelopes->@*) {
     my $payload = $item->payload;
@@ -214,7 +215,7 @@ describe 'CGI::Application::Dispatch' => sub {
 
   it 'gives the root span the rule as http.route' => sub {
     dispatch('CGI::Application::Dispatch', '/shop/show/42');
-    Sentry::SDK->get_client->send_buffered('span');
+    Sentry::Internal::Client::Cores->current->send_buffered('span');
 
     is_deeply [
       map {

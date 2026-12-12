@@ -54,6 +54,27 @@ Revision history for Sentry-SDK
     - get_options: options that turn something on or off hold native
       booleans; an empty dsn stays an empty string.
 
+    - Custom integrations: wrappers of patch get the context of the
+      client in effect (one per client, bound once),
+      sub ($integration, $context, $orig, @args), and pass it to
+      instrumentation($context). What a call does later (for the
+      response of a non-blocking request: its span, breadcrumb, trace
+      headers and failed-request event) follows the client that made it.
+      With it: Sentry::DataScrubber->from_current_client is gone
+      (from_options, of_options), cache_span_context takes the scrubber
+      first, RequestData's full, reduced and span_attributes take the
+      options, the DBI integration's record_operation takes the context
+      after the integration, and a span's propagation_context is
+      read-only.
+
+    - The fix_stacktrace of Sentry::Integration::MojoTemplate and the
+      send_due_interval of Sentry::Integration::AnyEvent are given to new
+      only; their accessors no longer set them.
+
+    - Sentry::Client has only its public methods (is_active, get_options,
+      get_integration, flush, close, the capture methods). Those it
+      documented as internal (transport, send_due, disconnect ...) are gone.
+
   Fixes
 
     - Failed requests of non-blocking Mojo::UserAgent and AnyEvent::HTTP

@@ -24,17 +24,19 @@ sub install ($self) {
 }
 
 # prepare($device_token, $payload, $cb), which dies on a payload it cannot
-# encode: the notification counts once prepared
-sub _prepare ($integration, $orig, $apns, @args) {
+# encode: the notification counts once prepared. Its response arrives in
+# notify: it keeps the instrumentation of this call.
+sub _prepare ($integration, $context, $orig, $apns, @args) {
   my ($token, undef, $cb) = @args;
+  my $http         = $integration->instrumentation($context);
   my $notification = guarded(sub {
-    return { request => $integration->_request($apns, $token) };
+    return { http => $http, request => _request($http, $apns, $token) };
   }) or return $orig->($apns, @args);
 
   $args[2] = sub (@response) {
-    $integration->_finish($notification, @response);
+    _finish($notification, @response);
     $cb->(@response) if ref $cb eq 'CODE';
-    $integration->_start($notification->{next});
+    _start($notification->{next});
     return;
   };
   my $want   = wantarray;
@@ -43,22 +45,22 @@ sub _prepare ($integration, $orig, $apns, @args) {
   return $want ? @result : $result[0];
 }
 
-sub _notify ($integration, $orig, $apns, @args) {
+sub _notify ($integration, $context, $orig, $apns, @args) {
   my $notifications = delete $Prepared{$apns} or return $orig->($apns, @args);
 
+  my $http = $integration->instrumentation($context);
   guarded(sub {
-    my $parent
-      = $integration->instrumentation->parent_span(scalar $notifications->@*);
+    my $parent = $http->parent_span(scalar $notifications->@*);
     for my $i (0 .. $notifications->$#*) {
       $notifications->[$i]{parent} = $parent;
       $notifications->[$i]{next}   = $notifications->[$i + 1];
     }
-    $integration->_start($notifications->[0]);
+    _start($notifications->[0]);
   });
 
   # The notifications without response when notify ends, e.g. because the
   # connection failed
-  return $integration->instrumentation->in_child_span(
+  return $http->in_child_span(
     undef,
     {},
     sub ($) { $orig->($apns, @args) },
@@ -76,10 +78,10 @@ sub _notify ($integration, $orig, $apns, @args) {
   );
 }
 
-sub _start ($self, $notification) {
+sub _start ($notification) {
   guarded(sub {
     my $parent = $notification && $notification->{parent} or return;
-    $notification->{span} = $self->instrumentation->start_child_span($parent,
+    $notification->{span} = $notification->{http}->start_child_span($parent,
       sub { $notification->{request}->span_context });
   });
   return;
@@ -87,7 +89,7 @@ sub _start ($self, $notification) {
 
 # The response: headers as a list of pairs (:status first), and the body,
 # which names the reason of a rejection
-sub _finish ($self, $notification, $headers = [], $body = undef, @) {
+sub _finish ($notification, $headers = [], $body = undef, @) {
   guarded(sub {
     my %header = ref $headers eq 'ARRAY' ? $headers->@* : ();
     my $status = $header{':status'};
@@ -96,7 +98,7 @@ sub _finish ($self, $notification, $headers = [], $body = undef, @) {
       ? eval { decode_json($body)->{reason} }
       : undef;
 
-    my $http = $self->instrumentation;
+    my $http = $notification->{http};
     my $span = delete $notification->{span};
 
     # https://conventions.sentry.dev/attributes/error/#error-type: why APNs
@@ -114,9 +116,8 @@ sub _finish ($self, $notification, $headers = [], $body = undef, @) {
 }
 
 # Device tokens identify a user's device: only with send_default_pii
-sub _request ($self, $apns, $token) {
+sub _request ($http, $apns, $token) {
   my $host = 'api.' . ($apns->development ? 'sandbox.' : '') . 'push.apple.com';
-  my $http = $self->instrumentation;
   my $pii  = $http->scrubber->send_default_pii;
   return $http->request(POST => "https://$host/3/device/"
       . ($pii && defined $token ? $token : '*'));

@@ -38,13 +38,14 @@ sub install ($self) {
     'HTML::Template',
     'HTML::Template',
     'new',
-    sub ($integration, $orig, @args) {
+    sub ($integration, $context, $orig, @args) {
       my $parse = $integration->fix_stacktrace
         ? sub {
           _in_template_frame(sub { $orig->(@args) }, @args[1 .. $#args]);
         }
         : sub { $orig->(@args) };
       return $integration->in_template_span(
+        $integration->instrumentation($context),
         $integration->described_span(
           'template.parse', sub { _name_of_options(@args[1 .. $#args]) }
         ),
@@ -57,12 +58,13 @@ sub install ($self) {
     'HTML::Template',
     'HTML::Template',
     'output',
-    sub ($integration, $orig, $template, @args) {
+    sub ($integration, $context, $orig, $template, @args) {
       my $is_row = $In_loop;
       local $In_loop = 0;    ## no critic (Variables::ProhibitLocalVars)
       return $orig->($template, @args) if $is_row;
 
       return $integration->in_template_span(
+        $integration->instrumentation($context),
         $integration->described_span(
           RENDER_OP, sub { _name_of_template($template) }
         ),
@@ -75,7 +77,7 @@ sub install ($self) {
     'HTML::Template',
     'HTML::Template::LOOP',
     'output',
-    sub ($integration, $orig, @args) {
+    sub ($integration, $context, $orig, @args) {
       local $In_loop = 1;    ## no critic (Variables::ProhibitLocalVars)
       return $orig->(@args);
     }

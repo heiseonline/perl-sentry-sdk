@@ -9,7 +9,8 @@ use Local::Match    qw(is_matching);
 use Local::Mock     qw(stub);
 use Local::Options  qw(with_options);
 use Mock::Sentry::Transport::HTTP;
-use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::JSON          qw(decode_json encode_json false true);
 use Sentry::Internal::Logger;
 use URI;
 use POSIX ();
@@ -114,15 +115,18 @@ describe 'Sentry::Client' => sub {
 
   describe 'event_from_message()' => sub {
     it 'sets the event_id' => sub {
-      my $event = $client->event_from_message('hello', Sentry::Severity::INFO,
-        { event_id => 'abc' });
+      my $event
+        = Sentry::Internal::Client::Cores->of($client)
+        ->event_from_message('hello', Sentry::Severity::INFO,
+          { event_id => 'abc' });
 
       is_deeply $event =>
         { level => 'info', event_id => 'abc', message => 'hello' };
     };
 
     it 'skips the event_id' => sub {
-      my $event = $client->event_from_message('hello');
+      my $event = Sentry::Internal::Client::Cores->of($client)
+        ->event_from_message('hello');
 
       is_deeply $event =>
         { level => 'info', event_id => undef, message => 'hello' };
@@ -367,7 +371,7 @@ describe 'Sentry::Client' => sub {
     it 'leaves it out if an integration says it tells nothing' => sub {
       $client->capture_event(
         Sentry::Internal::Client::ExceptionEvent->new(
-          client             => $client,
+          core               => Sentry::Internal::Client::Cores->of($client),
           capture_site_stack => 0,
         )->event(My::Chained->new(message => 'oops'))
       );
@@ -416,7 +420,8 @@ describe 'Sentry::Client' => sub {
 
     it 'locates application files by the project root' => sub {
       $client = with_options($client, project_root => '/srv/app');
-      my %options = $client->stacktrace_options;
+      my %options
+        = Sentry::Internal::Client::Cores->of($client)->stacktrace_options;
 
       is $options{origin}->project_root, '/srv/app';
     };
@@ -1332,12 +1337,15 @@ describe 'Sentry::Client' => sub {
       transport => $transport,
       options   => { default_integrations => 0, integrations => [$integration] }
     );
-    my $replaced
-      = eval { $client->integrations([My::Integration::Active->new]); 1 };
+    my $replaced = eval {
+      Sentry::Internal::Client::Cores->of($client)
+        ->integrations([My::Integration::Active->new]);
+      1;
+    };
 
     is_deeply [
       $replaced,
-      [$client->integrations->all],
+      [Sentry::Internal::Client::Cores->of($client)->integrations->all],
       $client->get_integration('My::Integration::Active')
       ],
       [undef, [$integration], undef];
@@ -1354,7 +1362,7 @@ describe 'Sentry::Client' => sub {
           [My::Integration::Active->new, My::Integration::Idle->new],
       },
     );
-    $client->setup_integrations;
+    Sentry::Internal::Client::Cores->of($client)->setup_integrations;
 
     $client->capture_message('hello');
 
@@ -1455,7 +1463,7 @@ describe 'Sentry::Client' => sub {
 
       my $event_id = $client->capture_message('sent');
       my $flushed  = $client->flush(1);
-      $client->disconnect;
+      Sentry::Internal::Client::Cores->of($client)->disconnect;
       my $closed = $client->close(1);
 
       is_deeply [[map { $_->headers->{event_id} } $minimal->envelopes->@*],
@@ -1472,7 +1480,7 @@ describe 'Sentry::Client' => sub {
         transport => $memory,
         options   => { dsn => 'https://public@o42.ingest.example.com/1' }
       );
-      my $buffers = $gone->buffers;
+      my $buffers = Sentry::Internal::Client::Cores->of($gone)->buffers;
       my $payload = { trace_id => 'a' x 32, span_id => 'b' x 16 };
       $buffers->add(span => { payload => $payload, root => undef });
       undef $gone;

@@ -63,7 +63,7 @@ sub install ($self) {
 # Glib, ...) more. Only methods a class defines itself are patched, in
 # place: IO::Async::Loop compares what an instance can() with its own
 # methods to detect overrides.
-sub _patching_loop_class ($integration, $orig, $class, @args) {
+sub _patching_loop_class ($integration, $context, $orig, $class, @args) {
   my $loop = $orig->($class, @args);
   $integration->_patch_loop_class(ref $loop) if blessed $loop;
   return $loop;
@@ -84,7 +84,7 @@ sub _defines ($class, $method) {
   return defined &{"${class}::$method"};
 }
 
-sub _with_bound_callbacks ($integration, $orig, $loop, @args) {
+sub _with_bound_callbacks ($integration, $context, $orig, $loop, @args) {
   return $orig->($loop, map { _bound($_) } @args);
 }
 
@@ -101,7 +101,7 @@ sub _bound ($value) {
 # application sets them, also when it configures a notifier IO::Async
 # created (the stream of a listener). Classes override configure and hand
 # only what they do not know to their parent's: each one's is patched.
-sub _new_notifier ($integration, $orig, $class, @params) {
+sub _new_notifier ($integration, $context, $orig, $class, @params) {
   my $by_application = _created_by_application();
   my $notifier
     = $orig->($class, $by_application ? map { _bound($_) } @params : @params);
@@ -129,7 +129,7 @@ sub _is_method_of_application_notifier ($notifier, $event = undef, @) {
   return exists $Runner{$notifier} && !$notifier->{ $event // '' };
 }
 
-sub _event_handler_in_scopes ($integration, $orig, $notifier, @args) {
+sub _event_handler_in_scopes ($integration, $context, $orig, $notifier, @args) {
   my $code = $orig->($notifier, @args);
   return $code if !$code;
   my $runner = $Runner{$notifier};

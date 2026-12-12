@@ -13,8 +13,9 @@ sub origin ($self) {'auto.http.http_tiny'}
 
 sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
 
-# The request() being recorded: its span and the headers the application
-# passed, which each request of its redirect chain starts from
+# The request() being recorded: its span, the headers the application
+# passed, which each request of its redirect chain starts from, and the
+# instrumentation of its call
 our $Request;    ## no critic (Variables::ProhibitPackageVars)
 
 sub install ($self) {
@@ -26,12 +27,12 @@ sub install ($self) {
     'HTTP::Tiny',
     'HTTP::Tiny',
     'request',
-    sub ($integration, $orig, $http, @args) {
+    sub ($integration, $context, $orig, $http, @args) {
       my ($method, $url, @options) = @args;
       my $options = $options[0];
 
       # Wrong arguments croak in HTTP::Tiny, as without the SDK
-      my $http_client = $integration->instrumentation;
+      my $http_client = $integration->instrumentation($context);
       my $headers     = ref $options eq 'HASH' ? $options->{headers} : undef;
       return $orig->($http, @args)
         if $http_client->is_to_sentry($url,
@@ -51,11 +52,16 @@ sub install ($self) {
       return scalar $http_client->in_span(
         sub { $request->span_context },
         sub ($span) {
-          local $Request = { span => $span, headers => $copy->{headers} };    ## no critic (Variables::ProhibitLocalVars)
+          local $Request = {    ## no critic (Variables::ProhibitLocalVars)
+            span    => $span,
+            headers => $copy->{headers},
+            http    => $http_client,
+          };
           return $orig->($http, $method, $url, $copy);
         },
         sub ($span, $error, $response = undef) {
-          $integration->_record(
+          _record(
+            $http_client,
             $span, $request,
             $response,
             sub { {
@@ -75,13 +81,12 @@ sub install ($self) {
     'HTTP::Tiny',
     'HTTP::Tiny',
     '_request',
-    sub ($integration, $orig, @args) {
+    sub ($integration, $context, $orig, @args) {
       my ($http, $method, $url, $options, @rest) = @args;
       return $orig->(@args) if !$Request || ref $options ne 'HASH';
 
       my $headers
-        = Sentry::Instrumentation::guarded(
-          sub { $integration->_trace_headers($http, $url) })
+        = Sentry::Instrumentation::guarded(sub { _trace_headers($http, $url) })
         // $options->{headers};
       local $options->{headers} = $headers;    ## no critic (Variables::ProhibitLocalVars)
       return $orig->($http, $method, $url, $options, @rest);
@@ -98,9 +103,9 @@ sub incompatibility ($self, $module) {
 
 # The headers of the request() with the trace headers for $url. Names are
 # case-insensitive: those of the options replace the default headers.
-sub _trace_headers ($self, $http, $url) {
+sub _trace_headers ($http, $url) {
   my %headers = ($Request->{headers} // {})->%*;
-  $self->instrumentation->propagate_trace(
+  $Request->{http}->propagate_trace(
     $Request->{span},
     $url,
     sub ($name, @value) {
@@ -125,12 +130,12 @@ sub _joined ($value) {
 
 # $hint_request returns the request as the hint of the error of a failed
 # one has it
-sub _record ($self, $span, $request, $response, $hint_request) {
+sub _record ($http, $span, $request, $response, $hint_request) {
   my $status = ref $response eq 'HASH'
     && !is_internal_error($response) ? $response->{status} : undef;
 
   $span->set_status(Sentry::Internal::SpanStatus::ERROR) if $span && !$status;
-  $self->instrumentation->record_response(
+  $http->record_response(
     $span, $request,
     status    => $status,
     body_size => $status && $response->{headers}{'content-length'},

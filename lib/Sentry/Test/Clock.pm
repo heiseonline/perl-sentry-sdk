@@ -1,10 +1,10 @@
 package Sentry::Test::Clock;
 use Sentry::Internal::Base;
 
-use Carp                    qw(croak);
-use Sentry::Internal::Clock ();
-use Sentry::Scope           ();
-use Sentry::Internal::Value qw(is_finite_number);
+use Carp                            qw(croak);
+use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::Clock         ();
+use Sentry::Internal::Value         qw(is_finite_number);
 
 sub freeze ($class, $epoch = Sentry::Internal::Clock::now()) {
 
@@ -47,7 +47,7 @@ sub set_wall_clock ($self, $epoch) {
 # What a server's loop does between requests: the client sends what has
 # waited long enough. Returns whether anything was due.
 sub run_due ($self) {
-  return Sentry::Scope->get_client->send_due;
+  return Sentry::Internal::Client::Cores->current->send_due;
 }
 
 sub unfreeze ($self) {
@@ -147,8 +147,7 @@ monotonic clock, do not. Returns the clock.
 
   my $sent = $clock->run_due;
 
-Lets the client send what is due, as servers do between requests (see
-L<Sentry::Client/"send_due">): logs and metrics
+Lets the client send what is due, as servers do between requests: logs and metrics
 L<Sentry::SDK/"batch_flush_interval"> seconds (default 5) after the first
 of a batch, ended sessions after 60 seconds. Returns whether anything was
 due.

@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(stderr_of);
-use Local::Scopes  qw(fresh_scopes);
+use Local::Capture                  qw(stderr_of);
+use Local::Scopes                   qw(fresh_scopes);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Envelope;
 use Sentry::Internal::Event;
 use Sentry::Envelope::Item;
@@ -106,8 +107,9 @@ describe 'Sentry::Transport::Memory' => sub {
     Sentry::SDK->capture_message('hello');
 
     is_deeply [
-      ref Sentry::SDK->get_client->transport,
-      Sentry::SDK->get_client->transport->events->[0]{message}
+      ref Sentry::Internal::Client::Cores->current->transport,
+      Sentry::Internal::Client::Cores->current->transport->events->[0]
+        {message}
       ],
       ['Sentry::Transport::Memory', 'hello'];
   };

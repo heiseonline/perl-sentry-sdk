@@ -36,17 +36,18 @@ sub install ($self) {
       'Net::LDAP',
       'Net::LDAP',
       $operation,
-      sub ($integration, $orig, $ldap, @args) {
-        return $integration->_operation($operation, $ldap, \@args,
-          sub { $orig->($ldap, @args) });
+      sub ($integration, $context, $orig, $ldap, @args) {
+        return $integration->_operation(
+          $integration->instrumentation($context),
+          $operation, $ldap, \@args, sub { $orig->($ldap, @args) });
       }
     );
   }
   return;
 }
 
-sub _operation ($self, $operation, $ldap, $args, $code) {
-  my $request = guarded(sub { $self->_describe($operation, $ldap, $args) })
+sub _operation ($self, $db, $operation, $ldap, $args, $code) {
+  my $request = guarded(sub { _describe($db, $operation, $ldap, $args) })
     or return $code->();
 
   # Asynchronous operations return before the server answered
@@ -55,14 +56,14 @@ sub _operation ($self, $operation, $ldap, $args, $code) {
   # The returned message tells the outcome, also when the application
   # ignores it (void context)
   my $want   = wantarray;
-  my @result = $self->instrumentation->in_span(
+  my @result = $db->in_span(
     $request,
     sub ($span) { $code->() },
     sub ($span, $error, $message = undef, @) {
       _set_result($span, $message) if $span && !defined $error;
-      $self->instrumentation->add_query_source($span);
+      $db->add_query_source($span);
       my %as_is = $request->{parameterized}->%*;
-      $self->instrumentation->add_breadcrumb({
+      $db->add_breadcrumb({
         type     => 'query',
         category => 'ldap',
         message  => $request->{data}{'db.query.text'}
@@ -103,11 +104,11 @@ sub _failed ($code) {
 # uid=jane) are masked in the name, and in db.query.text without
 # send_default_pii. Passwords and the values of entries are never
 # recorded.
-sub _describe ($self, $operation, $ldap, $args) {
+sub _describe ($db, $operation, $ldap, $args) {
   my %request = _request($operation, $args->@*);
   my $masked  = _text(\%request, 1);
   my ($query, $parameterized)
-    = $self->instrumentation->query_text($masked, sub { _text(\%request, 0) });
+    = $db->query_text($masked, sub { _text(\%request, 0) });
   my %query = ('db.query.text' => $query);
 
   my ($host, $port) = map { $ldap->can($_) ? $ldap->$_ : undef } qw(host port);

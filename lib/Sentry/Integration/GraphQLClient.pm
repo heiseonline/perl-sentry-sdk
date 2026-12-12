@@ -29,14 +29,16 @@ sub install ($self) {
     'GraphQL::Client',
     'GraphQL::Client',
     'execute',
-    sub ($integration, $orig, $client, @args) {
-      my $request = guarded(sub { $integration->_request($client, @args) })
+    sub ($integration, $context, $orig, $client, @args) {
+      my $instrumentation = $integration->instrumentation($context);
+      my $request
+        = guarded(sub { _request($instrumentation, $client, @args) })
         or return $orig->($client, @args);
 
       # No span of its own: the HTTP client integration records the request.
       # Called in void context, it returns the errors all the same: execute
       # returns a scalar in any context.
-      return scalar $integration->instrumentation->in_child_span(
+      return scalar $instrumentation->in_child_span(
         undef,
         {},
         sub ($) {
@@ -44,7 +46,7 @@ sub install ($self) {
             $request->{http}, sub { $orig->($client, @args) });
         },
         sub ($span, $error, $result = undef) {
-          $integration->_record($client, $request, $error, $result);
+          _record($client, $request, $error, $result);
         }
       );
     }
@@ -58,9 +60,10 @@ sub incompatibility ($self, $module) {
 }
 
 # The arguments of execute: the options may take the place of the
-# operation name
+# operation name. A Future's result arrives later: the request keeps the
+# instrumentation of its call.
 sub _request (
-  $self, $client,
+  $instrumentation, $client,
   $query          = undef,
   $variables      = undef,
   $operation_name = undef,
@@ -73,7 +76,7 @@ sub _request (
   # GraphQL::Client sends none then
   $operation_name = undef if !$operation_name;
 
-  my $pii = Sentry::Scope->get_client->get_options->send_default_pii;
+  my $pii = $instrumentation->context->options->send_default_pii;
   my $operation
     = Sentry::Internal::GraphQL::Document->operation($query, $operation_name);
   my $label = join ' ', grep {defined} $operation->@{qw(type name)};
@@ -82,6 +85,7 @@ sub _request (
   # held by the callback would hold the callback, a cycle never freed
   my $http_breadcrumb = \my $taken;
   my $request         = {
+    instrumentation => $instrumentation,
     http_breadcrumb => $http_breadcrumb,
     query           => $query,
     variables       => $variables,
@@ -120,37 +124,36 @@ sub _request (
 
 # GraphQL::Client dies with the errors (unpack), returns them, or does
 # either with a Future
-sub _record ($self, $client, $request, $error, $result) {
+sub _record ($client, $request, $error, $result) {
   if (defined $error) {
     _is_client_error($error)
-      ? $self->_failed($client, $request, $error->{response})
-      : $self->_add_breadcrumb($request);
+      ? _failed($client, $request, $error->{response})
+      : _add_breadcrumb($request);
   } elsif (blessed $result && $result->isa('Future')) {
     my $in_scopes = Sentry::Scope::Context->bind(sub ($code) {
       $code->();
     });
     $result->on_ready(sub ($future) {
       guarded(sub {
-        $in_scopes->(
-          sub { $self->_record_future($client, $request, $future) });
+        $in_scopes->(sub { _record_future($client, $request, $future) });
       });
     });
   } else {
-    $self->_record_response($client, $request, $result);
+    _record_response($client, $request, $result);
   }
   return;
 }
 
-sub _record_future ($self, $client, $request, $future) {
+sub _record_future ($client, $request, $future) {
   if ($future->is_failed) {
     my (undef, $category, $response) = $future->failure;
     ($category // '') eq 'graphql'
-      ? $self->_failed($client, $request, $response)
-      : $self->_add_breadcrumb($request);
+      ? _failed($client, $request, $response)
+      : _add_breadcrumb($request);
   } elsif ($future->is_done) {
-    $self->_record_response($client, $request, scalar $future->result);
+    _record_response($client, $request, scalar $future->result);
   } else {
-    $self->_add_breadcrumb($request);    # cancelled
+    _add_breadcrumb($request);    # cancelled
   }
   return;
 }
@@ -163,15 +166,15 @@ sub _record_future ($self, $client, $request, $future) {
 fieldhash my %Failed;
 
 # Unpacked, the result is the data, which may have a field named errors
-sub _record_response ($self, $client, $request, $response) {
+sub _record_response ($client, $request, $response) {
   if ( !$client->unpack
     && ref $response eq 'HASH'
     && ref $response->{errors} eq 'ARRAY'
     && $response->{errors}->@*) {
-    $self->_failed($client, $request, $response);
+    _failed($client, $request, $response);
   } else {
     delete $Failed{ Sentry::Scope->get_isolation_scope };
-    $self->_add_breadcrumb($request);
+    _add_breadcrumb($request);
   }
   return;
 }
@@ -189,12 +192,13 @@ sub _is_client_error ($error) {
 # the event too big). Error messages of GraphQL servers may name what the
 # request was about, e.g. "No user with email ...": only with
 # send_default_pii.
-sub _add_breadcrumb ($self, $request, $errors = undef) {
-  my $http      = ${ $request->{http_breadcrumb} } // {};
-  my $operation = $request->{operation};
-  my $level     = $errors ? Sentry::Severity::ERROR : $http->{level};
-  my $pii       = $self->instrumentation->scrubber->send_default_pii;
-  $self->instrumentation->add_breadcrumb({
+sub _add_breadcrumb ($request, $errors = undef) {
+  my $instrumentation = $request->{instrumentation};
+  my $http            = ${ $request->{http_breadcrumb} } // {};
+  my $operation       = $request->{operation};
+  my $level           = $errors ? Sentry::Severity::ERROR : $http->{level};
+  my $pii             = $instrumentation->context->options->send_default_pii;
+  $instrumentation->add_breadcrumb({
     type     => 'graphql',
     category => $operation->{type} // 'graphql.operation',
     defined $level ? (level => $level) : (),
@@ -214,11 +218,11 @@ sub _add_breadcrumb ($self, $request, $errors = undef) {
   return;
 }
 
-sub _failed ($self, $client, $request, $response) {
+sub _failed ($client, $request, $response) {
   my $errors = ref $response eq 'HASH' ? $response->{errors} : undef;
-  $self->_add_breadcrumb($request, $errors // []);
+  _add_breadcrumb($request, $errors // []);
 
-  my $scrubber  = $self->instrumentation->scrubber;
+  my $scrubber  = $request->{instrumentation}->scrubber;
   my $graphql   = _graphql_request($scrubber, $client, $request);
   my $data      = _response_data($scrubber, $response);
   my $status    = _status($request);
@@ -232,7 +236,7 @@ sub _failed ($self, $client, $request, $response) {
     defined $status            ? (status_code    => 0+ $status)         : (),
     $data                      ? (response       => $data)              : (),
   });
-  $self->_capture($client, $request, $response, $graphql, $data);
+  _capture($client, $request, $response, $graphql, $data);
   return;
 }
 
@@ -259,28 +263,32 @@ sub _response_data ($scrubber, $response) {
 # like a failed HTTP request, whatever its status. The hint has the
 # response as GraphQL::Client returned it, unscrubbed, as the HTTP client
 # integrations give theirs.
-sub _capture ($self, $client, $request, $response, $graphql, $data) {
-  my $url = _full_url($client, $request) // return;
+sub _capture ($client, $request, $response, $graphql, $data) {
+  my $url             = _full_url($client, $request) // return;
+  my $instrumentation = $request->{instrumentation};
+  my $context         = $instrumentation->context;
   return
     if !Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
-      Sentry::Scope->get_client->get_options)->captures_url($url);
+      $context->options)->captures_url($url);
 
   my $status = _status($request);
   my ($message, $fingerprint, $failure)
     = _failure($request, Sentry::Internal::URL->parse("$url"));
   Sentry::Instrumentation::HttpClient::FailedRequests->capture_once(
-    $failure,
+    $context, $failure,
     sub {
-      my $stacktrace = Sentry::Scope->get_client->current_stacktrace;
+      my $stacktrace = $context->core->current_stacktrace;
       $stacktrace->snapshot(!!1);
-      Sentry::Scope->get_current_scope->capture_event(
+      Sentry::Scope->get_current_scope->capture_event_by(
+        $context->client,
         {
           level     => Sentry::Severity::ERROR,
           exception => {
             values => [{
-              type       => 'GraphQLClientError',
-              value      => $message,
-              mechanism  => { type => $self->origin, handled => true },
+              type      => 'GraphQLClientError',
+              value     => $message,
+              mechanism =>
+                { type => $instrumentation->origin, handled => true },
               stacktrace => $stacktrace,
             }]
           },

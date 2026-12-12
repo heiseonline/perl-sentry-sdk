@@ -9,6 +9,7 @@ use Sentry::Attachment                               ();
 use Sentry::Internal::Client::EventPipeline::Failure ();
 use Sentry::Internal::Clock                          ();
 use Sentry::DataScrubber                             ();
+use Sentry::Internal::Scope::Trace                   ();
 use Sentry::Envelope::Item                           ();
 use Sentry::Internal::Event                          ();
 use Sentry::Internal::Exception                      ();
@@ -180,10 +181,10 @@ sub step_defaults ($self, $event, $capture) {
     event_id => $capture->hint->{event_id}
       // Sentry::Internal::Id::Event->generate->to_string,
     timestamp   => Sentry::Internal::Clock::now(),
-    environment => $options->{environment},
-    dist        => $options->{dist},
-    release     => $options->{release} || undef,
-    server_name => $options->{server_name},
+    environment => $options->environment,
+    dist        => $options->dist,
+    release     => $options->release || undef,
+    server_name => $options->server_name,
   )->fill_contexts(_default_contexts());
 }
 
@@ -193,7 +194,7 @@ sub step_attach_stacktrace ($self, $event, $capture) {
   return $event
     if !$self->options->{attach_stacktrace} || !$event->lacks_stacktrace;
 
-  my $stacktrace = $capture->client->current_stacktrace;
+  my $stacktrace = $capture->core->current_stacktrace;
   return $event if !$stacktrace->frames->@*;
   return $event->with_synthetic_exception($stacktrace);
 }
@@ -238,7 +239,7 @@ sub step_error_processors ($self, $event, $capture) {
 }
 
 sub step_integrations ($self, $event, $capture) {
-  my $client = $capture->client;
+  my $client = $capture->core->client;
   return _processed($event, $capture->hint,
     map { _integration_processor($_, $client) }
       $self->integrations->overriding('process_event')->@*);
@@ -320,7 +321,7 @@ sub step_validate ($self, $event, $capture) {
 }
 
 sub _hook ($self, $name, $event, $capture) {
-  my $hook = $self->options->{$name} or return $event;
+  my $hook = $self->options->$name or return $event;
   return $event->through(
     sub ($data) { returned_event(scalar $hook->($data, $capture->hint)) });
 }
@@ -358,8 +359,12 @@ sub step_send ($self, $event, $capture) {
       ($capture->hint->{attachments} // [])->@*
   );
   my $scope = $capture->scope;
+
+  # Of the client capturing: no need to look its core up again
   my $sampling_context
-    = $scope && $scope->dynamic_sampling_context_of($event->trace_id);
+    = $scope
+    && Sentry::Internal::Scope::Trace::dynamic_sampling_context_of($scope,
+      $capture->core, $event->trace_id);
   $self->sender->send_event($event, $sampling_context, @items);
   return $event;
 }
@@ -409,7 +414,7 @@ sub _sdk_metadata ($self) {
 has _ignored_errors => (
   is      => 'lazy',
   default => sub ($self) {
-    my @ignored = $self->options->{ignore_errors}->@*;
+    my @ignored = $self->options->ignore_errors->@*;
     return {
       classes  => [grep { ref ne 'Regexp' } @ignored],
       patterns => [grep { ref eq 'Regexp' } @ignored],
@@ -426,10 +431,13 @@ sub _is_ignored_error ($self, $event, $hint) {
   # the string; isa() is also true for the reference type: "HASH" is meant
   # for die {...}. Objects match their full type as well (e.g.
   # DBIx::Class::Exception[40001]).
-  my $reported
-    = defined $original
-    ? Sentry::Internal::Exception->new(thrown => $original)->reported
+  my $thrown = defined $original
+    ? Sentry::Internal::Exception->new(
+      thrown   => $original,
+      scrubber => Sentry::DataScrubber->of_options($self->options)
+    )
     : undef;
+  my $reported = $thrown && $thrown->reported;
   return !!1 if any {
     blessed $reported
       ? ($reported->isa($_) && $_ ne reftype $reported)
@@ -441,12 +449,7 @@ sub _is_ignored_error ($self, $event, $hint) {
   return !!0 if !@patterns;
 
   # Regexes written for messages with the place perl appends still match
-  my @messages = (
-    $exception->{value} // '',
-    defined $original
-    ? Sentry::Internal::Exception->new(thrown => $original)->message
-    : (),
-  );
+  my @messages = ($exception->{value} // q{}, $thrown ? $thrown->message : ());
   return !!any {
     my $message = $_;
     any { $message =~ $_ } @patterns;
@@ -470,12 +473,12 @@ Sentry::Internal::Client::EventPipeline - Internal: the way of an event through 
     integrations   => $integrations,
   );
   my $sent = $pipeline->run(\%event,    # or a Sentry::Internal::Event
-    Sentry::Internal::Client::EventPipeline::Capture->new(client => $client));
+    Sentry::Internal::Client::EventPipeline::Capture->new(core => $core));
 
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Backs
-the capture methods of L<Sentry::Client>: passes an event (a
+the capture methods of C<Sentry::Internal::Client::Core>: passes an event (a
 L<Sentry::Internal::Event>, made of the data given) through named steps and returns
 it as sent, or C<undef> if a step dropped it. Data that is no event is
 dropped (C<invalid>). Hooks, processors and the scope get the event as

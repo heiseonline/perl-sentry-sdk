@@ -4,9 +4,10 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::HttpServer;
-use Local::SenderProcess      qw(:all);
-use Sentry::Internal::Runtime qw(FASTCGI);
-use List::Util                qw(sum0);
+use Local::SenderProcess            qw(:all);
+use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::Runtime       qw(FASTCGI);
+use List::Util                      qw(sum0);
 use Sentry::Envelope;
 use Sentry::Instrumentation::Web::Request;
 use Sentry::Internal::JSON qw(decode_json);
@@ -73,7 +74,7 @@ describe_sender_process sub {
     it 'leaves what it handed over to a sender that is ready' => sub {
       my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
       Sentry::SDK->init(sender_options($sentry));
-      my $transport = Sentry::SDK->get_client->transport;
+      my $transport = Sentry::Internal::Client::Cores->current->transport;
 
       $transport->send_envelope(event('handed over'));
       $transport->disconnect;
@@ -85,7 +86,7 @@ describe_sender_process sub {
     it 'sends itself what a declining sender got' => sub {
       my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
       Sentry::SDK->init(sender_options($sentry));
-      my $transport = Sentry::SDK->get_client->transport;
+      my $transport = Sentry::Internal::Client::Cores->current->transport;
       local @INC = (sender_lib_speaking(2, 3), @INC);
 
       stderr_of {
@@ -104,7 +105,7 @@ describe_sender_process sub {
       sub {
         my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
         Sentry::SDK->init(sender_options($sentry, shutdown_timeout => 0.2));
-        my $transport = Sentry::SDK->get_client->transport;
+        my $transport = Sentry::Internal::Client::Cores->current->transport;
         local @INC = (
           sender_lib(<<~'PERL'),
             select undef, undef, undef, 1;

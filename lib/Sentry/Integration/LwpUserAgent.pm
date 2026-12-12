@@ -22,9 +22,9 @@ sub install ($self) {
     'LWP::UserAgent',
     'LWP::UserAgent',
     'simple_request',
-    sub ($integration, $orig, $ua, $request, @args) {
+    sub ($integration, $context, $orig, $ua, $request, @args) {
 
-      my $http = $integration->instrumentation;
+      my $http = $integration->instrumentation($context);
       return $orig->($ua, $request, @args)
         if $http->is_to_sentry($request->uri,
           sub ($name) { $request->header($name) });

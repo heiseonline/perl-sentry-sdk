@@ -8,6 +8,8 @@ use Mojo::IOLoop                                ();
 use Scalar::Util                                qw(weaken);
 use Sentry::Integration::DieHandler             ();
 use Sentry::Integration::MojoIOLoop             ();
+use Sentry::Internal::CallContext               ();
+use Sentry::Internal::Client::Cores             ();
 use Sentry::Internal::Runtime                   qw(MOJO PSGI);
 use Sentry::Scope                               ();
 use Sentry::SDK                                 ();
@@ -68,7 +70,7 @@ sub register ($self, $app, $conf) {
   $app->hook(
     before_server_start => sub ($server, @) {
       return if !$server->isa('Mojo::Server::Prefork');
-      guarded(sub { Sentry::SDK->get_client->disconnect });
+      guarded(sub { Sentry::Internal::Client::Cores->current->disconnect });
       for my $subscriber (\&_send_due, \&_ignore_signals_after_server) {
         $server->on(wait => $subscriber)
           if !any { $_ == $subscriber } $server->subscribers('wait')->@*;
@@ -193,7 +195,8 @@ use constant _BUSY_RECHECK_INTERVAL => 1;
 # Armed again after each check, as the client and with it its
 # batch_flush_interval may change
 sub _check_due_after ($loop, $seconds = undef) {
-  my $batches = Sentry::SDK->get_client->get_options->{batch_flush_interval};
+  my $batches
+    = Sentry::Internal::CallContext->current->options->batch_flush_interval;
   $loop->timer(
     $seconds // min(_SEND_DUE_INTERVAL, $batches // _SEND_DUE_INTERVAL),
     sub ($loop, @) {
@@ -215,7 +218,8 @@ sub _send_due_when_idle () {
   return !!1 if !$delivery->is_usable;
   return !!0 if !$delivery->is_idle;
   guarded(sub {
-    $delivery->without_keep_alive(sub { Sentry::SDK->get_client->send_due });
+    $delivery->without_keep_alive(
+      sub { Sentry::Internal::Client::Cores->current->send_due });
   });
   return !!1;
 }
@@ -244,8 +248,8 @@ sub _on_graceful_stop ($loop, @) {
 # them no connection
 sub _send_due ($server) {
   guarded(sub {
-    my $client = Sentry::SDK->get_client;
-    $client->disconnect if $client->send_due;
+    my $core = Sentry::Internal::Client::Cores->current;
+    $core->disconnect if $core->send_due;
   });
   return;
 }
@@ -545,8 +549,9 @@ fork from it. Before they do, the manager closes the connection it may
 have opened for events captured at startup. As it serves no requests, the
 manager sends its logs and metrics (e.g. of L<Mojo::Log> with
 C<< enable_logs => ['MojoLog'] >>, see L<Sentry::SDK/enable_logs>) while
-it waits for the heartbeats of its workers, once they are due (see
-L<Sentry::Client/send_due>), and closes the connection again. Each worker sends its events on connections of its own, in the background of its event loop, and
+it waits for the heartbeats of its workers, once they are due, and closes
+the connection again. Each worker sends its events on connections of its
+own, in the background of its event loop, and
 its sessions, logs and spans once they are due also while it waits for
 requests (as does the server of C<daemon>); outside
 of requests, its events get a trace of its own. The manager never sends

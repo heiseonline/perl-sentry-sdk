@@ -11,6 +11,7 @@ BEGIN {
 use CGI                      ();
 use Fixture::PlackMiddleware qw(inner_failure);
 use Mock::Sentry::Delivery;
+use Sentry::Internal::Client::Cores ();
 use Sentry::DSN;
 use Sentry::Internal::JSON qw(decode_json encode_json);
 use Sentry::Integration::CGIApplication;
@@ -28,7 +29,7 @@ my @held;    # whether sending was held at points of interest
 # The events and spans sent, in this order; spans (type span, root spans
 # type root) with their attributes as plain values
 sub sent () {
-  Sentry::SDK->get_client->send_buffered('span');
+  Sentry::Internal::Client::Cores->current->send_buffered('span');
   return [
     map {
           $_->type eq 'event' ? $_->payload

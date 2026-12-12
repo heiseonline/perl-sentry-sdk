@@ -8,12 +8,14 @@ use List::Util                               qw(any);
 use Scalar::Util                             qw(blessed refaddr);
 use Sentry::Internal::AtExit                 ();
 use Sentry::Integration::DieHandler          ();
+use Sentry::Internal::Client::Cores          ();
 use Sentry::Internal::Client::ExceptionEvent ();
 use Sentry::Internal::Exception              ();
 use Sentry::Internal::Guard                  ();
 use Sentry::Internal::Stacktrace::Registry   ();
 use Sentry::Internal::Transport::Protocol    ();
 use Sentry::Instrumentation::Patcher         ();
+use Sentry::Internal::CallContext            ();
 use Sentry::Internal::Logger                 ();
 use Sentry::Internal::Process                ();
 use Sentry::Scope                            ();
@@ -130,7 +132,8 @@ sub incompatibility ($self, $module) {
     (_USED_API->{$module} // [])->@*);
 }
 
-sub _traced_subprocess ($integration, $orig, $subprocess, $child, $parent) {
+sub _traced_subprocess ($integration, $context, $orig, $subprocess, $child,
+  $parent) {
   local $Forking = Sentry::Internal::Process->id;    ## no critic (Variables::ProhibitLocalVars)
   return $orig->(
     $subprocess,
@@ -139,16 +142,18 @@ sub _traced_subprocess ($integration, $orig, $subprocess, $child, $parent) {
       Sentry::Scope->get_isolation_scope->propagation_context->fix_ids
     ),
     $integration->_bind_loop_callback(
-      $subprocess->ioloop, $integration->_subprocess_span($parent)
+      $subprocess->ioloop,
+      _subprocess_span($integration->instrumentation($context), $parent)
     )
   );
 }
 
-sub _with_bound_callbacks ($integration, $orig, $invocant, @args) {
+sub _with_bound_callbacks ($integration, $context, $orig, $invocant, @args) {
   return $orig->($invocant, map { $integration->_bind($_) } @args);
 }
 
-sub _with_bound_loop_callbacks ($integration, $orig, $invocant, @args) {
+sub _with_bound_loop_callbacks ($integration, $context, $orig, $invocant, @args)
+{
   return $orig->($invocant, @args) if _is_request_to_sentry(@args);
 
   my $loop = $invocant->isa('Mojo::IOLoop') ? $invocant : 'Mojo::IOLoop';
@@ -276,7 +281,8 @@ sub _on_reactor_error ($reactor, $message) {
 
 # Whether the error is reported to Sentry
 sub _capture_reactor_error ($message, $thrown, $failed) {
-  my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__);
+  my $integration
+    = Sentry::Internal::CallContext->current->integration(__PACKAGE__);
   # The subscription outlives a disabling
   return 0
     if !$integration
@@ -297,10 +303,12 @@ sub _capture_reactor_error ($message, $thrown, $failed) {
           if Sentry::Internal::Exception->new(thrown => $error)
           ->is_reported($isolation);
 
-        # Without the stack of the reactor, the same for every error
+        # Without the stack of the reactor, the same for every error. By
+        # the client of these scopes, which captures it.
         my $hint  = { mechanism => { type => _MECHANISM_TYPE, handled => 0 } };
         my $event = Sentry::Internal::Client::ExceptionEvent->new(
-          client             => Sentry::Scope->get_client,
+          core =>
+            Sentry::Internal::Client::Cores->of(Sentry::Scope->get_client),
           capture_site_stack => 0,
         )->event($error, $hint);
         Sentry::Internal::Stacktrace::Registry->mark_reported($error,
@@ -378,10 +386,10 @@ sub _flush (@) {
 }
 
 # The span ends when the parent gets the results
-sub _subprocess_span ($self, $parent) {
+sub _subprocess_span ($instrumentation, $parent) {
   my $span = guarded(sub {
-    my $active = $self->instrumentation->parent_span or return;
-    return $self->instrumentation->start_child_span($active,
+    my $active = $instrumentation->parent_span or return;
+    return $instrumentation->start_child_span($active,
       { op => 'subprocess', description => 'Mojo::IOLoop::Subprocess' });
   }) or return $parent;
 

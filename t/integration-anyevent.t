@@ -31,13 +31,12 @@ my $integration;
 
 sub with_client () {
   fresh_scopes();
-  $integration = Sentry::Integration::AnyEvent->new;
+  $integration = Sentry::Integration::AnyEvent->new(send_due_interval => 0.1);
   Sentry::Scope->get_global_scope->set_client(
     Sentry::Client->new(options => { integrations => [$integration] }));
   return;
 }
 with_client();
-$integration->send_due_interval(0.1);
 $integration->setup_once;
 
 # The tag "unit" of the isolation scope in effect, e.g. in a callback
@@ -348,9 +347,10 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
   };
 
   it 'sends what is due while the loop waits' => sub {
-    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
-    my $done     = AE::cv;
-    my $wait     = AE::timer 0.35, 0, sub { $done->send };
+    my $send_due
+      = stub('Sentry::Internal::Client::Core', 'send_due', sub (@) { !!0 });
+    my $done = AE::cv;
+    my $wait = AE::timer 0.35, 0, sub { $done->send };
     wait_for($done);
     cmp_ok scalar $send_due->calls->@*, '>=', 2;
   };
@@ -366,7 +366,8 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
         $fire = $cb;
         return;
       };
-      my $send_due    = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+      my $send_due
+      = stub('Sentry::Internal::Client::Core', 'send_due', sub (@) { !!0 });
       my $client_with = sub ($interval) {
         Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
           options => { batch_flush_interval => $interval }

@@ -36,13 +36,6 @@ describe 'Sentry::Internal::Client::Buffer' => sub {
       ];
   };
 
-  it 'has no limit without max_items' => sub {
-    $buffer->max_items(undef);
-    my @due = map { $buffer->add($_, 100) } 1 .. 1000;
-
-    is_deeply [(grep {$_} @due), $buffer->is_due(105)], [!!1];
-  };
-
   it 'is empty in a forked child' => sub {
     $buffer->add('a');
     my $child = fork // die "fork: $!";

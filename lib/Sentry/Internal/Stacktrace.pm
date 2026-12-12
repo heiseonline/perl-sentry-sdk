@@ -6,6 +6,7 @@ use List::Util                           qw(any);
 use Hash::Util::FieldHash                qw(fieldhash);
 use Scalar::Util                         qw(blessed);
 use Sub::Util                            qw(set_subname subname);
+use Sentry::DataScrubber                 ();
 use Sentry::Instrumentation::Patcher     ();
 use Sentry::Internal::Stacktrace::Frame  ();
 use Sentry::Internal::Stacktrace::Origin ();
@@ -228,6 +229,10 @@ has include_source_context => (default => 1);
 # Paths (see Sentry::Internal::Stacktrace::Origin->is_at_or_below) and regexes of
 # files whose source is not sent
 has source_context_exclude => (is => 'lazy', default => sub { [] });
+
+# What scrubs the source context of its frames (Sentry::DataScrubber)
+has source_scrubber =>
+  (is => 'lazy', default => sub { Sentry::DataScrubber->new });
 
 # The variables of frames, see Sentry::Internal::Stacktrace::LocalVariables
 has local_variables => (is => 'rw');
@@ -458,8 +463,9 @@ sub _build_frames ($self) {
     push @frames,
       Sentry::Internal::Stacktrace::Frame->new(
         %$location,
-        function => $function,
-        vars     => $vars,
+        function        => $function,
+        vars            => $vars,
+        source_scrubber => $self->source_scrubber,
       ) if !exists $Layer_entries{$subroutine} && $index != $boundary;
 
     ($outer, $enclosing) = ($enclosing, $subroutine eq '' ? undef : $subroutine)
