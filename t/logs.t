@@ -7,6 +7,7 @@ use Local::Recorded qw(discards);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
+use Sentry::Internal::DataCategory ();
 use Sentry::Internal::ItemType;
 use Sentry::Internal::JSON qw(decode_json encode_json false true);
 use JSON::PP               ();
@@ -623,8 +624,13 @@ describe 'Sentry::Envelope::Item' => sub {
     );
     my ($parsed) = Sentry::Envelope->parse($envelope->serialize)->items->@*;
 
-    is_deeply [$parsed->category, { $parsed->quantities }],
-      [log_item => { log_item => 2, log_byte => length $parsed->payload }];
+    is_deeply [$parsed->category, [$parsed->quantities]],
+      [
+        log_item => [
+          [Sentry::Internal::DataCategory::LOG_ITEM, 2],
+          [Sentry::Internal::DataCategory::LOG_BYTE, length $parsed->payload]
+        ]
+      ];
   };
 
   it 'counts the logs of a batch and their bytes in client reports' => sub {
@@ -632,8 +638,14 @@ describe 'Sentry::Envelope::Item' => sub {
       = Sentry::Envelope::Item->for_batch(Sentry::Internal::ItemType::LOG,
         [{ body => 'a' }, {}]);
 
-    is_deeply { $item->quantities },
-      { log_item => 2, log_byte => length encode_json($item->payload) };
+    is_deeply [$item->quantities],
+      [
+        [Sentry::Internal::DataCategory::LOG_ITEM, 2],
+        [
+          Sentry::Internal::DataCategory::LOG_BYTE,
+          length encode_json($item->payload)
+        ]
+      ];
   };
 };
 

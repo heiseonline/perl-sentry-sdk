@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Mock::Sentry::Delivery;
+use Sentry::Internal::DataCategory ();
 use Sentry::Internal::JSON 'encode_json';
 use Sentry::DSN;
 use Sentry::Envelope;
@@ -119,14 +120,20 @@ describe 'Sentry::Envelope::Item' => sub {
     my $item
       = Sentry::Envelope::Item->for_batch(Sentry::Internal::ItemType::LOG,
         [{ body => 'a' }]);
-    is_deeply [$item->type, $item->headers, { $item->quantities }],
+    is_deeply [$item->type, $item->headers, [$item->quantities]],
       [
         'log',
         {
           content_type => 'application/vnd.sentry.items.log+json',
           item_count   => 1
         },
-        { log_item => 1, log_byte => length $item->serialize =~ s/\A.*\n//r }
+        [
+          [Sentry::Internal::DataCategory::LOG_ITEM, 1],
+          [
+            Sentry::Internal::DataCategory::LOG_BYTE,
+            length $item->serialize =~ s/\A.*\n//r
+          ]
+        ]
       ];
   };
 
@@ -177,7 +184,8 @@ describe 'Sentry::Envelope->parse' => sub {
   };
 
   it 'counts the spans of an item it keeps as bytes' => sub {
-    is_deeply { $parsed->items->[0]->quantities }, { span => 2 };
+    is_deeply [$parsed->items->[0]->quantities],
+      [[Sentry::Internal::DataCategory::SPAN, 2]];
   };
 
   it 'dies on truncated input' => sub {

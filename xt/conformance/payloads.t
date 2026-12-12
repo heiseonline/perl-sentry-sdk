@@ -5,6 +5,7 @@ use Local::Spec;
 
 use Local::Conformance                         qw(conforms);
 use Sentry::Envelope::Item                     ();
+use Sentry::Internal::DataCategory             ();
 use Sentry::Instrumentation::Web::Request      ();
 use Sentry::Internal::Transport::ClientReports qw(BEFORE_SEND);
 use Sentry::SDK;
@@ -209,8 +210,10 @@ describe 'What the SDK sends conforms to the schemas:' => sub {
 
   it 'a client report' => sub {
     my $reports = Sentry::Internal::Transport::ClientReports->new;
-    $reports->record(BEFORE_SEND, 'error', text('3'));
-    $reports->record(BEFORE_SEND, 'span',  6 / 2);
+    $reports->record(BEFORE_SEND, Sentry::Internal::DataCategory::ERROR,
+      text('3'));
+    $reports->record(BEFORE_SEND, Sentry::Internal::DataCategory::SPAN,
+      6 / 2);
     my $envelope = Sentry::Envelope->new(headers => {});
     $envelope->add_item($reports->take_item);
     conforms($envelope->serialize, 'client_report');

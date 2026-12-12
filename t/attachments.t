@@ -6,6 +6,7 @@ use Local::Capture qw(stderr_of);
 use Local::Scopes  qw(fresh_scopes);
 use File::Temp     ();
 use Sentry::Attachment;
+use Sentry::Internal::DataCategory ();
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
@@ -200,8 +201,11 @@ describe 'Attachments' => sub {
     my $empty = Sentry::Attachment->new(bytes => '', filename => 'a')
       ->to_envelope_item(10);
 
-    is_deeply [{ $item->quantities }, { $empty->quantities }],
-      [{ attachment => 4 }, { attachment => 1 }];
+    is_deeply [[$item->quantities], [$empty->quantities]],
+      [
+        [[Sentry::Internal::DataCategory::ATTACHMENT, 4]],
+        [[Sentry::Internal::DataCategory::ATTACHMENT, 1]]
+      ];
   };
 };
 
