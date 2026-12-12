@@ -59,15 +59,7 @@ use Time::HiRes ();
 
 my $Child = My::Child->new;
 
-# Runs $code with on_finish of its own, run at its end: the example sees
-# afterwards what the next one would
-sub finishing ($code) {
-  local $Local::Spec::Finally = [];
-  $code->();
-  my @errors = Local::Spec::_finish();
-  die @errors if @errors;
-  return;
-}
+sub finishing ($code) { return Local::Spec::finishing($code) }
 
 describe 'stub' => sub {
   it 'replaces an own method, records its calls, and restores it' => sub {

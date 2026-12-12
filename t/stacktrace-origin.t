@@ -2,11 +2,12 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Config     qw(%Config);
-use Cwd        qw(getcwd realpath);
-use File::Path qw(make_path);
-use File::Spec ();
-use File::Temp qw(tempdir);
+use Config                    qw(%Config);
+use Cwd                       qw(getcwd realpath);
+use File::Path                qw(make_path);
+use File::Spec                ();
+use File::Temp                qw(tempdir);
+use Sentry::Internal::Process ();
 use Sentry::Internal::Stacktrace::Origin;
 
 sub touch ($file) {
@@ -250,8 +251,9 @@ describe 'Sentry::Internal::Stacktrace::Origin' => sub {
 
     before all => sub {
       local @INC = (@INC, '/carton/local/lib/perl5', '/srv/my-app/lib');
+      Sentry::Internal::Process->reset_for_tests;    # detected anew
       $library_dirs = { map { ($_ => 1) }
-          Sentry::Internal::Stacktrace::Origin::_detect_library_dirs() };
+          Sentry::Internal::Stacktrace::Origin->new->library_dirs->@* };
     };
 
     it 'contains the directories perl installs modules to' => sub {

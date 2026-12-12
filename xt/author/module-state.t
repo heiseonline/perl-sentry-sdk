@@ -91,8 +91,7 @@ my %EXEMPT = (
     '%Own_names'      => CACHE,
     '%Has_own_string' => CACHE,
   },
-  'lib/Sentry/Internal/Stacktrace/Origin.pm' => { '$Library_dirs' => CACHE },
-  'lib/Sentry/Scope.pm'                      => {
+  'lib/Sentry/Scope.pm' => {
     '$Global_scope' =>
       'the scopes, which init and Sentry::Scope->reset_scopes replace'
   },

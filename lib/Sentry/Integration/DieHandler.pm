@@ -140,7 +140,7 @@ sub _on_die ($exception, $frames) {
       # The exception a registered subroutine caught, before code of the SDK
       # may run an eval
   my $caught          = $@;
-  my $catching_height = _catching_height($frames);
+  my $catching_height = Sentry::Internal::Stacktrace->catching_height($frames);
   Sentry::Internal::Guard->thrown($exception, $catching_height);
 
   my $ends_program
@@ -241,28 +241,6 @@ sub _without_cgi_carp_stamp ($exception) {
   my @lines = split /^/m, $exception;
   return $exception if !@lines || any { !/\A$prefix/ } @lines;
   return join '', map {s/\A$prefix//r} @lines;
-}
-
-# The frames from the outermost to the eval catching an exception thrown
-# with $frames on the stack: 0 if none catches it and it ends the program,
-# undef if the stack shows none of the eval perl tells of. $^S is undef
-# while perl compiles, also inside an eval; then only the stack tells.
-# BEGIN blocks look like an eval BLOCK in it.
-sub _catching_height ($frames) {
-  return 0 if defined $^S && !$^S;
-
-  for my $index (0 .. $frames->$#*) {
-    my $frame = $frames->[$index];
-    next
-      if $frame->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] ne '(eval)'
-      || $frame->[Sentry::Internal::Stacktrace::CALLER_IS_REQUIRE];
-    return Sentry::Internal::Stacktrace->height($frames, $index)
-      if defined $frame->[Sentry::Internal::Stacktrace::CALLER_EVALTEXT]
-      || !$index
-      || $frames->[$index - 1][Sentry::Internal::Stacktrace::CALLER_SUBROUTINE]
-      !~ /::BEGIN\z/;
-  }
-  return $^S ? undef : 0;
 }
 
 sub _capture_uncaught ($exception) {

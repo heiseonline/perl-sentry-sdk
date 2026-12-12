@@ -36,13 +36,13 @@ use Sentry::Internal::Process    ();
   use Sentry::Internal::Base -base;
   use Carp qw(croak);
 
-  sub command   ($self) { return $self->_dispatch }
-  sub _dispatch ($self) { croak 'failed' }
+  sub command  ($self) { return $self->dispatch }
+  sub dispatch ($self) { croak 'failed' }
 
   # Applications subclass it: Carp trusts their calls of its methods
   package My::SubClient;
   use Sentry::Internal::Base 'My::Client';
-  sub serve ($self) { return $self->_dispatch }
+  sub serve ($self) { return $self->dispatch }
 
   # Calls back, like DBI's HandleError
   package My::Caller;
@@ -153,7 +153,7 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     };
 
     it 'keeps croak of modules calling their own wrapped methods' => sub {
-      patch_around('My::Client', '_dispatch', \&My::Integration::wrapper);
+      patch_around('My::Client', 'dispatch', \&My::Integration::wrapper);
 
       my $line  = __LINE__ + 1;
       my $error = eval { My::Client->new->command } // $@;
@@ -162,7 +162,7 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     };
 
     it 'keeps croak of methods subclasses call' => sub {
-      patch_around('My::Client', '_dispatch', \&My::Integration::wrapper);
+      patch_around('My::Client', 'dispatch', \&My::Integration::wrapper);
 
       my $line  = __LINE__ + 1;
       my $error = eval { My::SubClient->new->serve } // $@;

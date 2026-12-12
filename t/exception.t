@@ -392,7 +392,7 @@ describe 'Sentry::Internal::Exception' => sub {
     };
 
     describe 'of hostile messages' => sub {
-      my $max = Sentry::Internal::Exception->_MAX_MESSAGE_LENGTH;
+      my $max = 65_536;    # characters taken of a message
 
       it 'cuts them' => sub {
         my $value

@@ -431,7 +431,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     my @seq;
     for my $set_back (0, 0, 10) {
       $clock->set_wall_clock(STARTED - $set_back);
-      $session->_changed(!!1);
+      record($session, { level => 'error' });    # an error to update
       push @seq, $session->take_update->{seq};
     }
 

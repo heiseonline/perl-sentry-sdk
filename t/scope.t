@@ -52,6 +52,22 @@ sub root_span (%fields) {
   );
 }
 
+# Takes what it captures, with the scope it is given
+{
+
+  package My::ScopeRecordingClient;
+  use Sentry::Internal::Base 'Sentry::Client::NoOp';
+
+  has scope => undef;
+
+  sub is_active ($self) { !!1 }
+
+  sub capture_message ($self, @args) {
+    $self->scope($args[-1]);
+    return undef;
+  }
+}
+
 describe 'Sentry::Scope' => sub {
   my $scope;
   my $span;
@@ -461,8 +477,9 @@ describe 'Sentry::Scope' => sub {
 
     it 'are merged for events, but for those of a single scope' => sub {
       fresh_scopes();
-      my $client = Sentry::Client::NoOp->new;
-      my $merged = Sentry::Scope->new(%given)->_merged($client);
+      my $client = My::ScopeRecordingClient->new;
+      Sentry::Scope->new(%given, client => $client)->capture_message('x');
+      my $merged = $client->scope;
 
       is_deeply {
         $merged->%*,

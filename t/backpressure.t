@@ -45,13 +45,18 @@ sub init (%options) {
   return $transport;
 }
 
+# Frozen by check_always: each root span starts an interval of the health
+# check (10 seconds) after the one before
+my $Clock;
+
 # Checks the health with every root span
 sub check_always () {
-  Sentry::SDK->get_client->_backpressure->interval(0);
+  $Clock //= Sentry::Test::Clock->freeze(1_000_000);
   return;
 }
 
 sub start (%options) {
+  $Clock->advance(10) if $Clock;
   return Sentry::SDK->start_span(
     { name => 'job', parent_span => undef, active => !!0, %options });
 }
@@ -70,6 +75,7 @@ sub sampling ($sample_rand, %context) {
 
 describe 'Backpressure handling' => sub {
   after each => sub {
+    undef $Clock;
     Sentry::SDK->init({});
   };
 

@@ -20,22 +20,22 @@ use constant _SOURCE_FILE => qr{
 }xi;
 use constant _MAX_SHEBANG_LENGTH => 256;
 
-has _cache => sub { Sentry::Internal::Cache->get_instance };
+has cache => sub { Sentry::Internal::Cache->get_instance };
 
 # A template is cached apart: the file may have been refused before by its
 # name
 sub _get_cached_context_line ($self, $file, $is_template) {
   my $key = $is_template ? "$file\0template" : $file;
-  if (!$self->_cache->exists($key)) {
+  if (!$self->cache->exists($key)) {
     my $content = Sentry::DataScrubber->from_current_client->source_code(
       _read_source($file, $is_template));
     my $context = Sentry::Internal::SourceFileRegistry::ContextLine->new(
       content => $content);
 
-    $self->_cache->set($key, $context, length($content // ''));
+    $self->cache->set($key, $context, length($content // ''));
   }
 
-  return $self->_cache->get($key);
+  return $self->cache->get($key);
 }
 
 # Undecoded, the JSON encoder would encode UTF-8 sources twice. Legacy

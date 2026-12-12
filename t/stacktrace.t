@@ -1226,7 +1226,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
                 all_frames());
             push @heights,
               [
-                map { Sentry::Integration::DieHandler::_catching_height($_) }
+                map { Sentry::Internal::Stacktrace->catching_height($_) }
                 $taken,
                 $all
               ];

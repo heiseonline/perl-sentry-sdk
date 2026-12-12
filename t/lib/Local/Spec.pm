@@ -391,6 +391,17 @@ sub _reason ($option, $default) {
   return $option =~ /\A1?\z/ ? $default : $option;
 }
 
+# For the tests of what registers on_finish code (Local::Mock): runs $code
+# with on_finish of its own, run at its end, and dies with their errors.
+# The example sees afterwards what the next one would.
+sub finishing ($code) {
+  local $Finally = [];
+  $code->();
+  my @errors = _finish();
+  die @errors if @errors;
+  return;
+}
+
 # Runs the on_finish code registered, the last first, each of it; returns
 # the errors
 sub _finish () {

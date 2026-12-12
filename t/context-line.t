@@ -25,22 +25,14 @@ describe 'Sentry::Internal::SourceFileRegistry::ContextLine' => sub {
     );
   };
 
-  it '_get_lower_bound' => sub {
-    is_deeply($context->_get_lower_bound(-1),  []);
-    is_deeply($context->_get_lower_bound(0),   []);
-    is_deeply($context->_get_lower_bound(1),   []);
-    is_deeply($context->_get_lower_bound(2),   [qw(line1)]);
-    is_deeply($context->_get_lower_bound(3),   [qw(line1 line2)]);
-    is_deeply($context->_get_lower_bound(4),   [qw(line2 line3)]);
-    is_deeply($context->_get_lower_bound(666), []);
+  it 'takes up to line_count lines before the line' => sub {
+    is_deeply [map { $context->get($_)->{pre_context} } -1, 0 .. 4, 666],
+      [[], [], [], [qw(line1)], [qw(line1 line2)], [qw(line2 line3)], []];
   };
 
-  it '_get_upper_bound' => sub {
-    is_deeply($context->_get_upper_bound(-1),  []);
-    is_deeply($context->_get_upper_bound(1),   [qw(line2 line3)]);
-    is_deeply($context->_get_upper_bound(7),   [qw(line8 line9)]);
-    is_deeply($context->_get_upper_bound(8),   [qw(line9)]);
-    is_deeply($context->_get_upper_bound(666), []);
+  it 'takes up to line_count lines after the line' => sub {
+    is_deeply [map { $context->get($_)->{post_context} } -1, 1, 7, 8, 666],
+      [[], [qw(line2 line3)], [qw(line8 line9)], [qw(line9)], []];
   };
 
   it 'get' => sub {
