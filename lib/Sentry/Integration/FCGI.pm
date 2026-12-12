@@ -318,7 +318,8 @@ sub _take_adopted () {
 # Returns the token restoring the scopes before
 sub _enter_own_scopes () {
   my $context = Sentry::Scope::Context->active->clone;
-  $context->isolation->request(undef);
+  # Shared with the scopes before, whose request is not this one
+  $context->isolation->start_unit_of_work(request => undef);
   return Sentry::Scope::Context->enter($context);
 }
 

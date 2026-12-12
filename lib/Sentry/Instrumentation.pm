@@ -4,7 +4,6 @@ use Sentry::Internal::Base -base;
 use Exporter                                   qw(import);
 use List::Util                                 qw(first);
 use Scalar::Util                               qw(weaken);
-use Sentry::Internal::Scope::Breadcrumbs       ();
 use Sentry::Internal::CallContext              ();
 use Sentry::Internal::Guard                    ();
 use Sentry::Internal::Logger                   qw(logger);
@@ -313,8 +312,8 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   }
   # By the options of the call's client (before_breadcrumb,
   # max_breadcrumbs), even if a later part of it runs under another
-  Sentry::Internal::Scope::Breadcrumbs::add(Sentry::Scope->get_isolation_scope,
-    $scrubbed, $hint, $self->context->client);
+  Sentry::Scope->get_isolation_scope->add_breadcrumb_by($self->context->client,
+    $scrubbed, $hint);
   return;
 }
 

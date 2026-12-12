@@ -946,9 +946,9 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
 
     it 'do not carry the last event id of the process' => sub {
-      Sentry::SDK->get_isolation_scope->last_event_id('of the process');
+      Sentry::SDK->get_isolation_scope->capture_message('of the process');
       my $out = run_app('My::Application', QUERY_STRING => 'rm=last_event');
-      Sentry::SDK->get_isolation_scope->last_event_id(undef);
+      Sentry::SDK->get_isolation_scope->forget_last_event_id;
 
       like $out, qr/\nnone\z/;
     };

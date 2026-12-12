@@ -57,7 +57,7 @@ sub start_session ($self, $scope, $mode = APPLICATION) {
     $self->_application_session($session);
     $self->_send_later($session);
   }
-  $scope->session($session);
+  $scope->set_session($session);
   return $session;
 }
 
@@ -91,11 +91,11 @@ sub continue_application_session ($self, $scope, $previous) {
     $previous->_hand_over_application_session;
     $self->_application_session($session);
     $self->_send_later($session);
-    $scope->session($session);
+    $scope->set_session($session);
     return $session;
   }
 
-  $scope->session(undef);
+  $scope->set_session(undef);
   return $self->start_session($scope);
 }
 

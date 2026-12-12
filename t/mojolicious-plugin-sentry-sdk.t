@@ -1421,9 +1421,9 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'does not carry the last event id of the process into requests' => sub {
-    Sentry::SDK->get_isolation_scope->last_event_id('of the process');
+    Sentry::SDK->get_isolation_scope->capture_message('of the process');
     $t->get_ok('/last-event-id');
-    Sentry::SDK->get_isolation_scope->last_event_id(undef);
+    Sentry::SDK->get_isolation_scope->forget_last_event_id;
 
     $t->content_is('none');
   };

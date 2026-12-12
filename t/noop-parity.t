@@ -17,6 +17,8 @@ use Sentry::Internal::Client::Core::NoOp;
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Severity;
+use Sentry::Internal::TransactionSource           ();
+use Sentry::Internal::Tracing::PropagationContext ();
 use Sentry::Tracing::Span;
 use Sentry::Transport::Memory;
 
@@ -185,21 +187,32 @@ my %API = (
         my ($method, @args) = $_->@*;
         ($method => [sub { $scope->()->$method(@args) }, ['Sentry::Scope']])
       } (
-        [set_tag                     => a => 1],
-        [set_tags                    => { a => 1 }],
-        [set_extra                   => a => 1],
-        [set_extras                  => { a => 1 }],
-        [set_attribute               => a => 1],
-        [set_attributes              => { a => 1 }],
-        [remove_attribute            => 'a'],
-        [set_context                 => a => { b => 1 }],
-        [set_user                    => { id => 1 }],
-        [set_level                   => Sentry::Severity::WARNING],
-        [set_fingerprint             => ['{{ default }}']],
-        [set_span                    => undef],
-        [set_client                  => undef],
-        [set_transaction_name        => 'work'],
-        [add_breadcrumb              => { message => 'm' }],
+        [set_tag              => a => 1],
+        [set_tags             => { a => 1 }],
+        [set_extra            => a => 1],
+        [set_extras           => { a => 1 }],
+        [set_attribute        => a => 1],
+        [set_attributes       => { a => 1 }],
+        [remove_attribute     => 'a'],
+        [set_context          => a => { b => 1 }],
+        [set_user             => { id => 1 }],
+        [set_level            => Sentry::Severity::WARNING],
+        [set_fingerprint      => ['{{ default }}']],
+        [set_span             => undef],
+        [set_client           => undef],
+        [set_transaction_name => 'work'],
+        [add_breadcrumb       => { message => 'm' }],
+        [add_breadcrumb_by    => Sentry::Client::NoOp->new, { message => 'm' }],
+        [
+          adopt_transaction_name => work =>
+            Sentry::Internal::TransactionSource::TASK
+        ],
+        [forget_last_event_id => ()],
+        [set_session          => undef],
+        [
+          set_propagation_context =>
+            Sentry::Internal::Tracing::PropagationContext->new
+        ],
         [add_feature_flag            => flag => !!1],
         [clear_feature_flags         => ()],
         [clear_breadcrumbs           => ()],
@@ -214,7 +227,19 @@ my %API = (
         [update                      => { tags => { a => 1 } }],
       )
     ),
-    session_cookie     => [sub { $scope->()->session_cookie }, []],
+    session_cookie   => [sub { $scope->()->session_cookie },   []],
+    breadcrumbs      => [sub { $scope->()->breadcrumbs },      [[]]],
+    request          => [sub { $scope->()->request },          [undef]],
+    session          => [sub { $scope->()->session },          [undef]],
+    integration_data => [sub { $scope->()->integration_data }, [{}]],
+    trace_state      => [
+      sub { $scope->()->trace_state },
+      ['Sentry::Internal::Scope::TraceState']
+    ],
+    unit_of_work => [
+      sub { $scope->()->unit_of_work },
+      ['Sentry::Internal::Scope::UnitOfWork']
+    ],
     start_unit_of_work =>
       [sub { $scope->()->start_unit_of_work }, ['Sentry::Scope']],
     get_span            => [sub { $scope->()->get_span }, [undef]],

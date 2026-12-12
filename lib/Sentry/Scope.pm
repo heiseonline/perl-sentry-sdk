@@ -2,17 +2,18 @@ package Sentry::Scope;
 use Sentry::Internal::Base -base;
 
 use Carp                                          ();
-use List::Util                                    qw(first);
+use List::Util                                    qw(all first);
 use Sentry::Attachment                            ();
 use Sentry::Client::NoOp                          ();
 use Sentry::Internal::CallContext::Epoch          ();
 use Sentry::Internal::Client::Cores               ();
 use Sentry::Internal::Logger                      qw(logger);
 use Sentry::Internal::Process                     ();
-use Sentry::Internal::Scope::Breadcrumbs          ();
 use Sentry::Internal::Scope::Fields               ();
 use Sentry::Internal::Scope::ToEvent              ();
 use Sentry::Internal::Scope::Trace                ();
+use Sentry::Internal::Scope::TraceState           ();
+use Sentry::Internal::Scope::UnitOfWork           ();
 use Sentry::Internal::Tracing::PropagationContext ();
 use Sentry::Internal::Tracing::SpanStart          ();
 use Sentry::Internal::Try                         qw(try_catch);
@@ -49,19 +50,46 @@ sub get_current_scope ($class) {
 
 # Never undef: callers need no check, and capturing without client costs
 # nothing. The global scope has a client from the start; the fallback is
-# for an application setting none on it.
+# for an application setting none on it. No scopes are in effect in global
+# destruction, where callbacks (e.g. of objects destroyed) may still ask.
 sub get_client ($class) {
   state $no_op = Sentry::Client::NoOp->new;
-  my $context = Sentry::Scope::Context->active;
+  my $context = Sentry::Scope::Context->active
+    // return ($Global_scope && $Global_scope->client) // $no_op;
   return $context->current->client // $context->isolation->client
     // $Global_scope->client // $no_op;
 }
 
 # A unit of work of its own, which clones (e.g. the scopes of Coro threads)
-# share. The process's isolation scope gets one only for a request served
-# in it (CGI).
-sub start_unit_of_work ($self) {
-  $self->unit_of_work(\my $unit);
+# share, see Sentry::Internal::Scope::UnitOfWork. The process's isolation
+# scope gets one only for a request served in it (CGI). %data: request
+# and session, in place of those of the unit of work before.
+sub start_unit_of_work ($self, %data) {
+  $self->{unit_of_work} = $self->unit_of_work->begun(%data);
+  return $self;
+}
+
+# Of the unit of work, see Sentry::Internal::Scope::UnitOfWork
+# Without making a unit of work: events read them from every scope in
+# effect
+sub request ($self) {
+  my $unit = $self->{unit_of_work} or return undef;
+  return $unit->request;
+}
+
+sub session ($self) {
+  my $unit = $self->{unit_of_work} or return undef;
+  return $unit->session;
+}
+
+sub integration_data ($self) { $self->unit_of_work->integration_data }
+
+sub unit_of_work ($self) {
+  return $self->{unit_of_work} //= Sentry::Internal::Scope::UnitOfWork->new;
+}
+
+sub set_session ($self, $session) {
+  $self->unit_of_work->set_session($session);
   return $self;
 }
 
@@ -108,8 +136,10 @@ sub reset_scopes ($class = __PACKAGE__) {
   # Spec: foundations/state-management/scopes/#global-scope
   $Global_scope = Sentry::Scope->new(client => Sentry::Client::NoOp->new);
   Sentry::Scope::Context->replace(Sentry::Scope::Context->new(
-    isolation =>
-      Sentry::Scope->new(trace_owner => Sentry::Internal::Process->id),
+    isolation => Sentry::Scope->new(
+      trace_state  => Sentry::Internal::Scope::TraceState->of_process,
+      unit_of_work => Sentry::Internal::Scope::UnitOfWork->new,
+    ),
     current => Sentry::Scope->new
   ));
   return;
@@ -127,14 +157,14 @@ sub replace_global_scope ($class, $scope) {
 # The global scope always has one
 # Spec: foundations/state-management/scopes/#spec-global-scope
 sub set_client ($self, $client) {
-  $self->client($client
-      // ($self == $Global_scope ? Sentry::Client::NoOp->new : undef));
+  $self->{client} = $client
+    // ($self == $Global_scope ? Sentry::Client::NoOp->new : undef);
   Sentry::Internal::CallContext::Epoch::advance();
   return $self;
 }
 
 sub set_span ($self, $span) {
-  $self->span($span);
+  $self->{span} = $span;
   return $self;
 }
 
@@ -143,7 +173,7 @@ sub set_span ($self, $span) {
 sub set_user ($self, $user) {
   $user = { $user->%*, id => "$user->{id}" }
     if ref $user eq 'HASH' && defined $user->{id} && !ref $user->{id};
-  $self->user($user);
+  $self->{user} = $user;
   $self->session->set_user($user) if $self->session;
   return $self;
 }
@@ -154,7 +184,7 @@ sub set_extra ($self, $name, $value) {
 }
 
 sub set_extras ($self, $extras) {
-  $self->extra({ $self->extra->%*, $extras->%* });
+  $self->{extra} = { $self->extra->%*, $extras->%* };
   return $self;
 }
 
@@ -180,7 +210,7 @@ sub set_tag ($self, $key, $value) {
 }
 
 sub set_tags ($self, $tags) {
-  $self->tags({ $self->tags->%*, $tags->%* });
+  $self->{tags} = { $self->tags->%*, $tags->%* };
   return $self;
 }
 
@@ -194,7 +224,7 @@ sub set_context ($self, $key, $context = undef) {
 }
 
 sub set_level ($self, $level) {
-  $self->level($level);
+  $self->{level} = $level;
   return $self;
 }
 
@@ -204,9 +234,19 @@ sub set_level ($self, $level) {
 sub set_transaction_name ($self, $name, $source = undef) {
   $source
     = defined $name ? Sentry::Internal::TransactionSource->of($source) : undef;
-  $self->transaction_name($name)->transaction_source($source && $source->value);
+  $self->{transaction_name}   = $name;
+  $self->{transaction_source} = $source && $source->value;
   my $root = defined $name && $self->_root_span;
   $root->set_name($name, $source) if $root;
+  return $self;
+}
+
+# For Sentry::Instrumentation::Web::Request, which names the root span of
+# the request itself: the name of its span, for the events of this scope.
+# $source: a Sentry::Internal::TransactionSource.
+sub adopt_transaction_name ($self, $name, $source) {
+  $self->{transaction_name}   = $name;
+  $self->{transaction_source} = $source->value;
   return $self;
 }
 
@@ -226,7 +266,7 @@ sub get_span ($self) {
 }
 
 sub set_fingerprint ($self, $fingerprint) {
-  $self->fingerprint($fingerprint);
+  $self->{fingerprint} = $fingerprint;
   return $self;
 }
 
@@ -247,7 +287,7 @@ sub add_attachment ($self, $attachment) {
 }
 
 sub clear_attachments ($self) {
-  $self->attachments([]);
+  delete $self->{attachments};
   return $self;
 }
 
@@ -262,9 +302,24 @@ sub clear ($self) {
 # same treatment as those of Sentry::SDK->add_breadcrumb, see
 # Sentry::Internal::Scope::Breadcrumbs
 sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
-  Sentry::Internal::Scope::Breadcrumbs::add($self, $breadcrumb, $hint,
-    $self->_client);
+  my $client = $self->_client;
+  $self->breadcrumb_buffer->add($breadcrumb, $hint, $client->get_options)
+    if $client->is_active;
   return $self;
+}
+
+# By the options of the client given, e.g. that of the call an integration
+# records the breadcrumb of. None while it is not active, as the spec says.
+sub add_breadcrumb_by ($self, $client, $breadcrumb, $hint = undef) {
+  $self->breadcrumb_buffer->add($breadcrumb, $hint, $client->get_options)
+    if $client->is_active;
+  return $self;
+}
+
+# A copy of the breadcrumbs of this scope, oldest first
+sub breadcrumbs ($self) {
+  my $buffer = $self->{breadcrumb_buffer} or return [];
+  return $buffer->items;
 }
 
 sub add_feature_flag ($self, $flag, $result) {
@@ -282,30 +337,40 @@ sub clear_feature_flags ($self) {
 # hold now are hidden from the events of this scope (and its clones), too.
 # Breadcrumbs added later show up again.
 sub clear_breadcrumbs ($self) {
-  $self->breadcrumbs([]);
-  $self->hidden_breadcrumbs(Sentry::Internal::Scope::Breadcrumbs::hidden(
-    map { $_->breadcrumbs->@* } grep { $_ != $self } $Global_scope,
-    Sentry::Scope->get_isolation_scope
-  ));
+  my @below
+    = grep {defined}
+    map { $_->{breadcrumb_buffer} } grep { $_ != $self } $Global_scope,
+    Sentry::Scope->get_isolation_scope;
+
+  # Every request clears: no buffer is made where nothing is to clear
+  return $self if !$self->{breadcrumb_buffer} && all { $_->is_empty } @below;
+  $self->breadcrumb_buffer->clear(@below);
   return $self;
 }
 
-# See Sentry::Internal::Scope::Trace
-sub propagation_context ($self, @value) {
-  return Sentry::Internal::Scope::Trace::propagation_context($self, @value);
+# See Sentry::Internal::Scope::TraceState
+sub trace_state ($self) {
+  return $self->{trace_state} //= Sentry::Internal::Scope::TraceState->new;
+}
+
+sub propagation_context ($self) {
+  return ($self->{trace_state} // $self->trace_state)->propagation_context;
+}
+
+sub set_propagation_context ($self, $context) {
+  $self->{trace_state} = $self->trace_state->with_propagation_context($context);
+  return $self;
 }
 
 sub set_new_propagation_context ($self) {
-  $self->propagation_context(
+  return $self->set_propagation_context(
     Sentry::Internal::Tracing::PropagationContext->new);
-  return $self;
 }
 
 sub continue_trace ($self, $headers) {
   my $core = Sentry::Internal::Client::Cores->of($self->_client);
-  $self->propagation_context(
+  return $self->set_propagation_context(
     Sentry::Internal::Scope::Trace::continued($headers, $core));
-  return $self;
 }
 
 # Deprecated: the spec has no such API, and the SDK no longer calls it.
@@ -447,9 +512,16 @@ sub _call_client ($self, $client, $merge, $method, @args) {
 }
 
 sub _remember_event_id ($self, $event_id) {
-  Sentry::Scope->get_isolation_scope->last_event_id($event_id)
+  Sentry::Scope->get_isolation_scope->{last_event_id} = $event_id
     if defined $event_id;
   return $event_id;
+}
+
+# Where a new unit of work begins in the scope, e.g. the next request of a
+# persistent process: its last event is not the request's
+sub forget_last_event_id ($self) {
+  delete $self->{last_event_id};
+  return $self;
 }
 
 # The data of the global, the isolation and this scope, in this order of
@@ -464,14 +536,14 @@ sub _merged ($self, $client) {
 # scrubbed)
 sub _telemetry_scope ($self, $client) {
   return $self->_merged_attributes($client,
-    qw(attributes client propagation_context span user request));
+    qw(attributes client trace_state span user unit_of_work));
 }
 
 # What spans take of the scopes: the root span all of them, see
 # Sentry::Internal::Client::Spans
 sub _span_scope ($self, $client) {
   return $self->_merged_attributes($client,
-    qw(attributes client contexts request user));
+    qw(attributes client contexts unit_of_work user));
 }
 
 # The name of the session cookie of the request being served, if its
@@ -642,10 +714,10 @@ agent callbacks. The same as L<Sentry::Scope::Context/"bind">.
 
 =head1 ATTRIBUTES
 
-Plain data accessors: C<attachments>, C<attributes> (a
-C<Sentry::Internal::Scope::Attributes>), C<breadcrumbs>, C<client>, C<contexts>,
-C<error_event_processors>, C<event_processors>, C<extra>,
-C<feature_flags> (a L<Sentry::FeatureFlags>), C<fingerprint>,
+Read-only: the methods below set them. C<attachments>, C<attributes> (a
+C<Sentry::Internal::Scope::Attributes>), C<breadcrumbs> (a copy),
+C<client>, C<contexts>, C<error_event_processors>, C<event_processors>,
+C<extra>, C<feature_flags> (a L<Sentry::FeatureFlags>), C<fingerprint>,
 C<last_event_id>, C<level>, C<propagation_context>, C<request>, C<session>
 (of L<Sentry::SDK/"RELEASE HEALTH">), C<span>, C<tags>,
 C<transaction_name>, C<transaction_source> (see L</set_transaction_name>)
@@ -655,13 +727,25 @@ tells whether the application named the request (C<custom>), also when its
 root span is not recorded.
 
 C<integration_data> holds what integrations keep for the unit of work, by
-package; internal to them. Internal to the SDK: C<unit_of_work>, a token
-of the unit of work of an isolation scope (see L</start_unit_of_work>),
-C<hidden_breadcrumbs>, those of other scopes L</clear_breadcrumbs> hid,
-and C<trace_owner>, the process the trace of the process's isolation
-scope belongs to.
+package; internal to them. Internal to the SDK, the collaborators holding
+the data with how clones and events treat it: C<breadcrumb_buffer> (a
+C<Sentry::Internal::Scope::Breadcrumbs>), C<trace_state> (a
+C<Sentry::Internal::Scope::TraceState>: the trace, and for the process's
+isolation scope the process it belongs to) and C<unit_of_work> (a
+C<Sentry::Internal::Scope::UnitOfWork>: request, session and integration
+data, which clones share).
 
 =head1 METHODS
+
+=head2 breadcrumbs, request, session, integration_data
+
+Readers of the data under L</ATTRIBUTES> that collaborators of the scope
+hold: C<breadcrumbs> a copy of the breadcrumbs of this scope, the others
+those of its unit of work.
+
+=head2 trace_state, unit_of_work
+
+Internal: the collaborators, see L</ATTRIBUTES>. Made when first read.
 
 =head2 set_tag, set_tags, set_extra, set_extras, set_context, set_user, set_level, set_fingerprint, set_span
 
@@ -735,6 +819,14 @@ The span of this scope.
 
 Like L<Sentry::SDK/"add_breadcrumb">, but adds to this scope.
 
+=head2 add_breadcrumb_by
+
+  $scope->add_breadcrumb_by($client, \%breadcrumb, \%hint);
+
+Internal: like C<add_breadcrumb>, by the options of the client given
+(C<before_breadcrumb>, C<max_breadcrumbs>), e.g. that of the call an
+integration records.
+
 =head2 add_feature_flag
 
   $scope->add_feature_flag('new-checkout' => !!1);
@@ -775,7 +867,7 @@ L<spec|https://develop.sentry.dev/sdk/foundations/client/hooks/#callback-error-i
 says. This holds for global event processors and
 L<Sentry::Integration::Base/"process_event"> as well.
 
-=head2 propagation_context
+=head2 propagation_context, set_propagation_context
 
 The trace of the scope's unit of work, for the SDK's integrations. The
 isolation scope of the process, outside of requests and other units of
@@ -876,9 +968,31 @@ in effect; this scope stays as it is.
 
 =head2 start_unit_of_work
 
+  $isolation->start_unit_of_work(request => $request, session => undef);
+
 Internal. Of an isolation scope: a unit of work of its own begins in it
 (e.g. a request), which its clones share; see C<unit_of_work> under
-L</ATTRIBUTES>.
+L</ATTRIBUTES>. It starts with the request and session of the one before,
+but for those given.
+
+=head2 set_session
+
+Internal: the release health session the errors of the scope count for,
+see C<Sentry::Internal::ReleaseHealth>.
+
+=head2 adopt_transaction_name
+
+  $isolation->adopt_transaction_name($name, $source);
+
+Internal, for L<Sentry::Instrumentation::Web::Request>, which names the
+root span of the request itself: names the events of the scope, unlike
+L</set_transaction_name> leaving spans alone. C<$source> is a
+C<Sentry::Internal::TransactionSource>.
+
+=head2 forget_last_event_id
+
+Internal: where a unit of work begins (e.g. the next request of a
+persistent process), the last event of the scope is not its own.
 
 =head2 apply_to_event
 

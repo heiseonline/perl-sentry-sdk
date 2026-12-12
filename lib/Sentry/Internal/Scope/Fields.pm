@@ -6,6 +6,8 @@ use Scalar::Util                         qw(refaddr);
 use Sentry::FeatureFlags                 ();
 use Sentry::Internal::Scope::Attributes  ();
 use Sentry::Internal::Scope::Breadcrumbs ();
+use Sentry::Internal::Scope::TraceState  ();
+use Sentry::Internal::Scope::UnitOfWork  ();
 
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/
 
@@ -20,7 +22,9 @@ use Sentry::Internal::Scope::Breadcrumbs ();
 #   or a code ref. Each is called with the name and the merge context:
 #   the scopes (global, isolation, current; each once), the client and its
 #   options, and the isolation scope.
-# clear: whether clear removes it, or the name of a method doing it
+# clear: whether clear removes it, value (in place of the value, what its
+#   method cleared returns, if it has been made) or the name of a method
+#   of the scope doing it
 my %FIELDS = (
   attachments =>
     { default => sub { [] }, clone => 'list', merge => 'concat', clear => 1, },
@@ -35,12 +39,15 @@ my %FIELDS = (
     },
     clear => 1,
   },
-  breadcrumbs => {
-    default => sub { [] },
-    clone   => 'list',
-    merge   => sub ($, $context) {
-      Sentry::Internal::Scope::Breadcrumbs::merged($context->{scopes},
-        $context->{options}->max_breadcrumbs);
+  # A Sentry::Internal::Scope::Breadcrumbs
+  breadcrumb_buffer => {
+    default => sub { Sentry::Internal::Scope::Breadcrumbs->new },
+    clone   => 'clone',
+    merge   => sub ($name, $context) {
+      Sentry::Internal::Scope::Breadcrumbs->merged(
+        [map { $_->$name } $context->{scopes}->@*],
+        $context->{options}->max_breadcrumbs
+      );
     },
     clear => 'clear_breadcrumbs',
   },
@@ -82,31 +89,30 @@ my %FIELDS = (
   last_event_id => { clone => 'share', merge => 'none', clear => 0 },
   level         => { clone => 'share', merge => 'last', clear => 1 },
 
-  # The trace of the unit of work: the isolation scope's, see
-  # Sentry::Internal::Scope::Trace
-  propagation_context => {
-    clone => 'share',
+  # A Sentry::Internal::Scope::TraceState: the trace of the unit of work,
+  # the isolation scope's for events
+  # Made by the scope when first read, also by clone: the clone shares the
+  # trace
+  trace_state => {
+    clone => 'clone',
     merge => sub ($, $context) {
-      $context->{isolation_scope}->propagation_context;
+      Sentry::Internal::Scope::TraceState->merged(
+        $context->{isolation_scope});
     },
-    clear => 1,
+    clear => 'value',
   },
 
-  # The request being served (see Sentry::Instrumentation::Web::Request),
-  # set on the isolation scope by the web integrations. Events get its
-  # request data.
-  request => { clone => 'share', merge => 'last', clear => 0 },
-
-  # Data of integrations and plugins for their unit of work, by package,
-  # e.g. the callbacks CGI::Application::Plugin::Sentry gets per request.
-  # Not part of events.
-  integration_data =>
-    { default => sub { {} }, clone => 'hash', merge => 'none', clear => 0, },
-
-# The release health session (Sentry::Internal::ReleaseHealth::Session) the errors of
-# this scope count for, set on the isolation scope: of the program or the
-# request
-  session => { clone => 'share', merge => 'last', clear => 0 },
+  # A Sentry::Internal::Scope::UnitOfWork: the request, the session and
+  # the data of integrations, set on the isolation scope. Events get the
+  # request data of the request, and count for the session.
+  # Isolation scopes have one from the start, which their clones share
+  unit_of_work => {
+    clone => 'share',
+    merge => sub ($, $context) {
+      Sentry::Internal::Scope::UnitOfWork->merged($context->{scopes}->@*);
+    },
+    clear => 0,
+  },
 
   span => { clone => 'share', merge => 'last', clear => 1 },
   tags =>
@@ -117,27 +123,6 @@ my %FIELDS = (
   # also while the root span is not recorded
   transaction_source => { clone => 'share', merge => 'last', clear => 1 },
   user               => { clone => 'hash',  merge => 'last', clear => 1 },
-
-  # Breadcrumbs of the global and isolation scope that clear_breadcrumbs
-  # hid from the events of this scope, by address. Holding them keeps the
-  # address from being reused by a new breadcrumb.
-  hidden_breadcrumbs => {
-    default => sub { {} },
-    clone   => 'hash',
-    merge   => 'none',
-    clear   => 0,            # by clear_breadcrumbs
-  },
-
-  # Of isolation scopes: the unit of work they belong to, a token that
-  # with_isolation_scope and the start of a request give them. Shared by
-  # clones, e.g. the threads of Coro working for one request; the
-  # process's isolation scope has none, unless it serves a request (CGI).
-  unit_of_work => { clone => 'share', merge => 'none', clear => 0 },
-
-  # Set on the isolation scope of the process (outside of units of work):
-  # the process its trace belongs to (see Sentry::Internal::Process->id).
-  # Clones have traces of their own.
-  trace_owner => { clone => 'none', merge => 'none', clear => 0 },
 );
 
 my %CLONE = (
@@ -159,6 +144,10 @@ my %MERGE = (
   },
 );
 
+# Shared as they are, unread: reading would make what a scope lacks
+my %Share
+  = map { ($_ => !!1) } grep { $FIELDS{$_}{clone} eq 'share' } keys %FIELDS;
+
 # What cloned copies, and how: name, copy, whether it has a default
 my @CLONED
   = map { [$_, $CLONE{ $FIELDS{$_}{clone} }, defined $FIELDS{$_}{default}] }
@@ -174,15 +163,14 @@ for my $name (sort keys %FIELDS) {
     if !ref $merge && $merge ne 'none' && !$MERGE{$merge};
 }
 
-# Name and default of each attribute, for `has`
-# Writable: the scope's methods set them. Containers are made when first
-# read, see cloned.
+# Name and default of each attribute, for `has`. Read-only: the scope's
+# setters set them. Containers are made when first read, see cloned.
 sub declarations () {
   return map { ($_ => _declaration($FIELDS{$_}{default})) } sort keys %FIELDS;
 }
 
 sub _declaration ($default) {
-  return { is => 'rw', defined $default ? (default => $default) : () };
+  return defined $default ? { is => 'lazy', default => $default } : {};
 }
 
 # Those events are captured with
@@ -199,7 +187,7 @@ sub cloned ($scope) {
   for my $cloned (@CLONED) {
     my ($name, $copy, $has_default) = $cloned->@*;
     next if $has_default && !exists $scope->{$name};
-    $values{$name} = $copy->($scope->$name);
+    $values{$name} = $copy->($Share{$name} ? $scope->{$name} : $scope->$name);
   }
   return %values;
 }
@@ -219,7 +207,9 @@ sub merged ($scopes, $client, $isolation, @names) {
 sub clear ($scope) {
   for my $name (sort keys %FIELDS) {
     my $clear = $FIELDS{$name}{clear};
-    if ($clear =~ /\D/) {
+    if ($clear eq 'value') {
+      $scope->{$name} = $scope->{$name}->cleared if exists $scope->{$name};
+    } elsif ($clear =~ /\D/) {
       $scope->$clear;
     } elsif ($clear) {
       delete $scope->{$name};

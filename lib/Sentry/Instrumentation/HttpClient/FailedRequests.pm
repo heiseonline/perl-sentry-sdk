@@ -67,8 +67,9 @@ sub capture_once ($class, $context, $failure, $capture) {
   my $core = $context->core;
   return if !$core->is_active;
   my $isolation = Sentry::Scope->get_isolation_scope;
-  my $unit      = $isolation->unit_of_work // return $capture->();
-  my $key       = join "\0", $failure->@*;
+  my $unit      = $isolation->unit_of_work;
+  return $capture->() if !$unit->is_started;
+  my $key = join "\0", $failure->@*;
   if (($Captured{$unit} //= {})->{$key}++) {
     $core->record_lost_event(EVENT_PROCESSOR,
       Sentry::Internal::DataCategory::ERROR);

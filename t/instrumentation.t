@@ -226,8 +226,8 @@ describe 'Data an integration collects' => sub {
 
   # Its name may be any, only the framework knows it
   it 'has the session cookie of the request being served filtered' => sub {
-    Sentry::Scope->get_isolation_scope->request(
-      Sentry::Instrumentation::Web::Request->new(
+    Sentry::Scope->get_isolation_scope->start_unit_of_work(
+      request => Sentry::Instrumentation::Web::Request->new(
         data => Sentry::Instrumentation::Web::RequestData::Env->new(
           session_cookie => 'my_app'
         )
