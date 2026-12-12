@@ -127,7 +127,7 @@ sub install ($self) {
         = Sentry::Scope->get_client->get_integration(__PACKAGE__);
       return undef if !$integration || !$integration->fix_stacktrace;
       return sub ($frames) {
-        [map { _rewritten_frame(\%Templates, $_) } $frames->@*];
+        [map { rewritten_frame(\%Templates, $_) } $frames->@*];
       };
     }
   );
@@ -193,7 +193,7 @@ sub _fix_exception ($self, $mojo_template, $output) {
 
 # The frame of the template at the line perl names, as if its code ran
 # there; the frame outside of it then calls no subroutine. Named like the
-# other frames of the template (see _rewritten_frame).
+# other frames of the template (see rewritten_frame).
 sub _add_compile_error_frame ($mojo_template, $exception) {
   my $code_name = _code_name($mojo_template) // return;
   my ($line) = ($exception->message // '') =~ / at \Q$code_name\E line (\d+)/
@@ -255,7 +255,7 @@ sub incompatibility ($self, $module) {
 # a frame names the subroutine called there, so the one compiled from a
 # template shows up in its calling frame. The frame itself stays as it is
 # (it may be the application's, e.g. of a Mojo::Exception), a copy differs.
-sub _rewritten_frame ($templates, $frame) {
+sub rewritten_frame ($templates, $frame) {
   my ($package, $file, undef, $subroutine) = $frame->@*;
   my $names = defined $package ? $templates->{$package} : undef;
   my $in_template
@@ -344,6 +344,19 @@ compile gets a frame at the line perl names, as if its code ran there; the
 frame calling it then names no subroutine, also in the frames of the
 L<Mojo::Exception>. The frames of a Mojo::Exception are left as they are
 otherwise; the names are those of the stack trace sent. Default: 1.
+
+=head1 FOR TESTS
+
+For the SDK's own tests; not for applications.
+
+=head2 rewritten_frame
+
+  my $frame = Sentry::Integration::MojoTemplate::rewritten_frame(
+    \%templates, $caller_frame);
+
+The frame (in C<caller> layout) as the stack trace names it, given the
+templates rendered (the namespace of their code => { name in their code
+=> the file read }): the frame itself if it is not a template's.
 
 =head1 METHODS
 

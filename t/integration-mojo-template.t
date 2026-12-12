@@ -413,7 +413,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     my %templates = ('Mojo::Template::Sandbox::f00' => {});
     is_deeply [
       map {
-        Sentry::Integration::MojoTemplate::_rewritten_frame(\%templates, $_)
+        Sentry::Integration::MojoTemplate::rewritten_frame(\%templates, $_)
           ->[3]
       } ['Other', 'file', 1, 'Mojo::Template::Sandbox::f00::url_for'],
       ['Other', 'file', 2, 'Mojo::Template::Sandbox::f00X::url_for'],

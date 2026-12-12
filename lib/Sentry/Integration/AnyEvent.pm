@@ -13,7 +13,7 @@ use Sentry::Scope::Context           ();
 sub origin ($self) {'auto.function.anyevent'}
 
 # Seconds between two checks for buffered data that is due
-has _send_due_interval => 5;
+has send_due_interval => 5;
 
 # One per process, as setup_once runs once: not owned by the integration,
 # which goes with its client when the SDK is initialized again
@@ -98,20 +98,20 @@ sub _send_due_while_waiting ($self) {
   return if $AnyEvent::MODEL !~ _UNTIED_LOOPS;
 
   # The backend's own, unbound even when the timer is armed again later
-  _check_due_after($self->_send_due_interval, \&AE::timer);
+  check_due_after($self->send_due_interval, \&AE::timer);
   return;
 }
 
 # Armed again after each check, as the client and with it its
 # batch_flush_interval may change: shorter batches must not wait for $max
-sub _check_due_after ($max, $new_timer) {
+sub check_due_after ($max, $new_timer) {
   my $batches = Sentry::Scope->get_client->get_options->{batch_flush_interval};
   my $timer   = $new_timer->(
     min($max, $batches // $max),
     0,
     sub {
       guarded(sub { Sentry::Scope->get_client->send_due });
-      _check_due_after($max, $new_timer);
+      check_due_after($max, $new_timer);
     }
   );
 
@@ -291,6 +291,23 @@ running: there, they wait as before.
 =head1 ATTRIBUTES
 
 See L<Sentry::Integration::Base/"ATTRIBUTES">.
+
+=head1 FOR TESTS
+
+For the SDK's own tests; not for applications.
+
+=head2 send_due_interval
+
+The seconds between two checks for buffered data that is due, 5 by
+default.
+
+=head2 check_due_after
+
+  Sentry::Integration::AnyEvent::check_due_after($max, $new_timer);
+
+Arms the check for due data with C<$new_timer>, called as C<AE::timer>,
+after the shorter of C<$max> seconds and C<batch_flush_interval>, and again
+after each check.
 
 =head1 METHODS
 
