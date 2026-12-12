@@ -21,6 +21,7 @@ use Sentry::Internal::Option               ();
 use Sentry::Internal::Type                 qw(
   CODE
   FLAG
+  GZIP_LEVEL
   NON_NEGATIVE_INTEGER
   NON_NEGATIVE_NUMBER
   one_of
@@ -226,7 +227,7 @@ _declare(
 
   # gzip's levels; 0 means no compression
   transport_compression_level =>
-    { validator => \&_compression_level, default => 6, transport => !!1 },
+    { validator => GZIP_LEVEL, default => 6, transport => !!1 },
   send_client_reports =>
     { validator => FLAG, default => !!1, transport => !!1 },
   http_proxy =>
@@ -499,12 +500,6 @@ sub _batch_flush_interval ($value) {
     if !(is_finite_number($value)
       && $value > 0
       && $value <= _MAX_BATCH_FLUSH_INTERVAL);
-  return 0+ $value;
-}
-
-# gzip's levels; 0 means no compression
-sub _compression_level ($value) {
-  die "not an integer from 0 to 9\n" if ref $value || $value !~ /\A[0-9]\z/;
   return 0+ $value;
 }
 

@@ -1,6 +1,14 @@
 package Sentry::Internal::Transport::Protocol;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::Type qw(
+  ARRAY
+  FLAG
+  GZIP_LEVEL
+  instance_of
+  POSITIVE_NUMBER
+  STRING
+);
 use List::Util                                 qw(any sum0);
 use Sentry::Internal::Clock                    ();
 use Sentry::DSN                                ();
@@ -45,23 +53,34 @@ use constant _EVENT_TYPES =>
 # inside the event loop
 use constant _COMPRESSION_THRESHOLD => 30 * 1024;
 
-has dsn => (required => 1);    # Sentry::DSN
+has dsn => (required => 1, isa => instance_of('Sentry::DSN'));
 
 # The client's name and version, e.g. sentry.perl/2.1.0
-has sentry_client => (required => 1);
+has sentry_client => (required => 1, isa => STRING);
 
 # Sentry::Internal::Transport::Delivery objects, by preference: the first usable one
 # posts a request
-has deliveries => (required => 1);
+has deliveries => (required => 1, isa => ARRAY);
 
 # The options of the same name (see Sentry::SDK): seconds all attempts of
 # a request may take together, the gzip level (0: uncompressed), whether
 # client reports are sent. Required: Sentry::Options has their defaults,
-# which the sender process does not load.
-use constant OPTIONS =>
-  qw(http_timeout transport_compression_level send_client_reports);
+# which the sender process does not load. Validated as the options are,
+# also where the sender process takes them from its worker's config.
+use constant _VALIDATORS => {
+  http_timeout                => POSITIVE_NUMBER,
+  transport_compression_level => GZIP_LEVEL,
+  send_client_reports         => FLAG,
+};
+use constant OPTIONS => sort keys _VALIDATORS->%*;
+
 for my $name (OPTIONS) {
-  has $name => (required => 1);
+  has $name => (required => 1, isa => _VALIDATORS->{$name});
+}
+
+# The validator of an option it takes, which Sentry::Options declares alike
+sub validator ($class, $name) {
+  return _VALIDATORS->{$name};
 }
 
 # The endpoint the requests go to, e.g. https://o1.ingest.sentry.io/api/1

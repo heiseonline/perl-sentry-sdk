@@ -11,7 +11,7 @@ use Sentry::Internal::Value qw(is_finite_number is_fraction);
 # ("not a ...\n"). Attributes take them as isa (see Sentry::Internal::Base),
 # options in their declaration (see Sentry::Options), which name the
 # attribute or option and the value in front of the reason.
-our @EXPORT_OK = qw(ARRAY CODE FLAG HASH NON_NEGATIVE_INTEGER
+our @EXPORT_OK = qw(ARRAY CODE FLAG GZIP_LEVEL HASH NON_NEGATIVE_INTEGER
   NON_NEGATIVE_NUMBER POSITIVE_INTEGER POSITIVE_NUMBER RATE STRING
   can_do instance_of one_of);
 
@@ -58,6 +58,12 @@ use constant {
   POSITIVE_NUMBER => sub ($value) {
     die "not a positive number\n"
       if !(is_finite_number($value) && $value > 0);
+    0+ $value;
+  },
+
+  # gzip's levels; 0 means no compression
+  GZIP_LEVEL => sub ($value) {
+    die "not an integer from 0 to 9\n" if ref $value || $value !~ /\A[0-9]\z/;
     0+ $value;
   },
 
@@ -125,7 +131,7 @@ value in front of it.
 
 =head1 VALIDATORS
 
-C<ARRAY>, C<CODE>, C<HASH>, C<STRING>, C<FLAG> (a boolean or flag word,
+C<ARRAY>, C<CODE>, C<HASH>, C<STRING>, C<FLAG>, C<GZIP_LEVEL> (0 to 9) (a boolean or flag word,
 see L<Sentry::Env/flag>), C<NON_NEGATIVE_INTEGER>, C<POSITIVE_INTEGER>,
 C<NON_NEGATIVE_NUMBER>, C<POSITIVE_NUMBER>, C<RATE> (a number from 0 to 1).
 

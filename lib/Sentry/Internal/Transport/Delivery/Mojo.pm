@@ -1,6 +1,7 @@
 package Sentry::Internal::Transport::Delivery::Mojo;
 use Sentry::Internal::Base 'Sentry::Internal::Transport::Delivery';
 
+use Sentry::Internal::Type                qw(instance_of);
 use List::Util                            qw(none);
 use Sentry::Internal::AtExit              qw(is_exiting);
 use Sentry::Internal::Deadline            ();
@@ -58,7 +59,8 @@ use constant _CLIENT_API => (
   ['Mojo::Content::Single',   qw(auto_decompress auto_upgrade unsubscribe)],
 );
 
-has 'connection';    # Sentry::Internal::Transport::Connection
+has connection =>
+  (isa => instance_of('Sentry::Internal::Transport::Connection'));
 
 # The application does not wait for requests in the background
 has waited => (default => !!0);

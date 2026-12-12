@@ -1,7 +1,8 @@
 package Sentry::Internal::Client::Spans;
 use Sentry::Internal::Base -base;
 
-use POSIX qw(uname);
+use Sentry::Internal::Type qw(instance_of);
+use POSIX                  qw(uname);
 use Sentry::Internal::Attributes
   qw(request_attributes typed_attributes user_agent);
 use Sentry::Internal::Hook              qw(call_hook);
@@ -27,9 +28,11 @@ use Sentry::Internal::Value qw(deep_copy);
 
 # The client's options (read-only), its Sentry::Internal::Client::Sender and
 # Sentry::Internal::Client::Buffers; its Sentry::Internal::Client::Integrations
-has options => (required => 1);
-has [qw(sender buffers)];
-has integrations => (required => 1);
+has options => (required => 1, isa => instance_of('Sentry::Options'));
+has sender  => (isa      => instance_of('Sentry::Internal::Client::Sender'));
+has buffers => (isa      => instance_of('Sentry::Internal::Client::Buffers'));
+has integrations =>
+  (required => 1, isa => instance_of('Sentry::Internal::Client::Integrations'));
 
 # $scope: the scopes in effect merged (attributes, client, contexts,
 # request, user). $client goes to process_span.

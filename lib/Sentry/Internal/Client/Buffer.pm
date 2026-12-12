@@ -1,6 +1,7 @@
 package Sentry::Internal::Client::Buffer;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::Type    qw(POSITIVE_INTEGER POSITIVE_NUMBER);
 use Sentry::Internal::Clock   ();
 use Sentry::Internal::Process ();
 
@@ -15,8 +16,8 @@ use Sentry::Internal::Process ();
 # envelope_items and forget.
 
 # undef: no limit
-has 'max_items';
-has interval             => (required => 1);
+has max_items            => (isa      => POSITIVE_INTEGER);
+has interval             => (required => 1, isa => POSITIVE_NUMBER);
 has sends_at_request_end => (default  => !!1);
 
 has _count  => (is => 'rw', default => 0);

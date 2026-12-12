@@ -1,6 +1,7 @@
 package Sentry::Internal::Client::Buffers;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::Type qw(CODE instance_of POSITIVE_NUMBER);
 use Sentry::Internal::Client::Buffer::Batch    ();
 use Sentry::Internal::Client::Buffer::Sessions ();
 use Sentry::Internal::Client::Buffer::Spans    ();
@@ -15,14 +16,14 @@ use Sentry::Internal::Try                      qw(try_catch);
 # are counted for a minute. Spans go by trace (see Sentry::Internal::Client::Buffer::Spans).
 
 # A Sentry::Internal::Client::Sender
-has 'sender';
+has sender => (isa => instance_of('Sentry::Internal::Client::Sender'));
 
 # Seconds a batch of logs or metrics, or a trace's spans, waits for more
 # (the option)
-has batch_flush_interval => (required => 1);
+has batch_flush_interval => (required => 1, isa => POSITIVE_NUMBER);
 
 # For the span buffer: the dynamic sampling context of a root span's trace
-has 'sampling_context_of';
+has sampling_context_of => (isa => CODE);
 
 has _by_name => (
   is      => 'lazy',

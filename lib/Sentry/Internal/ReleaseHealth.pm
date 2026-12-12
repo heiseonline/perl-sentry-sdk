@@ -1,6 +1,7 @@
 package Sentry::Internal::ReleaseHealth;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::Type                      qw(instance_of);
 use Sentry::Envelope::Item                      ();
 use Sentry::Internal::AtExit                    ();
 use Sentry::Internal::ItemType                  ();
@@ -25,8 +26,8 @@ use constant _START_DELAY =>
   Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL;
 
 # The client's options (read-only) and Sentry::Internal::Client::Buffers
-has options => (required => 1);
-has 'buffers';
+has options => (required => 1, isa => instance_of('Sentry::Options'));
+has buffers => (isa      => instance_of('Sentry::Internal::Client::Buffers'));
 
 has _application_session => (is => 'rw');
 

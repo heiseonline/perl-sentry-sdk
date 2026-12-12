@@ -1,6 +1,7 @@
 package Sentry::Internal::Client::EventPipeline;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::Type                           qw(instance_of);
 use List::Util                                       qw(any);
 use POSIX                                            ();
 use Scalar::Util                                     qw(blessed reftype);
@@ -35,10 +36,13 @@ use Sentry::Internal::Try qw(try_catch);
 
 # The client's options (Sentry::Options), its Sentry::Internal::Client::Sender,
 # Sentry::Internal::ReleaseHealth and integrations
-has options        => (required => 1);
-has sender         => (required => 1);
-has release_health => (required => 1);
-has integrations   => (required => 1);
+has options => (required => 1, isa => instance_of('Sentry::Options'));
+has sender =>
+  (required => 1, isa => instance_of('Sentry::Internal::Client::Sender'));
+has release_health =>
+  (required => 1, isa => instance_of('Sentry::Internal::ReleaseHealth'));
+has integrations =>
+  (required => 1, isa => instance_of('Sentry::Internal::Client::Integrations'));
 
 # Of the item types: errors and messages, and feedback, which is neither
 # filtered nor sampled and gets no stack trace or grouping of errors

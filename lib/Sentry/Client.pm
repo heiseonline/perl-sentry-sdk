@@ -26,12 +26,12 @@ use Sentry::Internal::Stacktrace::Origin             ();
 use Sentry::Internal::Stacktrace::Registry           ();
 use Sentry::Internal::ReleaseHealth::Session         qw(APPLICATION);
 use Sentry::Internal::Try                            qw(try_catch);
+use Sentry::Internal::Type                           qw(instance_of);
 
 sub _dsn ($self) { $self->_options->parsed_dsn }
 
-# Read-only, given to new: what the client derives from them is built once
-sub _options ($self) { $self->{_options} }
-has '_options';
+# Given to new: what the client derives from them is built once
+has _options => (required => 1, isa => instance_of('Sentry::Options'));
 has transport => (
   is      => 'lazy',
   default => sub ($self) {
@@ -162,8 +162,10 @@ sub is_active ($self) {
   return !$self->_closed;
 }
 
+# Built by new, as the origin (which scans @INC for library directories):
+# at init, before a server forks its workers, not in each worker's first
+# request
 has _propagation_targets => (
-  is      => 'lazy',
   default => sub ($self) {
     Sentry::Internal::Tracing::PropagationTargets->new(
       targets => $self->_options->{trace_propagation_targets});
@@ -299,7 +301,6 @@ sub stacktrace_options ($self) {
 
 # For every stack trace the client takes, and its local variables
 has _origin => (
-  is      => 'lazy',
   default => sub ($self) {
     my $options = $self->_options;
     return Sentry::Internal::Stacktrace::Origin->new(

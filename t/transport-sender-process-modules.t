@@ -62,6 +62,7 @@ use constant SENTRY_MODULES => [
     Internal/Transport/State
     Internal/Transport/Timeout
     Internal/Try
+    Internal/Type
     Internal/URL
     Internal/Value
     Result

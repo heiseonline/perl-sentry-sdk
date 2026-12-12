@@ -1,6 +1,7 @@
 package Sentry::Internal::Transport::Delivery::HttpTiny;
 use Sentry::Internal::Base 'Sentry::Internal::Transport::Delivery';
 
+use Sentry::Internal::Type qw(CODE instance_of POSITIVE_NUMBER);
 # The release of perl 5.30 has every option used here. Releases before
 # 0.083 do not verify certificates by default (CVE-2023-31486), which does
 # not matter: verify_SSL is always passed.
@@ -20,15 +21,16 @@ use Time::HiRes                           ();
 # response: works in every process, forked children and event loops included.
 # The application waits as well, but in the sender process (waited off).
 
-has 'connection';    # Sentry::Internal::Transport::Connection
+has connection =>
+  (isa => instance_of('Sentry::Internal::Transport::Connection'));
 
 # Seconds a request may take as a whole (option http_timeout)
-has timeout => (required => 1);
+has timeout => (required => 1, isa => POSITIVE_NUMBER);
 
 # Called with the seconds to pause between attempts instead of sleeping,
 # e.g. by the sender process to read from its worker meanwhile. Returns a
 # Sentry::Internal::Deadline the request is to be done by, or undef.
-has 'on_pause';
+has on_pause => (isa => CODE);
 
 # Per process: closing the connection a forked child inherited would shut
 # down the TLS session of the parent. Dropping the client leaves that to
