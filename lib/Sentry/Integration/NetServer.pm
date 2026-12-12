@@ -13,7 +13,7 @@ sub install ($self) {
     'Net::Server::PreForkSimple',
     'idle_loop_hook',
     sub ($integration, $context, $orig, @args) {
-      guarded(sub { $context->client->send_due });
+      guarded(sub { $context->core->send_due });
       return $orig->(@args);
     }
   );
@@ -25,7 +25,7 @@ sub install ($self) {
     'Net::Server',
     'pre_fork_hook',
     sub ($integration, $context, $orig, @args) {
-      guarded(sub { $context->client->disconnect });
+      guarded(sub { $context->core->disconnect });
       return $orig->(@args);
     }
   );
@@ -50,7 +50,7 @@ Enabled by default. The parent process of a preforking L<Net::Server>
 on them, e.g. the master of L<Starman> with C<--preload-app>) serves no
 requests, so the logs and metrics it buffers would be sent only when it
 exits. The integration sends them from the parent's loop once they are
-due (see L<Sentry::Client/send_due>). Before each fork, it closes the
+due. Before each fork, it closes the
 connection the parent opened, which each child would keep a copy of.
 
 The loop calls C<idle_loop_hook> whenever a child reports and otherwise

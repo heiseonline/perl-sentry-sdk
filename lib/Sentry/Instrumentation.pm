@@ -66,9 +66,9 @@ sub _parent_span_of ($self, $span_context, $spans = 1) {
   return guarded(sub {
     my $parent = Sentry::Scope->get_active_span;
     return $parent if $parent;
-    my $client = $self->context->client;
-    return undef if !$client->is_tracing_enabled;
-    $client->record_lost_event(NO_PARENT_SPAN,
+    my $core = $self->context->core;
+    return undef if !$core->is_tracing_enabled;
+    $core->record_lost_event(NO_PARENT_SPAN,
       Sentry::Internal::DataCategory::SPAN, $spans);
     $self->_report_no_parent($span_context);
     return undef;
@@ -297,7 +297,7 @@ sub add_code_source ($self, $span, $caller_frames) {
 sub _frames_inner_first ($self, $caller_frames) {
   my $stacktrace = Sentry::Internal::Stacktrace->new(
     caller_frames => $caller_frames,
-    $self->context->client->stacktrace_options, include_source_context => 0
+    $self->context->core->stacktrace_options, include_source_context => 0
   );
   return reverse $stacktrace->frames->@*;
 }

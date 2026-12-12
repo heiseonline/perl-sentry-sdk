@@ -275,10 +275,9 @@ sub _capture ($client, $request, $response, $graphql, $data) {
   my ($message, $fingerprint, $failure)
     = _failure($request, Sentry::Internal::URL->parse("$url"));
   Sentry::Instrumentation::HttpClient::FailedRequests->capture_once(
-    $context->client,
-    $failure,
+    $context, $failure,
     sub {
-      my $stacktrace = $context->client->current_stacktrace;
+      my $stacktrace = $context->core->current_stacktrace;
       $stacktrace->snapshot(!!1);
       Sentry::Scope->get_current_scope->capture_event(
         {

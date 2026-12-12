@@ -1,6 +1,7 @@
 package Local::Recorded;
 use Sentry::Internal::Base;
 
+use Sentry::Internal::Client::Cores ();
 use Exporter 'import';
 use List::Util qw(first);
 use Sentry::Scope;
@@ -24,7 +25,8 @@ sub discards () {
     map { [
       $_->{reason}, $_->{category},
       $_->{category} =~ /_byte\z/ ? $_->{quantity} > 0 : $_->{quantity}
-    ] } Sentry::Scope->get_client->transport->discarded_events->@*
+    ] }
+      Sentry::Internal::Client::Cores->current->transport->discarded_events->@*
   ];
 }
 
@@ -42,7 +44,7 @@ sub start_root_span (%attributes) {
 # sent first, oldest first, with plain attribute values
 sub sent_spans () {
   my $client = Sentry::Scope->get_client;
-  $client->send_buffered('span');
+  Sentry::Internal::Client::Cores->of($client)->send_buffered('span');
   return [
     map {
       my $attributes = $_->{attributes};
@@ -51,7 +53,7 @@ sub sent_spans () {
         attributes =>
           { map { ($_ => $attributes->{$_}{value}) } keys $attributes->%* },
       }
-    } $client->transport->spans->@*
+    } Sentry::Internal::Client::Cores->of($client)->transport->spans->@*
   ];
 }
 

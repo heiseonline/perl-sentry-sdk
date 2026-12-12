@@ -38,7 +38,7 @@ has failed   => (is => 'rw', default => 0);
 has finished => (is => 'rw', default => 0);
 
 # Whether the server sends what is due while it waits for requests (see
-# Sentry::Client->send_due), as Mojolicious' loop does
+# send_due of the client core), as Mojolicious' loop does
 has sends_due_while_waiting => (default => !!0);
 
 # Of servers that read the HTTP status from the CGI header the application
@@ -252,11 +252,11 @@ sub _start_attributes ($self, $options) {
 # A session per request (Spec: telemetry/sessions/#session-modes). Without
 # one, the errors of the request would count for the session of the process.
 sub _start_session ($context, $isolation) {
-  my $client = $context->client;
+  my $core = $context->core;
   $isolation->session(undef);
   return undef if !$context->options->auto_session_tracking;
   return try_catch(
-    sub { $client->start_session($isolation, REQUEST) },
+    sub { $core->start_session($isolation, REQUEST) },
     sub ($error) {
       logger->error("Sentry::SDK failed to start a session: $error");
       return undef;
@@ -491,7 +491,7 @@ sub finish ($self, $http_status = undef) {
   # next log comes: a worker may wait long for its next request. A server
   # sending what is due while it waits lets logs and metrics fill their
   # batches (Spec: telemetry/logs/#buffering).
-  guarded(sub { $context->client->send_buffered })
+  guarded(sub { $context->core->send_buffered })
     if !$self->sends_due_while_waiting;
   return $self->finish_span($http_status);
 }
@@ -543,7 +543,7 @@ sub _status_of ($header) {
 sub _end_session ($self, $context) {
   my $session = $self->session or return;
   $self->session(undef);
-  guarded(sub { $context->client->end_session($session) });
+  guarded(sub { $context->core->end_session($session) });
   return;
 }
 

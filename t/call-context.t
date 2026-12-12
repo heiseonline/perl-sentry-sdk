@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Scopes qw(fresh_scopes);
-use Scalar::Util  qw(refaddr);
+use Local::Scopes                   qw(fresh_scopes);
+use Scalar::Util                    qw(refaddr);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Instrumentation::Web::Request;
 use Sentry::Instrumentation::Web::RequestData::Env;
@@ -53,17 +54,18 @@ sub new_client (%options) {
       %options,
     }
   );
-  $client->setup_integrations;
+  Sentry::Internal::Client::Cores->of($client)->setup_integrations;
   return $client;
 }
 
 sub messages ($client) {
-  return [map { $_->{message} } $client->transport->events->@*];
+  return [map { $_->{message} }
+      Sentry::Internal::Client::Cores->of($client)->transport->events->@*];
 }
 
 sub breadcrumbs_sent ($client) {
   return [map { [map { $_->{message} } $_->{breadcrumbs}{values}->@*] }
-      $client->transport->events->@*];
+      Sentry::Internal::Client::Cores->of($client)->transport->events->@*];
 }
 
 sub in_request ($cb) {
@@ -207,8 +209,12 @@ describe 'A request in which a scope gets a client of its own' => sub {
 
       # The logs of a request are sent as it ends
       is_deeply [
-        messages($own), messages($other),
-        [map { $_->{body} } $own->transport->logs->@*]
+        messages($own),
+        messages($other),
+        [
+          map { $_->{body} }
+          Sentry::Internal::Client::Cores->of($own)->transport->logs->@*
+        ]
       ],
       [['outside'], ['inside'], ['in the request']];
     };

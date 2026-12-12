@@ -9,8 +9,9 @@ use Local::Mock qw(stub);
 use Mojo::Exception;
 use Mojo::Template;
 use Mojolicious;
-use File::Spec            ();
-use Fixture::MojoTemplate ();
+use File::Spec                      ();
+use Fixture::MojoTemplate           ();
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Internal::Exception;
 use Sentry::Internal::JSON qw(decode_json encode_json true);
@@ -153,7 +154,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
           sent_spans()->@*
       ],
       $output,
-      Sentry::Scope->get_client->transport->discarded_events
+      Sentry::Internal::Client::Cores->current->transport->discarded_events
       ],
       [
         # The root span is not sent: it has not ended

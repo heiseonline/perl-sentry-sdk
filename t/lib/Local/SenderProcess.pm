@@ -1,13 +1,14 @@
 package Local::SenderProcess;
 use Sentry::Internal::Base;
 
-use Exporter    qw(import);
-use File::Path  qw(make_path);
-use File::Spec  ();
-use File::Temp  qw(tempdir);
-use Local::Mock qw(spy);
-use Local::Spec ();
-use Local::Wait qw(wait_until);
+use Sentry::Internal::Client::Cores ();
+use Exporter                        qw(import);
+use File::Path                      qw(make_path);
+use File::Spec                      ();
+use File::Temp                      qw(tempdir);
+use Local::Mock                     qw(spy);
+use Local::Spec                     ();
+use Local::Wait                     qw(wait_until);
 use Sentry::Envelope;
 use Sentry::Internal::Deadline;
 use Sentry::Internal::Process;
@@ -93,7 +94,7 @@ sub timed ($cb) {
 
 # The sender of the client's transport, if any
 sub sender () {
-  return Sentry::SDK->get_client->transport->sender_process;
+  return Sentry::Internal::Client::Cores->current->transport->sender_process;
 }
 
 # The envelopes the transport counted as lost since the example started
@@ -162,7 +163,7 @@ sub sender_options ($sentry, %options) {
 # transport and the sender
 sub running_sender ($sentry, %options) {
   Sentry::SDK->init(sender_options($sentry, %options));
-  my $transport = Sentry::SDK->get_client->transport;
+  my $transport = Sentry::Internal::Client::Cores->current->transport;
   $transport->send_envelope(Sentry::Envelope->new);
   my $sender = sender();
   $sender->flush(Sentry::Internal::Deadline->after(5)) && $sender->pid

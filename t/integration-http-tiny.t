@@ -9,7 +9,8 @@ use Local::HttpServer;
 use Local::Options qw(with_options);
 use Local::Recorded
   qw(attributes_of breadcrumbs http_attributes sent_spans start_root_span);
-use Local::Scopes qw(fresh_scopes);
+use Local::Scopes                   qw(fresh_scopes);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Internal::JSON qw(true);
 use Sentry::Integration::HttpTiny;
@@ -271,7 +272,8 @@ describe 'Sentry::Integration::HttpTiny' => sub {
       ->get($server->url('/a'), { headers => { Authorization => 'Bearer x' } });
     $server->requests;
 
-    my ($event) = $client->transport->events->@*;
+    my ($event)
+      = Sentry::Internal::Client::Cores->of($client)->transport->events->@*;
     is_deeply [
       $event->{request},
       $event->{contexts}{response},
@@ -321,7 +323,8 @@ describe 'Sentry::Integration::HttpTiny' => sub {
     $server->requests;
 
     my $origin = $server->url('') =~ s{/\z}{}r;
-    is_deeply [map { $_->{fingerprint} } $client->transport->events->@*],
+    is_deeply [map { $_->{fingerprint} }
+        Sentry::Internal::Client::Cores->of($client)->transport->events->@*],
       [
         (['HTTPClientError', $origin, '502']) x 2,
         ['HTTPClientError', $origin, '503'],
@@ -341,7 +344,8 @@ describe 'Sentry::Integration::HttpTiny' => sub {
     is_deeply [
       scalar(grep { !$_->{is_segment} } sent_spans()->@*),
       defined header($request, 'sentry-trace'),
-      $client->transport->discarded_events
+      Sentry::Internal::Client::Cores->of($client)
+        ->transport->discarded_events
       ],
       [
         0, !!1,
@@ -363,8 +367,9 @@ describe 'Sentry::Integration::HttpTiny' => sub {
     my ($request) = $server->requests->@*;
 
     is_deeply [
-      spans($span),                     breadcrumbs(),
-      header($request, 'sentry-trace'), $client->transport->events
+      spans($span), breadcrumbs(),
+      header($request, 'sentry-trace'),
+      Sentry::Internal::Client::Cores->of($client)->transport->events
       ],
       [[], [], undef, []];
   };

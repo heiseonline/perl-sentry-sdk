@@ -3,10 +3,11 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::IncomingTrace qw(HEAD_PUBLIC_KEY);
 
-use Local::Capture         qw(debug_log_of stderr_of);
-use Local::Fork            qw(in_child);
-use Scalar::Util           qw(weaken);
-use Sentry::Internal::JSON qw(encode_json false true);
+use Local::Capture                  qw(debug_log_of stderr_of);
+use Local::Fork                     qw(in_child);
+use Scalar::Util                    qw(weaken);
+use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::JSON          qw(encode_json false true);
 use Sentry::SDK;
 use Sentry::Internal::SpanStatus;
 use Sentry::Internal::Tracing::PropagationContext;
@@ -762,7 +763,8 @@ describe 'Spans' => sub {
       $sentry = Sentry::Test->start({
         traces_sample_rate => 1, ignore_spans => ['health'] })->reset;
       my $root = Sentry::SDK->start_span({ name => 'health' });
-      my $dsc  = $root->dynamic_sampling_context(Sentry::SDK->get_client);
+      my $dsc  = $root->dynamic_sampling_context(
+        Sentry::Internal::Client::Cores->current);
       is_deeply [Sentry::SDK->get_traceparent, $dsc->{sampled}],
         [join('-', trace_id(1), span_id(1), 0), 'false'];
     };

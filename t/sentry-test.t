@@ -3,9 +3,10 @@ use lib "$FindBin::RealBin/lib";
 use Local::Event qw(thrown_exception);
 use Local::Spec;
 
-use Local::Scopes qw(fresh_scopes);
-use CGI           ();
-use Scalar::Util  qw(refaddr);
+use Local::Scopes                   qw(fresh_scopes);
+use CGI                             ();
+use Scalar::Util                    qw(refaddr);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Options;
 use Sentry::Internal::DataCategory;
 use Sentry::Internal::Runtime;
@@ -128,7 +129,8 @@ describe 'Sentry::Test' => sub {
 
     is_deeply [
       [map { $_->{release} } $sentry->events->@*],
-      Sentry::SDK->get_client->transport == $sentry->transport
+      Sentry::Internal::Client::Cores->current->transport
+        == $sentry->transport
       ],
       [['test@1'], !!1];
   };

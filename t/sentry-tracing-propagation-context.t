@@ -2,7 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::IncomingTrace qw(:all);
+use Local::IncomingTrace            qw(:all);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Local::Result qw(is_result);
 use Sentry::Result;
@@ -99,8 +100,12 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
         baggage      => INCOMING_BAGGAGE
       );
 
-      is_deeply [$context->dynamic_sampling_context($client),
-        $context->sample_rand],
+      is_deeply [
+        $context->dynamic_sampling_context(
+          Sentry::Internal::Client::Cores->of($client)
+        ),
+        $context->sample_rand
+        ],
         [INCOMING_CONTEXT, 0.123456];
     };
 
@@ -148,7 +153,8 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
         baggage      => 'sentry-trace_id=' . ('a' x 32) . ',sentry-release=x'
       );
 
-      is $context->dynamic_sampling_context($client)->{release}, undef;
+      is $context->dynamic_sampling_context(
+        Sentry::Internal::Client::Cores->of($client))->{release}, undef;
     };
 
     # Relay rejects spans whose context lacks either
@@ -159,7 +165,9 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
           return incoming(
             sentry_trace => TRACE_ID . '-' . SPAN_ID . '-1',
             baggage      => $baggage
-          )->dynamic_sampling_context($client);
+          )
+          ->dynamic_sampling_context(
+            Sentry::Internal::Client::Cores->of($client));
         };
         my $own = {
           trace_id    => TRACE_ID,
@@ -190,7 +198,8 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
         baggage      => INCOMING_BAGGAGE =~ s/(sentry-trace_id=)(\w+)/$1\U$2/r
       );
 
-      is_deeply $context->dynamic_sampling_context($client), INCOMING_CONTEXT;
+      is_deeply $context->dynamic_sampling_context(
+        Sentry::Internal::Client::Cores->of($client)), INCOMING_CONTEXT;
     };
 
     # https://develop.sentry.dev/sdk/foundations/trace-propagation/
@@ -231,9 +240,11 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
   it 'hands out copies of the frozen dynamic sampling context' => sub {
     my $client  = Sentry::Client->new(options => { dsn => DSN });
     my $context = Sentry::Internal::Tracing::PropagationContext->new;
-    $context->dynamic_sampling_context($client)->{release} = 'changed';
+    $context->dynamic_sampling_context(
+      Sentry::Internal::Client::Cores->of($client))->{release} = 'changed';
 
-    is_deeply $context->dynamic_sampling_context($client),
+    is_deeply $context->dynamic_sampling_context(
+      Sentry::Internal::Client::Cores->of($client)),
       {
         trace_id    => $context->trace_id->to_string,
         public_key  => 'public',
@@ -256,7 +267,9 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
     is_deeply [
       summary($context),
       $context->sample_rand != 0.000001,
-      $context->dynamic_sampling_context($client)
+      $context->dynamic_sampling_context(
+        Sentry::Internal::Client::Cores->of($client)
+      )
       ],
       [
         {
@@ -278,11 +291,12 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
   it 'passes on the incoming sampling decision' => sub {
     my $client = Sentry::Client->new(
       options => { dsn => DSN, traces_sample_rate => 0.5 });
+    my $core = Sentry::Internal::Client::Cores->of($client);
     my @contexts
       = map { incoming(sentry_trace => TRACE_ID . '-' . SPAN_ID . $_) } '-1',
       '-0', '';
 
-    is_deeply [map { $_->to_trace_parent($client) } @contexts],
+    is_deeply [map { $_->to_trace_parent($core) } @contexts],
       [map { TRACE_ID . '-' . $contexts[$_]->span_id . ('-1', '-0', '')[$_] }
         0 .. 2];
   };
@@ -302,7 +316,11 @@ describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
       map {
         my $client
           = Sentry::Client->new(options => { dsn => DSN, $decided_by{$_}->%* });
-        ($_ => $context->outgoing_sampled($client))
+        (
+          $_ => $context->outgoing_sampled(
+            Sentry::Internal::Client::Cores->of($client)
+          )
+        )
       } keys %decided_by
     },
       {

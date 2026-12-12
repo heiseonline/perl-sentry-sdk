@@ -93,7 +93,7 @@ describe 'CGI::Application::Plugin::Sentry loaded without import' => sub {
     # A client of its own per case (the plugin initializes again when a
     # SENTRY_* variable changes): what a client sends in batches, such as
     # spans, goes to the transport it was created with
-    stub('Sentry::Client', 'transport', sub {$transport});
+    stub('Sentry::Internal::Client::Core', 'transport', sub {$transport});
     stub_env(SENTRY_DIST => 'case ' . ++$case);
   };
 

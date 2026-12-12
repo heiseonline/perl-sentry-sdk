@@ -347,9 +347,10 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
   };
 
   it 'sends what is due while the loop waits' => sub {
-    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
-    my $done     = AE::cv;
-    my $wait     = AE::timer 0.35, 0, sub { $done->send };
+    my $send_due
+      = stub('Sentry::Internal::Client::Core', 'send_due', sub (@) { !!0 });
+    my $done = AE::cv;
+    my $wait = AE::timer 0.35, 0, sub { $done->send };
     wait_for($done);
     cmp_ok scalar $send_due->calls->@*, '>=', 2;
   };
@@ -365,7 +366,8 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
         $fire = $cb;
         return;
       };
-      my $send_due    = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+      my $send_due
+      = stub('Sentry::Internal::Client::Core', 'send_due', sub (@) { !!0 });
       my $client_with = sub ($interval) {
         Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
           options => { batch_flush_interval => $interval }

@@ -18,7 +18,8 @@ use Mojo::JSON qw(false true);
 use Mojo::Promise;
 use Time::HiRes qw(time);
 use Mojo::UserAgent;
-use Mojolicious::Lite ();
+use Mojolicious::Lite               ();
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::DSN;
 use Sentry::Integration::DieHandler;
@@ -709,7 +710,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
   describe 'subprocesses' => sub {
     # The span of the subprocess, sent when it ended
     my $span_of = sub ($root) {
-      Sentry::Scope->get_client->send_buffered('span');
+      Sentry::Internal::Client::Cores->current->send_buffered('span');
       my ($span)
         = grep { ($_->{parent_span_id} // '') eq $root->span_id }
         $transport->spans->@*;

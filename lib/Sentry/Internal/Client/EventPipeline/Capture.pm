@@ -4,8 +4,9 @@ use Sentry::Internal::Base -base;
 # One event on its way through a client's Sentry::Internal::Client::EventPipeline:
 # what its steps share besides the event
 
-# The client capturing it, which process_event of the integrations gets
-has client => (required => 1);
+# The Sentry::Internal::Client::Core capturing it. process_event of the
+# integrations gets its client.
+has core => (required => 1);
 
 # A copy of the hint given: steps add to it (the attachments, the data of
 # processors), the caller's hash stays as it is
@@ -34,7 +35,7 @@ Sentry::Internal::Client::EventPipeline::Capture - Internal: one event in the pi
 
 Internal; not part of the public API, may change without notice. What the
 steps of L<Sentry::Internal::Client::EventPipeline> share while an event passes
-them: the C<client> capturing it, the C<hint> (a copy of the one given),
+them: the C<core> of the client capturing it, the C<hint> (a copy of the one given),
 the C<scope>, whether the event C<is_message> and the C<session_update>
 to send with it.
 

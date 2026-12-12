@@ -40,7 +40,7 @@ sub with_request_details ($class, $details, $code) {
 sub is_to_sentry ($self, $url, $headers = undef) {
   return !!Sentry::Instrumentation::guarded(sub {
     return !!1 if defined $headers && _has_auth_header($headers);
-    return defined $url && $self->context->client->is_sentry_url("$url");
+    return defined $url && $self->context->core->is_sentry_url("$url");
   });
 }
 
@@ -93,7 +93,7 @@ sub request ($self, $method, $url, %how) {
 sub propagate_trace ($self, $span, $url, $header) {
   Sentry::Instrumentation::guarded(sub {
     my $context = $self->context;
-    return if !$context->client->should_propagate_trace($url);
+    return if !$context->core->should_propagate_trace($url);
 
     my ($trace_parent, $sampling_context)
       = Sentry::Scope->trace_propagation($span);
@@ -214,12 +214,12 @@ use constant _EXCEPTION_TYPE => 'HTTPClientError';
 sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
   my ($grouped_by, $fingerprint) = _failure($request, $status);
   Sentry::Instrumentation::HttpClient::FailedRequests->capture_once(
-    $self->context->client,
+    $self->context,
     $fingerprint,
     sub {
       my %details    = $for_event ? $for_event->() : ();
       my $scrubber   = $self->scrubber;
-      my $stacktrace = _stacktrace_of($self->context->client, $request);
+      my $stacktrace = _stacktrace_of($self->context->core, $request);
       $stacktrace->snapshot(!!1) if $stacktrace;
       # Headers name the user (cookies, IPs, user headers of proxies):
       # personal data, as in the request data of web frameworks
@@ -271,12 +271,12 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
 # Where the request was sent from. The response of an asynchronous one
 # arrives in the event loop: its stack would show the loop alone, so none
 # rather than that. A blocking one's stack is the sender's, with variables.
-sub _stacktrace_of ($client, $request) {
-  return $client->current_stacktrace if !$request->asynchronous;
+sub _stacktrace_of ($core, $request) {
+  return $core->current_stacktrace if !$request->asynchronous;
   my $frames = $request->caller_frames or return undef;
   return Sentry::Internal::Stacktrace->new(
     caller_frames => $frames,
-    $client->stacktrace_options
+    $core->stacktrace_options
   );
 }
 

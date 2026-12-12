@@ -10,6 +10,7 @@ use Local::Recorded
 use Local::Scopes qw(fresh_scopes);
 use HTTP::Request;
 use Mock::LWP::UserAgent;
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Integration::LwpUserAgent;
@@ -172,7 +173,8 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       'http.response.status_code' => 201,
     };
     sent_spans();
-    my $sent = Sentry::Scope->get_client->transport->spans->[0];
+    my $sent
+      = Sentry::Internal::Client::Cores->current->transport->spans->[0];
     is encode_json([
       breadcrumbs(), $sent->{attributes}{'http.response.status_code'}
       ]),
@@ -226,9 +228,10 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     $http->post('https://example.com/api/1/envelope/', Content => '{}');
 
     is_deeply [
-      children(), breadcrumbs(),
+      children(),
+      breadcrumbs(),
       scalar $http->requests->[0]->header('sentry-trace'),
-      $client->transport->events
+      Sentry::Internal::Client::Cores->of($client)->transport->events
       ],
       [[], [], undef, []];
   };
@@ -246,7 +249,8 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     my $response
       = $http->get('http://example.com/a?page=2', Authorization => 'Bearer x');
 
-    my ($event) = $client->transport->events->@*;
+    my ($event)
+      = Sentry::Internal::Client::Cores->of($client)->transport->events->@*;
     is_deeply [
       $event->{request}, $event->{contexts}{response},
       $hint{request},    $hint{response}
@@ -282,7 +286,8 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       'http.response.status_code' => 500,
     };
     my ($child) = children()->@*;
-    my ($event) = $client->transport->events->@*;
+    my ($event)
+      = Sentry::Internal::Client::Cores->of($client)->transport->events->@*;
     is_deeply [
       $child->{name}, attributes_of($child),
       breadcrumbs(),  $event->{request}
@@ -309,9 +314,12 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     my $data = { url => $url, 'http.request.method' => 'GET' };
     my ($child) = children()->@*;
     is_deeply [
-      $response->code,       scalar $response->header('Client-Warning'),
-      attributes_of($child), $child->{status},
-      breadcrumbs(),         $client->transport->events
+      $response->code,
+      scalar $response->header('Client-Warning'),
+      attributes_of($child),
+      $child->{status},
+      breadcrumbs(),
+      Sentry::Internal::Client::Cores->of($client)->transport->events
       ],
       [
         500,

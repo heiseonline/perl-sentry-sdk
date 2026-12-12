@@ -2,12 +2,17 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use B              ();
-use Local::Capture qw(stderr_of);
-use Local::Scopes  qw(fresh_scopes);
-use Scalar::Util   qw(blessed);
+use B                               ();
+use Local::Capture                  qw(stderr_of);
+use Local::Scopes                   qw(fresh_scopes);
+use Scalar::Util                    qw(blessed);
+use Sentry::Internal::Client::Cores ();
+use Sentry::Client;
+use Sentry::Client::NoOp;
+use Sentry::Internal::Client::Core;
 use Sentry::Logs;
 use Sentry::Metrics;
+use Sentry::Internal::Client::Core::NoOp;
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Severity;
@@ -302,7 +307,7 @@ my %CLIENT = (
   'closed'          => ['Sentry::Client',       !!1],
 );
 
-# Each returns the clients that could have sent anything: the closed one
+# Each returns the cores that could have sent anything: the closed one's
 my %STATE = (
   'not initialized' => sub { () },
   'without DSN'     => sub { Sentry::SDK->init({ dsn => '' }); () },
@@ -313,15 +318,34 @@ my %STATE = (
     });
     my $client = Sentry::SDK->get_client;
     Sentry::SDK->close;
-    $client->transport->clear;                       # the session close sent
-    return $client;
+    my $core = Sentry::Internal::Client::Cores->of($client);
+    $core->transport->clear;    # the session close sent
+    return $core;
   },
 );
 
 # Also what waits in the buffers (logs, metrics, client reports)
-sub sent_by (@clients) {
-  return [map { $_->buffers->send_all; $_->transport->envelopes->@* } @clients];
+sub sent_by (@cores) {
+  return [map { $_->buffers->send_all; $_->transport->envelopes->@* } @cores];
 }
+
+# Where the SDK is off, its parts do nothing: the client before init and
+# without DSN has the public methods of Sentry::Client, its core those of
+# the core of Sentry::Client
+describe 'The NoOp variant' => sub {
+  my %variant_of = (
+    'Sentry::Client'                 => 'Sentry::Client::NoOp',
+    'Sentry::Internal::Client::Core' =>
+      'Sentry::Internal::Client::Core::NoOp',
+  );
+  for my $class (sort keys %variant_of) {
+    my $noop = $variant_of{$class};
+    it "of $class has its methods" => sub {
+      is_deeply public_methods($noop),
+        [grep { $_ ne 'new' } public_methods($class)->@*];
+    };
+  }
+};
 
 describe 'The public API' => sub {
   for my $class (sort keys %API) {
@@ -332,10 +356,10 @@ describe 'The public API' => sub {
 
   for my $state (sort keys %STATE) {
     describe $state => sub {
-      my @clients;
+      my @cores;
       before each => sub {
         fresh_scopes();
-        @clients = $STATE{$state}->();
+        @cores = $STATE{$state}->();
       };
 
       for my $class (sort keys %API) {
@@ -349,7 +373,7 @@ describe 'The public API' => sub {
               @result = eval { shape([$call->()]) } // "died: $@";
             };
 
-            is_deeply [@result, $stderr, sent_by(@clients)],
+            is_deeply [@result, $stderr, sent_by(@cores)],
               [$expected, '', []];
           };
         }

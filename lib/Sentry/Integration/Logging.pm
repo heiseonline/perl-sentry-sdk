@@ -164,10 +164,9 @@ sub _capture ($self, $instrumentation, $logger, $severity, $message, $parts,
   my ($exception, $reported) = _carried_exception($parts);
   return if $reported;
 
-  my $client = $instrumentation->context->client;
   my $event
     = defined $exception
-    ? $client->event_from_exception($exception,
+    ? $instrumentation->context->core->event_from_exception($exception,
       { mechanism => { type => $self->origin, handled => !!1 } })
     : {};
   Sentry::Internal::Stacktrace::Registry->mark_reported($exception,

@@ -3,8 +3,9 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::HttpServer;
-use Local::SenderProcess      qw(:all);
-use Sentry::Internal::Runtime qw(FASTCGI);
+use Local::SenderProcess            qw(:all);
+use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::Runtime       qw(FASTCGI);
 use Sentry::SDK;
 use Sentry::Test::Clock;
 
@@ -53,7 +54,7 @@ describe_sender_process sub {
           . "Content-Length: 0\r\n\r\n");
       my $clock = Sentry::Test::Clock->freeze;
       Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
-      my $transport = Sentry::SDK->get_client->transport;
+      my $transport = Sentry::Internal::Client::Cores->current->transport;
 
       Sentry::SDK->capture_message('limited');
       Sentry::SDK->flush(5);
@@ -73,7 +74,7 @@ describe_sender_process sub {
         Local::HttpServer->ok
       );
       Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
-      my $transport = Sentry::SDK->get_client->transport;
+      my $transport = Sentry::Internal::Client::Cores->current->transport;
       Sentry::SDK->capture_message('first');
       Sentry::SDK->flush(5);
       my $throttled = $transport->is_healthy;

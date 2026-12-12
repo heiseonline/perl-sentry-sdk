@@ -3,6 +3,7 @@ use Sentry::Internal::Base;
 
 use Sentry::DataScrubber                 ();
 use Sentry::Internal::CallContext::Epoch ();
+use Sentry::Internal::Client::Cores      ();
 use Sentry::Scope                        ();
 
 # What a call of the SDK on behalf of the application works with (a call
@@ -14,14 +15,20 @@ use Sentry::Scope                        ();
 
 sub current ($class) {
   my $client = Sentry::Scope->get_client;
+  my $core   = Sentry::Internal::Client::Cores->of($client);
   return bless {
     client  => $client,
-    options => $client->get_options,
+    core    => $core,
+    options => $core->get_options,
     epoch   => Sentry::Internal::CallContext::Epoch::current(),
   }, $class;
 }
 
 sub client ($self) { $self->{client} }
+
+# The client's Sentry::Internal::Client::Core: what the SDK's own code
+# calls besides the public methods
+sub core ($self) { $self->{core} }
 
 # The client's Sentry::Options
 sub options ($self) { $self->{options} }
@@ -47,7 +54,7 @@ sub scrubber ($self, @sensitive_names) {
 
 # The client's instance of the integration class, undef if it uses none
 sub integration ($self, $class) {
-  return $self->{client}->get_integration($class);
+  return $self->{core}->get_integration($class);
 }
 
 1;
@@ -62,6 +69,7 @@ Sentry::Internal::CallContext - Internal: what one call of the SDK works with
 
   my $context = Sentry::Internal::CallContext->current;
   my $pii     = $context->options->send_default_pii;
+  $context->core->record_lost_event($reason, $category);
   my $data    = $context->scrubber->event_data($collected);
 
   # A request ending in a later phase

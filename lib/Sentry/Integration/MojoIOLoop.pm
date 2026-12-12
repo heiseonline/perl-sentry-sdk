@@ -8,6 +8,7 @@ use List::Util                               qw(any);
 use Scalar::Util                             qw(blessed refaddr);
 use Sentry::Internal::AtExit                 ();
 use Sentry::Integration::DieHandler          ();
+use Sentry::Internal::Client::Cores          ();
 use Sentry::Internal::Client::ExceptionEvent ();
 use Sentry::Internal::Exception              ();
 use Sentry::Internal::Guard                  ();
@@ -306,7 +307,8 @@ sub _capture_reactor_error ($message, $thrown, $failed) {
         # the client of these scopes, which captures it.
         my $hint  = { mechanism => { type => _MECHANISM_TYPE, handled => 0 } };
         my $event = Sentry::Internal::Client::ExceptionEvent->new(
-          client             => Sentry::Scope->get_client,
+          core =>
+            Sentry::Internal::Client::Cores->of(Sentry::Scope->get_client),
           capture_site_stack => 0,
         )->event($error, $hint);
         Sentry::Internal::Stacktrace::Registry->mark_reported($error,

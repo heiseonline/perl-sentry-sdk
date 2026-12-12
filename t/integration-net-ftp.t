@@ -9,6 +9,7 @@ use Local::Options  qw(with_options);
 use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Net::FTP;
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Integration::NetFTP;
 use Sentry::Scope;
@@ -231,7 +232,8 @@ describe 'Sentry::Integration::NetFTP' => sub {
 
     $ftp->cwd($path);
     my $client = Sentry::Scope->get_client;
-    $client->send_buffered('span');    # each client buffers its own spans
+    Sentry::Internal::Client::Cores->of($client)->send_buffered('span')
+      ;    # each client buffers its own spans
     with_options($client, send_default_pii => 1);
     $ftp->cwd($path);
 

@@ -4,8 +4,9 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::HttpServer;
-use Local::SenderProcess      qw(:all);
-use Sentry::Internal::Runtime qw(FASTCGI);
+use Local::SenderProcess            qw(:all);
+use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::Runtime       qw(FASTCGI);
 use Sentry::SDK;
 use Sentry::Internal::Transport::SenderProcess;
 
@@ -88,7 +89,7 @@ describe_sender_process sub {
         my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
         my (undef, $sender) = running_sender($sentry);
         Sentry::SDK->init(sender_options($sentry));
-        my $transport = Sentry::SDK->get_client->transport;
+        my $transport = Sentry::Internal::Client::Cores->current->transport;
         kill 'STOP', $sender->pid;
 
         $transport->send_envelope(unwritable_event('unwritten'));
@@ -120,7 +121,7 @@ describe_sender_process sub {
       # Disconnected while it waits for Sentry's answer
       Sentry::SDK->capture_message('before');
       $sentry->wait_for_request or die "Sentry got no request\n";
-      Sentry::SDK->get_client->transport->disconnect;
+      Sentry::Internal::Client::Cores->current->transport->disconnect;
       Sentry::SDK->capture_message('after');
       $sentry->answer;
       Sentry::SDK->flush(5);

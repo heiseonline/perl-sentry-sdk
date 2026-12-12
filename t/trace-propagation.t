@@ -2,9 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture       qw(stderr_of);
-use Local::IncomingTrace qw(:all);
-use Local::Scopes        qw(fresh_scopes);
+use Local::Capture                  qw(stderr_of);
+use Local::IncomingTrace            qw(:all);
+use Local::Scopes                   qw(fresh_scopes);
+use Sentry::Internal::Client::Cores ();
 use Sentry::SDK;
 use Sentry::Internal::Tracing::Baggage qw(sentry_entries);
 use Sentry::Transport::Memory;
@@ -385,7 +386,7 @@ describe 'Continuing a trace' => sub {
 
     is_deeply [
       sort keys Sentry::SDK->start_span({ active => !!0 })
-        ->dynamic_sampling_context(Sentry::SDK->get_client)
+        ->dynamic_sampling_context(Sentry::Internal::Client::Cores->current)
         ->%*
       ],
       [qw(environment org_id public_key release sample_rand sample_rate
@@ -484,7 +485,9 @@ describe 'Continuing a trace' => sub {
       "@{[ $transaction->trace_id ]}",
       "@{[ $transaction->parent_span_id ]}",
       $transaction->sampled,
-      $transaction->dynamic_sampling_context(Sentry::SDK->get_client)
+      $transaction->dynamic_sampling_context(
+        Sentry::Internal::Client::Cores->current
+      )
       ],
       [TRACE_ID, SPAN_ID, !!1, INCOMING_CONTEXT];
   };

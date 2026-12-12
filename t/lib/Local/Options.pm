@@ -1,6 +1,7 @@
 package Local::Options;
 use Sentry::Internal::Base;
 
+use Sentry::Internal::Client::Cores ();
 use Exporter 'import';
 use Scalar::Util  qw(refaddr);
 use Sentry::Scope ();
@@ -31,9 +32,10 @@ sub unset_options () {
 # one as the global scope's client.
 sub with_options ($client, %changes) {
   my $changed = ref($client)->new(
-    transport    => $client->transport,
-    integrations => $client->integrations,
-    options      => { $client->get_options->%*, %changes },
+    transport    => Sentry::Internal::Client::Cores->of($client)->transport,
+    integrations =>
+      Sentry::Internal::Client::Cores->of($client)->integrations,
+    options => { $client->get_options->%*, %changes },
   );
   my $global  = Sentry::Scope->get_global_scope;
   my $current = $global->client;

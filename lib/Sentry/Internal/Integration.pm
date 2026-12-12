@@ -5,6 +5,7 @@ use Hash::Util::FieldHash            qw(fieldhash);
 use List::Util                       qw(any pairkeys);
 use Scalar::Util                     qw(weaken);
 use Sentry::Instrumentation::Patcher ();
+use Sentry::Internal::Client::Cores  ();
 use Sentry::Internal::Logger         qw(logger);
 use Sentry::Internal::Process        ();
 use Sentry::Internal::Runtime        ();
@@ -166,7 +167,10 @@ sub _loaded ($package, $class) {
   return if !@clients || !$package->load($class);
 
   for my $client (@clients) {
-    my $integration = $client->integrations->instance($class) or next;
+    my $integration
+      = Sentry::Internal::Client::Cores->of($client)
+      ->integrations->instance($class)
+      or next;
     $package->setup([$integration], $client);
   }
   return;

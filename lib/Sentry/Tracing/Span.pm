@@ -3,6 +3,7 @@ use Sentry::Internal::Base -base;
 
 use Carp                                       ();
 use Scalar::Util                               qw(blessed weaken);
+use Sentry::Internal::Client::Cores            ();
 use Sentry::Internal::Clock                    ();
 use Sentry::FeatureFlags                       ();
 use Sentry::Internal::Id::Span                 ();
@@ -228,7 +229,7 @@ sub drop ($self, $reason) {
   $self->_drop_reason($reason);
 
   # A forked child drops what it buffered: the spans it started in it
-  Sentry::Scope->get_client->drop_buffered_spans_of($self);
+  Sentry::Internal::Client::Cores->current->drop_buffered_spans_of($self);
   return $self;
 }
 
@@ -494,7 +495,7 @@ sub get_trace_context ($self) {
 # Negative once it or its root span was dropped: callees would record
 # spans whose parents are never sent. Requests sent before cannot be
 # recalled.
-sub to_trace_parent ($self, $client = undef) {
+sub to_trace_parent ($self, $core = undef) {
   $self->_referenced(!!1);
   return join '-', $self->trace_id, $self->span_id, $self->is_ignored ? 0 : 1;
 }
@@ -503,7 +504,7 @@ sub to_trace_parent ($self, $client = undef) {
 # trace, frozen once made. Names made from URLs are left out: they may carry
 # ids and are no good for sampling rules. Not sampled once the root span
 # was dropped, as to_trace_parent says.
-sub dynamic_sampling_context ($self, $client) {
+sub dynamic_sampling_context ($self, $core) {
   my $root        = $self->root_span;
   my $name        = $root->name;
   my $propagation = $root->propagation_context;
@@ -516,8 +517,8 @@ sub dynamic_sampling_context ($self, $client) {
       && length $name ? (transaction => $name) : (),
   );
   return $root->is_ignored
-    ? $propagation->not_sampled_dynamic_sampling_context($client, %trace)
-    : $propagation->freeze_dynamic_sampling_context($client, %trace);
+    ? $propagation->not_sampled_dynamic_sampling_context($core, %trace)
+    : $propagation->freeze_dynamic_sampling_context($core, %trace);
 }
 
 # The span as sent (span v2), attributes as plain values
@@ -746,11 +747,11 @@ forked child, which has copies of its parent's spans.
 =head2 get_trace_context, to_trace_parent, dynamic_sampling_context
 
   my $sentry_trace = $span->to_trace_parent;
-  my $context      = $span->dynamic_sampling_context($client);
+  my $context      = $span->dynamic_sampling_context($core);
 
 The C<trace> context of events, the C<sentry-trace> header and the
-dynamic sampling context of the trace. C<to_trace_parent> takes the
-client as well, optionally: the options of the one in effect decide what
+dynamic sampling context of the trace. C<$core> is the C<Sentry::Internal::Client::Core> of the client
+in effect; C<to_trace_parent> takes it as well, optionally: its options decide what
 a span that is not recorded passes on (see L<Sentry::Tracing::NoopSpan>).
 
 =head2 to_payload

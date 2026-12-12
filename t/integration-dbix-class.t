@@ -12,6 +12,7 @@ use Fixture::DBIxClass;
 use Local::Client   qw(init_db_client);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Integration::DBI;
 use Sentry::Integration::DBIxClass;
 use Sentry::Integration::DieHandler;
@@ -242,7 +243,8 @@ describe 'Sentry::Integration::DBIxClass' => sub {
 
     my $type_of = sub ($error) {
       my ($exception)
-        = reverse Sentry::Scope->get_client->event_from_exception($error)
+        = reverse
+        Sentry::Internal::Client::Cores->current->event_from_exception($error)
         ->{exception}{values}->@*;
       return $exception->{type};
     };
@@ -290,7 +292,8 @@ describe 'Sentry::Integration::DBIxClass' => sub {
     # DBIx::Class names the place outside of it without the final dot
     it 'are titled without the place they name' => sub {
       my ($exception)
-        = reverse Sentry::Scope->get_client->event_from_exception(
+        = reverse
+        Sentry::Internal::Client::Cores->current->event_from_exception(
           $error_of->($duplicate))->{exception}{values}->@*;
 
       is $exception->{value},

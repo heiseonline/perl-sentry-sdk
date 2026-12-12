@@ -1,6 +1,7 @@
 package Sentry::Internal::Tracing::SpanStart;
 use Sentry::Internal::Base;
 
+use Sentry::Internal::Client::Cores               ();
 use Sentry::Internal::Logger                      qw(logger);
 use Sentry::Internal::Tracing::HealthChecks       qw(is_health_check);
 use Sentry::Internal::Tracing::IgnoreSpans        ();
@@ -81,7 +82,8 @@ sub _child_span ($client, $parent, $name, $attributes) {
 # %internal: propagation_context (the trace of an integration's unit of
 # work) and sampling_context (for traces_sampler)
 sub _root_span ($client, $name, $attributes, %internal) {
-  $client->before_start_root_span;
+  my $core = Sentry::Internal::Client::Cores->of($client);
+  $core->before_start_root_span;
   my $propagation = $internal{propagation_context};
   my $isolation   = Sentry::Scope->get_isolation_scope;
   $propagation //= $isolation->propagation_context
@@ -113,7 +115,7 @@ sub _root_span ($client, $name, $attributes, %internal) {
     attributes          => $attributes,
     propagation_context => $propagation,
     sampling_context    => $internal{sampling_context},
-    downsample_factor   => $client->downsample_factor,
+    downsample_factor   => $core->downsample_factor,
   );
 
   $propagation->adopt_sampling_decision(\%decision);

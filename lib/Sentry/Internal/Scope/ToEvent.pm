@@ -29,7 +29,8 @@ sub apply ($scope, $event, $client) {
   # Errors are linked by the trace of the scope: of the active span, or the
   # propagation context. A copy, which hooks may change.
   my $contexts = $event->{contexts} // {};
-  my $trace    = Sentry::Internal::Scope::Trace::of_events($scope, $client);
+  my $trace
+    = Sentry::Internal::Scope::Trace::of_events($scope, $client->get_options);
   $event->{contexts}
     = { trace => { $trace->get_trace_context->%* }, $contexts->%* }
     if !$contexts->{trace};

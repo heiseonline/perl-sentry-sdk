@@ -2,9 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture       qw(stderr_of);
-use Local::Fork          qw(in_child);
-use Local::IncomingTrace qw(HEAD_PUBLIC_KEY);
+use Local::Capture                  qw(stderr_of);
+use Local::Fork                     qw(in_child);
+use Local::IncomingTrace            qw(HEAD_PUBLIC_KEY);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Internal::Client::Backpressure;
 use Sentry::SDK;
 use Sentry::Test::Clock;
@@ -236,8 +237,8 @@ describe 'Backpressure handling' => sub {
             )->value,
             active => !!1,
           );
-          my $context
-          = $span->dynamic_sampling_context(Sentry::SDK->get_client);
+          my $context = $span->dynamic_sampling_context(
+            Sentry::Internal::Client::Cores->current);
           push @propagated,
           [
             Sentry::SDK->get_traceparent =~ /-([01])\z/,
@@ -271,8 +272,8 @@ describe 'Backpressure handling' => sub {
             )->value,
           );
           push @rates,
-          $span->dynamic_sampling_context(Sentry::SDK->get_client)
-          ->{sample_rate};
+          $span->dynamic_sampling_context(
+            Sentry::Internal::Client::Cores->current)->{sample_rate};
         }
 
         is_deeply \@rates, ['1', '0.3'];

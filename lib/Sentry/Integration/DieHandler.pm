@@ -7,6 +7,7 @@ use B                                        ();
 use Carp                                     qw(croak);
 use Hash::Util::FieldHash                    qw(fieldhash);
 use List::Util                               qw(any);
+use Sentry::Internal::Client::Cores          ();
 use Sentry::Internal::Exception              ();
 use Sentry::Internal::Guard                  ();
 use Sentry::Internal::Process                ();
@@ -147,7 +148,8 @@ sub _on_die ($exception, $frames) {
     = !$Program_ends && defined $catching_height && !$catching_height;
   guarded(sub {
     $exception = _without_cgi_carp_stamp($exception) if $ends_program;
-    my $local_variables = Sentry::Scope->get_client->local_variables;
+    my $local_variables
+      = Sentry::Internal::Client::Cores->current->local_variables;
     Sentry::Internal::Stacktrace::Registry->record($exception, $frames,
       $local_variables && sub { $local_variables->capture($frames) });
 
@@ -217,7 +219,8 @@ sub _crash_session () {
   my ($session)
     = grep {defined} map { $_->session } Sentry::Scope->get_current_scope,
     Sentry::Scope->get_isolation_scope;
-  Sentry::Scope->get_client->end_session($session, CRASHED) if $session;
+  Sentry::Internal::Client::Cores->current->end_session($session, CRASHED)
+    if $session;
   return;
 }
 

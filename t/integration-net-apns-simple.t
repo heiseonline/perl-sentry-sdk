@@ -13,8 +13,9 @@ use Local::Mock      qw(spy);
 use Local::Options   qw(with_options);
 use Local::Recorded
   qw(attributes_of breadcrumbs http_attributes start_root_span);
-use Local::Scopes qw(fresh_scopes);
-use POSIX         qw(_exit);
+use Local::Scopes                   qw(fresh_scopes);
+use POSIX                           qw(_exit);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Integration::NetApnsSimple;
 use Sentry::Scope;
@@ -108,7 +109,7 @@ $integration->setup_once;
 # The spans of the root as [op, name, attributes, status, origin], in the
 # order they ended
 sub spans ($root) {
-  Sentry::Scope->get_client->send_buffered('span');
+  Sentry::Internal::Client::Cores->current->send_buffered('span');
   my @spans = map {
     my $attributes = $_->{attributes};
     +{

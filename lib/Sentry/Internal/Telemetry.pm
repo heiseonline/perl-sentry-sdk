@@ -230,7 +230,7 @@ Sentry::Internal::Telemetry - Internal: the logs and metrics of a client
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Backs
-L<Sentry::Client/"capture_log, capture_metric">: validates a log or metric
+C<capture_log> and C<capture_metric> of C<Sentry::Internal::Client::Core>: validates a log or metric
 value, adds the default attributes and the trace of the scope, normalizes
 the attributes (sent as the application set them), passes it to
 L<Sentry::SDK/"before_send_log"> or L<Sentry::SDK/"before_send_metric">

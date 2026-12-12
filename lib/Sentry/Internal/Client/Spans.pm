@@ -264,7 +264,7 @@ Sentry::Internal::Client::Spans - Internal: the spans of a client
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Backs
-L<Sentry::Client/"capture_span">: the
+C<capture_span> of C<Sentry::Internal::Client::Core>: the
 L<processing of a span|https://develop.sentry.dev/sdk/telemetry/spans/#single-span-processing-pipeline>
 that ended, from the attributes every span gets to the buffer (see
 L<Sentry::Internal::Client::Buffer::Spans>).

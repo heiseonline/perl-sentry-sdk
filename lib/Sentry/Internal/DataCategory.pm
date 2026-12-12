@@ -43,6 +43,6 @@ limits and client reports
 
 =head1 SYNOPSIS
 
-  $client->record_lost_event($reason, Sentry::Internal::DataCategory::SPAN);
+  $core->record_lost_event($reason, Sentry::Internal::DataCategory::SPAN);
 
 =cut

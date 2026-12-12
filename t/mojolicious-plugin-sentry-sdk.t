@@ -862,8 +862,9 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'checks what is due while a server waits for requests' => sub {
     my $app = MyApp->new;
     my @timers;
-    my $loop     = Local::RecordingLoop->new(timers => \@timers);
-    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+    my $loop = Local::RecordingLoop->new(timers => \@timers);
+    my $send_due
+      = stub('Sentry::Internal::Client::Core', 'send_due', sub (@) { !!0 });
     stub('Sentry::Internal::Transport::Delivery::Mojo',
       'is_usable', sub ($) { !!1 });
     $app->plugins->emit_hook(before_server_start => $_, $app)
@@ -881,8 +882,9 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'leaves the check out until the loop sends in the background' => sub {
     my $app = MyApp->new;
     my @timers;
-    my $loop     = Local::RecordingLoop->new(timers => \@timers);
-    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+    my $loop = Local::RecordingLoop->new(timers => \@timers);
+    my $send_due
+      = stub('Sentry::Internal::Client::Core', 'send_due', sub (@) { !!0 });
     stub('Sentry::Internal::Transport::Delivery::Mojo',
       'is_usable', sub ($) { !!0 });
     $app->plugins->emit_hook(
@@ -900,8 +902,9 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'checks again soon while requests to Sentry are pending' => sub {
     my $app = MyApp->new;
     my @timers;
-    my $loop     = Local::RecordingLoop->new(timers => \@timers);
-    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+    my $loop = Local::RecordingLoop->new(timers => \@timers);
+    my $send_due
+      = stub('Sentry::Internal::Client::Core', 'send_due', sub (@) { !!0 });
     stub('Sentry::Internal::Transport::Delivery::Mojo',
       'is_usable', sub ($) { !!1 });
     stub('Sentry::Internal::Transport::Delivery::Mojo',

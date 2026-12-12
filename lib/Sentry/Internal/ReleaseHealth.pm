@@ -63,7 +63,7 @@ sub start_session ($self, $scope, $mode = APPLICATION) {
 
 # A program's session older than MAX_APPLICATION_SESSION_AGE ends as
 # exited, and the program goes on in a new session; called before an event
-# is counted and while event loops wait (see Sentry::Client->send_due)
+# is counted and while event loops wait (see send_due of the client core)
 sub renew_application_session ($self) {
   my $session = $self->_application_session // return;
   return
@@ -195,7 +195,7 @@ Sentry::Internal::ReleaseHealth - Internal: the sessions of a client
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Backs the
-session methods of L<Sentry::Client> (C<start_session>,
+session methods of C<Sentry::Internal::Client::Core> (C<start_session>,
 C<continue_application_session>, C<end_session>,
 C<end_application_session>, C<capture_session>), the session update of
 its event pipeline (C<record_event>) and C<renew_application_session>,

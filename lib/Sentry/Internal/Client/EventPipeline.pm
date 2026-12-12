@@ -193,7 +193,7 @@ sub step_attach_stacktrace ($self, $event, $capture) {
   return $event
     if !$self->options->{attach_stacktrace} || !$event->lacks_stacktrace;
 
-  my $stacktrace = $capture->client->current_stacktrace;
+  my $stacktrace = $capture->core->current_stacktrace;
   return $event if !$stacktrace->frames->@*;
   return $event->with_synthetic_exception($stacktrace);
 }
@@ -238,7 +238,7 @@ sub step_error_processors ($self, $event, $capture) {
 }
 
 sub step_integrations ($self, $event, $capture) {
-  my $client = $capture->client;
+  my $client = $capture->core->client;
   return _processed($event, $capture->hint,
     map { _integration_processor($_, $client) }
       $self->integrations->overriding('process_event')->@*);
@@ -468,12 +468,12 @@ Sentry::Internal::Client::EventPipeline - Internal: the way of an event through 
     integrations   => $integrations,
   );
   my $sent = $pipeline->run(\%event,    # or a Sentry::Internal::Event
-    Sentry::Internal::Client::EventPipeline::Capture->new(client => $client));
+    Sentry::Internal::Client::EventPipeline::Capture->new(core => $core));
 
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Backs
-the capture methods of L<Sentry::Client>: passes an event (a
+the capture methods of C<Sentry::Internal::Client::Core>: passes an event (a
 L<Sentry::Internal::Event>, made of the data given) through named steps and returns
 it as sent, or C<undef> if a step dropped it. Data that is no event is
 dropped (C<invalid>). Hooks, processors and the scope get the event as

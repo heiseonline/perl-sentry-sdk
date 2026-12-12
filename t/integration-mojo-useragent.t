@@ -14,6 +14,7 @@ use Local::Scopes  qw(fresh_scopes);
 use Mojo::IOLoop;
 use Mojo::UserAgent;
 use Mojolicious;
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Integration::MojoUserAgent;
@@ -148,7 +149,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       $child->{status},
       attributes_of($child),
       Sentry::Scope->get_isolation_scope->breadcrumbs,
-      Sentry::Scope->get_client->transport->events,
+      Sentry::Internal::Client::Cores->current->transport->events,
       ],
       [
         !!1,
@@ -175,7 +176,8 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
     my $tx = $ua->get($ua->server->url->path('/failing')->query(page => 2) =>
         { Authorization => 'Bearer x' });
 
-    my ($event) = $client->transport->events->@*;
+    my ($event)
+      = Sentry::Internal::Client::Cores->of($client)->transport->events->@*;
     is_matching [
       $event->{request}, $event->{contexts}{response},
       $hint{request},    $hint{response}
@@ -211,7 +213,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
     Mojo::IOLoop->start;
 
     is_deeply [map { sent_at($_) }
-        Sentry::Scope->get_client->transport->events->@*],
+        Sentry::Internal::Client::Cores->current->transport->events->@*],
       [
         ['Fixture::MojoUserAgent::get',              9],
         ['Fixture::MojoUserAgent::get_non_blocking', 14],
@@ -234,7 +236,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       children($span),
       Sentry::Scope->get_isolation_scope->breadcrumbs,
       scalar $tx->req->headers->header('sentry-trace'),
-      $client->transport->events
+      Sentry::Internal::Client::Cores->of($client)->transport->events
       ],
       [[], [], undef, []];
   };
@@ -243,7 +245,8 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
   it "captures no failed request to the application's own server" => sub {
     $ua->get('/failing');
 
-    is_deeply(Sentry::Scope->get_client->transport->events, []);
+    is_deeply(Sentry::Internal::Client::Cores->current->transport->events,
+      []);
   };
 
   describe 'non-blocking requests' => sub {

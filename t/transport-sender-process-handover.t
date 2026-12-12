@@ -4,9 +4,10 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::HttpServer;
-use Local::Wait          qw(wait_until);
-use Local::SenderProcess qw(:all);
-use POSIX                ();
+use Local::Wait                     qw(wait_until);
+use Local::SenderProcess            qw(:all);
+use POSIX                           ();
+use Sentry::Internal::Client::Cores ();
 use Sentry::Envelope;
 use Sentry::Internal::JSON qw(decode_json);
 use Sentry::Internal::Process;
@@ -327,7 +328,7 @@ describe_sender_process sub {
           Sentry::Internal::Runtime->serves_requests($server);
           Sentry::SDK->init({
             dsn => 'http://key@127.0.0.1:9/1', background_sender => $on, });
-          my $transport = Sentry::SDK->get_client->transport;
+          my $transport = Sentry::Internal::Client::Cores->current->transport;
           $used{$server}{ $on // 'default' } = !!$transport->sender_process(1);
           Sentry::Internal::Process->reset_for_tests;
         }

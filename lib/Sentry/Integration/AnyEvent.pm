@@ -112,7 +112,7 @@ sub check_due_after ($max, $new_timer,
     0,
     sub {
       my $now = Sentry::Internal::CallContext->current;
-      guarded(sub { $now->client->send_due });
+      guarded(sub { $now->core->send_due });
       check_due_after($max, $new_timer, $now);
     }
   );
@@ -283,7 +283,7 @@ those of the call; others can be bound with L<Sentry::Scope/"bind_scopes">.
 
 While the loop waits, the integration checks every 5 seconds (or every
 L<Sentry::SDK/"batch_flush_interval"> if shorter) for buffered data that
-is due (see L<Sentry::Client/"send_due">): the ended sessions of
+is due: the ended sessions of
 requests, logs and metrics, which a process waiting for requests (Twiggy)
 would otherwise keep until its next request or its exit. Its timer keeps
 no loop running (C<EV::run> returns once the application's watchers are

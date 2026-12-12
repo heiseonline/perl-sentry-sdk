@@ -1,7 +1,39 @@
 package Mock::Sentry::Client;
 use Sentry::Internal::Base -base;
 
-use Sentry::Options ();
+use Scalar::Util                         ();
+use Sentry::Internal::Client::Core::NoOp ();
+use Sentry::Internal::Client::Cores      ();
+use Sentry::Options                      ();
+
+# Records nothing, as the core of a client that is off, but under the
+# mock's options
+{
+
+  package Mock::Sentry::Client::Core;
+  use Sentry::Internal::Base 'Sentry::Internal::Client::Core::NoOp';
+
+  has client => (required => 1);
+
+  sub new ($class, %args) {
+    my $self = $class->SUPER::new(%args);
+    Scalar::Util::weaken($self->{client});
+    return $self;
+  }
+
+  sub is_active ($self) { $self->client->is_active }
+
+  sub get_options ($self) { $self->client->get_options }
+
+  sub is_tracing_enabled ($self) { $self->get_options->is_tracing_enabled }
+}
+
+sub new ($class, @args) {
+  my $self = $class->SUPER::new(@args);
+  Sentry::Internal::Client::Cores->register($self,
+    Mock::Sentry::Client::Core->new(client => $self));
+  return $self;
+}
 
 has [qw(last_captured)] => (is => 'rw');
 
@@ -13,12 +45,7 @@ has event_id => (is => 'rw', default => 'mock-event-id');
 
 sub is_active ($self) {1}
 
-sub before_start_root_span ($self) {return}
-
 has options => (is => 'lazy', default => sub { { max_breadcrumbs => 100 } });
-
-# The arguments of record_lost_event calls
-has lost_events => (is => 'lazy', default => sub { [] });
 
 # As a client has them: validated, read through accessors
 has _options => (
@@ -27,26 +54,9 @@ has _options => (
 );
 sub get_options ($self) { return $self->_options }
 
-sub is_tracing_enabled ($self) {
-  return defined $self->options->{traces_sample_rate};
-}
-
-sub org_id ($self) {undef}
-
-# Asked by the SDK's own die handler and Carp wrappers, e.g. when a module
-# of the test croaks inside an eval: none installed, no variables captured
+# Asked by the SDK's own Carp wrappers, e.g. when a module of the test
+# croaks inside an eval: none installed
 sub get_integration ($self, $class) {undef}
-sub local_variables ($self)         {undef}
-
-# Only the values of the trace, as strings
-sub dynamic_sampling_context ($self, %trace) {
-  return { map { defined $trace{$_} ? ($_ => "$trace{$_}") : () } keys %trace };
-}
-
-sub record_lost_event ($self, @args) {
-  push $self->lost_events->@*, [@args];
-  return;
-}
 
 sub capture_message (
   $self, $message,

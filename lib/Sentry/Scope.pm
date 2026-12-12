@@ -5,6 +5,7 @@ use List::Util                                    qw(first);
 use Sentry::Attachment                            ();
 use Sentry::Client::NoOp                          ();
 use Sentry::Internal::CallContext::Epoch          ();
+use Sentry::Internal::Client::Cores               ();
 use Sentry::Internal::Logger                      qw(logger);
 use Sentry::Internal::Process                     ();
 use Sentry::Internal::Scope::Breadcrumbs          ();
@@ -300,14 +301,15 @@ sub set_new_propagation_context ($self) {
 }
 
 sub continue_trace ($self, $headers) {
+  my $core = Sentry::Internal::Client::Cores->of($self->_client);
   $self->propagation_context(
-    Sentry::Internal::Scope::Trace::continued($headers, $self->_client));
+    Sentry::Internal::Scope::Trace::continued($headers, $core));
   return $self;
 }
 
 sub dynamic_sampling_context_of ($self, $trace_id) {
   return Sentry::Internal::Scope::Trace::dynamic_sampling_context_of($self,
-    $self->_client, $trace_id);
+    Sentry::Internal::Client::Cores->of($self->_client), $trace_id);
 }
 
 # The trace of the code running now, as trace_propagation tells it
@@ -316,22 +318,23 @@ sub trace_id ($class) {
 }
 
 sub trace_ids ($self) {
-  return Sentry::Internal::Scope::Trace::ids($self, $self->_client);
+  return Sentry::Internal::Scope::Trace::ids($self,
+    $self->_client->get_options);
 }
 
 # The sentry-trace header and the dynamic sampling context for an
 # outgoing request: of $span (e.g. the span of the request) or the active
 # span, or of the propagation context of the isolation scope
 sub trace_propagation ($class, $span = undef) {
-  my $trace  = $class->_active_trace($span);
-  my $client = $class->get_client;
-  return ($trace->to_trace_parent($client),
-    $trace->dynamic_sampling_context($client));
+  my $trace = $class->_active_trace($span);
+  my $core  = Sentry::Internal::Client::Cores->current;
+  return ($trace->to_trace_parent($core),
+    $trace->dynamic_sampling_context($core));
 }
 
 sub _active_trace ($class, $span = undef) {
   return Sentry::Internal::Scope::Trace::of(
-    $class->get_client,
+    $class->get_client->get_options,
     $span // $class->get_active_span,
     Sentry::Scope->get_isolation_scope->propagation_context
   );
@@ -379,7 +382,7 @@ sub capture_metric ($self, $metric) {
 }
 
 # A span that ended, with the data of the scopes in effect. Event
-# processors never see it (see Sentry::Client->capture_span).
+# processors never see it (see capture_span of the client core).
 sub capture_span ($self, $span) {
   $self->_call_client(\&_span_scope, capture_span => $span);
   return;
@@ -784,8 +787,7 @@ environment, user and request.
   $scope->capture_metric({ type => 'counter', name => 'orders', value => 1 });
 
 Capture a log or metric with the trace, span and user of the scopes in
-effect, this one as current scope; see L<Sentry::Client/"capture_log"> for
-the fields. L<Sentry::SDK/"logger"> and L<Sentry::SDK/"metrics"> call them
+effect, this one as current scope. L<Sentry::SDK/"logger"> and L<Sentry::SDK/"metrics"> call them
 on the current scope.
 
 =head2 add_attachment

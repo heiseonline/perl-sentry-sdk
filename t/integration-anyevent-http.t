@@ -25,8 +25,9 @@ use Local::HttpServer;
 use Local::Options qw(with_options);
 use Local::Recorded
   qw(attributes_of breadcrumbs http_attributes sent_spans start_root_span);
-use Local::Scopes qw(fresh_scopes);
-use Scalar::Util  qw(weaken);
+use Local::Scopes                   qw(fresh_scopes);
+use Scalar::Util                    qw(weaken);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Integration::AnyEventHTTP;
 use Sentry::Scope;
@@ -212,8 +213,9 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
     my ($request) = $server->requests->@*;
 
     is_deeply [
-      spans($span),                     breadcrumbs(),
-      header($request, 'sentry-trace'), $client->transport->events
+      spans($span), breadcrumbs(),
+      header($request, 'sentry-trace'),
+      Sentry::Internal::Client::Cores->of($client)->transport->events
       ],
       [[], [], undef, []];
   };
@@ -251,7 +253,8 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       = fetch(GET => $url, headers => { Authorization => 'Bearer x' });
     $server->requests;
 
-    my ($event) = $client->transport->events->@*;
+    my ($event)
+      = Sentry::Internal::Client::Cores->of($client)->transport->events->@*;
     my ($body, $headers) = $hint{response}->@*;
     is_deeply [
       $status,                      $event->{request},
@@ -295,7 +298,8 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
     wait_for($done);
     $server->requests;
 
-    my ($event) = Sentry::Scope->get_client->transport->events->@*;
+    my ($event)
+      = Sentry::Internal::Client::Cores->current->transport->events->@*;
     is_deeply sent_at($event), ['Fixture::AnyEventHTTP::get', 11];
   };
 

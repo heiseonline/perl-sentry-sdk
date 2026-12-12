@@ -9,6 +9,7 @@ use Fixture::Subprocess ();
 use IPC::Open3          qw(open3);
 use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
+use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::DataScrubber;
 use Sentry::Integration::Subprocess qw(command_description);
@@ -268,10 +269,10 @@ describe 'With the SDK loaded first' => sub {
     'Sentry::SDK->init({ transport => Sentry::Transport::Memory->new,',
     'traces_sample_rate => 1 });',
     'our $root = Sentry::SDK->start_span({ name => "test" }) }',
-    'END { my $client = Sentry::SDK->get_client;',
-    '$client->send_buffered("span"); print STDERR "spans: ",',
+    'END { my $core = Sentry::Internal::Client::Cores->current;',
+    '$core->send_buffered("span"); print STDERR "spans: ",',
     'join(",", map { $_->{attributes}{"sentry.origin"}{value} }',
-    'grep { !$_->{is_segment} } $client->transport->spans->@*), "\n" }';
+    'grep { !$_->{is_segment} } $core->transport->spans->@*), "\n" }';
 
   # [stdout, stderr, exit code, origins of the spans]
   my $run = sub ($with_sdk, $code, %options) {

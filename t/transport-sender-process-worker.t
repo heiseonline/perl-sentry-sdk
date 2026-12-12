@@ -1,6 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
+use Sentry::Internal::Client::Cores ();
 
 use Local::Capture qw(stderr_of);
 use File::Path     qw(make_path);
@@ -60,7 +61,7 @@ describe_sender_process sub {
     Sentry::SDK->init({ dsn => $ARGV[0], send_client_reports => 0 });
     Sentry::SDK->capture_message('worker');
     Sentry::SDK->flush(5);
-    my $sender = Sentry::SDK->get_client->transport->sender_process;
+    my $sender = Sentry::Internal::Client::Cores->current->transport->sender_process;
     print $sender->failed // ($sender->pid ? 'sender' : 'none');
     PERL
 
