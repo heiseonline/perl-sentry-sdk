@@ -26,7 +26,7 @@ has send_default_pii      => (default => 0);
 has max_request_body_size => (default => 'medium');
 
 sub from_current_client ($package, @sensitive_names) {
-  return $package->_of_options(Sentry::Scope->get_client->get_options,
+  return $package->of_options(Sentry::Scope->get_client->get_options,
     @sensitive_names);
 }
 
@@ -34,7 +34,7 @@ sub from_current_client ($package, @sensitive_names) {
 # scrubs nothing), or one configured by them
 sub in_effect ($package, $options, @sensitive_names) {
   return $options->{event_scrubber}
-    // $package->_of_options($options, @sensitive_names);
+    // $package->of_options($options, @sensitive_names);
 }
 
 # Asked for per event, log and command of instrumented clients (e.g.
@@ -42,7 +42,7 @@ sub in_effect ($package, $options, @sensitive_names) {
 # change; forgotten with them.
 fieldhash my %Of_options;
 
-sub _of_options ($package, $options, @sensitive_names) {
+sub of_options ($package, $options, @sensitive_names) {
   return $Of_options{$options}{ join "\0", @sensitive_names }
     //= $package->from_options($options, @sensitive_names);
 }
@@ -647,6 +647,13 @@ L</"denylist">.
   my $scrubber = Sentry::DataScrubber->from_options($client->get_options);
 
 Like L</"from_current_client">, with the options given.
+
+=head2 of_options
+
+  my $scrubber = Sentry::DataScrubber->of_options($options, @names);
+
+Like L</"from_options">, made once per L<Sentry::Options> object and
+names.
 
 =head2 in_effect
 

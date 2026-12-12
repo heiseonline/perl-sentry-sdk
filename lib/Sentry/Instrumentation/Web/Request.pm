@@ -5,6 +5,7 @@ use Exporter                                           qw(import);
 use Sentry::Internal::StatusCodes                      ();
 use Scalar::Util                                       qw(weaken);
 use Sentry::Instrumentation                            qw(guarded);
+use Sentry::Internal::CallContext                      ();
 use Sentry::Internal::Init                             ();
 use Sentry::Internal::Logger                           qw(logger);
 use Sentry::Internal::Runtime                          ();
@@ -47,6 +48,17 @@ has 'response_header';           # Sentry::Instrumentation::Web::CGIHeader
 # The isolation scope of the request, which holds the request: weakly
 has _isolation => (is => 'rw');
 
+# What its phases work with (see Sentry::Internal::CallContext): resolved as
+# it begins, again in a later phase if the application called init or
+# set_client in between (e.g. CGI::Application's plugin in the first
+# request)
+has _context =>
+  (is => 'rw', default => sub { Sentry::Internal::CallContext->current });
+
+sub _call_context ($self) {
+  return $self->_context($self->_context->fresh)->_context;
+}
+
 # Began without client: its trace and id are read once init gives it one
 has _awaits_client => (is => 'rw', default => !!0);
 
@@ -84,10 +96,12 @@ sub begin ($class, %args) {
       request => $outer);
   }
 
-  my $self = $class->new(
+  my $context = Sentry::Internal::CallContext->current;
+  my $self    = $class->new(
     data                    => $args{data},
     response_header         => $args{response_header},
     sends_due_while_waiting => !!$args{sends_due_while_waiting},
+    _context                => $context,
   );
   Sentry::Internal::Runtime->runs_web_application;
 
@@ -96,7 +110,7 @@ sub begin ($class, %args) {
   # id) waits until init gives it one during the request, see
   # _adopt_client. Until then it shares the trace of the process,
   # which costs no ids per request.
-  my $has_client = Sentry::Scope->get_client->is_active;
+  my $has_client = $context->client->is_active;
 
   # Persistent processes serve many requests, each is a trace of its own
   # or continues the caller's. What the process did before belongs to no
@@ -107,7 +121,7 @@ sub begin ($class, %args) {
   $isolation->clear_breadcrumbs->last_event_id(undef);
   $isolation->request($self)->start_unit_of_work;
   weaken($self->_isolation($isolation)->{_isolation});
-  $self->session(_start_session($isolation));
+  $self->session(_start_session($context, $isolation));
 
   if   ($has_client) { $self->_read_trace_and_id }
   else               { $self->_awaits_client(!!1) }
@@ -130,6 +144,7 @@ sub begin ($class, %args) {
   $self->span(
     $has_client
     ? $self->_start_span(
+      $context->options,
       $current,
       $isolation,
       {
@@ -167,7 +182,7 @@ sub _adopt_client () {
   guarded(sub {
     $self->_read_trace_and_id;
     my $span = $self->span;
-    $span->propagation_context($isolation->propagation_context) if $span;
+    $span->join_trace($isolation->propagation_context) if $span;
   });
   return;
 }
@@ -195,10 +210,9 @@ sub _start_untraced ($current, $isolation, $name) {
 # request as known at its start, which ignore_spans and traces_sampler
 # see. OPTIONS requests (CORS preflights) get none unless asked for:
 # https://develop.sentry.dev/sdk/telemetry/traces/#traceoptionsrequests
-sub _start_span ($self, $current, $isolation, $start) {
-  my $options = Sentry::Scope->get_client->get_options;
+sub _start_span ($self, $options, $current, $isolation, $start) {
   return _start_untraced($current, $isolation, $start->{name})
-    if !$options->{trace_options_requests} && $self->_method eq 'OPTIONS';
+    if !$options->trace_options_requests && $self->_method eq 'OPTIONS';
 
   return $current->start_span({
     name        => $start->{name},
@@ -211,7 +225,7 @@ sub _start_span ($self, $current, $isolation, $start) {
       defined $start->{route} ? ('http.route' => $start->{route}) : (),
     },
     propagation_context => $isolation->propagation_context,
-    sampling_context    => _sampling_context($self->data),
+    sampling_context    => _sampling_context($options, $self->data),
   });
 }
 
@@ -226,7 +240,7 @@ sub _start_attributes ($self, $options) {
   my $data = $self->data;
   return {} if !$data || !$options->is_tracing_enabled;
   return try_catch(
-    sub { $data->span_attributes },
+    sub { $data->span_attributes($options) },
     sub ($error) {
       logger->error(
         "Sentry::SDK failed to read the request for its span: $error");
@@ -237,10 +251,10 @@ sub _start_attributes ($self, $options) {
 
 # A session per request (Spec: telemetry/sessions/#session-modes). Without
 # one, the errors of the request would count for the session of the process.
-sub _start_session ($isolation) {
-  my $client = Sentry::Scope->get_client;
+sub _start_session ($context, $isolation) {
+  my $client = $context->client;
   $isolation->session(undef);
-  return undef if !$client->get_options->{auto_session_tracking};
+  return undef if !$context->options->auto_session_tracking;
   return try_catch(
     sub { $client->start_session($isolation, REQUEST) },
     sub ($error) {
@@ -254,9 +268,8 @@ sub _start_session ($isolation) {
 # attributes over the scrubbed ones the span starts with. Unscrubbed: it
 # stays in the process. Only made for a sampler, as reading the request
 # costs. Spec: telemetry/traces/#sampling-context
-sub _sampling_context ($data) {
-  return undef
-    if !$data || !Sentry::Scope->get_client->get_options->{traces_sampler};
+sub _sampling_context ($options, $data) {
+  return undef if !$data || !$options->traces_sampler;
   return try_catch(
     sub {
       my $url     = $data->url;
@@ -312,7 +325,7 @@ sub _adopt_data ($self, $framework) {
 }
 
 sub _span_attributes ($self) {
-  return $self->_start_attributes(Sentry::Scope->get_client->get_options);
+  return $self->_start_attributes($self->_call_context->options);
 }
 
 # sentry.is_localhost of logs, metrics and spans, the request judged as by
@@ -398,7 +411,7 @@ sub http_method ($method) {
 sub set_name ($self, $name, $source) {
   $source = Sentry::Internal::TransactionSource->of($source);
   my $span = $self->_rename($name, $source);
-  _ignore_route($span)
+  $self->_ignore_route($span)
     if $span && $source == Sentry::Internal::TransactionSource::ROUTE;
   return $self;
 }
@@ -420,11 +433,11 @@ sub _rename ($self, $name, $source) {
 # server integration starts the request's before the framework knows its
 # route: matched once it does, the span is dropped with its children
 # (counted as ignored)
-sub _ignore_route ($span) {
+sub _ignore_route ($self, $span) {
   return if !$span->is_recording;
   $span->ignore
     if Sentry::Internal::Tracing::SpanStart::ignores_root_span(
-      Sentry::Scope->get_client->get_options,
+      $self->_call_context->options,
       $span->get_name, $span->get_attributes);
   return;
 }
@@ -440,7 +453,7 @@ sub set_route ($self, $route) {
   );
   my $span = $self->span or return $self;
   $span->set_attribute('http.route' => $route);
-  _ignore_route($span);
+  $self->_ignore_route($span);
   return $self;
 }
 
@@ -471,13 +484,14 @@ sub fail ($self) { return $self->failed(1) }
 sub finish ($self, $http_status = undef) {
   return $self if $self->finished;
   $self->finished(1);
-  $self->_end_session;
+  my $context = $self->_call_context;
+  $self->_end_session($context);
 
   # With the request's events, after the response, instead of whenever the
   # next log comes: a worker may wait long for its next request. A server
   # sending what is due while it waits lets logs and metrics fill their
   # batches (Spec: telemetry/logs/#buffering).
-  guarded(sub { Sentry::Scope->get_client->send_buffered })
+  guarded(sub { $context->client->send_buffered })
     if !$self->sends_due_while_waiting;
   return $self->finish_span($http_status);
 }
@@ -497,18 +511,17 @@ sub finish_span ($self, $http_status = undef) {
   # A request the client went away from keeps the status of its response
   $span->set_http_status($http_status) if $http_status;
   $span->set_status('error')           if $self->failed;
-  _drop_of_ignored_status($span);
+  _drop_of_ignored_status($self->_call_context->options, $span);
   $span->end;
   return $self;
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/#traceignorestatuscodes:
 # by the status of the span, whoever set it
-sub _drop_of_ignored_status ($span) {
+sub _drop_of_ignored_status ($options, $span) {
   my $status = $span->get_attribute('http.response.status_code') // return;
   return
-    if !Sentry::Internal::StatusCodes->of(
-      Sentry::Scope->get_client->get_options->{trace_ignore_status_codes})
+    if !Sentry::Internal::StatusCodes->of($options->trace_ignore_status_codes)
     ->contains($status);
 
   logger->log(
@@ -527,10 +540,10 @@ sub _status_of ($header) {
 # The session knows from the events captured whether the request failed:
 # an error dropped by ignore_errors or before_send leaves it alone, as the
 # protocol says. One its process died of has been sent already.
-sub _end_session ($self) {
+sub _end_session ($self, $context) {
   my $session = $self->session or return;
   $self->session(undef);
-  guarded(sub { Sentry::Scope->get_client->end_session($session) });
+  guarded(sub { $context->client->end_session($session) });
   return;
 }
 

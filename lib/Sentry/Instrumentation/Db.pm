@@ -3,7 +3,6 @@ use Sentry::Internal::Base 'Sentry::Instrumentation';
 
 use Carp                         qw(croak);
 use Hash::Util                   qw(lock_hashref);
-use Sentry::Scope                ();
 use Sentry::Internal::Stacktrace ();
 
 # Its frames sit between the application and the code it calls: carp and
@@ -15,10 +14,10 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 # Called before the span finishes, inside the call of the application.
 sub add_query_source ($self, $span) {
   return if !$span || !$span->is_recording;
-  my $options = Sentry::Scope->get_client->get_options;
+  my $options = $self->context->options;
   return
-    if !$options->{enable_db_query_source}
-    || !$span->took_longer_than($options->{db_query_source_threshold_ms});
+    if !$options->enable_db_query_source
+    || !$span->took_longer_than($options->db_query_source_threshold_ms);
 
   $self->add_code_source($span,
     Sentry::Internal::Stacktrace->frames_from_caller);
@@ -76,8 +75,7 @@ sub span_data ($class, @fields) {
 # is the parameterized query, which is never scrubbed:
 # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk
 sub query_text ($self, $parameterized, $query) {
-  return ($parameterized, !!1)
-    if !Sentry::Scope->get_client->get_options->{send_default_pii};
+  return ($parameterized, !!1) if !$self->context->options->send_default_pii;
   return (ref $query eq 'CODE' ? $query->() : $query, !!0);
 }
 
@@ -109,7 +107,8 @@ Sentry::Instrumentation::Db - What database integrations record
 
   sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 
-  my $db = $integration->instrumentation;
+  # In a wrapper, see Sentry::Integration::Base's patch
+  my $db = $integration->instrumentation($context);
   $db->in_span(
     { op => 'db', description => $sql, data => { 'db.query.text' => $sql } },
     sub ($span) { $orig->(...) },

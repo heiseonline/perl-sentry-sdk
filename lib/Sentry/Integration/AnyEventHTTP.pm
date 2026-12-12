@@ -43,52 +43,48 @@ sub incompatibility ($self, $module) {
 
 # http_request($method, $url, key => value, ..., $cb): other arguments fail
 # in AnyEvent::HTTP, as without the SDK
-sub _http_request ($integration, $orig, @args) {
+sub _http_request ($integration, $context, $orig, @args) {
   my ($method, $url, @options) = @args;
   my $cb = pop @options;
   return $orig->(@args) if !defined $cb || @options % 2;
   my %options = @options;
   my $headers = $options{headers};
+  my $http    = $integration->instrumentation($context);
   return $orig->(@args)
     if defined $headers && ref $headers ne 'HASH'
-    || $integration->instrumentation->is_to_sentry($url, $headers);
+    || $http->is_to_sentry($url, $headers);
 
   # A redirect or retry: part of the request that made it. AnyEvent::HTTP
   # makes it from callbacks of its handle, which may run in other scopes:
-  # without span, the trace headers come from the request's.
+  # without span, the trace headers come from the request's, under the
+  # options of its call.
   if (my $request = $headers && $Request{$headers}) {
     guarded(sub {
-      $request->{in_scopes}
-        ->(sub { $integration->_propagate($request, $url, $headers) });
+      $request->{in_scopes}->(sub { _propagate($request, $url, $headers) });
     });
     return $orig->(@args);
   }
 
-  my $copy = guarded(sub { $integration->_start($method, $url, $headers) })
+  my $copy = guarded(sub { _start($http, $method, $url, $headers) })
     or return $orig->(@args);
   my $request = $Request{$copy};
-  my @call    = (
-    $method, $url, @options,
-    headers => $copy,
-    $integration->_on_response($request, $cb),
-  );
+  my @call
+    = ($method, $url, @options, headers => $copy, _on_response($request, $cb));
 
   # Without a guard to hold, AnyEvent::HTTP returns none: a guard dropped
   # right away would cancel the request
   my $want = wantarray;
   return Sentry::Internal::Guard->call(
     sub { $orig->(@call) },
-    sub ($failed, $) { $integration->_record($request, _FAILED) if $failed },
-    sub (@result) {
-      $integration->_cancel_with($request, $result[0]) if defined $want;
-    },
+    sub ($failed, $) { _record($request, _FAILED) if $failed },
+    sub (@result) { _cancel_with($request, $result[0]) if defined $want },
   );
 }
 
 # Starts the span and returns the copy of the headers that carries the
-# trace headers, by which the request is found
-sub _start ($self, $method, $url, $headers) {
-  my $http     = $self->instrumentation;
+# trace headers, by which the request is found. The response arrives later:
+# the request keeps the instrumentation of its call.
+sub _start ($http, $method, $url, $headers) {
   my $recorded = $http->request(uc $method, $url, asynchronous => 1);
   my $parent   = $http->parent_span;
   my $span     = $parent
@@ -97,6 +93,7 @@ sub _start ($self, $method, $url, $headers) {
   # Whatever the application changes in its hash later, the requests of the
   # chain start from the headers it passed
   my $request = {
+    http      => $http,
     span      => $span,
     recorded  => $recorded,
     method    => $method,
@@ -107,16 +104,16 @@ sub _start ($self, $method, $url, $headers) {
     }),
   };
   my $copy = {};
-  $self->_propagate($request, $url, $copy);
+  _propagate($request, $url, $copy);
   $Request{$copy} = $request;
   return $copy;
 }
 
 # The application's headers in $copy, with the trace headers if $url matches
 # trace_propagation_targets. Names are case-insensitive.
-sub _propagate ($self, $request, $url, $copy) {
+sub _propagate ($request, $url, $copy) {
   $copy->%* = $request->{headers}->%*;
-  $self->instrumentation->propagate_trace(
+  $request->{http}->propagate_trace(
     $request->{span},
     $url,
     sub ($name, @value) {
@@ -131,18 +128,18 @@ sub _propagate ($self, $request, $url, $copy) {
 
 # The callback of the application, recording the response first. It runs
 # in the scopes of the request, wherever AnyEvent::HTTP calls it from.
-sub _on_response ($self, $request, $cb) {
+sub _on_response ($request, $cb) {
   return Sentry::Scope::Context->bind(sub (@response) {
-    guarded(sub { $self->_record($request, $response[1], \@response) });
+    guarded(sub { _record($request, $response[1], \@response) });
     return $cb->(@response);
   });
 }
 
-sub _cancel_with ($self, $request, $guard) {
+sub _cancel_with ($request, $guard) {
   return if $request->{done} || !ref $guard;
   my $on_cancel = Sentry::Scope::Context->bind(sub {
     return if ${^GLOBAL_PHASE} eq 'DESTRUCT';
-    guarded(sub { $self->_record($request) });
+    guarded(sub { _record($request) });
   });
   $On_cancel{$guard} = AnyEvent::Util::guard(\&$on_cancel);
 
@@ -153,7 +150,7 @@ sub _cancel_with ($self, $request, $guard) {
 
 # Records the response ($body and \%headers as the callback gets them), or
 # a cancelled request without one
-sub _record ($self, $request, $headers = undef, $response = undef) {
+sub _record ($request, $headers = undef, $response = undef) {
   return if $request->{done};
   $request->{done} = !!1;
   delete $On_cancel{ $request->{guard} } if $request->{guard};
@@ -163,7 +160,7 @@ sub _record ($self, $request, $headers = undef, $response = undef) {
     = $headers && !_is_internal_error($headers) ? $headers->{Status} : undef;
 
   $span->set_status(_failure($headers)) if $span && !$status;
-  $self->instrumentation->record_response(
+  $request->{http}->record_response(
     $span,
     $recorded,
     status    => $status,

@@ -8,6 +8,7 @@ use Mojo::IOLoop                                ();
 use Scalar::Util                                qw(weaken);
 use Sentry::Integration::DieHandler             ();
 use Sentry::Integration::MojoIOLoop             ();
+use Sentry::Internal::CallContext               ();
 use Sentry::Internal::Runtime                   qw(MOJO PSGI);
 use Sentry::Scope                               ();
 use Sentry::SDK                                 ();
@@ -193,7 +194,8 @@ use constant _BUSY_RECHECK_INTERVAL => 1;
 # Armed again after each check, as the client and with it its
 # batch_flush_interval may change
 sub _check_due_after ($loop, $seconds = undef) {
-  my $batches = Sentry::SDK->get_client->get_options->{batch_flush_interval};
+  my $batches
+    = Sentry::Internal::CallContext->current->options->batch_flush_interval;
   $loop->timer(
     $seconds // min(_SEND_DUE_INTERVAL, $batches // _SEND_DUE_INTERVAL),
     sub ($loop, @) {

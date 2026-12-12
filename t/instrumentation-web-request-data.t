@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Sentry::Instrumentation::Web::RequestData;
 use Sentry::Instrumentation::Web::RequestData::CGI;
+use Sentry::Options;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 
@@ -119,7 +120,7 @@ describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
     my $data = $in_request->(sub ($data) {$data});
     local %ENV = (PATH => '/bin');
 
-    is_deeply $data->full, $described;
+    is_deeply $data->full(Sentry::SDK->get_client->get_options), $described;
   };
 
   it 'leaves out the empty content headers of a request without body' => sub {
@@ -186,7 +187,7 @@ describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
   # Nothing is sent after the request: it is read when asked
   it 'describes the request during it without client' => sub {
     is_deeply $in_request->(sub ($data) {
-      $data->full;
+      $data->full(Sentry::Options->new);
       }),
       $described;
   };

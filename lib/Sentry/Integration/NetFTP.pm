@@ -1,8 +1,7 @@
 package Sentry::Integration::NetFTP;
 use Sentry::Internal::Base 'Sentry::Internal::Integration::NetCmd';
 
-use File::Basename       qw(basename);
-use Sentry::DataScrubber ();
+use File::Basename qw(basename);
 
 sub origin   ($self) {'auto.file.net_ftp'}
 sub protocol ($self) {'ftp'}
@@ -39,20 +38,24 @@ sub install ($self) {
   return;
 }
 
-sub _describe_path ($name, $ftp, $path = undef, @) {
-  return _described($name, $path);
+sub _describe_path ($instrumentation, $name, $ftp, $path = undef, @) {
+  return _described($instrumentation, $name, $path);
 }
 
-sub _describe_store ($name, $ftp, $local = undef, $remote = undef, @) {
+sub _describe_store (
+  $instrumentation, $name, $ftp,
+  $local  = undef,
+  $remote = undef, @
+) {
   $remote //= basename($local) if defined $local && !ref $local;
-  return _described($name, $remote);
+  return _described($instrumentation, $name, $remote);
 }
 
 # Paths may hold ids and tokens, which become "*" without send_default_pii,
 # as in cache keys
-sub _described ($name, $path) {
+sub _described ($instrumentation, $name, $path) {
   return join ' ', $name,
-    defined $path ? Sentry::DataScrubber->from_current_client->key($path) : ();
+    defined $path ? $instrumentation->scrubber->key($path) : ();
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

@@ -1,8 +1,6 @@
 package Sentry::Integration::NetSMTP;
 use Sentry::Internal::Base 'Sentry::Internal::Integration::NetCmd';
 
-use Sentry::Scope ();
-
 sub origin   ($self) {'auto.smtp.net_smtp'}
 sub protocol ($self) {'smtp'}
 
@@ -32,19 +30,19 @@ sub install ($self) {
 }
 
 # Addresses identify people: only with send_default_pii
-sub _describe_sender ($name, $smtp, $address = undef, @) {
-  return _with_addresses($name, $address);
+sub _describe_sender ($instrumentation, $name, $smtp, $address = undef, @) {
+  return _with_addresses($instrumentation, $name, $address);
 }
 
-sub _describe_recipients ($name, $smtp, @addresses) {
+sub _describe_recipients ($instrumentation, $name, $smtp, @addresses) {
   pop @addresses if @addresses && ref $addresses[-1];    # options
-  return _with_addresses($name, @addresses);
+  return _with_addresses($instrumentation, $name, @addresses);
 }
 
-sub _with_addresses ($name, @addresses) {
+sub _with_addresses ($instrumentation, $name, @addresses) {
   my @shown = grep { defined && !ref } @addresses;
   return $name
-    if !@shown || !Sentry::Scope->get_client->get_options->{send_default_pii};
+    if !@shown || !$instrumentation->context->options->send_default_pii;
   return join ' ', $name, @shown;
 }
 

@@ -44,36 +44,38 @@ sub install ($self) {
       'Cache::Memcached',
       'Cache::Memcached',
       $method,
-      sub ($integration, $orig, $memd, @args) {
+      sub ($integration, $context, $orig, $memd, @args) {
         return $orig->($memd, @args) if $In_operation;
         local $In_operation = 1;    ## no critic (Variables::ProhibitLocalVars)
-        return $integration->_record($method, $memd, \@args,
-          sub ($span) { $orig->($memd, @args) });
+        return $integration->_record($integration->instrumentation($context),
+          $method, $memd, \@args, sub ($span) { $orig->($memd, @args) });
       }
     );
   }
   return;
 }
 
-sub _record ($self, $method, $memd, $args, $call) {
-  my $context = guarded(sub { _span_context($method, $memd, $args) })
-    or return $call->(undef);
+sub _record ($self, $instrumentation, $method, $memd, $args, $call) {
+  my $span_context = guarded(sub {
+    _span_context($instrumentation->scrubber, $method, $memd, $args);
+  }) or return $call->(undef);
 
   # Cache::Memcached returns one value in any context. Called in void
   # context, its result still tells whether there was a hit or a write.
-  my $result = $self->instrumentation->in_span(
-    $context, $call,
+  my $result = $instrumentation->in_span(
+    $span_context,
+    $call,
     sub ($span, $error, @result) {
       my $recorded = $span && $span->is_recording;
       my %outcome
         = defined $error ? () : _outcome($method, $args, $result[0], $recorded);
-      $self->instrumentation->set_attributes($span, \%outcome);
+      $instrumentation->set_attributes($span, \%outcome);
 
-      $self->instrumentation->add_breadcrumb({
+      $instrumentation->add_breadcrumb({
         type     => 'query',
         category => 'memcached',
         message  =>
-          join(' ', $method, ($context->{data}{'cache.key'} // [])->@*),
+          join(' ', $method, ($span_context->{data}{'cache.key'} // [])->@*),
         data => {
           map  { $_ => $outcome{$_} }
           grep { exists $outcome{$_} } qw(cache.hit cache.write)
@@ -85,7 +87,7 @@ sub _record ($self, $method, $memd, $args, $call) {
   return $result;
 }
 
-sub _span_context ($method, $memd, $args) {
+sub _span_context ($scrubber, $method, $memd, $args) {
   my @keys
     = $method eq 'flush_all' ? ()
     : $method eq 'get_multi' ? $args->@*
@@ -98,6 +100,7 @@ sub _span_context ($method, $memd, $args) {
   my ($host, $port) = host_and_port(ref $server ? $server->[0] : $server);
 
   my $context = cache_span_context(
+    $scrubber,
     $OP{$method},
     [map { ref $_ ? $_->[1] : $_ } grep {defined} @keys],
     defined $host

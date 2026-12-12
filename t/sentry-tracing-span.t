@@ -9,6 +9,7 @@ use Scalar::Util           qw(weaken);
 use Sentry::Internal::JSON qw(encode_json false true);
 use Sentry::SDK;
 use Sentry::Internal::SpanStatus;
+use Sentry::Internal::Tracing::PropagationContext;
 use Sentry::Internal::TransactionSource;
 use Sentry::Client::NoOp;
 use Sentry::Scope;
@@ -1735,6 +1736,27 @@ describe 'Spans' => sub {
           ]
         ];
       };
+  };
+};
+
+describe 'join_trace()' => sub {
+  my $trace = Sentry::Internal::Tracing::PropagationContext->new;
+
+  it 'puts a root recording nothing in the trace given' => sub {
+    my $root = Sentry::Tracing::NoopSpan->new(
+      name                => 'GET /',
+      propagation_context =>
+        Sentry::Internal::Tracing::PropagationContext->new
+    );
+
+    is $root->join_trace($trace)->propagation_context, $trace;
+  };
+
+  it 'dies for a span that records' => sub {
+    my $span = Sentry::Tracing::Span->new(name => 'GET /');
+
+    like dies { $span->join_trace($trace) },
+      qr/Only a root span that records nothing joins another trace/;
   };
 };
 

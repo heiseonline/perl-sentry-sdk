@@ -3,7 +3,7 @@ use Sentry::Internal::Base -base;
 
 use Exporter                                   qw(import);
 use List::Util                                 qw(first);
-use Sentry::DataScrubber                       ();
+use Sentry::Internal::CallContext              ();
 use Sentry::Internal::Guard                    ();
 use Sentry::Internal::Logger                   qw(logger);
 use Sentry::Internal::Normalizer               ();
@@ -27,6 +27,20 @@ our @EXPORT_OK = qw(guarded run_in_span);
 has origin      => (default => 'auto');
 has tracing     => (default => !!1);
 has breadcrumbs => (default => !!1);
+
+# The call recorded (a Sentry::Internal::CallContext): its client's options
+# apply. Without, the call in effect when asked.
+has _context => (is => 'ro');
+
+sub context ($self) {
+  return $self->_context // Sentry::Internal::CallContext->current;
+}
+
+# A copy recording the call of $context. A copy per call: the integration's
+# instrumentation is shared by the clients using it.
+sub for_call ($self, $context) {
+  return bless { %$self, _context => $context }, ref $self;
+}
 
 # Runs SDK code on behalf of the application: an error is logged, not thrown
 sub guarded ($code) {
@@ -52,7 +66,7 @@ sub _parent_span_of ($self, $span_context, $spans = 1) {
   return guarded(sub {
     my $parent = Sentry::Scope->get_active_span;
     return $parent if $parent;
-    my $client = Sentry::Scope->get_client;
+    my $client = $self->context->client;
     return undef if !$client->is_tracing_enabled;
     $client->record_lost_event(NO_PARENT_SPAN,
       Sentry::Internal::DataCategory::SPAN, $spans);
@@ -80,8 +94,8 @@ sub _parent_span_of ($self, $span_context, $spans = 1) {
     return if $reported{$key} || !logger->is_logging(__PACKAGE__);
     $reported{$key} = 1;
 
-    my @frames
-      = _frames_inner_first(Sentry::Internal::Stacktrace->frames_from_caller);
+    my @frames = $self->_frames_inner_first(
+      Sentry::Internal::Stacktrace->frames_from_caller);
     my $frame = _application_frame(@frames) // $frames[0];
     logger->log(
       'No parent span for '
@@ -228,8 +242,7 @@ sub set_attributes ($self, $span, $attributes) {
 # normalized first (no cycles, objects as their string or TO_JSON data).
 sub scrubbed_attributes ($self, $attributes) {
   my $normalized
-    = Sentry::Internal::Normalizer->for_attributes(
-      Sentry::Scope->get_client->get_options)
+    = Sentry::Internal::Normalizer->for_attributes($self->context->options)
     ->normalize_attributes($attributes);
   return $self->scrubber->event_data($normalized);
 }
@@ -260,16 +273,15 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
 # the session cookie of the request served and @sensitive_names. The option
 # event_scrubber is for what the application sets on events.
 sub scrubber ($self, @sensitive_names) {
-  return Sentry::DataScrubber->from_current_client(
-    Sentry::Scope->get_isolation_scope->session_cookie,
-    @sensitive_names);
+  return $self->context->scrubber(@sensitive_names);
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource and
 # #enablehttprequestsource: the same attributes, the function's name fully
 # qualified, so that it holds the package
 sub add_code_source ($self, $span, $caller_frames) {
-  my $frame = _application_frame(_frames_inner_first($caller_frames)) or return;
+  my $frame = _application_frame($self->_frames_inner_first($caller_frames))
+    or return;
 
   my %source = (
     'code.file.path'     => $frame->filename,
@@ -282,10 +294,10 @@ sub add_code_source ($self, $span, $caller_frames) {
 }
 
 # The frames of a stack trace, without the SDK's
-sub _frames_inner_first ($caller_frames) {
+sub _frames_inner_first ($self, $caller_frames) {
   my $stacktrace = Sentry::Internal::Stacktrace->new(
     caller_frames => $caller_frames,
-    Sentry::Scope->get_client->stacktrace_options, include_source_context => 0
+    $self->context->client->stacktrace_options, include_source_context => 0
   );
   return reverse $stacktrace->frames->@*;
 }
@@ -318,8 +330,8 @@ Sentry::Instrumentation - What integrations record, scrubbed
   sub install ($self) {
     $self->patch(
       'Foo', 'Foo', 'fetch',
-      sub ($integration, $orig, $foo, $key) {
-        my $instrumentation = $integration->instrumentation;
+      sub ($integration, $context, $orig, $foo, $key) {
+        my $instrumentation = $integration->instrumentation($context);
         return $instrumentation->in_span(
           { op => 'cache.get', description => $key },
           sub ($span) { $orig->($foo, $key) },
@@ -388,6 +400,23 @@ Runs SDK code on behalf of the application: an error is logged, not
 thrown, and the result is undef.
 
 =head1 METHODS
+
+=head2 context
+
+  my $send_default_pii = $instrumentation->context->options->send_default_pii;
+
+The context of the call the instrumentation records (see
+L<Sentry::Integration::Base/"instrumentation">): C<client> and C<options>
+(the client's L<Sentry::Options>) of the client making the call, which
+apply to all it records, also in callbacks that run later (e.g. the
+response of an asynchronous request). Otherwise opaque.
+
+=head2 for_call
+
+  my $instrumentation = $configured->for_call($context);
+
+A copy recording the call of C<$context>; what
+L<Sentry::Integration::Base/"instrumentation"> returns.
 
 =head2 parent_span
 
@@ -494,8 +523,8 @@ L</breadcrumbs> is on.
 The L<Sentry::DataScrubber> for what the integration collects, configured
 by the options L<Sentry::SDK/"denylist">, L<Sentry::SDK/"pii_denylist">,
 L<Sentry::SDK/"send_default_pii"> and
-L<Sentry::SDK/"max_request_body_size"> of the current client, with the
-session cookie of the request served and C<@sensitive_names>.
+L<Sentry::SDK/"max_request_body_size"> of the client making the call, with
+the session cookie of the request served and C<@sensitive_names>.
 
 =head2 add_code_source
 

@@ -40,8 +40,9 @@ sub install ($self) {
       'Archive::Zip',
       'Archive::Zip::Archive',
       $method,
-      sub ($integration, $orig, $zip, @args) {
+      sub ($integration, $context, $orig, $zip, @args) {
         return $integration->_in_operation(
+          $integration->instrumentation($context),
           $op,
           $file->($zip, @args),
           sub { $orig->($zip, @args) }
@@ -55,8 +56,9 @@ sub install ($self) {
     'Archive::Zip',
     'Archive::Zip::Member',
     'extractToFileNamed',
-    sub ($integration, $orig, $member, @args) {
+    sub ($integration, $context, $orig, $member, @args) {
       return $integration->_in_operation(
+        $integration->instrumentation($context),
         'file.zip.extract',
         _name_argument($member, @args),
         sub { $orig->($member, @args) }
@@ -66,28 +68,28 @@ sub install ($self) {
   return;
 }
 
-sub _in_operation ($self, $op, $file, $code) {
+sub _in_operation ($self, $instrumentation, $op, $file, $code) {
   return $code->() if $In_operation;
   local $In_operation = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   # Each returns a single status code, in any context: called in scalar
   # context, also when the application ignores it, the span gets it
-  my $name = $self->instrumentation->scrubber->file_name($file);
-  return scalar $self->instrumentation->in_span(
+  my $name = $instrumentation->scrubber->file_name($file);
+  return scalar $instrumentation->in_span(
     { op => $op, defined $name ? (description => $name) : () },
     $code,
     sub ($span, $error, $status = undef) {
       return if !$span;
       $span->set_status(Sentry::Internal::SpanStatus::ERROR)
         if defined $status && $status != _AZ_OK;
-      $self->instrumentation->set_attributes($span, $self->_data($file));
+      $instrumentation->set_attributes($span, _data($instrumentation, $file));
     }
   );
 }
 
 # The path only with send_default_pii
-sub _data ($self, $file) {
-  my $pii  = $self->instrumentation->scrubber->send_default_pii;
+sub _data ($instrumentation, $file) {
+  my $pii  = $instrumentation->context->options->send_default_pii;
   my $size = defined $file && -f $file ? -s _ : undef;
   return {
     $pii && defined $file ? ('file.path' => $file) : (),

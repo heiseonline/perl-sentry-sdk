@@ -33,7 +33,7 @@ use Sentry::Internal::Process ();
 
   sub install ($self) {
     $self->patch('My::Library', 'My::Library', 'fill',
-      sub { my (undef, $orig) = @_; return $orig->(@_[2 .. $#_]) });
+      sub { my (undef, undef, $orig) = @_; return $orig->(@_[3 .. $#_]) });
   }
 }
 
@@ -47,7 +47,7 @@ use Sentry::Internal::Process ();
 
   sub install ($self) {
     $self->patch('My::Library', 'My::Library', $self->method,
-      sub ($integration, $orig, @args) { return 'wrapped' });
+      sub ($integration, $context, $orig, @args) { return 'wrapped' });
   }
 
   sub incompatibility ($self, $module) {
@@ -125,8 +125,15 @@ describe 'A patched function' => sub {
   use Sentry::Internal::Base 'Sentry::Integration::Base';
 
   sub install ($self) {
-    $self->patch('My::Library', 'My::Library', 'errno',
-      sub ($integration, $orig, @args) { $! = 0; return $orig->(@args) });
+    $self->patch(
+      'My::Library',
+      'My::Library',
+      'errno',
+      sub ($integration, $context, $orig, @args) {
+        $! = 0;
+        return $orig->(@args);
+      }
+    );
   }
 }
 

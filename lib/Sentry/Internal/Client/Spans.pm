@@ -45,7 +45,7 @@ sub capture ($self, $span, $scope, $client) {
   }
 
   my $payload = $span->to_payload;
-  my $request = _request($root, $scope);
+  my $request = _request($options, $root, $scope);
 
 # The span's own first, then those of the scopes, then the SDK's:
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#scope-precedence
@@ -162,12 +162,12 @@ sub _root_attributes ($self, $root, $scope, $request) {
 # A request set on the root span by the application, else the one served:
 # the reduced request data (method, URL, query and the headers that
 # describe it), already scrubbed
-sub _request ($root, $scope) {
+sub _request ($options, $root, $scope) {
   return $root->request if ref $root->request eq 'HASH';
   my $request = $scope->request;
   my $data    = $request && $request->data or return undef;
   return try_catch(
-    sub { $data->reduced },
+    sub { $data->reduced($options) },
     sub ($error) {
       logger->error("Reading the request for a span failed: $error");
       return undef;

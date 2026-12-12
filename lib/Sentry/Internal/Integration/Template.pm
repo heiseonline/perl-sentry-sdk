@@ -43,9 +43,10 @@ sub described_span ($class, $op, $describe) {
 
 # Renders in a span of the template, active so that spans and errors of
 # the code it calls (e.g. code refs in parameters, nested templates)
-# belong to it. Arguments as for Sentry::Instrumentation's in_span.
-sub in_template_span ($self, $span_context, $code, $on_finish = undef) {
-  my $instrumentation = $self->instrumentation;
+# belong to it. $instrumentation is the integration's for the call, the
+# other arguments as for Sentry::Instrumentation's in_span.
+sub in_template_span ($self, $instrumentation, $span_context, $code,
+  $on_finish = undef) {
   return $code->(undef) if !$instrumentation->tracing;
 
   my $is_included = $In_template;

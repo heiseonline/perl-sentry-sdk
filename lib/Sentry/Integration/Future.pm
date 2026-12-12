@@ -17,7 +17,7 @@ sub install ($self) {
 }
 
 # The hook is experimental: what else it may get one day goes along
-sub _bound_callback ($integration, $orig, @args) {
+sub _bound_callback ($integration, $context, $orig, @args) {
   my $wrapped = $orig->(@args);
   return _callable($wrapped)
     ? Sentry::Scope::Context->bind($wrapped)

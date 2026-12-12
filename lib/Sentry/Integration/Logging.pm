@@ -6,6 +6,7 @@ use Sentry::Instrumentation qw(guarded);
 use Carp                                   ();
 use List::Util                             qw(any);
 use Scalar::Util                           qw(blessed);
+use Sentry::Internal::CallContext          ();
 use Sentry::Internal::Exception            ();
 use Sentry::Internal::Logger               qw(logger);
 use Sentry::Scope                          ();
@@ -62,7 +63,7 @@ sub new ($class, @args) {
 # own integration by its class.
 sub setup ($self, $client) {
   $self->_logs_enabled(any { $self->isa(/::/ ? $_ : "Sentry::Integration::$_") }
-      $client->get_options->{enable_logs}->@*);
+      $client->get_options->enable_logs->@*);
   return;
 }
 
@@ -87,14 +88,16 @@ sub _reaches ($severity, $threshold) {
   return $severity->reaches($threshold);
 }
 
-use constant _RECORD_OPTIONS => { breadcrumb_only => 1, stack => 1 };
+use constant _RECORD_OPTIONS =>
+  { breadcrumb_only => 1, stack => 1, context => 1 };
 
 # Records a message the application's logger wrote: an event from
 # event_level on, then a breadcrumb from level on.
 # $parts are what the application passed the logger, which joins them with
 # $separator. %options: breadcrumb_only, the logger dies right after the
 # message, and that exception is the event; stack, the lines of a stack
-# trace the logger wrote with the message.
+# trace the logger wrote with the message; context, of the call (see
+# Sentry::Integration::Base/patch), resolved now if not given.
 sub record ($self, $logger, $severity, $parts, $separator, %options) {
   my @unknown = sort grep { !_RECORD_OPTIONS->{$_} } keys %options;
   Carp::croak "Unknown options of record: @unknown" if @unknown;
@@ -108,13 +111,16 @@ sub record ($self, $logger, $severity, $parts, $separator, %options) {
   local ($!, $?);          ## no critic (Variables::RequireInitializationForLocalVars)
   local $Recording = 1;    ## no critic (Variables::ProhibitLocalVars)
   guarded(sub {
+    my $instrumentation = $self->instrumentation($options{context}
+        // Sentry::Internal::CallContext->current);
     my $message = _without_trailing_newlines(join $separator,
       map { $_ // '' } $parts->@*);
     # A copy each below: hooks may change one (before_send ...)
     my $stack = $options{stack};
-    $self->_capture($logger, $severity, $message, $parts, $stack)
+    $self->_capture($instrumentation, $logger, $severity, $message, $parts,
+      $stack)
       if !$options{breadcrumb_only} && _reaches($severity, $self->event_level);
-    $self->instrumentation->add_breadcrumb({
+    $instrumentation->add_breadcrumb({
       type     => 'log',
       level    => $severity->value,
       category => $logger,
@@ -122,7 +128,8 @@ sub record ($self, $logger, $severity, $parts, $separator, %options) {
       $stack ? (data => { stack => [$stack->@*] }) : (),
     })
       if $self->breadcrumbs && _reaches($severity, $self->level);
-    $self->_send_log($logger, $severity, $message, $stack)
+    $self->_send_log($instrumentation->scrubber,
+      $logger, $severity, $message, $stack)
       if $self->_sends_log($severity);
   });
   return;
@@ -130,8 +137,7 @@ sub record ($self, $logger, $severity, $parts, $separator, %options) {
 
 # https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes. What
 # the application logged is collected: scrubbed like the message of events.
-sub _send_log ($self, $logger, $severity, $message, $stack) {
-  my $scrubber = $self->instrumentation->scrubber;
+sub _send_log ($self, $scrubber, $logger, $severity, $message, $stack) {
   Sentry::Scope->get_current_scope->capture_log({
     level      => $severity->log_level,
     body       => $scrubber->text($message),
@@ -153,11 +159,12 @@ sub _without_trailing_newlines ($message) {
 # A message carrying an exception is reported as that exception, unless it
 # has been captured already (e.g. by a framework integration, which logs
 # it, too)
-sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
+sub _capture ($self, $instrumentation, $logger, $severity, $message, $parts,
+  $stack) {
   my ($exception, $reported) = _carried_exception($parts);
   return if $reported;
 
-  my $client = Sentry::Scope->get_client;
+  my $client = $instrumentation->context->client;
   my $event
     = defined $exception
     ? $client->event_from_exception($exception,
@@ -167,7 +174,7 @@ sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
     Sentry::Scope->get_isolation_scope)
     if defined $exception;
 
-  my $scrubber = $self->instrumentation->scrubber;
+  my $scrubber = $instrumentation->scrubber;
   Sentry::Scope->get_current_scope->capture_event(
     {
       $event->%*,
@@ -373,7 +380,8 @@ C<$separator>. Options: C<breadcrumb_only>, the logger dies after the
 message, it is no event; C<stack>, the lines of a stack trace the logger
 wrote with the message, as C<stack> in the breadcrumb's C<data> and the
 event's C<extra>, as C<code.stacktrace> in the attributes of the Sentry
-log. Dies on unknown options; failures recording are logged, never
-thrown.
+log; C<context>, the C<$context> of a wrapper of
+L<Sentry::Integration::Base/"patch">, else the call in effect is resolved.
+Dies on unknown options; failures recording are logged, never thrown.
 
 =cut

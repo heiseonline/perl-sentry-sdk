@@ -23,7 +23,7 @@ sub apply ($scope, $event, $client) {
   # A request set on the root span by the application, else the one served
   my $request = $scope->span && _root_request($scope->span);
   $event->{request} //= $request if $request;
-  $event->{request} //= $scope->request->data->full
+  $event->{request} //= $scope->request->data->full($client->get_options)
     if $scope->request && $scope->request->data;
 
   # Errors are linked by the trace of the scope: of the active span, or the

@@ -11,10 +11,10 @@ use Scalar::Util          qw(blessed refaddr);
 ## no perlimports
 use Sentry::Integration::DieHandler ();    # called by the templates' code
 ## use perlimports
-use Sentry::Internal::Guard ();
+use Sentry::Internal::CallContext ();
+use Sentry::Internal::Guard       ();
 use Sentry::Internal::Integration::TemplateFrames
   qw(INLINE_TEMPLATE RENDER_OP rendered_template_file template_file);
-use Sentry::Scope                ();
 use Sentry::Internal::Stacktrace ();
 use Sentry::Internal::Process    ();
 
@@ -73,7 +73,7 @@ sub install ($self) {
     'Mojo::Template',
     'Mojo::Template',
     'render_file',
-    sub ($integration, $orig, $mojo_template, $path, @args) {
+    sub ($integration, $context, $orig, $mojo_template, $path, @args) {
       local $Reading = $mojo_template;    ## no critic (Variables::ProhibitLocalVars)
       guarded(sub {
         $Path_of{$mojo_template} = File::Spec->rel2abs($path);
@@ -87,12 +87,12 @@ sub install ($self) {
     'Mojo::Template',
     'Mojo::Template',
     'render',
-    sub ($integration, $orig, $mojo_template, @args) {
+    sub ($integration, $context, $orig, $mojo_template, @args) {
       delete $Path_of{$mojo_template}
         if !$Reading || refaddr $Reading != refaddr $mojo_template;
       local $Reading   = undef;             ## no critic (Variables::ProhibitLocalVars)
       local $Rendering = $mojo_template;    ## no critic (Variables::ProhibitLocalVars)
-      return $integration->_in_template_span($mojo_template,
+      return $integration->_in_template_span($context, $mojo_template,
         sub { $orig->($mojo_template, @args) });
     }
   );
@@ -102,7 +102,7 @@ sub install ($self) {
     'Mojo::Template',
     'Mojo::Template',
     'process',
-    sub ($integration, $orig, $mojo_template, @args) {
+    sub ($integration, $context, $orig, $mojo_template, @args) {
       my $recorded = $Rendering && $Rendering == $mojo_template;
       local $Rendering = undef;    ## no critic (Variables::ProhibitLocalVars)
       my $process = sub {
@@ -111,7 +111,7 @@ sub install ($self) {
       };
       return $recorded
         ? $process->()
-        : $integration->_in_template_span($mojo_template, $process);
+        : $integration->_in_template_span($context, $mojo_template, $process);
     }
   );
 
@@ -124,7 +124,7 @@ sub install ($self) {
     sub () {
       return undef if !%Templates;
       my $integration
-        = Sentry::Scope->get_client->get_integration(__PACKAGE__);
+        = Sentry::Internal::CallContext->current->integration(__PACKAGE__);
       return undef if !$integration || !$integration->fix_stacktrace;
       return sub ($frames) {
         [map { rewritten_frame(\%Templates, $_) } $frames->@*];
@@ -135,11 +135,12 @@ sub install ($self) {
   return;
 }
 
-sub _in_template_span ($self, $mojo_template, $render) {
+sub _in_template_span ($self, $context, $mojo_template, $render) {
   guarded(sub { _remember($mojo_template) });
 
   # Errors raised while rendering belong to the template's span
   return $self->in_template_span(
+    $self->instrumentation($context),
     sub {
       +{
         op          => RENDER_OP,

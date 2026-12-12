@@ -112,8 +112,8 @@ sub _patch_alias ($self, $module, $name, $method) {
 
   $self->patch(
     $module, $module, $name,
-    sub ($integration, $orig, @args) {
-      my $instrumentation = $integration->instrumentation;
+    sub ($integration, $context, $orig, @args) {
+      my $instrumentation = $integration->instrumentation($context);
       my $parent = $instrumentation->parent_span or return $orig->(@args);
 
       return $instrumentation->in_child_span(

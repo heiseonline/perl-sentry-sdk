@@ -52,8 +52,9 @@ my %EXEMPT = (
     '%warned'            => FOUNDATION,
     '%Attributes'        => DECLARATION,
   },
-  'lib/Sentry/Internal/Cache.pm' => { '$Instance' => CACHE },
-  'lib/Sentry/Internal/Clock.pm' =>
+  'lib/Sentry/Internal/CallContext/Epoch.pm' => { '$Epoch'    => COUNTER },
+  'lib/Sentry/Internal/Cache.pm'             => { '$Instance' => CACHE },
+  'lib/Sentry/Internal/Clock.pm'             =>
     { '$Source' => 'set by Sentry::Test::Clock, held weakly: gone with it' },
   'lib/Sentry/Internal/Enum.pm' =>
     { '%Instances' => DECLARATION, '%Of_value' => DECLARATION },

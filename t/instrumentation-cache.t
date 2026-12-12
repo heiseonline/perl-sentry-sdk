@@ -2,24 +2,20 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Scopes qw(fresh_scopes);
-use Sentry::Client;
+use Sentry::DataScrubber;
 use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port ttl);
 use Sentry::Test::Clock;
-use Sentry::Scope;
 
-sub with_pii ($send_default_pii, $code) {
-  fresh_scopes(Sentry::Client->new(
-    options => { send_default_pii => $send_default_pii }));
-  return $code->();
-}
+my $scrubber = Sentry::DataScrubber->new;
 
 describe 'Sentry::Instrumentation::Cache' => sub {
   it 'describes cache operations by their keys' => sub {
     is_deeply [
-      cache_span_context('cache.get',   ['a', 'b'], 'cache.hit' => 1),
-      cache_span_context('cache.flush', []),
+      cache_span_context(
+        $scrubber, 'cache.get', ['a', 'b'], 'cache.hit' => 1
+      ),
+      cache_span_context($scrubber, 'cache.flush', []),
       ],
       [
         {
@@ -33,13 +29,17 @@ describe 'Sentry::Instrumentation::Cache' => sub {
 
   # Session stores use the session id as key, e.g.
   # Plack::Session::Store::Cache. Span names are not scrubbed on the server.
-  it
-    'shows ids and tokens of keys only with send_default_pii, not in names' =>
-    sub {
-      my $key     = 'session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60';
-      my $context = sub { cache_span_context('cache.get', [$key]) };
+  it 'shows ids and tokens of keys only as its scrubber lets it, not in names'
+    => sub {
+      my $key = 'session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60';
 
-      is_deeply [with_pii(0, $context), with_pii(1, $context)],
+      is_deeply [
+        map {
+          cache_span_context(Sentry::DataScrubber->new(send_default_pii => $_),
+            'cache.get', [$key])
+        } 0,
+        1
+      ],
       [
         map { {
           op          => 'cache.get',

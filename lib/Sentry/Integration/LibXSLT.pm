@@ -5,7 +5,6 @@ use Sentry::Instrumentation qw(guarded);
 
 use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(blessed);
-use Sentry::DataScrubber  ();
 use Sentry::Internal::Integration::TemplateFrames
   qw(INLINE_TEMPLATE RENDER_OP UNKNOWN_TEMPLATE);
 
@@ -25,11 +24,13 @@ sub install ($self) {
       'XML::LibXSLT',
       'XML::LibXSLT',
       $method,
-      sub ($integration, $orig, @args) {
-        my $name = guarded(sub { _name_of_source($args[1]) })
+      sub ($integration, $context, $orig, @args) {
+        my $instrumentation = $integration->instrumentation($context);
+        my $name
+          = guarded(sub { _name_of_source($instrumentation, $args[1]) })
           // UNKNOWN_TEMPLATE;
         my $stylesheet
-          = $integration->_in_stylesheet_span('template.parse', $name,
+          = _in_stylesheet_span($instrumentation, 'template.parse', $name,
             sub { $orig->(@args) });
         $Name_of{$stylesheet} = $name if ref $stylesheet;
         return $stylesheet;
@@ -43,8 +44,9 @@ sub install ($self) {
       'XML::LibXSLT',
       'XML::LibXSLT::StylesheetWrapper',
       $method,
-      sub ($integration, $orig, @args) {
-        return $integration->_in_stylesheet_span(
+      sub ($integration, $context, $orig, @args) {
+        return _in_stylesheet_span(
+          $integration->instrumentation($context),
           RENDER_OP,
           (ref $args[0] ? $Name_of{ $args[0] } : undef) // UNKNOWN_TEMPLATE,
           sub { $orig->(@args) }
@@ -58,9 +60,8 @@ sub install ($self) {
 
 # Spans and errors of code called while transforming (e.g. functions
 # registered with register_function) belong to the stylesheet's span
-sub _in_stylesheet_span ($self, $op, $name, $code) {
-  my $instrumentation = $self->instrumentation;
-  my $parent          = $instrumentation->parent_span or return $code->();
+sub _in_stylesheet_span ($instrumentation, $op, $name, $code) {
+  my $parent = $instrumentation->parent_span or return $code->();
 
   return $instrumentation->in_active_child_span(
     $parent,
@@ -71,7 +72,7 @@ sub _in_stylesheet_span ($self, $op, $name, $code) {
 
 # A file name, or a document, whose URI is its location; libxml2 makes up
 # "unknown-<address>" for documents parsed from text
-sub _name_of_source ($source) {
+sub _name_of_source ($instrumentation, $source) {
   return $source          if defined $source && !ref $source;
   return UNKNOWN_TEMPLATE if !blessed $source || !$source->can('URI');
 
@@ -80,7 +81,7 @@ sub _name_of_source ($source) {
 
   # A location may be a URL with credentials
   return $uri =~ m{\A[A-Za-z][A-Za-z0-9+.-]*://}
-    ? Sentry::DataScrubber->from_current_client->url($uri)
+    ? $instrumentation->scrubber->url($uri)
     : $uri;
 }
 

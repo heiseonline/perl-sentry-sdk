@@ -40,7 +40,7 @@ sub with_request_details ($class, $details, $code) {
 sub is_to_sentry ($self, $url, $headers = undef) {
   return !!Sentry::Instrumentation::guarded(sub {
     return !!1 if defined $headers && _has_auth_header($headers);
-    return defined $url && Sentry::Scope->get_client->is_sentry_url("$url");
+    return defined $url && $self->context->client->is_sentry_url("$url");
   });
 }
 
@@ -65,8 +65,7 @@ sub request ($self, $method, $url, %how) {
   my $records_failure
     = !exists $details->{records_failure} || !!$details->{records_failure};
   my $records_source
-    = Sentry::Scope->get_client->get_options->{enable_http_request_source}
-    && _records_spans();
+    = $self->context->options->enable_http_request_source && _records_spans();
   return Sentry::Instrumentation::HttpClient::Request->new(
     ($how{asynchronous} && $records_failure)
       || $records_source
@@ -93,8 +92,8 @@ sub request ($self, $method, $url, %how) {
 # request, if any.
 sub propagate_trace ($self, $span, $url, $header) {
   Sentry::Instrumentation::guarded(sub {
-    my $client = Sentry::Scope->get_client;
-    return if !$client->should_propagate_trace($url);
+    my $context = $self->context;
+    return if !$context->client->should_propagate_trace($url);
 
     my ($trace_parent, $sampling_context)
       = Sentry::Scope->trace_propagation($span);
@@ -106,7 +105,7 @@ sub propagate_trace ($self, $span, $url, $header) {
       )
     );
     $header->(TRACEPARENT_HEADER, _w3c_traceparent($trace_parent))
-      if $client->get_options->propagate_traceparent;
+      if $context->options->propagate_traceparent;
   });
   return;
 }
@@ -163,8 +162,7 @@ sub record_response ($self, $span, $request, %response) {
     && $request->records_failure
     && defined $request->server_address
     && Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
-      Sentry::Scope->get_client->get_options)
-    ->captures($status, $request->requested_url);
+      $self->context->options)->captures($status, $request->requested_url);
   return;
 }
 
@@ -183,8 +181,7 @@ sub _add_request_source ($self, $span, $request) {
   my $frames = $request->caller_frames or return;
   return
     if !$span->took_longer_than(
-      Sentry::Scope->get_client->get_options->{http_request_source_threshold_ms}
-    );
+      $self->context->options->http_request_source_threshold_ms);
   $self->add_code_source($span, $frames);
   return;
 }
@@ -217,11 +214,12 @@ use constant _EXCEPTION_TYPE => 'HTTPClientError';
 sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
   my ($grouped_by, $fingerprint) = _failure($request, $status);
   Sentry::Instrumentation::HttpClient::FailedRequests->capture_once(
+    $self->context->client,
     $fingerprint,
     sub {
       my %details    = $for_event ? $for_event->() : ();
       my $scrubber   = $self->scrubber;
-      my $stacktrace = _stacktrace_of($request);
+      my $stacktrace = _stacktrace_of($self->context->client, $request);
       $stacktrace->snapshot(!!1) if $stacktrace;
       # Headers name the user (cookies, IPs, user headers of proxies):
       # personal data, as in the request data of web frameworks
@@ -273,8 +271,7 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
 # Where the request was sent from. The response of an asynchronous one
 # arrives in the event loop: its stack would show the loop alone, so none
 # rather than that. A blocking one's stack is the sender's, with variables.
-sub _stacktrace_of ($request) {
-  my $client = Sentry::Scope->get_client;
+sub _stacktrace_of ($client, $request) {
   return $client->current_stacktrace if !$request->asynchronous;
   my $frames = $request->caller_frames or return undef;
   return Sentry::Internal::Stacktrace->new(
@@ -317,7 +314,7 @@ Sentry::Instrumentation::HttpClient - What HTTP client integrations record
 
   sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
 
-  my $http    = $integration->instrumentation;
+  my $http    = $integration->instrumentation($context);
   my $request = $http->request($method, $url);
   $http->in_span(
     sub { $request->span_context },

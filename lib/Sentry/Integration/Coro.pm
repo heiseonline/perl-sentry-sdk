@@ -25,19 +25,19 @@ sub install ($self) {
 
 # Coro checks its arguments itself: Coro->new without code is a valid
 # target of transfer
-sub _with_own_scopes ($integration, $orig, @args) {
+sub _with_own_scopes ($integration, $context, $orig, @args) {
   $args[0] = _in_own_scopes($args[0]) if @args;
   return $orig->(@args);
 }
 
-sub _new_with_own_scopes ($integration, $orig, $class, @args) {
+sub _new_with_own_scopes ($integration, $context, $orig, $class, @args) {
   $args[0] = _in_own_scopes($args[0]) if @args;
   return $orig->($class, @args);
 }
 
 # The callback runs later in a pooled coro started by a scheduler coro of
 # Coro's own: it gets the scopes of each call of the returned callback
-sub _unblocked_in_own_scopes ($integration, $orig, @args) {
+sub _unblocked_in_own_scopes ($integration, $context, $orig, @args) {
   my ($cb) = @args;
   return $orig->(@args) if ref $cb ne 'CODE';
   my $unblocked = $orig->(sub ($job, @job_args) { $job->(@job_args) });

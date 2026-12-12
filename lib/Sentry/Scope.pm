@@ -4,6 +4,7 @@ use Sentry::Internal::Base -base;
 use List::Util                                    qw(first);
 use Sentry::Attachment                            ();
 use Sentry::Client::NoOp                          ();
+use Sentry::Internal::CallContext::Epoch          ();
 use Sentry::Internal::Logger                      qw(logger);
 use Sentry::Internal::Process                     ();
 use Sentry::Internal::Scope::Breadcrumbs          ();
@@ -101,6 +102,7 @@ sub bind_scopes ($class, $cb) {
 
 # Fresh scopes in place of those in effect, see Sentry::Test
 sub reset_scopes ($class = __PACKAGE__) {
+  Sentry::Internal::CallContext::Epoch::advance();
   # Spec: foundations/state-management/scopes/#global-scope
   $Global_scope = Sentry::Scope->new(client => Sentry::Client::NoOp->new);
   Sentry::Scope::Context->replace(Sentry::Scope::Context->new(
@@ -116,6 +118,7 @@ sub reset_scopes ($class = __PACKAGE__) {
 sub replace_global_scope ($class, $scope) {
   my $previous = $Global_scope;
   $Global_scope = $scope;
+  Sentry::Internal::CallContext::Epoch::advance();
   return $previous;
 }
 
@@ -124,6 +127,7 @@ sub replace_global_scope ($class, $scope) {
 sub set_client ($self, $client) {
   $self->client($client
       // ($self == $Global_scope ? Sentry::Client::NoOp->new : undef));
+  Sentry::Internal::CallContext::Epoch::advance();
   return $self;
 }
 

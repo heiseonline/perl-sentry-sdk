@@ -1,6 +1,7 @@
 package Sentry::Tracing::Span;
 use Sentry::Internal::Base -base;
 
+use Carp                                       ();
 use Scalar::Util                               qw(blessed weaken);
 use Sentry::Internal::Clock                    ();
 use Sentry::FeatureFlags                       ();
@@ -69,7 +70,6 @@ has [qw(_active_in _previous_span _previous_context _isolation_scope
 # request data the application set
 has 'name_source';
 has propagation_context => (
-  is      => 'rw',
   default => sub ($self) {
     return undef if !$self->is_root_span;
     require Sentry::Internal::Tracing::PropagationContext;
@@ -172,6 +172,16 @@ sub is_own ($self) {
 }
 
 sub is_root_span ($self) { return !$self->_root }
+
+# A root recording nothing that began before the SDK had a client (a
+# request, see Sentry::Instrumentation::Web::Request) joins the trace its
+# scopes continue once init made one
+sub join_trace ($self, $propagation_context) {
+  Carp::croak('Only a root span that records nothing joins another trace')
+    if !$self->is_root_span || $self->is_recording;
+  $self->{propagation_context} = $propagation_context;
+  return $self;
+}
 
 # A recorded child of this span, started now
 sub new_child ($self, $name) {
@@ -761,6 +771,14 @@ C<release_scopes> lets go of them and returns them.
 
 Of a root span: its trace, its sampling decision, and request data set by
 the application, sent instead of the one of the request served.
+
+=head2 join_trace
+
+  $root->join_trace($isolation_scope->propagation_context);
+
+Of a root span that records nothing and began before the SDK had a
+client: puts it in the trace its scopes continue once
+L<Sentry::SDK/"init"> made one. Dies for other spans.
 
 =head1 SEE ALSO
 

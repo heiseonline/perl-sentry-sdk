@@ -20,14 +20,15 @@ sub install ($self) {
     # Without signature: call assigns the values of output parameters to
     # its arguments, the caller's variables
     sub {
-      my ($integration, $orig, $soap, $method) = @_;
+      my ($integration, $context, $orig) = (shift, shift, shift);
+      my ($soap, $method) = @_;
       my $args            = \@_;
-      my $call            = sub { $orig->($args->@[2 .. $args->$#*]) };
-      my $instrumentation = $integration->instrumentation;
+      my $call            = sub { $orig->($args->@*) };
+      my $instrumentation = $integration->instrumentation($context);
       my $parent          = $instrumentation->parent_span;
       my $span_context
         = $parent
-        && guarded(sub { $integration->_span_context($soap, $method) })
+        && guarded(sub { _span_context($instrumentation, $soap, $method) })
         or return $call->();
 
       # The request of the transport (e.g. LWP::UserAgent's) is a child
@@ -51,7 +52,7 @@ sub incompatibility ($self, $module) {
     ['SOAP::Lite', qw(endpoint proxy transport)]);
 }
 
-sub _span_context ($self, $soap, $method) {
+sub _span_context ($instrumentation, $soap, $method) {
   my $name
     = blessed $method && $method->isa('SOAP::Data') ? $method->name : $method;
 
@@ -59,7 +60,7 @@ sub _span_context ($self, $soap, $method) {
   my $client   = $soap->proxy;
   my $endpoint = $soap->endpoint // (blessed $client
       && $client->can('endpoint') ? $client->endpoint : undef);
-  my $scrubber = $self->instrumentation->scrubber;
+  my $scrubber = $instrumentation->scrubber;
   return {
     op          => 'rpc',
     description => $name,

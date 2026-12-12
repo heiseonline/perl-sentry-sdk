@@ -35,7 +35,7 @@ sub _patch_level ($self, $mojo_level) {
     'Mojo::Log',
     'Mojo::Log',
     $mojo_level,
-    sub ($integration, $orig, $log, @args) {
+    sub ($integration, $context, $orig, $log, @args) {
       return $orig->($log, @args) if !$integration->wants($severity);
 
       # A callback (Mojolicious 8.17 and newer) is called by Mojo::Log, and
@@ -53,7 +53,8 @@ sub _patch_level ($self, $mojo_level) {
 
       my $result = $orig->($log, $lazy // (), @args);
       # Joined as Mojolicious 9 does
-      $integration->record(_caller_package(), $severity, \@parts, ' ')
+      $integration->record(_caller_package(), $severity, \@parts, ' ',
+        context => $context)
         if $lazy ? $logged : $log->is_level($mojo_level);
       return $result;
     }

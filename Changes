@@ -54,6 +54,12 @@ Revision history for Sentry-SDK
     - get_options: options that turn something on or off hold native
       booleans; an empty dsn stays an empty string.
 
+    - Custom integrations: wrappers of patch get the context of the call
+      after the integration, sub ($integration, $context, $orig, @args),
+      and pass it to instrumentation($context). An integration two clients
+      share records each call with the options of the client making it.
+      cache_span_context takes the scrubber first.
+
   Fixes
 
     - Failed requests of non-blocking Mojo::UserAgent and AnyEvent::HTTP

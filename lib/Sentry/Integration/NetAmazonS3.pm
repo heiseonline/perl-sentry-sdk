@@ -74,16 +74,17 @@ sub install ($self) {
     'Net::Amazon::S3',
     'Net::Amazon::S3',
     '_perform_operation',
-    sub ($integration, $orig, @args) {
+    sub ($integration, $context, $orig, @args) {
       my ($s3, $operation, @params) = @args;
       return $orig->(@args) if @params % 2;
       my %params = @params;
 
-      my $instrumentation = $integration->instrumentation;
+      my $instrumentation = $integration->instrumentation($context);
       my $parent          = $instrumentation->parent_span;
       my $span_context
         = $parent
-        && guarded(sub { $integration->_span_context($operation, \%params) })
+        && guarded(
+          sub { _span_context($instrumentation, $operation, \%params) })
         or return $orig->($s3, $operation, %params);
 
       # The error handler decides whether a failed request dies or returns
@@ -94,7 +95,7 @@ sub install ($self) {
         = Sentry::Internal::Integration::NetAmazonS3::Recorder->new(
           handler     => $handler,
           on_response => sub ($response) {
-            guarded(sub { $integration->_record($span, $response) });
+            guarded(sub { _record($instrumentation, $span, $response) });
           },
         );
 
@@ -118,7 +119,7 @@ sub incompatibility ($self, $module) {
     ['Net::Amazon::S3', qw(error_handler)]);
 }
 
-sub _span_context ($self, $operation, $params) {
+sub _span_context ($instrumentation, $operation, $params) {
   my $name = _operation_name($operation, $params);
   my $bucket
     = blessed $params->{bucket} && $params->{bucket}->can('bucket')
@@ -135,7 +136,7 @@ sub _span_context ($self, $operation, $params) {
       'rpc.method'      => $name,
       defined $bucket && !ref $bucket ? ('aws.s3.bucket' => $bucket) : (),
       defined $key    && !ref $key
-      ? ('aws.s3.key' => $self->instrumentation->scrubber->key($key))
+      ? ('aws.s3.key' => $instrumentation->scrubber->key($key))
       : (),
     },
   };
@@ -154,16 +155,15 @@ sub _operation_name ($operation, $params) {
 
 # The request as sent, its URL scrubbed like those of HTTP clients, the
 # key in its path masked like in aws.s3.key, and the status of the response
-sub _record ($self, $span, $response) {
+sub _record ($instrumentation, $span, $response) {
   return if !$span;
 
   my $http_response = $response->http_response or return;
   my $request       = $http_response->request;
   if ($request) {
-    my $instrumentation = $self->instrumentation;
-    my $scrubber        = $instrumentation->scrubber;
-    my $url             = $scrubber->outgoing_url($request->uri->as_string);
-    my $query           = $url->query;
+    my $scrubber = $instrumentation->scrubber;
+    my $url      = $scrubber->outgoing_url($request->uri->as_string);
+    my $query    = $url->query;
     $url = $url->clone(path => $scrubber->key($url->path));
     $instrumentation->set_attributes(
       $span,

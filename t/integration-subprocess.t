@@ -10,6 +10,7 @@ use IPC::Open3          qw(open3);
 use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
+use Sentry::DataScrubber;
 use Sentry::Integration::Subprocess qw(command_description);
 use Sentry::Scope;
 use Sentry::Test::Clock;
@@ -203,21 +204,29 @@ describe 'IPC::Cmd' => sub {
 };
 
 describe 'command_description()' => sub {
+  my $scrubber = Sentry::DataScrubber->new;
+
   it 'filters credentials of lists and command lines' => sub {
     is_deeply [
-      command_description([
-        qw(curl --token abc -u me:pw --password=secret API_KEY=x -H),
-        'Authorization: Bearer abc',
-        '-H',
-        'X-Identity-Hint: jane',
-        'https://user:pw@example.com/a?api_key=1&page=2',
-        ['sort', '--user=me:pw'],
-      ]),
-      command_description([
-            q{mysql --password 'x y'  --host db PGPASSWORD=s run}
-          . q{ 'http://u:p@example.org/' -H "Cookie: id=1" -u "me"}
-      ]),
-      command_description(['ls', undef]),
+      command_description(
+        $scrubber,
+        [
+          qw(curl --token abc -u me:pw --password=secret API_KEY=x -H),
+          'Authorization: Bearer abc',
+          '-H',
+          'X-Identity-Hint: jane',
+          'https://user:pw@example.com/a?api_key=1&page=2',
+          ['sort', '--user=me:pw'],
+        ]
+      ),
+      command_description(
+        $scrubber,
+        [
+              q{mysql --password 'x y'  --host db PGPASSWORD=s run}
+            . q{ 'http://u:p@example.org/' -H "Cookie: id=1" -u "me"}
+        ]
+      ),
+      command_description($scrubber, ['ls', undef]),
       ],
       [
           'curl --token [Filtered] -u me:[Filtered] --password=[Filtered]'
@@ -234,9 +243,11 @@ describe 'command_description()' => sub {
   it 'filters cookies, not the value after a switch' => sub {
     is_deeply [
       command_description(
+        $scrubber,
         [qw(wget --keep-session-cookies --no-cookies https://example.com/x)]
       ),
       command_description(
+        $scrubber,
         [
           qw(curl --cookie sso=abc -b sso=abc -b jar.txt https://example.com/)
         ]

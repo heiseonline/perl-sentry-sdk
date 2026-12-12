@@ -6,12 +6,11 @@ use Sentry::Internal::SpanStatus ();
 
 use List::Util                               qw(any);
 use Scalar::Util                             qw(blessed);
-use Sentry::DataScrubber                     ();
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
 use Sentry::Instrumentation::Patcher         ();
+use Sentry::Internal::CallContext            ();
 use Sentry::Internal::JSON                   qw(encode_json);
 use Sentry::Internal::Normalizer             ();
-use Sentry::Scope                            ();
 use Sentry::Internal::Text                   qw(truncate);
 
 # Spans for the commands of the official driver, from its command
@@ -107,29 +106,31 @@ sub _monitor ($class, $callback) {
   my %spans;    # of the commands sent, by request id
   return sub ($event) {
     guarded(sub {
-      my $integration = !$class->is_disabled
-        && Sentry::Scope->get_client->get_integration($class);
-      $integration->_on_event(\%spans, $event) if $integration;
+      return if $class->is_disabled;
+      my $context     = Sentry::Internal::CallContext->current;
+      my $integration = $context->integration($class) or return;
+      $integration->_on_event($integration->instrumentation($context),
+        \%spans, $event);
     });
     return $callback ? $callback->($event) : ();
   };
 }
 
-sub _on_event ($self, $spans, $event) {
+sub _on_event ($self, $db, $spans, $event) {
   my $type = $event->{type} // '';
   if ($type eq 'command_started') {
-    $self->_started($spans, $event);
+    $self->_started($db, $spans, $event);
   } elsif ($type eq 'command_succeeded' || $type eq 'command_failed') {
     my $span = delete $spans->{ $event->{requestId} // '' } or return;
     $span->set_status(
       Sentry::Internal::SpanStatus->from_failed($type eq 'command_failed'));
-    $self->instrumentation->add_query_source($span);
+    $db->add_query_source($span);
     $span->end;
   }
   return;
 }
 
-sub _started ($self, $spans, $event) {
+sub _started ($self, $db, $spans, $event) {
   my $name = $event->{commandName} // '';
   return if $DRIVER_COMMANDS{ lc $name };
 
@@ -139,7 +140,6 @@ sub _started ($self, $spans, $event) {
   my ($host, $port)
     = ($event->{connectionId} // '') =~ /\A\[?(.*?)\]?:([0-9]+)\z/;
 
-  my $db   = $self->instrumentation;
   my %data = $db->span_data(
     system     => 'mongodb',
     driver     => 'MongoDB',
@@ -153,9 +153,10 @@ sub _started ($self, $spans, $event) {
   # The driver redacts commands of user management to an empty one
   my ($parameterized, $text, $text_parameterized, %text);
   if (@command) {
-    $parameterized = _json_command(\@command, 0);
+    $parameterized = _json_command($db, \@command, 0);
     ($text, $text_parameterized)
-      = $db->query_text($parameterized, sub { _json_command(\@command, 1) });
+      = $db->query_text($parameterized,
+        sub { _json_command($db, \@command, 1) });
     %text = ('db.query.text' => $text);
   }
   my %as_is       = $text_parameterized ? %text : ();
@@ -208,13 +209,10 @@ sub _collection ($name, @command) {
 # index's key) holds none. Commands may carry huge documents (bulk
 # inserts): like event data, what is shown is limited in depth, breadth,
 # length and number of values.
-sub _json_command ($command, $with_values) {
-  my $options = Sentry::Scope->get_client->get_options;
+sub _json_command ($db, $command, $with_values) {
   my $context = {
-      scrubber => $with_values
-    ? Sentry::DataScrubber->from_current_client
-    : undef,
-    max_value_length => $options->{max_value_length},
+    scrubber         => $with_values ? $db->scrubber : undef,
+    max_value_length => $db->context->options->max_value_length,
     values_left      => _MAX_VALUES,
   };
   my $shown = $with_values

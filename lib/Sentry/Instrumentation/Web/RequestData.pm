@@ -22,41 +22,49 @@ has session_cookie => (is => 'rw');
 
 # Of errors: collecting parses and scrubs the body. Most requests send no
 # error, so it happens on demand, once. A failure costs the request data,
-# not the event.
-sub full ($self) {
-  return $self->{_full} //= $self->_collect(sub ($scrubber) {
-    return {
-      $self->_basic($scrubber)->%*,
-      data => $self->body($scrubber),
-      # Parsed only if sent
-      cookies => $scrubber->send_default_pii
-      ? $scrubber->cookies($self->cookies)
-      : undef,
-      env => $scrubber->env($self->env),
-    };
-  });
+# not the event. Scrubbed by $options (a Sentry::Options), those of the
+# first call.
+sub full ($self, $options) {
+  return $self->{_full} //= $self->_collect(
+    $options,
+    sub ($scrubber) {
+      return {
+        $self->_basic($scrubber)->%*,
+        data => $self->body($scrubber),
+        # Parsed only if sent
+        cookies => $scrubber->send_default_pii
+        ? $scrubber->cookies($self->cookies)
+        : undef,
+        env => $scrubber->env($self->env),
+      };
+    }
+  );
 }
 
 # Of root spans: what describes the request. Most requests send just their
 # spans, so most never have their body parsed.
-sub reduced ($self) {
-  return $self->{_reduced} //= $self->_collect(sub ($scrubber) {
-    my $basic   = $self->_basic($scrubber);
-    my $headers = $basic->{headers};
-    return {
-      $basic->%*,
-      headers => {
-        map  { ($_ => $headers->{$_}) }
-        grep { _SPAN_HEADERS->{ lc $_ } } keys $headers->%*
-      },
-    };
-  });
+sub reduced ($self, $options) {
+  return $self->{_reduced} //= $self->_collect(
+    $options,
+    sub ($scrubber) {
+      my $basic   = $self->_basic($scrubber);
+      my $headers = $basic->{headers};
+      return {
+        $basic->%*,
+        headers => {
+          map  { ($_ => $headers->{$_}) }
+          grep { _SPAN_HEADERS->{ lc $_ } } keys $headers->%*
+        },
+      };
+    }
+  );
 }
 
 # What its root span starts with (the reduced request as attributes), so
 # that ignore_spans and traces_sampler see it
-sub span_attributes ($self) {
-  return $self->{_span_attributes} //= request_attributes($self->reduced);
+sub span_attributes ($self, $options) {
+  return $self->{_span_attributes}
+    //= request_attributes($self->reduced($options));
 }
 
 sub _basic ($self, $scrubber) {
@@ -90,11 +98,11 @@ sub _header_name ($name) {
   return join '-', map { ucfirst lc } split /-/, $name, -1;
 }
 
-sub _collect ($self, $build) {
+sub _collect ($self, $options, $build) {
   return try_catch(
     sub {
-      without_empty($build->(Sentry::DataScrubber->from_current_client(
-        grep {defined} $self->session_cookie
+      without_empty($build->(Sentry::DataScrubber->of_options(
+        $options, grep {defined} $self->session_cookie
       )));
     },
     sub ($error) {
@@ -271,9 +279,14 @@ filters.
 
 =head2 full, reduced
 
-The request data, collected once. C<{}> if collecting it failed.
+  my $request = $data->full($client->get_options);
+
+The request data, collected once, scrubbed under the options given (see
+L<Sentry::DataScrubber/"of_options">). C<{}> if collecting it failed.
 
 =head2 span_attributes
+
+  my $attributes = $data->span_attributes($options);
 
 The reduced request data as attributes of a span (C<url.full>,
 C<url.path>, C<http.request.method>, C<< http.request.header.<name> >> ...),
