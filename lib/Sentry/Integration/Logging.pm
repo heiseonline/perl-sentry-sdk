@@ -13,15 +13,15 @@ use Sentry::Severity                       ();
 use Sentry::Internal::Severity             ();
 use Sentry::Internal::Stacktrace::Registry ();
 
-has level => Sentry::Severity::INFO;
+has level => (default => Sentry::Severity::INFO);
 # Messages are breadcrumbs, errors reach Sentry as the exceptions the die
 # handler and the frameworks capture
-has event_level => undef;
+has 'event_level';
 # Sentry logs from this severity on, with the option enable_logs
-has logs_level => Sentry::Severity::INFO;
+has logs_level => (default => Sentry::Severity::INFO);
 
 # Whether enable_logs of the client names it, asked for each message logged
-has _logs_enabled => !!0;
+has _logs_enabled => (is => 'rw', default => !!0);
 
 # Logger name patterns => regex, for all logging integrations
 my %Ignored;

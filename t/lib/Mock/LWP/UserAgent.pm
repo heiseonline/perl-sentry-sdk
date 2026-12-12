@@ -4,10 +4,10 @@ use Sentry::Internal::Base 'LWP::UserAgent';
 use HTTP::Response;
 use Local::HttpStatus qw(HTTP_OK);
 
-has next_status_code => HTTP_OK;
-has requests         => sub { [] };
-has responses        => sub { [] };
-has die_with         => undef;
+has next_status_code => (is => 'rw',   default => HTTP_OK);
+has requests         => (is => 'lazy', default => sub { [] });
+has responses        => (is => 'rw',   default => sub { [] });
+has die_with         => (is => 'rw');
 
 # Those of LWP::UserAgent this mock sets
 sub arguments ($class) {

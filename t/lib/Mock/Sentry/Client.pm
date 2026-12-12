@@ -1,22 +1,22 @@
 package Mock::Sentry::Client;
 use Sentry::Internal::Base -base;
 
-has [qw(last_captured)];
+has [qw(last_captured)] => (is => 'rw');
 
 # The events of capture_event, oldest first
-has captured_events => sub { [] };
+has captured_events => (is => 'lazy', default => sub { [] });
 
 # What the capture methods return, i.e. undef simulates a dropped event
-has event_id => 'mock-event-id';
+has event_id => (is => 'rw', default => 'mock-event-id');
 
 sub is_active ($self) {1}
 
 sub before_start_root_span ($self) {return}
 
-has options => sub { { max_breadcrumbs => 100 } };
+has options => (is => 'lazy', default => sub { { max_breadcrumbs => 100 } });
 
 # The arguments of record_lost_event calls
-has lost_events => sub { [] };
+has lost_events => (is => 'lazy', default => sub { [] });
 
 sub get_options ($self) { return $self->options }
 

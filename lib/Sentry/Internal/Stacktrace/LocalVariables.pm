@@ -59,7 +59,8 @@ no warnings 'experimental';    ## no critic (TestingAndDebugging::ProhibitNoWarn
 # What a frame's package and file tell
 use constant { _SDK => 0, _HELPER => 1, _LIB => 2, _IN_APP => 3 };
 
-has origin => sub { Sentry::Internal::Stacktrace::Origin->new };
+has origin =>
+  (is => 'lazy', default => sub { Sentry::Internal::Stacktrace::Origin->new });
 
 # Variables not taken of the code of a package: package => { name => 1 },
 # see hide_variables

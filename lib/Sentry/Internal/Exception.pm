@@ -98,12 +98,16 @@ has 'source';
 # Mojo::Exception objects, which would group and title them unlike the same
 # failure elsewhere (e.g. under FastCGI); CGI::Application's message around
 # a callback's exception has the same stack for every callback.
-has reported => sub ($self) {
-  return Sentry::Internal::Stacktrace::Registry->innermost($self->thrown);
-};
+has reported => (
+  is      => 'lazy',
+  default => sub ($self) {
+    return Sentry::Internal::Stacktrace::Registry->innermost($self->thrown);
+  }
+);
 
 # Value and message of an unblessed reference
-has _dump => sub ($self) { _dump_reference($self->reported) };
+has _dump =>
+  (is => 'lazy', default => sub ($self) { _dump_reference($self->reported) });
 
 # An integration may know more than the class (e.g. the SQLSTATE of the DBI
 # error an object of DBIx::Class stands for)
@@ -137,7 +141,8 @@ sub message ($self) {
 # stack trace and frames methods).
 sub caller_frames ($self) { return $self->_caller_frames }
 
-has _caller_frames => sub ($self) { $self->_found_caller_frames };
+has _caller_frames =>
+  (is => 'lazy', default => sub ($self) { $self->_found_caller_frames });
 
 sub _found_caller_frames ($self) {
   my $thrown = $self->reported;

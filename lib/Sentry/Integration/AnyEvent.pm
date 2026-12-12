@@ -13,7 +13,7 @@ use Sentry::Scope::Context           ();
 sub origin ($self) {'auto.function.anyevent'}
 
 # Seconds between two checks for buffered data that is due
-has send_due_interval => 5;
+has send_due_interval => (is => 'rw', default => 5);
 
 # One per process, as setup_once runs once: not owned by the integration,
 # which goes with its client when the SDK is initialized again

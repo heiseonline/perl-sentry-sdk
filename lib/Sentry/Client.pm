@@ -33,75 +33,99 @@ sub _dsn ($self) { $self->_options->parsed_dsn }
 # Read-only, given to new: what the client derives from them is built once
 sub _options ($self) { $self->{_options} }
 has '_options';
-has transport => sub ($self) {
-  my $transport = $self->_options->{transport} // Sentry::Transport::Http::;
-  return
-    ref $transport ? $transport : $transport->from_options($self->_options);
-};
-has _closed => 0;
+has transport => (
+  is      => 'lazy',
+  default => sub ($self) {
+    my $transport = $self->_options->{transport} // Sentry::Transport::Http::;
+    return
+      ref $transport ? $transport : $transport->from_options($self->_options);
+  }
+);
+has _closed => (is => 'rw', default => !!0);
 
 # Read-only: defaults are added once their module is loaded, see
 # Sentry::Internal::Client::Integrations
-has _integrations => sub ($self) {
-  Sentry::Internal::Client::Integrations->from_options($self->_options);
-};
+has _integrations => (
+  is      => 'lazy',
+  default => sub ($self) {
+    Sentry::Internal::Client::Integrations->from_options($self->_options);
+  }
+);
 sub integrations ($self) { $self->_integrations }
 
 # What is sent in batches and how logs, metrics and sessions get there is
 # kept apart from the events. The parts get what they use, not the client. The
 # sdk metadata, set by init, is the sender's for envelopes, events and logs
 # alike.
-has _sender => sub ($self) {
-  Sentry::Internal::Client::Sender->new(
-    transport => $self->transport,
-    dsn       => $self->_dsn,
-    sdk       => $self->_options->sdk_metadata,
-  );
-};
-has buffers => sub ($self) {
+has _sender => (
+  is      => 'lazy',
+  default => sub ($self) {
+    Sentry::Internal::Client::Sender->new(
+      transport => $self->transport,
+      dsn       => $self->_dsn,
+      sdk       => $self->_options->sdk_metadata,
+    );
+  }
+);
+has buffers => (
+  is      => 'lazy',
+  default => sub ($self) {
 
-  # The client holds the buffers: weakly back
-  Scalar::Util::weaken(my $client = $self);
-  return Sentry::Internal::Client::Buffers->new(
-    sender               => $self->_sender,
-    batch_flush_interval => $self->_options->{batch_flush_interval},
-    sampling_context_of  => sub ($root) {
-      return $client && $root->dynamic_sampling_context($client);
-    },
-  );
-};
-has _telemetry => sub ($self) {
-  Sentry::Internal::Telemetry->new(
-    options => $self->_options,
-    sender  => $self->_sender,
-    buffers => $self->buffers,
-  );
-};
-has _spans => sub ($self) {
-  Sentry::Internal::Client::Spans->new(
-    options      => $self->_options,
-    sender       => $self->_sender,
-    buffers      => $self->buffers,
-    integrations => $self->integrations,
-  );
-};
-has _release_health => sub ($self) {
-  Sentry::Internal::ReleaseHealth->new(
-    options => $self->_options,
-    buffers => $self->buffers,
-  );
-};
+    # The client holds the buffers: weakly back
+    Scalar::Util::weaken(my $client = $self);
+    return Sentry::Internal::Client::Buffers->new(
+      sender               => $self->_sender,
+      batch_flush_interval => $self->_options->{batch_flush_interval},
+      sampling_context_of  => sub ($root) {
+        return $client && $root->dynamic_sampling_context($client);
+      },
+    );
+  }
+);
+has _telemetry => (
+  is      => 'lazy',
+  default => sub ($self) {
+    Sentry::Internal::Telemetry->new(
+      options => $self->_options,
+      sender  => $self->_sender,
+      buffers => $self->buffers,
+    );
+  }
+);
+has _spans => (
+  is      => 'lazy',
+  default => sub ($self) {
+    Sentry::Internal::Client::Spans->new(
+      options      => $self->_options,
+      sender       => $self->_sender,
+      buffers      => $self->buffers,
+      integrations => $self->integrations,
+    );
+  }
+);
+has _release_health => (
+  is      => 'lazy',
+  default => sub ($self) {
+    Sentry::Internal::ReleaseHealth->new(
+      options => $self->_options,
+      buffers => $self->buffers,
+    );
+  }
+);
 
 # The way of errors, messages and feedback, see
 # Sentry::Internal::Client::EventPipeline
-has _event_pipeline => sub ($self) {
-  Sentry::Internal::Client::EventPipeline->new(
-    options        => $self->_options,
-    sender         => $self->_sender,
-    release_health => $self->_release_health,
-    integrations   => $self->integrations,
-  );
-};
+has _event_pipeline => (
+  is      => 'lazy',
+  default => sub ($self) {
+    Sentry::Internal::Client::EventPipeline->new(
+      options        => $self->_options,
+      sender         => $self->_sender,
+      release_health => $self->_release_health,
+      integrations   => $self->integrations,
+    );
+  }
+);
 
 # options: those of init, or a Sentry::Options. integrations: those of the
 # options by default.
@@ -138,10 +162,13 @@ sub is_active ($self) {
   return !$self->_closed;
 }
 
-has _propagation_targets => sub ($self) {
-  Sentry::Internal::Tracing::PropagationTargets->new(
-    targets => $self->_options->{trace_propagation_targets});
-};
+has _propagation_targets => (
+  is      => 'lazy',
+  default => sub ($self) {
+    Sentry::Internal::Tracing::PropagationTargets->new(
+      targets => $self->_options->{trace_propagation_targets});
+  }
+);
 
 sub should_propagate_trace ($self, $url) {
   return $self->_propagation_targets->matches($url);
@@ -163,11 +190,14 @@ sub is_tracing_enabled ($self) {
 }
 
 # Backpressure handling, see Sentry::Internal::Client::Backpressure
-has _backpressure => sub ($self) {
-  return undef if !$self->_options->{enable_backpressure_handling};
-  return Sentry::Internal::Client::Backpressure->new(
-    transport => $self->transport);
-};
+has _backpressure => (
+  is      => 'lazy',
+  default => sub ($self) {
+    return undef if !$self->_options->{enable_backpressure_handling};
+    return Sentry::Internal::Client::Backpressure->new(
+      transport => $self->transport);
+  }
+);
 
 # Root spans are sampled with their rate divided by 2 to the power of it
 sub downsample_factor ($self) {
@@ -268,20 +298,26 @@ sub stacktrace_options ($self) {
 }
 
 # For every stack trace the client takes, and its local variables
-has _origin => sub ($self) {
-  my $options = $self->_options;
-  return Sentry::Internal::Stacktrace::Origin->new(
-    map { ($_ => $options->{$_}) }
-    grep { $options->{$_} } qw(in_app_include in_app_exclude project_root));
-};
+has _origin => (
+  is      => 'lazy',
+  default => sub ($self) {
+    my $options = $self->_options;
+    return Sentry::Internal::Stacktrace::Origin->new(
+      map { ($_ => $options->{$_}) }
+      grep { $options->{$_} } qw(in_app_include in_app_exclude project_root));
+  }
+);
 
 # Takes the variables of the frames of thrown exceptions, if enabled. Kept:
 # the die handler asks at every die, events count what they send.
-has local_variables => sub ($self) {
-  return undef if !$self->_options->{include_local_variables};
-  return Sentry::Internal::Stacktrace::LocalVariables->new(
-    origin => $self->_origin);
-};
+has local_variables => (
+  is      => 'lazy',
+  default => sub ($self) {
+    return undef if !$self->_options->{include_local_variables};
+    return Sentry::Internal::Stacktrace::LocalVariables->new(
+      origin => $self->_origin);
+  }
+);
 
 # Rethrown, the exception may end the program: it is reported once. In the
 # isolation scope in effect: $scope is the merged data of the scopes.
@@ -397,7 +433,7 @@ sub close ($self, $timeout = undef) {
   local $@ = $@;
   $self->end_application_session;
   my $flushed = $self->flush($timeout);
-  $self->_closed(1);
+  $self->_closed(!!1);
   $self->_release_health->close;
   return $flushed;
 }

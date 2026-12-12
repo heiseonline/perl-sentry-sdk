@@ -19,7 +19,7 @@ use overload
 # Never 0: for IO::Socket::SSL and HTTP::Tiny that means no timeout at all
 use constant _MINIMUM => 0.001;
 
-has deadline => sub { die 'deadline is required' }; # Sentry::Internal::Deadline
+has deadline => (required => 1);    # Sentry::Internal::Deadline
 
 sub seconds_left ($self, @) {
   return max _MINIMUM, $self->deadline->remaining;

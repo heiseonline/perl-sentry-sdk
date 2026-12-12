@@ -24,9 +24,9 @@ Sentry::Internal::Base::hide_from_dbix_class_carp(__PACKAGE__);
 our @EXPORT_OK = qw(guarded run_in_span);
 
 # Of the integration recording with it (see Sentry::Integration::Base)
-has origin      => 'auto';
-has tracing     => !!1;
-has breadcrumbs => !!1;
+has origin      => (default => 'auto');
+has tracing     => (default => !!1);
+has breadcrumbs => (default => !!1);
 
 # Runs SDK code on behalf of the application: an error is logged, not thrown
 sub guarded ($code) {

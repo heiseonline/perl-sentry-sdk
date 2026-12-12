@@ -20,51 +20,54 @@ use Time::HiRes                           ();
 # response: works in every process, forked children and event loops included.
 # The application waits as well, but in the sender process (waited off).
 
-has connection => undef;    # Sentry::Internal::Transport::Connection
+has 'connection';    # Sentry::Internal::Transport::Connection
 
 # Seconds a request may take as a whole (option http_timeout)
-has timeout => sub { die 'timeout is required' };
+has timeout => (required => 1);
 
 # Called with the seconds to pause between attempts instead of sleeping,
 # e.g. by the sender process to read from its worker meanwhile. Returns a
 # Sentry::Internal::Deadline the request is to be done by, or undef.
-has on_pause => undef;
+has 'on_pause';
 
 # Per process: closing the connection a forked child inherited would shut
 # down the TLS session of the parent. Dropping the client leaves that to
 # IO::Socket::SSL's destructor, which does not.
-has _owner => undef;
+has _owner => (is => 'rw');
 
 # Seconds a kept connection may stay unused, like the inactivity_timeout of
 # the Mojo delivery. Sentry closes idle connections itself, after which the
 # socket waits half-closed for the next request.
-has idle_timeout => 30;
-has _used_at     => undef;    # monotonic
+has idle_timeout => (is => 'rw', default => 30);
+has _used_at     => (is => 'rw');                  # monotonic
 
 use constant _MAX_KEPT_BODY => 64 * 1024;
 
-has _http => sub ($self) {
-  my $connection = $self->connection;
-  my $proxy      = $connection->proxy;
-  return HTTP::Tiny->new(
-    keep_alive => 1,
+has _http => (
+  is      => 'lazy',
+  default => sub ($self) {
+    my $connection = $self->connection;
+    my $proxy      = $connection->proxy;
+    return HTTP::Tiny->new(
+      keep_alive => 1,
 
-    # A redirect would take the credentials and the event elsewhere
-    max_redirect => 0,
+      # A redirect would take the credentials and the event elsewhere
+      max_redirect => 0,
 
-    # HTTP::Tiny keeps the bodies of other than 2xx responses whatever the
-    # data callback (see send); one bigger than Sentry's ever are fails
-    max_size    => _MAX_KEPT_BODY,
-    verify_SSL  => 1,
-    SSL_options => $connection->ssl_options,
+      # HTTP::Tiny keeps the bodies of other than 2xx responses whatever the
+      # data callback (see send); one bigger than Sentry's ever are fails
+      max_size    => _MAX_KEPT_BODY,
+      verify_SSL  => 1,
+      SSL_options => $connection->ssl_options,
 
-    # The connection decided; HTTP::Tiny must not read the environment
-    proxy       => undef,
-    http_proxy  => $proxy,
-    https_proxy => $proxy,
-    no_proxy    => [],
-  );
-};
+      # The connection decided; HTTP::Tiny must not read the environment
+      proxy       => undef,
+      http_proxy  => $proxy,
+      https_proxy => $proxy,
+      no_proxy    => [],
+    );
+  }
+);
 
 sub _client ($self) {
   if (!Sentry::Internal::Process->owns($self->_owner)) {

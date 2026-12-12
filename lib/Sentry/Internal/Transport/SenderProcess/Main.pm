@@ -58,37 +58,50 @@ use Sentry::Internal::Try qw(try_catch);
 # batches the logs and metrics the worker hands over as its requests end
 # (see Sentry::Internal::Transport::SenderProcess::Batches).
 
-has worker_socket => undef;
+has 'worker_socket';
 
 # What it sends with, made from its worker's configuration (tests may give
 # their own)
-has protocol         => undef;
-has delivery         => undef;
-has shutdown_timeout => 0;
+has protocol         => (is => 'rw');
+has delivery         => (is => 'rw');
+has shutdown_timeout => (is => 'rw', default => 0);
 
-has _queue        => sub { [] };    # messages (see _read), oldest first
-has _received     => 0;             # envelopes
-has _in           => '';
-has _socket_ended => undef;    # a Sentry::Internal::Deadline passed when it did
-has _throttled    => 0;        # until when (monotonic), as told the worker
-has _dropped      => 0;        # envelopes past shutdown_timeout
-has _declined     => !!0;      # its worker, sharing no protocol
+# Messages (see _read), oldest first
+has _queue => (is => 'lazy', default => sub { [] });
+
+has _received => (default => 0);    # envelopes
+has _in       => (default => '');
+has _dropped  => (default => 0);    # envelopes past shutdown_timeout
+
+# A Sentry::Internal::Deadline passed when it did
+has _socket_ended => (is => 'rw');
+
+# Until when (monotonic), as told the worker
+has _throttled => (is => 'rw', default => 0);
+
+has _declined => (is => 'rw', default => !!0); # its worker, sharing no protocol
 
 # Counts of request sessions not yet sent, since when (monotonic), and the
 # headers (dsn, sdk) of the envelope they came in
-has _sessions       => sub { Sentry::Internal::ReleaseHealth::Aggregates->new };
-has _sessions_since => undef;
-has _sessions_headers => sub { {} };
+has _sessions => (
+  is      => 'lazy',
+  default => sub { Sentry::Internal::ReleaseHealth::Aggregates->new }
+);
+has _sessions_since   => (is => 'rw');
+has _sessions_headers => (is => 'rw', default => sub { {} });
 
 # Until configured with the worker's batch_flush_interval. A worker of a
 # version before batching tells none: what it hands over goes right away.
-has _batches => sub {
-  Sentry::Internal::Transport::SenderProcess::Batches->new(interval => 0);
-};
+has _batches => (
+  is      => 'lazy',
+  default => sub {
+    Sentry::Internal::Transport::SenderProcess::Batches->new(interval => 0);
+  }
+);
 
 # Envelope number => its items waiting in a batch: it is done once they
 # are sent
-has _awaiting => sub { {} };
+has _awaiting => (is => 'lazy', default => sub { {} });
 
 # The versions of the protocol with its worker it speaks, the oldest
 # first (see Sentry::Internal::Transport::SenderProcess::Frame); tests

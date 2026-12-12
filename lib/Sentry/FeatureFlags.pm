@@ -12,8 +12,9 @@ use Sentry::Internal::Value  qw(described);
 
 use constant CAPACITY => 100;
 
-has _results => sub { {} };    # flag => native boolean
-has _order   => sub { [] };    # the flags, least recently evaluated first
+has _results => (is => 'rw', default => sub { {} });    # flag => native boolean
+# The flags, least recently evaluated first
+has _order => (is => 'rw', default => sub { [] });
 
 sub set ($self, $flag, $result) {
   $result = $self->checked($flag, $result) // return $self;

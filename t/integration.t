@@ -25,8 +25,8 @@ use Sentry::Internal::Process ();
   package My::Integration;
   use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-  has calls   => 0;
-  has clients => sub { [] };
+  has calls   => (is => 'rw',   default => 0);
+  has clients => (is => 'lazy', default => sub { [] });
 
   sub setup_once ($self) {
     $self->calls($self->calls + 1);
@@ -150,7 +150,7 @@ describe 'An integration' => sub {
   it 'takes the arguments an integration adds' => sub {
     my $integration = My::PlainIntegration->new(ttl => 5, tracing => 0);
 
-    is_deeply {%$integration}, { ttl => 5, tracing => 0 };
+    is_deeply {%$integration}, { ttl => 5, tracing => 0, breadcrumbs => !!1 };
   };
 
   it 'explains a missing DSN, which init then warns about once' => sub {

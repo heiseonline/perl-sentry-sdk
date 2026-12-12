@@ -13,8 +13,8 @@ use Sentry::Internal::SdkIo          qw(is_sdk_io);
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 Sentry::Internal::Base::hide_from_dbix_class_carp(__PACKAGE__);
 
-has breadcrumbs => 1;
-has tracing     => 1;
+has breadcrumbs => (default => !!1);
+has tracing     => (default => !!1);
 
 sub name ($self) { ref $self || $self }
 

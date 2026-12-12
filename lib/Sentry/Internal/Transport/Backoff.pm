@@ -15,8 +15,8 @@ use Sentry::Internal::Clock ();
 use constant _MAX_DELAY          => 300;
 use constant _TOLERATED_FAILURES => 1;
 
-has _failures => 0;
-has _until    => 0;
+has _failures => (is => 'rw', default => 0);
+has _until    => (is => 'rw', default => 0);
 
 # In a row
 sub failures ($self) {

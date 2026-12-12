@@ -20,7 +20,8 @@ use constant _SOURCE_FILE => qr{
 }xi;
 use constant _MAX_SHEBANG_LENGTH => 256;
 
-has cache => sub { Sentry::Internal::Cache->get_instance };
+has cache =>
+  (is => 'lazy', default => sub { Sentry::Internal::Cache->get_instance });
 
 # A template is cached apart: the file may have been refused before by its
 # name

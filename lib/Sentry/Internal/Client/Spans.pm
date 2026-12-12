@@ -27,9 +27,9 @@ use Sentry::Internal::Value qw(deep_copy);
 
 # The client's options (read-only), its Sentry::Internal::Client::Sender and
 # Sentry::Internal::Client::Buffers; its Sentry::Internal::Client::Integrations
-has options => sub { die 'options is required' };
+has options => (required => 1);
 has [qw(sender buffers)];
-has integrations => sub { die 'integrations is required' };
+has integrations => (required => 1);
 
 # $scope: the scopes in effect merged (attributes, client, contexts,
 # request, user). $client goes to process_span.

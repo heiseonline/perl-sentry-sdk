@@ -13,7 +13,8 @@ use constant INTERVAL => 60;
 # The outcomes an aggregate counts, see Sentry::Internal::ReleaseHealth::Session->outcome
 use constant _OUTCOMES => qw(exited errored abnormal unhandled crashed);
 
-has _groups => sub { {} };    # attributes key => {attrs, buckets}
+# attributes key => {attrs, buckets}
+has _groups => (is => 'rw', default => sub { {} });
 
 sub is_empty ($self) {
   return !$self->_groups->%*;

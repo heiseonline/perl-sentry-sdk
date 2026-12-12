@@ -57,7 +57,10 @@ sub _has_auth_header ($headers) {
 # loop, without them. Taking them costs some microseconds, so only for
 # enable_http_request_source (record_response resolves them only for slow
 # requests) and for the failure an asynchronous request may become.
+# A request without method or URL is the HTTP client's to refuse (LWP
+# answers 400): nothing to record
 sub request ($self, $method, $url, %how) {
+  return undef if !defined $method || !defined $url;
   my $details = $Request_details // {};
   my $records_failure
     = !exists $details->{records_failure} || !!$details->{records_failure};
@@ -370,6 +373,8 @@ details of L</with_request_details>. C<< asynchronous => 1 >> in C<%how>
 tells a request whose response arrives in an event loop: the error event
 of a failed one (see L</record_response>) gets the stack of the code that
 sent it, as the loop's would not show it.
+C<undef> without method or URL: the HTTP client refuses such a request
+itself, there is nothing to record.
 
 =head2 propagate_trace
 

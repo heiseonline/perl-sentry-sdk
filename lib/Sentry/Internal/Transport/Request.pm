@@ -4,25 +4,25 @@ use Sentry::Internal::Base -base;
 use Sentry::Internal::Deadline ();
 
 # An envelope ready to be posted, for the HTTP client sending it
-has url     => sub { die 'url is required' };
-has headers => sub { {} };
-has body    => sub { die 'body is required' };
+has url     => (required => 1);
+has headers => (is       => 'lazy', default => sub { {} });
+has body    => (required => 1);
 
 # Sentry::Envelope; what is lost if the request fails
-has envelope => sub { die 'envelope is required' };
+has envelope => (required => 1);
 
 # For log messages, e.g. the event id
-has description => '';
+has description => (default => '');
 
 # Called with a Sentry::Internal::Transport::Response and the request
-has on_response => sub { die 'on_response is required' };
+has on_response => (required => 1);
 
 # A Sentry::Internal::Deadline the request must be done by, if earlier than the
 # delivery's timeout allows (flush, shutdown_timeout)
-has deadline => undef;
+has deadline => (is => 'rw');
 
 # A Sentry::Internal::Transport::Retry if a failure without response may be retried
-has retry => undef;
+has 'retry';
 
 # For the deliveries: seconds to pause before sending again after
 # $response, undef if it is the last. $waited: whether the application

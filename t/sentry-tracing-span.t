@@ -306,6 +306,15 @@ describe 'Spans' => sub {
         ];
     };
 
+    it 'removes the name source of a root span, which then is custom' => sub {
+      my $root = Sentry::SDK->start_span({ name => '/users' });
+      $root->set_attribute('sentry.segment.name.source' => 'route')
+        ->remove_attribute('sentry.segment.name.source');
+
+      is_deeply $root->get_attributes,
+        { 'sentry.segment.name.source' => 'custom' };
+    };
+
     it 'ignores statuses other than ok and error, with a warning' => sub {
       my $root   = Sentry::SDK->start_span({ name => 'job' });
       my $stderr = stderr_of { $root->set_status('not_found') };

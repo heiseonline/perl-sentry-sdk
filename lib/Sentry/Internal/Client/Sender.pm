@@ -12,9 +12,9 @@ use Sentry::Internal::Try    qw(try_catch);
 
 use constant _MAX_ITEMS_PER_ENVELOPE => 100;
 
-has transport => undef;
-has dsn       => undef;    # a Sentry::DSN, undef without one
-has sdk       => undef;    # the sdk metadata of the envelope headers
+has 'transport';
+has 'dsn';    # a Sentry::DSN, undef without one
+has 'sdk';    # the sdk metadata of the envelope headers
 
 # An error, message or feedback (a Sentry::Internal::Event), with the items that
 # come with it (attachments) and the dynamic sampling context of its trace

@@ -35,10 +35,10 @@ use Sentry::Internal::Try qw(try_catch);
 
 # The client's options (Sentry::Options), its Sentry::Internal::Client::Sender,
 # Sentry::Internal::ReleaseHealth and integrations
-has options        => sub { die 'options is required' };
-has sender         => sub { die 'sender is required' };
-has release_health => sub { die 'release_health is required' };
-has integrations   => sub { die 'integrations is required' };
+has options        => (required => 1);
+has sender         => (required => 1);
+has release_health => (required => 1);
+has integrations   => (required => 1);
 
 # Of the item types: errors and messages, and feedback, which is neither
 # filtered nor sampled and gets no stack trace or grouping of errors
@@ -402,13 +402,16 @@ sub _sdk_metadata ($self) {
 }
 
 # The classes and the regexes of ignore_errors, asked for every error
-has _ignored_errors => sub ($self) {
-  my @ignored = $self->options->{ignore_errors}->@*;
-  return {
-    classes  => [grep { ref ne 'Regexp' } @ignored],
-    patterns => [grep { ref eq 'Regexp' } @ignored],
-  };
-};
+has _ignored_errors => (
+  is      => 'lazy',
+  default => sub ($self) {
+    my @ignored = $self->options->{ignore_errors}->@*;
+    return {
+      classes  => [grep { ref ne 'Regexp' } @ignored],
+      patterns => [grep { ref eq 'Regexp' } @ignored],
+    };
+  }
+);
 
 sub _is_ignored_error ($self, $event, $hint) {
   my $exception = $event->captured_exception or return !!0;

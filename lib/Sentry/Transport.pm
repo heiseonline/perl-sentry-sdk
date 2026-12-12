@@ -8,7 +8,10 @@ use Sentry::Internal::Transport::ClientReports ();
 
 # The discards of this transport; transports sharing state with others of
 # the process override it
-has client_reports => sub { Sentry::Internal::Transport::ClientReports->new };
+has client_reports => (
+  is      => 'rw',
+  default => sub { Sentry::Internal::Transport::ClientReports->new }
+);
 
 sub from_options ($class, $options) {
   return $class->new;

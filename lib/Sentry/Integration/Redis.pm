@@ -27,7 +27,7 @@ sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 # Keys starting with one of these are cache entries: their GET, MGET, SET,
 # SETEX, PSETEX, DEL and UNLINK get a span for Sentry's Caches insight as
 # well
-has cache_prefixes => sub { [] };
+has cache_prefixes => (is => 'lazy', default => sub { [] });
 
 # Spans name the command with its key, never the values, which may be
 # anything the application stores

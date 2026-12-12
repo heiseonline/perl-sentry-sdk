@@ -2,7 +2,7 @@ package APR::Table;
 use Sentry::Internal::Base -base;
 
 # Pairs in order; names are case-insensitive, repeated names allowed
-has pairs => sub { [] };
+has pairs => (is => 'rw', default => sub { [] });
 
 # Like the real one: all values in list context, none if there are none
 sub get ($self, $name) {

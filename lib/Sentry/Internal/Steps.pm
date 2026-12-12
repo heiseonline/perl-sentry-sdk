@@ -10,9 +10,10 @@ use Sentry::Internal::Try qw(try_catch);
 # does at exit (Sentry::Internal::AtExit) and in a forked child (Sentry::Internal::Process).
 
 # What the croak messages call a step, e.g. "exit step"
-has kind => 'step';
+has kind => (default => 'step');
 
-has _steps => sub { [] };    # [priority, name, code], in the order they run
+# [priority, name, code], in the order they run
+has _steps => (is => 'rw', default => sub { [] });
 
 # A step of the same name replaces the one registered before
 sub register ($self, $priority, $name, $code) {

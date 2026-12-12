@@ -54,10 +54,10 @@ sub fields ($class) {
   );
 }
 
-has [keys %{ { __PACKAGE__->fields } }];
+has [keys %{ { __PACKAGE__->fields } }] => (is => 'rw');
 
 # The fields the SDK does not act on, as given
-has _other => sub { {} };
+has _other => (is => 'lazy', default => sub { {} });
 
 # Fields the class implies, e.g. the type of feedback: set when the event
 # becomes data, not taken from data

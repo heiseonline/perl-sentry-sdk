@@ -25,13 +25,13 @@ use constant _START_DELAY =>
   Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL;
 
 # The client's options (read-only) and Sentry::Internal::Client::Buffers
-has options => sub { die 'options is required' };
-has buffers => undef;
+has options => (required => 1);
+has 'buffers';
 
-has _application_session => undef;
+has _application_session => (is => 'rw');
 
 # Set when the client closes: sessions end with it
-has _closed => !!0;
+has _closed => (is => 'rw', default => !!0);
 
 sub close ($self) {
   $self->_closed(!!1);

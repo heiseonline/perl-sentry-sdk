@@ -13,7 +13,7 @@ has [qw(name path)];
 # The engine rendered the file at path, as the integration knows from its
 # API, not from a message or code naming it: it is read whatever its name
 # (see Sentry::Internal::SourceFileRegistry)
-has rendered => 0;
+has rendered => (is => 'rw', default => 0);
 
 1;
 

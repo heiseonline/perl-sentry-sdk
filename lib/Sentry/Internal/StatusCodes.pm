@@ -7,7 +7,7 @@ use List::Util            qw(any);
 # HTTP status codes and inclusive ranges of them as [from, to], as the
 # options failed_request_status_codes and trace_ignore_status_codes take
 # them. Not a single code: [500, 599] would be two codes or a range.
-has codes => sub { [] };
+has codes => (is => 'lazy', default => sub { [] });
 
 use constant _STATUS_CODE => qr/\A[1-5][0-9]{2}\z/;
 use constant _INVALID =>

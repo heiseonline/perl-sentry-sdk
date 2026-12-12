@@ -14,23 +14,30 @@ use Sentry::Internal::Transport::RateLimits    ();
 # forget them. A forked child keeps the rate limits and backoff of
 # its parent, but collects discards of its own: the parent reports its own.
 
-has backoff        => sub { Sentry::Internal::Transport::Backoff->new };
-has client_reports => sub { Sentry::Internal::Transport::ClientReports->new };
-has rate_limits    => sub { Sentry::Internal::Transport::RateLimits->new };
+has backoff =>
+  (is => 'lazy', default => sub { Sentry::Internal::Transport::Backoff->new });
+has client_reports => (
+  is      => 'lazy',
+  default => sub { Sentry::Internal::Transport::ClientReports->new }
+);
+has rate_limits => (
+  is      => 'lazy',
+  default => sub { Sentry::Internal::Transport::RateLimits->new }
+);
 
 # The logs in requests taken by a delivery and not yet done, e.g. pending
 # in the background of Mojo::IOLoop
-has pending_logs => 0;
+has pending_logs => (is => 'rw', default => 0);
 
 # When client reports were sent last, by the monotonic clock; undef until
 # then, so that the first envelope takes them along
-has reported_at => undef;
+has reported_at => (is => 'rw');
 
 # Set on creation: read lazily, a child would take the state for its own
-has owner => sub { Sentry::Internal::Process->id };
+has owner => (is => 'lazy', default => sub { Sentry::Internal::Process->id });
 
 # The warnings given (text => 1): some are worth once per process only
-has _warned => sub { {} };
+has _warned => (is => 'lazy', default => sub { {} });
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);

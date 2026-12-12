@@ -20,10 +20,10 @@ use Sentry::Internal::Text         qw(base_name);
 use Sentry::Internal::Try          qw(try_catch);
 use Sentry::Scope                  ();
 
-has denylist              => sub { [] };
-has pii_denylist          => sub { [] };
-has send_default_pii      => 0;
-has max_request_body_size => 'medium';
+has denylist              => (is      => 'lazy', default => sub { [] });
+has pii_denylist          => (is      => 'lazy', default => sub { [] });
+has send_default_pii      => (default => 0);
+has max_request_body_size => (default => 'medium');
 
 sub from_current_client ($package, @sensitive_names) {
   return $package->_of_options(Sentry::Scope->get_client->get_options,
@@ -58,10 +58,13 @@ sub from_options ($package, $options, @sensitive_names) {
 
 # Strings in the notation is_sensitive compares them in. Personal data is
 # sensitive only without send_default_pii.
-has _denylist => sub ($self) { [
-  map { ref $_ eq 'Regexp' ? $_ : squashed($_) } $self->denylist->@*,
-  $self->send_default_pii ? () : $self->pii_denylist->@*
-] };
+has _denylist => (
+  is      => 'lazy',
+  default => sub ($self) { [
+    map { ref $_ eq 'Regexp' ? $_ : squashed($_) } $self->denylist->@*,
+    $self->send_default_pii ? () : $self->pii_denylist->@*
+  ] }
+);
 
 # Event scrubbing asks for the same few names over and over. Kept with the
 # client: names made of data (ids as keys) must not pile up.

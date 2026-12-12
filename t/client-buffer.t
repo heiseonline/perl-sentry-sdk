@@ -106,15 +106,19 @@ describe 'Sentry::Internal::Client::Buffer::Spans' => sub {
   it 'needs the dynamic sampling context of the traces it sends' => sub {
     is_deeply [
       map {
-        my @args = @$_;
+        my @args = (interval => 5, @$_);
         eval { Sentry::Internal::Client::Buffer::Spans->new(@args); 1 }
           ? undef
-          : $@
+          : $@ =~ s/ at .*//sr
       } [],
+      [sampling_context_of => {}],
       [sampling_context_of => sub ($root) { {} }]
       ],
       [
-        "Sentry::Internal::Client::Buffer::Spans needs sampling_context_of\n",
+          'Sentry::Internal::Client::Buffer::Spans: missing required arguments'
+        . ' sampling_context_of',
+        'Sentry::Internal::Client::Buffer::Spans: invalid argument'
+        . ' sampling_context_of, a HASH reference: not a code reference',
         undef
       ];
   };

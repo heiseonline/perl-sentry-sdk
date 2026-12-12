@@ -14,9 +14,13 @@ use Sentry::Scope                                 ();
 # options capture_failed_requests, failed_request_status_codes (codes and
 # [min, max] ranges) and failed_request_targets (matched like
 # trace_propagation_targets)
-has enabled      => !!0;
-has status_codes => sub { Sentry::Internal::StatusCodes->new };
-has targets      => sub { Sentry::Internal::Tracing::PropagationTargets->new };
+has enabled => (default => !!0);
+has status_codes =>
+  (is => 'lazy', default => sub { Sentry::Internal::StatusCodes->new });
+has targets => (
+  is      => 'lazy',
+  default => sub { Sentry::Internal::Tracing::PropagationTargets->new }
+);
 
 # Asked for per response: one per client's options, which never change
 fieldhash my %Of_options;

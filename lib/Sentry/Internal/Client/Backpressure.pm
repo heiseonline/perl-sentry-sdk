@@ -18,12 +18,12 @@ use Sentry::Internal::Try     qw(try_catch);
 
 use constant MAX_DOWNSAMPLE_FACTOR => 10;
 
-has transport => undef;    # a Sentry::Transport
-has interval  => 10;       # seconds
+has 'transport';                    # a Sentry::Transport
+has interval => (default => 10);    # seconds
 
-has _factor     => 0;
-has _checked_at => undef;    # monotonic
-has _owner      => undef;    # see Sentry::Internal::Process->id
+has _factor     => (is => 'rw', default => 0);
+has _checked_at => (is => 'rw');                 # monotonic
+has _owner      => (is => 'rw');    # see Sentry::Internal::Process->id
 
 # Sample rates are divided by 2 to the power of it
 sub downsample_factor ($self) {

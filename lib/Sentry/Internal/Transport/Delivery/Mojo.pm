@@ -58,36 +58,39 @@ use constant _CLIENT_API => (
   ['Mojo::Content::Single',   qw(auto_decompress auto_upgrade unsubscribe)],
 );
 
-has connection => undef;    # Sentry::Internal::Transport::Connection
+has 'connection';    # Sentry::Internal::Transport::Connection
 
 # The application does not wait for requests in the background
-has waited => !!0;
+has waited => (default => !!0);
 
 # The proxy and the certificates of the connection, nothing of the
 # environment: neither MOJO_INSECURE nor MOJO_CA_FILE nor MOJO_MAX_REDIRECTS
-has user_agent => sub ($self) {
-  my $connection = $self->connection;
-  my $proxy      = $connection->proxy;
-  my $ua         = Mojo::UserAgent->new(
-    connect_timeout    => _CONNECT_TIMEOUT,
-    request_timeout    => _REQUEST_TIMEOUT,
-    inactivity_timeout => _IDLE_TIMEOUT,
-    max_connections    => _KEPT_CONNECTIONS,
-    insecure           => 0,
-    ca                 => $connection->ca_certs,
+has user_agent => (
+  is      => 'lazy',
+  default => sub ($self) {
+    my $connection = $self->connection;
+    my $proxy      = $connection->proxy;
+    my $ua         = Mojo::UserAgent->new(
+      connect_timeout    => _CONNECT_TIMEOUT,
+      request_timeout    => _REQUEST_TIMEOUT,
+      inactivity_timeout => _IDLE_TIMEOUT,
+      max_connections    => _KEPT_CONNECTIONS,
+      insecure           => 0,
+      ca                 => $connection->ca_certs,
 
-    # A redirect would take the credentials and the event elsewhere
-    max_redirects => 0,
-  );
-  $ua->proxy->http($proxy)->https($proxy);
-  $ua->on(start => \&_without_response_body);
+      # A redirect would take the credentials and the event elsewhere
+      max_redirects => 0,
+    );
+    $ua->proxy->http($proxy)->https($proxy);
+    $ua->on(start => \&_without_response_body);
 
-  # Since Mojolicious 9.x, so that IO::Socket::SSL defaults an application
-  # changed cannot turn verification off
-  $ua->tls_options({ $connection->ssl_options->%* })
-    if $ua->can('tls_options');
-  return $ua;
-};
+    # Since Mojolicious 9.x, so that IO::Socket::SSL defaults an application
+    # changed cannot turn verification off
+    $ua->tls_options({ $connection->ssl_options->%* })
+      if $ua->can('tls_options');
+    return $ua;
+  }
+);
 
 # Only status and headers count. Kept, decompressed or parsed into parts,
 # the body would let the endpoint fill the memory or disk (a gzip bomb

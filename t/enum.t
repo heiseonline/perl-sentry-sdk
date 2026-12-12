@@ -7,7 +7,7 @@ use Sentry::Internal::JSON qw(encode_json);
 package Local::Color {
   use Sentry::Internal::Base 'Sentry::Internal::Enum';
 
-  has 'hex';
+  has hex => (is => 'rw');
 
   use constant {
     RED   => __PACKAGE__->instance('red',   hex => 'f00'),

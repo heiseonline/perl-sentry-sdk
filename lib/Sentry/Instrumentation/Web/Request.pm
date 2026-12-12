@@ -31,25 +31,25 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(http_method http_transaction_name);
 
-has data     => undef;    # Sentry::Instrumentation::Web::RequestData
-has span     => undef;    # the root span of the request
-has session  => undef;    # of release health
-has failed   => 0;
-has finished => 0;
+has data     => (is => 'rw');    # Sentry::Instrumentation::Web::RequestData
+has span     => (is => 'rw');    # the root span of the request
+has session  => (is => 'rw');    # of release health
+has failed   => (is => 'rw', default => 0);
+has finished => (is => 'rw', default => 0);
 
 # Whether the server sends what is due while it waits for requests (see
 # Sentry::Client->send_due), as Mojolicious' loop does
-has sends_due_while_waiting => !!0;
+has sends_due_while_waiting => (default => !!0);
 
 # Of servers that read the HTTP status from the CGI header the application
 # prints (CGI, FastCGI): the status a nested adapter falls back to
-has response_header => undef;    # Sentry::Instrumentation::Web::CGIHeader
+has 'response_header';           # Sentry::Instrumentation::Web::CGIHeader
 
 # The isolation scope of the request, which holds the request: weakly
-has _isolation => undef;
+has _isolation => (is => 'rw');
 
 # Began without client: its trace and id are read once init gives it one
-has _awaits_client => !!0;
+has _awaits_client => (is => 'rw', default => !!0);
 
 # The request being served in the scopes in effect, if any
 sub current ($class) {

@@ -11,10 +11,10 @@ use Test::More;
   package My::Thing;
   use Sentry::Internal::Base -base;
 
-  has name => 'default';
-  has [qw(left right)];
-  has items   => sub ($self) { [$self->name] };
-  has counter => sub { state $calls = 0; ++$calls };
+  has name             => (is => 'rw', default => 'default');
+  has [qw(left right)] => (is => 'rw');
+  has items   => (is => 'lazy', default => sub ($self) { [$self->name] });
+  has counter => (is => 'lazy', default => sub { state $calls = 0; ++$calls });
 }
 
 {
@@ -22,7 +22,7 @@ use Test::More;
   package My::Child;
   use Sentry::Internal::Base 'My::Thing';
 
-  has extra => 1;
+  has extra => (default => 1);
 }
 
 {
@@ -30,7 +30,7 @@ use Test::More;
   package My::Counter;
   use Sentry::Internal::Base -base;
 
-  has count => undef;
+  has 'count';
 
   sub count ($self, @value) {
     return $self->{count} // 0 if !@value;
@@ -101,8 +101,8 @@ subtest 'unknown arguments' => sub {
     My::Wider->new(name => 'a', alias => 'b'),
     ],
     [
-      bless({ nmae => 'a' },               'My::Free'),
-      bless({ name => 'a', alias => 'b' }, 'My::Wider'),
+      bless({ nmae => 'a', name  => 'default' }, 'My::Free'),
+      bless({ name => 'a', alias => 'b' },       'My::Wider'),
     ],
     'pass in subclasses of the application and as arguments of a class';
 
@@ -159,7 +159,7 @@ subtest 'constructor' => sub {
     bless { name => 'a', left => 1 }, 'My::Thing');
   is_deeply(My::Thing->new({ name => 'b' }),
     bless { name => 'b' }, 'My::Thing');
-  is_deeply(My::Thing->new, bless {}, 'My::Thing');
+  is_deeply(My::Thing->new, bless { name => 'default' }, 'My::Thing');
   is ref My::Thing->new->new, 'My::Thing', 'called on an object';
 };
 
@@ -194,16 +194,133 @@ subtest 'attributes with an accessor of their own' => sub {
     ],
     [0, 3, ['count']];
 
-  ok !eval { My::Counter::has(count => 1); 1 };
+  ok !eval { My::Counter::has(count => (default => 1)); 1 };
   like $@,
     qr/Attribute "count" has an accessor of its own, it takes no default/;
 };
 
 subtest 'invalid declarations' => sub {
-  ok !eval { My::Thing::has(bad => []); 1 };
+  ok !eval { My::Thing::has(bad => (default => [])); 1 };
   like $@, qr/Default has to be a code reference or constant value/;
   ok !eval { My::Thing::has('1bad'); 1 };
   like $@, qr/Attribute "1bad" invalid/;
+};
+
+{
+
+  package My::Declared;
+  use Sentry::Internal::Base -base;
+
+  has 'plain';
+  has required => (required => 1);
+  has number => (
+    isa => sub ($value) {
+      die "not a number\n" if $value !~ /\A[0-9]+\z/;
+      0+ $value;
+    }
+  );
+  has eager =>
+    (default => sub ($self) { $My::Declared::built++; [$self->required] });
+  has lazy =>
+    (is => 'lazy', default => sub ($self) { $My::Declared::built++; 'lazy' });
+  has rw =>
+    (is => 'rw', default => sub ($self) { $My::Declared::built++; 'rw' });
+}
+
+subtest 'required arguments' => sub {
+  my @errors = map {
+    my @args = $_->@*;
+    eval { My::Declared->new(@args); 1 } ? undef : $@ =~ s/ at .*//sr;
+  } [], [required => undef], [required => 0];
+
+  is_deeply \@errors,
+    [
+      'My::Declared: missing required arguments required',
+      'My::Declared: missing required arguments required',
+      undef,
+    ],
+    'undef is as missing, other false values are not';
+};
+
+subtest 'isa: checked and kept as the validator returns it, by new only' =>
+  sub {
+    my $error
+    = eval { My::Declared->new(required => 1, number => 'x'); 1 } ? undef : $@;
+    my $object = My::Declared->new(required => 1, number => '007');
+    my $unset  = My::Declared->new(required => 1, number => undef);
+
+    like $error,
+    qr/\AMy::Declared: invalid argument number, 'x': not a number at \Q${\ __FILE__}\E line \d+\.\n\z/;
+    is_deeply [$object->number, $unset->number], [7, undef];
+  };
+
+subtest 'defaults: in new, but when first read for lazy and rw ones' => sub {
+  local $My::Declared::built = 0;
+  my $object = My::Declared->new(required => 'r');
+  my $built  = $My::Declared::built;
+
+  is_deeply [
+    $built,        $object->eager, $object->lazy,
+    $object->lazy, $object->rw,    $My::Declared::built
+    ],
+    [1, ['r'], 'lazy', 'lazy', 'rw', 3];
+};
+
+{
+
+  package My::Ordered;
+  use Sentry::Internal::Base -base;
+
+  # Built in the order of the names, unless one reads the other first
+  has a_full => (default => sub ($self) { $self->b_base . '!' });
+  has b_base => (default => sub ($self) { uc $self->c_given });
+  has 'c_given';
+}
+
+subtest 'defaults reading attributes built later' => sub {
+  is_deeply(
+    My::Ordered->new(c_given => 'x'),
+    bless { a_full => 'X!', b_base => 'X', c_given => 'x' },
+    'My::Ordered'
+  );
+};
+
+subtest 'read-only accessors die when given a value' => sub {
+  my $object = My::Declared->new(required => 1, plain => 'p');
+  my @errors = map {
+    my $name = $_;
+    eval { $object->$name('x'); 1 } ? undef : $@ =~ s/ at .*//sr;
+  } qw(plain eager lazy rw);
+
+  is_deeply [\@errors, $object->plain, $object->rw],
+    [
+      [
+        'My::Declared->plain is read-only',
+        'My::Declared->eager is read-only',
+        'My::Declared->lazy is read-only',
+        undef,
+      ],
+      'p', 'x'
+    ];
+};
+
+subtest 'invalid declarations of has' => sub {
+  my @errors = map {
+    my @declaration = $_->@*;
+    eval { My::Thing::has(@declaration); 1 } ? undef : $@ =~ s/ at .*//sr;
+    } [odd => 'default'], [unknown => (lazy => 1)], [is => (is => 'ro_rw')],
+    [lazy => (is => 'lazy', default => 1)],
+    [both => (required => 1, default => 1)], [isa => (isa => 'Str')];
+
+  is_deeply \@errors,
+    [
+      'has odd: key => value pairs after the name',
+      'has: unknown keys lazy',
+      'has: is takes ro, rw or lazy, not "ro_rw"',
+      'A lazy attribute needs a code reference as default',
+      'A required attribute takes no default',
+      'isa has to be a code reference',
+    ];
 };
 
 subtest 'pragmas' => sub {

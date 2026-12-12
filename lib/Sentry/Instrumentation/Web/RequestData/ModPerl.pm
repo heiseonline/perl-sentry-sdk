@@ -3,7 +3,7 @@ use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 # An Apache2::RequestRec. It must not be used once the request has ended:
 # its memory belongs to the request's pool, so it is let go (see detach).
-has r => undef;
+has r => (is => 'rw');
 
 sub method ($self) {
   return $self->_r->method;

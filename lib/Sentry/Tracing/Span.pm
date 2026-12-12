@@ -25,32 +25,34 @@ Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'warn');
 # Spec: foundations/client/integrations/feature-flags/#tracking-feature-flag-evaluations
 use constant MAX_FLAGS => 10;
 
-has name            => '';
-has trace_id        => sub { Sentry::Internal::Id::Trace->generate };
-has span_id         => sub { Sentry::Internal::Id::Span->generate };
-has parent_span_id  => undef;
-has start_timestamp => undef;    # taken when made, see new
-has end_timestamp   => undef;
+has name => (default => '');
+has trace_id =>
+  (is => 'lazy', default => sub { Sentry::Internal::Id::Trace->generate });
+has span_id =>
+  (is => 'lazy', default => sub { Sentry::Internal::Id::Span->generate });
+has 'parent_span_id';
+has 'start_timestamp';    # taken when made, see new
+has 'end_timestamp';
 
 # When the span started by the monotonic clock, if it took its start
 # itself: its end is the start plus the duration measured with it, so
 # setting the system's time meanwhile cannot end it before it began
-has _started_at => undef;
+has '_started_at';
 
 # ok or error; undef while not set, which is sent as ok
-has _status     => undef;
-has _attributes => sub { {} };
-has _links      => sub { [] };
-has _flag_count => 0;
+has _status     => (is => 'rw');
+has _attributes => (is => 'lazy', default => sub { {} });
+has _links      => (is => 'lazy', default => sub { [] });
+has _flag_count => (is => 'rw',   default => 0);
 
 # The root span of the span tree within this service (the segment of the
 # protocol); undef for the root itself. Held strongly, a child may end
 # after its root: the root holds nothing of its descendants.
-has _root => undef;
+has '_root';
 
 # The process that started it (see Sentry::Internal::Process->id), the only one to
 # send it: a forked child holds copies of its parent's spans
-has _owner => undef;
+has '_owner';
 
 # The fork of the current scope it is active in (see start_in), the span
 # active before and the scopes in effect before, restored when it ends; the
@@ -60,32 +62,35 @@ has _owner => undef;
 # scopes of a request alive. A root span keeps them, as a request may end
 # after its handler returned; its integration ends it.
 has [qw(_active_in _previous_span _previous_context _isolation_scope
-  _current_scope)];
+  _current_scope)] => (is => 'rw');
 
 # Of the root span only: how its name was made (see set_name), its trace
 # (whose dynamic sampling context it freezes), its sampling decision and
 # request data the application set
-has name_source         => undef;
-has propagation_context => sub ($self) {
-  return undef if !$self->is_root_span;
-  require Sentry::Internal::Tracing::PropagationContext;
-  return Sentry::Internal::Tracing::PropagationContext->new(
-    trace_id => $self->trace_id);
-};
-has sample_rate     => undef;
-has sampling_method => undef;
-has request         => undef;
+has 'name_source';
+has propagation_context => (
+  is      => 'rw',
+  default => sub ($self) {
+    return undef if !$self->is_root_span;
+    require Sentry::Internal::Tracing::PropagationContext;
+    return Sentry::Internal::Tracing::PropagationContext->new(
+      trace_id => $self->trace_id);
+  }
+);
+has 'sample_rate';
+has 'sampling_method';
+has request => (is => 'rw');
 # Why its spans are not sent, as client report reason, once it was
 # dropped after it started (see drop)
-has _drop_reason => undef;
+has _drop_reason => (is => 'rw');
 
 # What a span dropped alone (see drop) would leave without its parent: its
 # recorded children not dropped, and its ids once handed out (events,
 # logs, outgoing requests, also those of ignored children standing in
 # for it). The parent, held weakly, counts its children.
-has _kept_children => 0;
-has _referenced    => !!0;
-has _parent        => undef;
+has _kept_children => (is => 'rw', default => 0);
+has _referenced    => (is => 'rw', default => !!0);
+has '_parent';
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
@@ -228,9 +233,19 @@ sub get_name ($self) { return $self->name }
 
 # A root span is renamed by the application unless a source says otherwise
 sub set_name ($self, $name, $source = undef) {
-  $self->name("$name");
-  $self->name_source(Sentry::Internal::TransactionSource->of($source)->value)
-    if $self->is_root_span;
+  $self->{name} = "$name";
+  return $self->_set_name_source($source
+      // Sentry::Internal::TransactionSource::CUSTOM);
+}
+
+# Read-only to others: the name source goes with the name, and only a
+# root span has one. undef: none set, sent as custom.
+sub _set_name_source ($self, $source) {
+  return $self if !$self->is_root_span;
+  $self->{name_source}
+    = defined $source
+    ? Sentry::Internal::TransactionSource->of($source)->value
+    : undef;
   return $self;
 }
 
@@ -274,11 +289,8 @@ sub set_attribute ($self, $key, $value) {
   return $self->remove_attribute($key) if !defined $value;
 
   # The spec allows it on root spans only
-  if ($key eq Sentry::Internal::TransactionSource::ATTRIBUTE) {
-    $self->name_source(Sentry::Internal::TransactionSource->of($value)->value)
-      if $self->is_root_span;
-    return $self;
-  }
+  return $self->_set_name_source($value)
+    if $key eq Sentry::Internal::TransactionSource::ATTRIBUTE;
   $self->_attributes->{$key} = $value;
   return $self;
 }
@@ -289,9 +301,8 @@ sub set_attributes ($self, $attributes) {
 }
 
 sub remove_attribute ($self, $key) {
-  return $self->name_source(undef)
-    if $key eq Sentry::Internal::TransactionSource::ATTRIBUTE
-    && $self->is_root_span;
+  return $self->_set_name_source(undef)
+    if $key eq Sentry::Internal::TransactionSource::ATTRIBUTE;
   delete $self->_attributes->{$key};
   return $self;
 }

@@ -10,7 +10,7 @@ use Sentry::Internal::Normalizer ();
 # (a value, or a hash of value and unit) until the hooks of these have seen
 # them; typed when sent (see Sentry::Internal::Attributes).
 
-has _values => sub { {} };
+has _values => (is => 'lazy', default => sub { {} });
 
 # Lists and hashes are copied: the caller may change its own. undef
 # removes.

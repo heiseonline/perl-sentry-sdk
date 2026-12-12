@@ -1049,9 +1049,9 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'drops envelopes beyond transport_queue_size and counts them' => sub {
-      $transport->transport_queue_size(2);
-      my $hold   = Sentry::Internal::Transport::Queue->hold;
-      my $stderr = stderr_of { send_event($transport, {}) for 1 .. 3 };
+      my $transport = transport_with($http, transport_queue_size => 2);
+      my $hold      = Sentry::Internal::Transport::Queue->hold;
+      my $stderr    = stderr_of { send_event($transport, {}) for 1 .. 3 };
       $hold->release;
 
       is_deeply [

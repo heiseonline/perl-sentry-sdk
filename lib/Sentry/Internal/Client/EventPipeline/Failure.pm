@@ -5,8 +5,8 @@ use Scalar::Util qw(blessed);
 
 # What a processor died with, thrown on by its step: the log names the
 # processor, not only the step
-has culprit => sub { die 'culprit is required' };
-has error   => sub { die 'error is required' };
+has culprit => (required => 1);
+has error   => (required => 1);
 
 # Who failed and why: the processor, else the step
 sub of ($class, $error, $step) {

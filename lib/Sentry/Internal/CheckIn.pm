@@ -22,12 +22,12 @@ sub _invalid ($reason) {
   die "$reason\n";
 }
 
-has check_in_id    => undef;
-has monitor_slug   => undef;
-has status         => undef;
-has duration       => undef;    # seconds
-has monitor_config => undef;    # a Sentry::Internal::CheckIn::MonitorConfig
-has trace_id       => undef;
+has check_in_id => (is => 'rw');
+has 'monitor_slug';
+has 'status';
+has duration => (is => 'rw');    # seconds
+has 'monitor_config';            # a Sentry::Internal::CheckIn::MonitorConfig
+has 'trace_id';
 
 Sentry::Internal::Base::unknown_arguments(__PACKAGE__,
   sub ($, @unknown) { _invalid "Unknown check-in arguments: @unknown" });

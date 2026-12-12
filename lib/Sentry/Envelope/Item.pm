@@ -8,13 +8,13 @@ use Sentry::Internal::JSON         qw(encode_json);
 
 # A string, as applications see it: a Sentry::Internal::ItemType given
 # becomes its value
-has type => sub { die 'type is required' };
+has type => (required => 1);
 
 # A data structure (serialized as JSON) or a byte string, e.g. an attachment
-has payload => sub { {} };
+has payload => (is => 'rw', default => sub { {} });
 
 # Additional item headers, e.g. filename and content_type of an attachment
-has headers => sub { {} };
+has headers => (is => 'lazy', default => sub { {} });
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);

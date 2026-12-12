@@ -8,7 +8,7 @@ use Sentry::Internal::Transport::ClientReports ();
 # Also for subclasses the application makes of it, as for integrations
 Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
 
-has envelopes => sub { [] };
+has envelopes => (is => 'rw', default => sub { [] });
 
 sub send_envelope ($self, $envelope) {
   push $self->envelopes->@*, $envelope;

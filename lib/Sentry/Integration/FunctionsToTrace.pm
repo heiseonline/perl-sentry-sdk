@@ -9,11 +9,14 @@ use Sentry::Internal::Process        ();
 # The function specs of the option functions_to_trace, validated by
 # Sentry::Options: { qualified_name => 'Pkg::sub', op => ..., description => ... },
 # keys not given undef
-has functions => sub { [] };
+has functions => (is => 'lazy', default => sub { [] });
 
-has _by_name => sub ($self) {
-  +{ map { ($_->{qualified_name} => $_) } $self->functions->@* };
-};
+has _by_name => (
+  is      => 'lazy',
+  default => sub ($self) {
+    +{ map { ($_->{qualified_name} => $_) } $self->functions->@* };
+  }
+);
 
 # The application's own code. Spec: telemetry/traces/trace-origin/
 sub origin ($self) {'manual'}

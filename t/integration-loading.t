@@ -28,13 +28,15 @@ use constant _PREAMBLE => <<~'PERL';
   sub file_of ($module) { $module =~ s{::}{/}gr . '.pm' }
   sub integration_files () { [sort grep { m{^Sentry/Integration/} } keys %INC] }
   # Whether $class is loaded, patches $package::$method, and which instance
-  # the client uses
+  # the client uses, with breadcrumbs and tracing only if turned off
   sub state_of ($class, $package, $method) {
     my $integration = Sentry::SDK->get_client->get_integration($class);
+    my %args = $integration ? %$integration : ();
+    delete @args{ grep { $args{$_} } qw(breadcrumbs tracing) };
     return {
       code     => $INC{ file_of($class) } ? 'loaded' : 'not loaded',
       wrapped  => Sentry::Instrumentation::Patcher::wrapped_method($package->can($method)),
-      instance => $integration ? { class => ref $integration, %$integration } : undef,
+      instance => $integration ? { class => ref $integration, %args } : undef,
     };
   }
   # The default integrations installed for the client although nothing

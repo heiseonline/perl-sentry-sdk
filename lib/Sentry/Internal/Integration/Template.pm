@@ -15,8 +15,10 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 # nothing in it got a span (the option template_span_min_duration_ms): a
 # page including a partial per row makes hundreds of spans that tell
 # nothing but that the engine ran
-has _min_include_duration =>
-  sub { Sentry::Options->default('template_span_min_duration_ms') };
+has _min_include_duration => (
+  is      => 'rw',
+  default => sub { Sentry::Options->default('template_span_min_duration_ms') }
+);
 
 # Set while a template renders: the templates it renders in turn are
 # included

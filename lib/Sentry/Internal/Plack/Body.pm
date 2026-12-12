@@ -9,8 +9,8 @@ Sentry::Internal::Stacktrace->register_frame_filter(__PACKAGE__,
 # A response body that tells when the server is done with it: PSGI servers
 # call close on body objects once they have written them
 has [qw(body on_close)];
-has _index  => 0;
-has _closed => 0;
+has _index  => (is => 'rw', default => 0);
+has _closed => (is => 'rw', default => 0);
 
 sub getline ($self) {
   my $body = $self->body;

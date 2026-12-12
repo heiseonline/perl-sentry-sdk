@@ -30,34 +30,34 @@ our @EXPORT_OK = qw(APPLICATION REQUEST OK EXITED UNHANDLED CRASHED ABNORMAL);
 
 use constant _SECONDS_PER_MINUTE => 60;
 
-has mode        => APPLICATION;
-has release     => undef;
-has environment => undef;
-has sid         => undef;
-has started     => undef;       # epoch
-has ended       => undef;       # epoch
-has duration    => undef;       # seconds, once ended
-has status      => OK;
-has errors      => 0;
-has did         => undef;       # the user, see set_user
-has owner       => undef;       # the process, see Sentry::Internal::Process->id
+has mode => (default => APPLICATION);
+has 'release';
+has 'environment';
+has 'sid';
+has 'started';                   # epoch
+has ended    => (is => 'rw');    # epoch
+has duration => (is => 'rw');    # seconds, once ended
+has status   => (is => 'rw', default => OK);
+has errors   => (is => 'rw', default => 0);
+has did      => (is => 'rw');   # the user, see set_user
+has owner    => (is => 'rw');   # the process, see Sentry::Internal::Process->id
 
 # When it started by the monotonic clock: setting the system's time while
 # it runs must not change its duration
-has _started_at => undef;
+has '_started_at';
 
 # Whether an update went out: only the first is init, and did no longer
 # changes (Spec: telemetry/sessions/#attribute-immutability)
-has _sent => !!0;
+has _sent => (is => 'rw', default => !!0);
 
 # Whether it changed since; a new session has its start to tell
-has _changed => !!1;
+has _changed => (is => 'rw', default => !!1);
 
 # A user known only after the first update: the session starts anew with
 # it (Spec: telemetry/sessions/#attribute-immutability)
-has _next_did => undef;
+has _next_did => (is => 'rw');
 
-has _last_seq => 0;
+has _last_seq => (is => 'rw', default => 0);
 
 # %args: mode, release, environment, user (of the scope starting it)
 sub start ($class, %args) {

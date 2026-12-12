@@ -18,8 +18,9 @@ use Time::HiRes;
 
 use constant { _NEVER => 5, _DEFER_AT_MOST => 30 };
 
-has [qw(port _reader _got _pid _answer _deferred)];
-has scheme => 'http';
+has [qw(port _reader _got _pid _answer)];
+has _deferred => (is => 'rw');
+has scheme    => (is => 'rw', default => 'http');
 
 sub start ($class, @responses) {
   return $class->_start({}, @responses);

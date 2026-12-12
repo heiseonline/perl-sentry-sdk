@@ -5,7 +5,7 @@ use Mojo::Parameters;
 
 # A Mojo::Message::Request. Holding it is fine: unlike the controller, it
 # holds nothing that holds the scope.
-has req => undef;
+has 'req';
 
 # Of the connection; the request does not know them
 has [qw(local_port remote_address)];

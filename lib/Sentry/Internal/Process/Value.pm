@@ -3,8 +3,8 @@ use Sentry::Internal::Base -base;
 
 # Made by Sentry::Internal::Process->per_process, which loads this module
 
-has build  => sub { die 'build is required' };
-has let_go => undef;
+has build => (required => 1);
+has 'let_go';
 
 sub get ($self) {
   Sentry::Internal::Process->detect_fork;

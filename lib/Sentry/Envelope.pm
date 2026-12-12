@@ -9,8 +9,8 @@ use Sentry::Internal::ItemType ();
 
 # https://develop.sentry.dev/sdk/foundations/envelopes/
 
-has headers => sub { {} };
-has items   => sub { [] };
+has headers => (is => 'lazy', default => sub { {} });
+has items   => (is => 'rw',   default => sub { [] });
 
 # An envelope of items, e.g. sessions, or an event's (see
 # Sentry::Internal::Event/to_envelope). $sdk: name and version.

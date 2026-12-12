@@ -265,9 +265,8 @@ it 'gives up on a server that never answers within the timeout' => sub {
 # The transport passes the option http_timeout, the one source of its
 # default
 it 'has no timeout of its own' => sub {
-  like dies {
-    Sentry::Internal::Transport::Delivery::HttpTiny->new->timeout
-  }, qr/\Atimeout is required/;
+  like dies { Sentry::Internal::Transport::Delivery::HttpTiny->new },
+    qr/\ASentry::Internal::Transport::Delivery::HttpTiny: missing required arguments timeout /;
 };
 
 it 'limits the request as a whole, not each read' => sub {

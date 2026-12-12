@@ -15,13 +15,13 @@ use Sentry::Internal::Process ();
 # envelope_items and forget.
 
 # undef: no limit
-has max_items            => undef;
-has interval             => sub { die 'interval is required' };
-has sends_at_request_end => !!1;
+has 'max_items';
+has interval             => (required => 1);
+has sends_at_request_end => (default  => !!1);
 
-has _count  => 0;
-has _oldest => undef;                                 # when the first item came
-has _owner  => sub { Sentry::Internal::Process->id };
+has _count  => (is => 'rw', default => 0);
+has _oldest => (is => 'rw');                 # when the first item came
+has _owner  => (is => 'rw', default => sub { Sentry::Internal::Process->id });
 
 # Returns whether the buffer should be sent now
 sub add ($self, $item, $now = Sentry::Internal::Clock::monotonic()) {

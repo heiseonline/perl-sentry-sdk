@@ -1,23 +1,23 @@
 package Sentry::Instrumentation::HttpClient::Request;
 use Sentry::Internal::Base -base;
 
-has method => sub { die 'method is required' };
-has url    => sub { die 'url is required' }; # a Sentry::Internal::URL, scrubbed
-has operation       => undef;
-has attributes      => sub { {} };
-has take_breadcrumb => undef;
-has requested_url   => sub { die 'requested_url is required' };
-has records_failure => !!1;
+has method => (required => 1);
+has url    => (required => 1);    # a Sentry::Internal::URL, scrubbed
+has 'operation';
+has attributes => (is => 'lazy', default => sub { {} });
+has 'take_breadcrumb';
+has requested_url   => (required => 1);
+has records_failure => (default  => !!1);
 
 # Its response arrives in an event loop, not where it was sent
-has asynchronous => !!0;
+has asynchronous => (default => !!0);
 
 # Its span names the code that sent it, if slow (enable_http_request_source)
-has records_source => !!0;
+has records_source => (default => !!0);
 
 # The frames of the code sending it (see Sentry::Internal::Stacktrace->frames_from_caller),
 # with enable_http_request_source and of asynchronous requests
-has caller_frames => undef;
+has 'caller_frames';
 
 # https://develop.sentry.dev/sdk/telemetry/traces/structuring-data/: the
 # URL without query and fragment, as in names of spans and the url of

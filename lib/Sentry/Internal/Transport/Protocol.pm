@@ -45,14 +45,14 @@ use constant _EVENT_TYPES =>
 # inside the event loop
 use constant _COMPRESSION_THRESHOLD => 30 * 1024;
 
-has dsn => sub { die 'dsn is required' };    # Sentry::DSN
+has dsn => (required => 1);    # Sentry::DSN
 
 # The client's name and version, e.g. sentry.perl/2.1.0
-has sentry_client => sub { die 'sentry_client is required' };
+has sentry_client => (required => 1);
 
 # Sentry::Internal::Transport::Delivery objects, by preference: the first usable one
 # posts a request
-has deliveries => sub { die 'deliveries is required' };
+has deliveries => (required => 1);
 
 # The options of the same name (see Sentry::SDK): seconds all attempts of
 # a request may take together, the gzip level (0: uncompressed), whether
@@ -61,28 +61,32 @@ has deliveries => sub { die 'deliveries is required' };
 use constant OPTIONS =>
   qw(http_timeout transport_compression_level send_client_reports);
 for my $name (OPTIONS) {
-  has $name => sub { die "$name is required" };
+  has $name => (required => 1);
 }
 
 # The endpoint the requests go to, e.g. https://o1.ingest.sentry.io/api/1
-has url => sub ($self) { __PACKAGE__->url_for($self->dsn) };
+has url =>
+  (is => 'lazy', default => sub ($self) { __PACKAGE__->url_for($self->dsn) });
 
-has _headers => sub ($self) {
-  my @auth = (
-    'Sentry sentry_version=' . _SENTRY_API_VERSION,
-    'sentry_client=' . $self->sentry_client,
-    'sentry_key=' . $self->dsn->user,
-  );
+has _headers => (
+  is      => 'lazy',
+  default => sub ($self) {
+    my @auth = (
+      'Sentry sentry_version=' . _SENTRY_API_VERSION,
+      'sentry_client=' . $self->sentry_client,
+      'sentry_key=' . $self->dsn->user,
+    );
 
-  my $pass = $self->dsn->pass;
-  push @auth, "sentry_secret=$pass" if $pass;
+    my $pass = $self->dsn->pass;
+    push @auth, "sentry_secret=$pass" if $pass;
 
-  return {
-    'Content-Type' => 'application/x-sentry-envelope',
-    'User-Agent'   => $self->sentry_client,
-    AUTH_HEADER()  => join(', ', @auth),
-  };
-};
+    return {
+      'Content-Type' => 'application/x-sentry-envelope',
+      'User-Agent'   => $self->sentry_client,
+      AUTH_HEADER()  => join(', ', @auth),
+    };
+  }
+);
 
 # Records nothing, so one serves all
 my $No_client_reports = Sentry::Internal::Transport::ClientReports::NoOp->new;

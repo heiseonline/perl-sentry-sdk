@@ -4,12 +4,12 @@ use Sentry::Internal::Base -base;
 # The cache lives as long as the process. Without a limit, a long-running
 # worker would keep the source of every file that ever appeared in a stack
 # trace. max_size bounds the sum of the sizes given to set().
-has max_entries => 100;
-has max_size    => 10_000_000;
-has _cache      => sub { {} };
-has _keys       => sub { [] };
-has _sizes      => sub { {} };
-has _size       => 0;
+has max_entries => (is => 'rw',   default => 100);
+has max_size    => (is => 'rw',   default => 10_000_000);
+has _cache      => (is => 'lazy', default => sub { {} });
+has _keys       => (is => 'lazy', default => sub { [] });
+has _sizes      => (is => 'lazy', default => sub { {} });
+has _size       => (is => 'rw',   default => 0);
 
 my $Instance;
 

@@ -19,12 +19,12 @@ use Sentry::Internal::Try   qw(try_catch);
 use constant _MAX_ITEMS => 100;
 
 # The option batch_flush_interval of the worker
-has interval => sub { die 'interval is required' };
+has interval => (is => 'rw', required => 1);
 
 # By item type: { items => [[the number of the envelope it came in, the
 # item]...], since => when the oldest came (monotonic), headers => the dsn
 # and sdk of the envelope it came in }
-has _by_type => sub { {} };
+has _by_type => (is => 'lazy', default => sub { {} });
 
 # Takes the logs and metrics out of $envelope, the worker's envelope
 # $number. Returns how many it keeps, and the items it could not read,

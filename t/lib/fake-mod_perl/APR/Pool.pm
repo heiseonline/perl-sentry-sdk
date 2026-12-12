@@ -1,7 +1,7 @@
 package APR::Pool;
 use Sentry::Internal::Base -base;
 
-has cleanups => sub { [] };
+has cleanups => (is => 'lazy', default => sub { [] });
 
 sub cleanup_register ($self, $cb, $data = undef) {
   push $self->cleanups->@*, [$cb, $data];

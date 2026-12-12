@@ -14,8 +14,8 @@ use Sentry::Internal::Tracing::PropagationContext;
 package Local::GaugedTransport {
   use Sentry::Internal::Base 'Sentry::Transport::Memory';
 
-  has healthy => 1;
-  has checks  => 0;
+  has healthy => (is => 'rw', default => 1);
+  has checks  => (is => 'rw', default => 0);
 
   sub is_healthy ($self) {
     $self->checks($self->checks + 1);

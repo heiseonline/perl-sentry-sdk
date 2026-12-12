@@ -8,8 +8,8 @@ use Sentry::Internal::Try qw(try_catch);
 # Sentry groups message events by the template, not the formatted text,
 # which differs with every id or name in it.
 
-has template   => '';
-has parameters => sub { [] };
+has template   => (default => '');
+has parameters => (is      => 'lazy', default => sub { [] });
 
 # A copy: the caller may reuse its list until the event is sent. The
 # template as text, also if it is digits perl holds as number.

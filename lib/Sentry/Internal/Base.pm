@@ -38,8 +38,13 @@ sub import ($class, $base = undef) {
     %Check = ();
     no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
     push @{"${caller}::ISA"}, $base;
-    *{"${caller}::has"} = set_subname("${caller}::has",
-      sub ($names, $default = undef) { _attr($caller, $names, $default) });
+    *{"${caller}::has"} = set_subname(
+      "${caller}::has",
+      sub ($names, @spec) {
+        croak "has $names: key => value pairs after the name" if @spec % 2;
+        _attr($caller, $names, {@spec});
+      }
+    );
   }
 
   strict->import;
@@ -101,15 +106,43 @@ sub hide_from_dbix_class_carp ($package) {
 }
 
 # Unknown arguments are mistakes, e.g. a misspelt name that would silently
-# do nothing: see unknown_arguments
+# do nothing: see unknown_arguments. Required and isa are checked here
+# only, so that accessors cost no more than a hash lookup.
 sub new ($class, @args) {
   my $self  = bless { @args == 1 ? $args[0]->%* : @args }, ref $class || $class;
-  my $check = _check(ref $self);
-  return $self if !$check->{policy};
+  my $check = $Check{ ref $self } // _check(ref $self);
 
-  my @unknown = grep { !$check->{known}{$_} } keys $self->%*;
-  _reject_unknown($self, $check->{policy}, sort @unknown) if @unknown;
+  if ($check->{policy}) {
+    my @unknown = grep { !$check->{known}{$_} } keys $self->%*;
+    _reject_unknown($self, $check->{policy}, sort @unknown) if @unknown;
+  }
+  _construct($self, $check) if $check->{construct};
   return $self;
+}
+
+sub _construct ($self, $check) {
+  my @missing = grep { !defined $self->{$_} } $check->{required}->@*;
+  croak ref($self) . ": missing required arguments @missing" if @missing;
+
+  # Without Sentry::Internal::Try, which is built on this module
+  local $@ = $@;
+  for my $isa ($check->{isa}->@*) {
+    my ($name, $validator) = $isa->@*;
+    my $value = $self->{$name} // next;
+    next if eval { $self->{$name} = $validator->($value); 1 };
+    require Sentry::Internal::Value;
+    croak ref($self)
+      . ": invalid argument $name, "
+      . Sentry::Internal::Value::described($value) . ': '
+      . ($@ =~ s/\n\z//r);
+  }
+
+  for my $default ($check->{defaults}->@*) {
+    my ($name, $value) = $default->@*;
+    next if exists $self->{$name};
+    $self->{$name} = ref $value ? $value->($self) : $value;
+  }
+  return;
 }
 
 # The names the constructor takes: the attributes, not the methods (e.g.
@@ -142,7 +175,25 @@ sub _check ($class) {
     }
     # Not asked of classes taking anything: theirs may mean another thing
     my %known = $policy ? map { ($_ => !!1) } $class->arguments : ();
-    +{ policy => $policy, known => \%known };
+
+    my %spec  = _specs($class);
+    my @names = sort keys %spec;
+    my %check = (
+      policy   => $policy,
+      known    => \%known,
+      required => [grep { $spec{$_}{required} } @names],
+      isa      => [map { [$_, $spec{$_}{isa}] } grep { $spec{$_}{isa} } @names],
+      defaults => [
+        map { [$_, $spec{$_}{default}] } grep {
+               exists $spec{$_}{default}
+            && $spec{$_}{is} ne 'lazy'
+            && !($spec{$_}{is} eq 'rw' && ref $spec{$_}{default})
+        } @names
+      ],
+    );
+    $check{construct}
+      = !!($check{required}->@* || $check{isa}->@* || $check{defaults}->@*);
+    \%check;
   };
 }
 
@@ -167,19 +218,24 @@ sub _check ($class) {
   }
 }
 
-# class => { name of an attribute declared with has => 'generated' or
-# 'own' (accessor) }
+# class => { name => the declaration of an attribute it declared with has }
 my %Attributes;
 
 # The attributes a class and its ancestors declared with `has`: what its
 # constructor may be given (methods are no attributes)
 sub attributes ($class) {
-  my %names;
-  for my $ancestor (mro::get_linear_isa($class)->@*) {
-    @names{ keys(($Attributes{$ancestor} // {})->%*) } = ();
-  }
+  my %names  = _specs($class);
   my @sorted = sort keys %names;
   return @sorted;
+}
+
+# name => declaration, the nearest class's winning
+sub _specs ($class) {
+  my %specs;
+  for my $ancestor (reverse mro::get_linear_isa($class)->@*) {
+    %specs = (%specs, ($Attributes{$ancestor} // {})->%*);
+  }
+  return %specs;
 }
 
 sub _defines ($class, $name) {
@@ -187,40 +243,83 @@ sub _defines ($class, $name) {
   return defined &{"${class}::$name"};
 }
 
-sub _attr ($class, $names, $default) {
+use constant _IS        => { map { ($_ => !!1) } qw(ro rw lazy) };
+use constant _SPEC_KEYS => { map { ($_ => !!1) } qw(is required isa default) };
+
+# is: ro (default), rw, or lazy: read-only, the default built when first
+# read. A default is a constant or a code ref called with the object: in
+# the constructor, but when first read for lazy and rw attributes (a
+# setter may come first). required: the constructor dies without a
+# defined value. isa: a validator (see Sentry::Internal::Type), applied
+# by the constructor to defined values, which keeps what it returns.
+sub _attr ($class, $names, $spec) {
+  my @unknown = grep { !_SPEC_KEYS->{$_} } sort keys $spec->%*;
+  croak "has: unknown keys @unknown" if @unknown;
+  my %spec = (is => 'ro', $spec->%*);
+  croak qq{has: is takes ro, rw or lazy, not "$spec{is}"}
+    if !_IS->{ $spec{is} };
   croak 'Default has to be a code reference or constant value'
-    if ref $default && ref $default ne 'CODE';
+    if ref $spec{default} && ref $spec{default} ne 'CODE';
+  croak 'A lazy attribute needs a code reference as default'
+    if $spec{is} eq 'lazy' && ref $spec{default} ne 'CODE';
+  croak 'A required attribute takes no default'
+    if $spec{required} && exists $spec{default};
+  croak 'isa has to be a code reference'
+    if exists $spec{isa} && ref $spec{isa} ne 'CODE';
 
   for my $name (ref $names ? $names->@* : $names) {
     croak qq{Attribute "$name" invalid} unless $name =~ /\A[a-zA-Z_]\w*\z/;
 
     # A method of that name the class wrote itself is the accessor: `has`
     # only declares the attribute then
-    my $declared = $Attributes{$class}{$name} // '';
-    if ($declared eq 'own' || (!$declared && _defines($class, $name))) {
+    my $declared = $Attributes{$class}{$name};
+    if ( ($declared && $declared->{own})
+      || (!$declared && _defines($class, $name))) {
       croak
         qq{Attribute "$name" has an accessor of its own, it takes no default}
-        if defined $default;
+        if exists $spec{default};
       %Check = ();
-      $Attributes{$class}{$name} = 'own';
+      $Attributes{$class}{$name} = { %spec, own => !!1 };
       next;
     }
 
-    my $accessor = sub ($self, @value) {
-      if (@value) {
-        $self->{$name} = $value[0];
-        return $self;
-      }
-      return $self->{$name} if exists $self->{$name} || !defined $default;
-      return $self->{$name} = ref $default ? $default->($self) : $default;
-    };
-
     %Check = ();
-    $Attributes{$class}{$name} = 'generated';
+    $Attributes{$class}{$name} = \%spec;
     no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
-    *{"${class}::$name"} = set_subname("${class}::$name", $accessor);
+    *{"${class}::$name"}
+      = set_subname("${class}::$name", _accessor($class, $name, \%spec));
   }
   return;
+}
+
+# The accessors go without signatures, which would cost on every hot path
+sub _accessor ($class, $name, $spec) {
+  my $default = $spec->{default};
+  if ($spec->{is} eq 'rw') {
+    return sub {
+      if (@_ > 1) {
+        $_[0]{$name} = $_[1];
+        return $_[0];
+      }
+      return $_[0]{$name} if !ref $default || exists $_[0]{$name};
+      return $_[0]{$name} = $default->($_[0]);
+    };
+  }
+
+  # A code default of a read-only attribute is built by the constructor,
+  # or by the accessor when another default reads it first: in any order
+  my $read_only = "$class->$name is read-only";
+  return sub {
+    croak $read_only if @_ > 1;
+    return
+      exists $_[0]{$name} ? $_[0]{$name} : ($_[0]{$name} = $default->($_[0]));
+    }
+    if ref $default;
+
+  return sub {
+    croak $read_only if @_ > 1;
+    return $_[0]{$name};
+  };
 }
 
 1;
@@ -236,8 +335,11 @@ Sentry::Internal::Base - Internal: base class and pragmas of the SDK's modules
   package Sentry::Foo;
   use Sentry::Internal::Base -base;    # or: use Sentry::Internal::Base 'Sentry::Parent';
 
-  has name  => 'default';
-  has items => sub ($self) { [] };    # lazy, built on first use
+  has 'name';                                        # read-only
+  has dsn     => (required => 1, isa => instance_of('Sentry::DSN'));
+  has timeout => (isa => POSITIVE_NUMBER, default => 2);
+  has items   => (is => 'lazy', default => sub ($self) { [] });
+  has count   => (is => 'rw',   default => 0);
 
   # Just strict, warnings and signatures
   package Sentry::Bar;
@@ -274,11 +376,38 @@ whose subroutines wrap calls of the application;
 C<hide_from_dbix_class_carp($package)> makes L<DBIx::Class::Carp> skip
 those of the SDK from the package's frames on.
 
-C<has> creates accessors: without argument they return the value, with one
-they set it and return the object. For a method the class defines itself,
-C<has> only declares the attribute (without default): the method is its
-accessor. A default is a constant or a code ref,
-which is called with the object the first time the value is read. The
-constructor takes a list or a hash ref of attribute values.
+C<has> declares attributes, by name or a list of names, with these keys:
+
+=over
+
+=item is
+
+C<ro> (the default): the accessor reads, and dies when given a value.
+C<rw>: given a value, it sets it and returns the object. C<lazy>:
+read-only, the default built when first read.
+
+=item default
+
+A constant, or a code ref called with the object: by the constructor for
+attributes not given, when first read for C<lazy> and C<rw> ones (a setter
+may come first). Code defaults may read other attributes: one read before
+the constructor got to it is built then.
+
+=item required
+
+The constructor dies without a defined value.
+
+=item isa
+
+A validator (see C<Sentry::Internal::Type>) the constructor applies to the
+defined values given, keeping what it returns, e.g. a number for a
+numeric string. Setters do not validate.
+
+=back
+
+Required and isa are checked by the constructor only: the accessors cost
+no more than a hash lookup. For a method the class defines itself, C<has>
+only declares the attribute (without default): the method is its
+accessor. The constructor takes a list or a hash ref of attribute values.
 
 =cut
