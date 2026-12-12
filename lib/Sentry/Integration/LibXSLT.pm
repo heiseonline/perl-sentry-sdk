@@ -1,8 +1,6 @@
 package Sentry::Integration::LibXSLT;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
-
 use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(blessed);
 use Sentry::Internal::Integration::TemplateFrames
@@ -24,16 +22,18 @@ sub install ($self) {
       'XML::LibXSLT',
       'XML::LibXSLT',
       $method,
-      sub ($integration, $context, $orig, @args) {
-        my $instrumentation = $integration->instrumentation($context);
-        my $name
-          = guarded(sub { _name_of_source($instrumentation, $args[1]) })
-          // UNKNOWN_TEMPLATE;
-        my $stylesheet
-          = _in_stylesheet_span($instrumentation, 'template.parse', $name,
-            sub { $orig->(@args) });
-        $Name_of{$stylesheet} = $name if ref $stylesheet;
-        return $stylesheet;
+      {
+        before => sub ($integration, $context, $xslt, $source = undef, @) {
+          my $instrumentation = $integration->instrumentation($context);
+          return _start_stylesheet($instrumentation, 'template.parse',
+            _name_of_source($instrumentation, $source));
+        },
+        after => sub ($integration, $context, $state, $outcome) {
+          my $stylesheet = $outcome->value;
+          $Name_of{$stylesheet} = $state->{name}
+            if $outcome->has_returned && ref $stylesheet;
+        },
+        finally => \&_end_stylesheet,
       }
     );
   }
@@ -44,13 +44,16 @@ sub install ($self) {
       'XML::LibXSLT',
       'XML::LibXSLT::StylesheetWrapper',
       $method,
-      sub ($integration, $context, $orig, @args) {
-        return _in_stylesheet_span(
-          $integration->instrumentation($context),
-          RENDER_OP,
-          (ref $args[0] ? $Name_of{ $args[0] } : undef) // UNKNOWN_TEMPLATE,
-          sub { $orig->(@args) }
-        );
+      {
+        before => sub ($integration, $context, $stylesheet, @) {
+          return _start_stylesheet(
+            $integration->instrumentation($context),
+            RENDER_OP,
+            (ref $stylesheet ? $Name_of{$stylesheet} : undef)
+              // UNKNOWN_TEMPLATE
+          );
+        },
+        finally => \&_end_stylesheet,
       }
     );
   }
@@ -60,20 +63,25 @@ sub install ($self) {
 
 # Spans and errors of code called while transforming (e.g. functions
 # registered with register_function) belong to the stylesheet's span
-sub _in_stylesheet_span ($instrumentation, $op, $name, $code) {
-  my $parent = $instrumentation->parent_span or return $code->();
+sub _start_stylesheet ($instrumentation, $op, $name) {
+  return {
+    instrumentation => $instrumentation,
+    name            => $name,
+    span            =>
+      $instrumentation->start_active_span({ op => $op, description => $name }),
+  };
+}
 
-  return $instrumentation->in_active_child_span(
-    $parent,
-    { op => $op, description => $name },
-    sub ($) { $code->() }
-  );
+sub _end_stylesheet ($integration, $context, $state, $outcome) {
+  $state->{instrumentation}->end_span($state->{span}, $outcome);
+  return;
 }
 
 # A file name, or a document, whose URI is its location; libxml2 makes up
 # "unknown-<address>" for documents parsed from text
 sub _name_of_source ($instrumentation, $source) {
-  return $source          if defined $source && !ref $source;
+  return UNKNOWN_TEMPLATE if !defined $source;
+  return $source          if !ref $source;
   return UNKNOWN_TEMPLATE if !blessed $source || !$source->can('URI');
 
   my $uri = $source->URI;

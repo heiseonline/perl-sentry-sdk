@@ -1,8 +1,6 @@
 package Sentry::Integration::NetServer;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
-
 # The parent of a preforking Net::Server (e.g. Starman's master) serves no
 # requests: without this, what it logs would wait for its exit. Its loop
 # calls idle_loop_hook whenever a child reports or check_for_waiting
@@ -12,9 +10,11 @@ sub install ($self) {
     'Net::Server::PreForkSimple',
     'Net::Server::PreForkSimple',
     'idle_loop_hook',
-    sub ($integration, $context, $orig, @args) {
-      guarded(sub { $context->core->send_due });
-      return $orig->(@args);
+    {
+      before => sub ($integration, $context, @) {
+        $context->core->send_due;
+        return;
+      }
     }
   );
 
@@ -24,9 +24,11 @@ sub install ($self) {
     'Net::Server',
     'Net::Server',
     'pre_fork_hook',
-    sub ($integration, $context, $orig, @args) {
-      guarded(sub { $context->core->disconnect });
-      return $orig->(@args);
+    {
+      before => sub ($integration, $context, @) {
+        $context->core->disconnect;
+        return;
+      }
     }
   );
   return;

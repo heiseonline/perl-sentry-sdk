@@ -446,13 +446,20 @@ and [`Sentry::Instrumentation`](https://metacpan.org/pod/Sentry::Instrumentation
 [`Sentry::Instrumentation::Patcher`](https://metacpan.org/pod/Sentry::Instrumentation::Patcher);
 `Sentry::Client->update_callbacks` is gone.
 
+The SDK calls the patched method itself; the integration's code runs in
+phases before and after it, each guarded on its own, so that the
+application's exceptions pass untouched:
+
 ```perl
 use parent 'Sentry::Integration::Base';
 
 sub install ($self) {
-  $self->patch('Foo', 'Foo', 'fetch', sub ($integration, $orig, @args) {
-    $integration->instrumentation->add_breadcrumb({ message => 'fetch' });
-    return $orig->(@args);
+  $self->patch('Foo', 'Foo', 'fetch', {
+    before => sub ($integration, $context, @args) {
+      $integration->instrumentation($context)
+        ->add_breadcrumb({ message => 'fetch' });
+      return;
+    },
   });
 }
 ```

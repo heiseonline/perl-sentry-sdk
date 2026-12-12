@@ -1,12 +1,11 @@
 package Sentry::Integration::CacheMemcached;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
-
 use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port ttl);
-use Storable               ();
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Instrumentation::Local qw(local_value);
+use Storable                       ();
+use Sentry::Internal::JSON         qw(false true);
 
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
@@ -32,8 +31,7 @@ my %EXPIRES = map { $_ => 1 } qw(set add replace);
 # Memcached takes expiry times beyond 30 days as Unix time
 use constant _MAX_RELATIVE_EXPIRY => 30 * 24 * 60 * 60;
 
-# Set while an operation is recorded: get calls get_multi. Dynamically
-# scoped, so that it is reset however the operation ends.
+# Set while an operation is recorded: get calls get_multi
 our $In_operation;    ## no critic (Variables::ProhibitPackageVars)
 
 sub origin ($self) {'auto.cache.memcached'}
@@ -44,47 +42,61 @@ sub install ($self) {
       'Cache::Memcached',
       'Cache::Memcached',
       $method,
-      sub ($integration, $context, $orig, $memd, @args) {
-        return $orig->($memd, @args) if $In_operation;
-        local $In_operation = 1;    ## no critic (Variables::ProhibitLocalVars)
-        return $integration->_record($integration->instrumentation($context),
-          $method, $memd, \@args, sub ($span) { $orig->($memd, @args) });
+      {
+        before => sub ($integration, $context, $memd, @args) {
+          return if $In_operation;
+          return $integration->_start($integration->instrumentation($context),
+            $method, $memd, \@args);
+        },
+        after   => \&_record,
+        finally => sub ($integration, $context, $state, $outcome) {
+          $state->{instrumentation}->end_span($state->{span}, $outcome);
+        },
+
+        # Cache::Memcached returns one value in any context. Called in void
+        # context, its result still tells whether there was a hit or a write.
+        scalar_in_void => 1,
       }
     );
   }
   return;
 }
 
-sub _record ($self, $instrumentation, $method, $memd, $args, $call) {
-  my $span_context = guarded(sub {
-    _span_context($instrumentation->scrubber, $method, $memd, $args);
-  }) or return $call->(undef);
+sub _start ($self, $instrumentation, $method, $memd, $args) {
+  my $nested = local_value(\$In_operation, 1);
+  my $span_context
+    = _span_context($instrumentation->scrubber, $method, $memd, $args);
+  return {
+    instrumentation => $instrumentation,
+    method          => $method,
+    args            => $args,
+    key             => $span_context->{data}{'cache.key'},
+    nested          => $nested,
+    span            => $instrumentation->start_span($span_context),
+  };
+}
 
-  # Cache::Memcached returns one value in any context. Called in void
-  # context, its result still tells whether there was a hit or a write.
-  my $result = $instrumentation->in_span(
-    $span_context,
-    $call,
-    sub ($span, $error, @result) {
-      my $recorded = $span && $span->is_recording;
-      my %outcome
-        = defined $error ? () : _outcome($method, $args, $result[0], $recorded);
-      $instrumentation->set_attributes($span, \%outcome);
+sub _record ($self, $context, $state, $outcome) {
+  my ($instrumentation, $span, $method)
+    = $state->@{qw(instrumentation span method)};
+  my $recorded = $span && $span->is_recording;
+  my %outcome
+    = $outcome->has_returned
+    ? _outcome($method, $state->{args}, $outcome->value, $recorded)
+    : ();
+  $instrumentation->set_attributes($span, \%outcome);
 
-      $instrumentation->add_breadcrumb({
-        type     => 'query',
-        category => 'memcached',
-        message  =>
-          join(' ', $method, ($span_context->{data}{'cache.key'} // [])->@*),
-        data => {
-          map  { $_ => $outcome{$_} }
-          grep { exists $outcome{$_} } qw(cache.hit cache.write)
-        },
-      })
-        if $self->breadcrumbs;
-    }
-  );
-  return $result;
+  $instrumentation->add_breadcrumb({
+    type     => 'query',
+    category => 'memcached',
+    message  => join(' ', $method, ($state->{key} // [])->@*),
+    data     => {
+      map  { $_ => $outcome{$_} }
+      grep { exists $outcome{$_} } qw(cache.hit cache.write)
+    },
+  })
+    if $self->breadcrumbs;
+  return;
 }
 
 sub _span_context ($scrubber, $method, $memd, $args) {

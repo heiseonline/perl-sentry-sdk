@@ -1,7 +1,8 @@
 package Sentry::Integration::Coro;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Scope::Context ();
+use Sentry::Instrumentation ();
+use Sentry::Scope::Context  ();
 
 sub origin ($self) {'auto.function.coro'}
 
@@ -11,28 +12,31 @@ use constant _CREATORS => qw(async async_pool);
 
 sub install ($self) {
   my %options = (imported => 1, relocate_messages => 0);
-  $self->patch(Coro => 'Coro', $_, \&_with_own_scopes, %options) for _CREATORS;
   $self->patch(
     Coro => 'Coro',
-    'unblock_sub', \&_unblocked_in_own_scopes, %options
+    $_, { arguments => \&_with_own_scopes }, %options
+  ) for _CREATORS;
+  # Not phased: the callback it gets and the one it returns belong
+  # together, a failure between them would leave the application one of them
+  $self->patch(
+    Coro => 'Coro',
+    'unblock_sub', { around => \&_unblocked_in_own_scopes }, %options
   );
   $self->patch(
     Coro => 'Coro',
-    'new', \&_new_with_own_scopes, relocate_messages => 0
+    'new', { arguments => \&_new_with_own_scopes }, relocate_messages => 0
   );
   return;
 }
 
 # Coro checks its arguments itself: Coro->new without code is a valid
 # target of transfer
-sub _with_own_scopes ($integration, $context, $orig, @args) {
-  $args[0] = _in_own_scopes($args[0]) if @args;
-  return $orig->(@args);
+sub _with_own_scopes ($integration, $context, $state, @args) {
+  return @args ? (_in_own_scopes($args[0]), @args[1 .. $#args]) : ();
 }
 
-sub _new_with_own_scopes ($integration, $context, $orig, $class, @args) {
-  $args[0] = _in_own_scopes($args[0]) if @args;
-  return $orig->($class, @args);
+sub _new_with_own_scopes ($integration, $context, $state, $class, @args) {
+  return ($class, _with_own_scopes($integration, $context, $state, @args));
 }
 
 # The callback runs later in a pooled coro started by a scheduler coro of
@@ -41,7 +45,11 @@ sub _unblocked_in_own_scopes ($integration, $context, $orig, @args) {
   my ($cb) = @args;
   return $orig->(@args) if ref $cb ne 'CODE';
   my $unblocked = $orig->(sub ($job, @job_args) { $job->(@job_args) });
-  return sub { $unblocked->(_in_own_scopes($cb), @_) };
+  return sub {
+    $unblocked->(
+      Sentry::Instrumentation::guarded(sub { _in_own_scopes($cb) }) // $cb, @_
+    );
+  };
 }
 
 # A coro is a thread of its own, a unit of work with an isolation scope of

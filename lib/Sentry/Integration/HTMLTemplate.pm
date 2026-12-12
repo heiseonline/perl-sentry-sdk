@@ -1,7 +1,8 @@
 package Sentry::Integration::HTMLTemplate;
 use Sentry::Internal::Base 'Sentry::Internal::Integration::Template';
 
-use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation        qw(guarded);
+use Sentry::Instrumentation::Local qw(local_value);
 
 use Scalar::Util                                  qw(reftype);
 use Sentry::Internal::Integration::TemplateFrames qw(
@@ -38,19 +39,24 @@ sub install ($self) {
     'HTML::Template',
     'HTML::Template',
     'new',
-    sub ($integration, $context, $orig, @args) {
-      my $parse = $integration->fix_stacktrace
-        ? sub {
-          _in_template_frame(sub { $orig->(@args) }, @args[1 .. $#args]);
-        }
-        : sub { $orig->(@args) };
-      return $integration->in_template_span(
-        $integration->instrumentation($context),
-        $integration->described_span(
-          'template.parse', sub { _name_of_options(@args[1 .. $#args]) }
-        ),
-        $parse
-      );
+    {
+      # Escape hatch: an error of the template gets its frame before the
+      # die handler sees it again, and captures it if it ends the program;
+      # while perl unwinds is too late for that. See _in_template_frame.
+      around => sub ($integration, $context, $orig, @args) {
+        my $parse = $integration->fix_stacktrace
+          ? sub {
+            _in_template_frame(sub { $orig->(@args) }, @args[1 .. $#args]);
+          }
+          : sub { $orig->(@args) };
+        return $integration->in_template_span(
+          $integration->instrumentation($context),
+          $integration->described_span(
+            'template.parse', sub { _name_of_options(@args[1 .. $#args]) }
+          ),
+          $parse
+        );
+      },
     }
   );
 
@@ -58,18 +64,21 @@ sub install ($self) {
     'HTML::Template',
     'HTML::Template',
     'output',
-    sub ($integration, $context, $orig, $template, @args) {
-      my $is_row = $In_loop;
-      local $In_loop = 0;    ## no critic (Variables::ProhibitLocalVars)
-      return $orig->($template, @args) if $is_row;
-
-      return $integration->in_template_span(
-        $integration->instrumentation($context),
-        $integration->described_span(
-          RENDER_OP, sub { _name_of_template($template) }
-        ),
-        sub { $orig->($template, @args) }
-      );
+    {
+      before => sub ($integration, $context, $template, @) {
+        my $is_row = $In_loop;
+        my $state  = { row => local_value(\$In_loop, 0) };
+        return $state if $is_row;
+        $state->{template} = $integration->start_template(
+          $integration->instrumentation($context),
+          $integration->described_span(
+            RENDER_OP, sub { _name_of_template($template) }
+          )
+        );
+        return $state;
+      },
+      after   => \&_template_done,
+      finally => \&_end_template,
     }
   );
 
@@ -77,12 +86,39 @@ sub install ($self) {
     'HTML::Template',
     'HTML::Template::LOOP',
     'output',
-    sub ($integration, $context, $orig, @args) {
-      local $In_loop = 1;    ## no critic (Variables::ProhibitLocalVars)
-      return $orig->(@args);
+    {
+      before => sub ($integration, $context, @) { local_value(\$In_loop, 1) }
     }
   );
 
+  return;
+}
+
+# The template is no Perl code: the stack of an error in it (e.g. a syntax
+# error) ends in the code calling new(), the same for all templates. A frame
+# of the template, with the line where HTML::Template tells it, makes issues
+# group by template, as for Template Toolkit.
+sub _in_template_frame ($parse, @options) {
+  return try_catch(
+    $parse,
+    sub ($error) {
+      guarded(sub { _restore_throw($error, _options(@options)) })
+        if _is_template_error($error);
+      die $error;
+    }
+  );
+}
+
+# Of the template the call renders, if any
+sub _template_done ($integration, $context, $state, $outcome) {
+  $integration->template_done($context, $state->{template}, $outcome)
+    if $state->{template};
+  return;
+}
+
+sub _end_template ($integration, $context, $state, $outcome) {
+  $integration->end_template($context, $state->{template}, $outcome)
+    if $state->{template};
   return;
 }
 
@@ -105,21 +141,6 @@ sub _options (@options) {
 
 sub _name_of_options (@options) {
   return __PACKAGE__->template_name(_options(@options)->{filename});
-}
-
-# The template is no Perl code: the stack of an error in it (e.g. a syntax
-# error) ends in the code calling new(), the same for all templates. A frame
-# of the template, with the line where HTML::Template tells it, makes issues
-# group by template, as for Template Toolkit.
-sub _in_template_frame ($parse, @options) {
-  return try_catch(
-    $parse,
-    sub ($error) {
-      guarded(sub { _restore_throw($error, _options(@options)) })
-        if _is_template_error($error);
-      die $error;
-    }
-  );
 }
 
 # HTML::Template's own errors, not those of the application's code it

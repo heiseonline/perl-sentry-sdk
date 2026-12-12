@@ -1,7 +1,8 @@
 package Sentry::Integration::ArchiveZip;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Internal::SpanStatus ();
+use Sentry::Instrumentation::Local qw(local_value);
+use Sentry::Internal::SpanStatus   ();
 
 sub origin ($self) {'auto.file.archive_zip'}
 
@@ -36,19 +37,8 @@ sub install ($self) {
   my $archive = _ARCHIVE_METHODS;
   for my $method (sort keys $archive->%*) {
     my ($op, $file) = $archive->{$method}->@*;
-    $self->patch(
-      'Archive::Zip',
-      'Archive::Zip::Archive',
-      $method,
-      sub ($integration, $context, $orig, $zip, @args) {
-        return $integration->_in_operation(
-          $integration->instrumentation($context),
-          $op,
-          $file->($zip, @args),
-          sub { $orig->($zip, @args) }
-        );
-      }
-    );
+    $self->patch('Archive::Zip', 'Archive::Zip::Archive', $method,
+      _phases(sub ($zip, @args) { ($op, $file->($zip, @args)) }));
   }
 
   # Applications extracting member by member
@@ -56,35 +46,49 @@ sub install ($self) {
     'Archive::Zip',
     'Archive::Zip::Member',
     'extractToFileNamed',
-    sub ($integration, $context, $orig, $member, @args) {
-      return $integration->_in_operation(
-        $integration->instrumentation($context),
-        'file.zip.extract',
-        _name_argument($member, @args),
-        sub { $orig->($member, @args) }
-      );
-    }
+    _phases(
+      sub ($member, @args) {
+        ('file.zip.extract', _name_argument($member, @args));
+      }
+    )
   );
   return;
 }
 
-sub _in_operation ($self, $instrumentation, $op, $file, $code) {
-  return $code->() if $In_operation;
-  local $In_operation = 1;    ## no critic (Variables::ProhibitLocalVars)
-
-  # Each returns a single status code, in any context: called in scalar
-  # context, also when the application ignores it, the span gets it
-  my $name = $instrumentation->scrubber->file_name($file);
-  return scalar $instrumentation->in_span(
-    { op => $op, defined $name ? (description => $name) : () },
-    $code,
-    sub ($span, $error, $status = undef) {
+# $operation->(@args): the op and the file of the call. Each method returns
+# a single status code, in any context: called in scalar context, also when
+# the application ignores it, the span gets it.
+sub _phases ($operation) {
+  return {
+    before => sub ($integration, $context, @args) {
+      return if $In_operation;
+      my $nested          = local_value(\$In_operation, 1);
+      my $instrumentation = $integration->instrumentation($context);
+      my ($op, $file) = $operation->(@args);
+      my $name = $instrumentation->scrubber->file_name($file);
+      return {
+        instrumentation => $instrumentation,
+        file            => $file,
+        nested          => $nested,
+        span            => $instrumentation->start_span(
+          { op => $op, defined $name ? (description => $name) : () }
+        ),
+      };
+    },
+    after => sub ($integration, $context, $state, $outcome) {
+      my ($instrumentation, $span) = $state->@{qw(instrumentation span)};
       return if !$span;
+      my $status = $outcome->value;
       $span->set_status(Sentry::Internal::SpanStatus::ERROR)
         if defined $status && $status != _AZ_OK;
-      $instrumentation->set_attributes($span, _data($instrumentation, $file));
-    }
-  );
+      $instrumentation->set_attributes($span,
+        _data($instrumentation, $state->{file}));
+    },
+    finally => sub ($integration, $context, $state, $outcome) {
+      $state->{instrumentation}->end_span($state->{span}, $outcome);
+    },
+    scalar_in_void => 1,
+  };
 }
 
 # The path only with send_default_pii

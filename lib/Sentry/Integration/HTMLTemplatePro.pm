@@ -13,15 +13,12 @@ sub install ($self) {
     'HTML::Template::Pro',
     'HTML::Template::Pro',
     'output',
-    sub ($integration, $context, $orig, $template, @args) {
-      return $integration->in_template_span(
-        $integration->instrumentation($context),
-        $integration->described_span(
-          RENDER_OP, sub { _name_of_template($template) }
-        ),
-        sub { $orig->($template, @args) }
-      );
-    }
+    $self->template_phases(
+      sub ($integration, $template, @) {
+        $integration->described_span(RENDER_OP,
+          sub { _name_of_template($template) });
+      }
+    )
   );
 
   return;

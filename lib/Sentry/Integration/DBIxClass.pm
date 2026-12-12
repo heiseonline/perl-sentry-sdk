@@ -2,7 +2,6 @@ package Sentry::Integration::DBIxClass;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Scalar::Util                     qw(blessed);
-use Sentry::Instrumentation          qw(guarded);
 use Sentry::Instrumentation::Db      ();
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Integration::DBI         ();
@@ -43,13 +42,11 @@ sub install ($self) {
       'DBIx::Class::Storage::DBI',
       'DBIx::Class::Storage::DBI',
       $method,
-      sub ($integration, $context, $orig, $storage, @args) {
-        ## no critic (Variables::ProhibitLocalVars, Variables::ProhibitPackageVars)
-        local $Sentry::Integration::DBI::Context = guarded(sub {
-          $integration->_span_context_of($args[$SOURCE_INDEX{$method}]);
-        });
-        ## use critic
-        return $orig->($storage, @args);
+      {
+        before => sub ($integration, $context, $storage, @args) {
+          return Sentry::Integration::DBI->local_statement_context(
+            $integration->_span_context_of($args[$SOURCE_INDEX{$method}]));
+        },
       }
     );
   }
@@ -60,41 +57,56 @@ sub install ($self) {
     'DBIx::Class::Storage',
     'DBIx::Class::Storage',
     'txn_do',
-    sub ($integration, $context, $orig, $storage, @args) {
-      my $dbh = guarded(sub { _connected_dbh($storage) });
-      return $integration->instrumentation($context)->in_active_span(
-        {
-          op          => 'db.sql.transaction',
-          description => _code_name($args[0]) // 'txn_do',
-          data => { $dbh ? Sentry::Integration::DBI->handle_data($dbh) : () },
-        },
-        sub ($span) { $orig->($storage, @args) }
-      );
+    {
+      before => sub ($integration, $context, $storage, $code = undef, @) {
+        my $dbh = _connected_dbh($storage);
+        my $db  = $integration->instrumentation($context);
+        return {
+          db   => $db,
+          span => $db->start_active_span({
+            op          => 'db.sql.transaction',
+            description => _code_name($code) // 'txn_do',
+            data        =>
+              { $dbh ? Sentry::Integration::DBI->handle_data($dbh) : () },
+          }),
+        };
+      },
+      finally => sub ($integration, $context, $state, $outcome) {
+        $state->{db}->end_span($state->{span}, $outcome);
+      },
     }
   );
 
+  # Recorded like the statements, by the DBI integration
   for my $method (sort keys %SAVEPOINT_METHODS) {
     $self->patch(
       'DBIx::Class::Storage',
       'DBIx::Class::Storage',
       $method,
-      sub ($integration, $context, $orig, $storage, @args) {
-        my $code = sub { $orig->($storage, @args) };
+      {
+        before => sub ($integration, $context, $storage, $name = undef, @) {
+          my $dbi = $context->integration('Sentry::Integration::DBI');
+          my $dbh = _connected_dbh($storage);
+          return if !$dbi || !$dbh;
 
-        # Recorded like the statements, by the DBI integration
-        my $dbi = $context->integration('Sentry::Integration::DBI');
-        my $dbh = guarded(sub { _connected_dbh($storage) });
-        return $code->() if !$dbi || !$dbh;
-
-        my $operation = $SAVEPOINT_METHODS{$method}{operation};
-        my $name      = $args[0]
-          // guarded(sub { $SAVEPOINT_METHODS{$method}{name}->($storage) });
-        ## no critic (Variables::ProhibitLocalVars, Variables::ProhibitPackageVars)
-        local $Sentry::Integration::DBI::Context
-          = { origin => $integration->origin };
-        ## use critic
-        return $dbi->record_operation($context, $dbh, $operation, $code,
-          defined $name ? "$operation $name" : $operation);
+          my $operation = $SAVEPOINT_METHODS{$method}{operation};
+          $name //= $SAVEPOINT_METHODS{$method}{name}->($storage);
+          my $origin = Sentry::Integration::DBI->local_statement_context(
+            { origin => $integration->origin });
+          my $recorded
+            = $dbi->start_operation($context, $dbh, $operation,
+              defined $name ? "$operation $name" : $operation)
+            or return;
+          return { dbi => $dbi, recorded => $recorded, origin => $origin };
+        },
+        after => sub ($integration, $context, $state, $outcome) {
+          $state->{dbi}
+            ->operation_done($context, $state->{recorded}, $outcome);
+        },
+        finally => sub ($integration, $context, $state, $outcome) {
+          $state->{dbi}
+            ->end_operation($context, $state->{recorded}, $outcome);
+        },
       }
     );
   }
@@ -104,10 +116,10 @@ sub install ($self) {
 # DBIx::Class has no public API for these two: dbh connects (or pings)
 # when there is no connection, which must stay DBIx::Class's own decision
 # (txn_do retries a lost one), and the savepoint name of svp_begin without
-# name is made inside it. incompatibility checks the latter; _dbh is
-# only guarded: storages other than DBI's may lack it.
+# name is made inside it. incompatibility checks the latter; storages other
+# than DBI's may lack _dbh.
 sub _connected_dbh ($storage) {
-  return $storage->_dbh;
+  return $storage->can('_dbh') ? $storage->_dbh : undef;
 }
 
 sub _next_savepoint_name ($storage) {

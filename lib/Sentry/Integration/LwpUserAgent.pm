@@ -22,52 +22,65 @@ sub install ($self) {
     'LWP::UserAgent',
     'LWP::UserAgent',
     'simple_request',
-    sub ($integration, $context, $orig, $ua, $request, @args) {
-
-      my $http = $integration->instrumentation($context);
-      return $orig->($ua, $request, @args)
-        if $http->is_to_sentry($request->uri,
-          sub ($name) { $request->header($name) });
-
-      # One the SDK does not record (e.g. without method) is left to LWP
-      my $recorded
-        = Sentry::Instrumentation::guarded(
-          sub { $http->request($request->method, $request->uri->as_string) })
-        or return $orig->($ua, $request, @args);
-      return $http->in_span(
-        sub { $recorded->span_context },
-        sub ($span) {
-          $http->propagate_trace(
-            $span,
-            $request->uri->as_string,
-            sub (@args) { $request->header(@args) }
-          );
-          return $orig->($ua, $request, @args);
-        },
-        sub ($span, $error, $response = undef) {
-          my $status
-            = $response && !_is_internal($response) ? $response->code : undef;
-          $span->set_status(Sentry::Internal::SpanStatus::ERROR)
-            if $span && !$status;
-          $http->record_response(
-            $span,
-            $recorded,
-            status    => $status,
-            body_size => $status
-              && scalar $response->header('Content-Length'),
-            for_event => sub {
-              return (
-                request_headers  => _headers($request->headers),
-                response_headers => _headers($response->headers),
-                hint => { request => $request, response => $response },
-              );
-            },
-          );
-        }
-      );
+    {
+      before    => \&_start,
+      arguments => \&_with_trace_headers,
+      after     => \&_record,
+      finally   => sub ($integration, $context, $state, $outcome) {
+        $state->{http}->end_span($state->{span}, $outcome);
+      },
     }
   );
 
+  return;
+}
+
+sub _start ($integration, $context, $ua, $request, @) {
+  my $http = $integration->instrumentation($context);
+  return
+    if $http->is_to_sentry($request->uri,
+      sub ($name) { $request->header($name) });
+
+  # One the SDK does not record (e.g. without method) is left to LWP
+  my $recorded = $http->request($request->method, $request->uri->as_string)
+    or return;
+  return {
+    http     => $http,
+    request  => $request,
+    recorded => $recorded,
+    span     => $http->start_span(sub { $recorded->span_context }),
+  };
+}
+
+# The request goes as given, with the trace headers
+sub _with_trace_headers ($integration, $context, $state, @args) {
+  my $request = $state->{request};
+  $state->{http}->propagate_trace(
+    $state->{span},
+    $request->uri->as_string,
+    sub (@header) { $request->header(@header) }
+  );
+  return @args;
+}
+
+sub _record ($integration, $context, $state, $outcome) {
+  my ($http, $span, $request) = $state->@{qw(http span request)};
+  my $response = $outcome->value;
+  my $status = $response && !_is_internal($response) ? $response->code : undef;
+  $span->set_status(Sentry::Internal::SpanStatus::ERROR) if $span && !$status;
+  $http->record_response(
+    $span,
+    $state->{recorded},
+    status    => $status,
+    body_size => $status && scalar $response->header('Content-Length'),
+    for_event => sub {
+      return (
+        request_headers  => _headers($request->headers),
+        response_headers => _headers($response->headers),
+        hint             => { request => $request, response => $response },
+      );
+    },
+  );
   return;
 }
 

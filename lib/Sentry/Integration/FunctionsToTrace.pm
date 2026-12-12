@@ -4,6 +4,7 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::CallContext    ();
 use Sentry::Internal::Logger         qw(logger);
+use Sentry::Internal::Phases         ();
 use Sentry::Internal::Process        ();
 
 # The function specs of the option functions_to_trace, validated by
@@ -84,21 +85,26 @@ sub _wrap ($self, $package, $function) {
     return;
   }
 
+  my $phases = Sentry::Internal::Phases->new(
+    __PACKAGE__,
+    __PACKAGE__ . " $name",
+    {
+      before => sub ($integration, $context, @) {
+        _start($integration, $context, $name);
+      },
+      finally => \&_end,
+    }
+  );
   Sentry::Instrumentation::Patcher::around(
     $package, $function,
-    # No signature: @_ keeps aliasing the caller's arguments, which
-    # functions may change ($_[0] =~ s/...//)
-    sub {
-      my $orig        = shift;
+    # Not by patch: functions are wrapped whenever init names them, not
+    # once per process. The arguments stay aliased to the caller's, which
+    # functions may change ($_[0] =~ s/...//).
+    $phases->resolving_wrapper(sub {
       my $context     = Sentry::Internal::CallContext->current;
-      my $integration = $context->integration(__PACKAGE__);
-      my $spec        = $integration && $integration->_by_name->{$name};
-
-      my $instrumentation = $spec && $integration->instrumentation($context);
-      my $parent          = $instrumentation && $instrumentation->parent_span
-        or return $orig->(@_);
-      return _traced($instrumentation, $spec, $parent, $orig, \@_);
-    },
+      my $integration = $context->integration(__PACKAGE__) or return;
+      return ($integration, $context);
+    }),
     __PACKAGE__
   );
   $self->activate;
@@ -107,15 +113,25 @@ sub _wrap ($self, $package, $function) {
 
 # The span is the active one during the call, so that spans of what the
 # function calls (queries, requests, other traced functions) nest in it
-sub _traced ($instrumentation, $spec, $parent, $orig, $args) {
-  return $instrumentation->in_active_child_span(
-    $parent,
-    {
-      op          => $spec->{op}          // 'function',
-      description => $spec->{description} // $spec->{qualified_name},
-    },
-    sub ($) { $orig->($args->@*) }
-  );
+sub _start ($self, $context, $name) {
+  my $spec            = $self->_by_name->{$name} or return;
+  my $instrumentation = $self->instrumentation($context);
+  my $parent          = $instrumentation->parent_span or return;
+  return {
+    instrumentation => $instrumentation,
+    span            => $instrumentation->start_active_child_span(
+      $parent,
+      {
+        op          => $spec->{op}          // 'function',
+        description => $spec->{description} // $spec->{qualified_name},
+      }
+    ),
+  };
+}
+
+sub _end ($self, $context, $state, $outcome) {
+  $state->{instrumentation}->end_span($state->{span}, $outcome);
+  return;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

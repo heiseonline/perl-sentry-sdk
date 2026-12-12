@@ -19,32 +19,39 @@ sub install ($self) {
       'MIME::Lite',
       'MIME::Lite',
       "send_by_$transport",
-      sub ($integration, $context, $orig, $message, @args) {
-        return $integration->_send($integration->instrumentation($context),
-          $transport, sub { $orig->($message, @args) });
+      {
+        # The SMTP commands of the transport are children
+        before => sub ($integration, $context, @) {
+          my $instrumentation = $integration->instrumentation($context);
+          return {
+            instrumentation => $instrumentation,
+            transport       => $transport,
+            span            => $instrumentation->start_active_span(
+              { op => 'mail.send', description => $transport }
+            ),
+          };
+        },
+        after   => \&_record,
+        finally => sub ($integration, $context, $state, $outcome) {
+          $state->{instrumentation}->end_span($state->{span}, $outcome);
+        },
       }
     );
   }
   return;
 }
 
-sub _send ($self, $instrumentation, $transport, $send) {
-  # The SMTP commands of the transport are children
-  return $instrumentation->in_active_span(
-    { op => 'mail.send', description => $transport },
-    sub ($) { $send->() },
-    sub ($span, $error, $sent = undef, @) {
-      my $ok = !defined $error && $sent;
-      $span->set_status(Sentry::Internal::SpanStatus->from_failed(!$ok))
-        if $span;
-      $instrumentation->add_breadcrumb({
-        category => 'mail',
-        message  => "sent by $transport",
-        $ok ? () : (level => Sentry::Severity::ERROR),
-      })
-        if $self->breadcrumbs;
-    }
-  );
+sub _record ($self, $context, $state, $outcome) {
+  my ($instrumentation, $span) = $state->@{qw(instrumentation span)};
+  my $ok = $outcome->has_returned && $outcome->value;
+  $span->set_status(Sentry::Internal::SpanStatus->from_failed(!$ok)) if $span;
+  $instrumentation->add_breadcrumb({
+    category => 'mail',
+    message  => "sent by $state->{transport}",
+    $ok ? () : (level => Sentry::Severity::ERROR),
+  })
+    if $self->breadcrumbs;
+  return;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

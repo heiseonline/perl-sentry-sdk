@@ -21,6 +21,7 @@ use AnyEvent::HTTP;
 use File::Spec            ();
 use Fixture::AnyEventHTTP ();
 use Local::Event          qw(throw_frames);
+use Local::Capture        qw(stderr_of);
 use Local::HttpServer;
 use Local::Options qw(with_options);
 use Local::Recorded
@@ -30,6 +31,7 @@ use Scalar::Util                    qw(weaken);
 use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Integration::AnyEventHTTP;
+use Sentry::Internal::Phases ();
 use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
@@ -545,6 +547,23 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         []
       ];
     };
+  };
+
+  it 'ends the span of a request whose recording callback failed' => sub {
+    my $server = Local::HttpServer->start(OK);
+    my $status;
+    stderr_of {
+      Sentry::Internal::Phases->with_hook(
+        sub ($name, $phase) {
+          return $phase eq 'arguments' ? sub (@) { die "broken\n" } : undef;
+        },
+        sub { $status = fetch(GET => $server->url('/a')) }
+      );
+    };
+    $server->requests;
+
+    is_deeply [$status, [map { $_->[1] } spans($span)->@*]],
+      [200, ['GET ' . $server->url('/a')]];
   };
 
   it 'records nothing without the integration' => sub {

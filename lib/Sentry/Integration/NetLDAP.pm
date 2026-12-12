@@ -1,7 +1,6 @@
 package Sentry::Integration::NetLDAP;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
 use Scalar::Util qw(blessed);
@@ -36,48 +35,48 @@ sub install ($self) {
       'Net::LDAP',
       'Net::LDAP',
       $operation,
-      sub ($integration, $context, $orig, $ldap, @args) {
-        return $integration->_operation(
-          $integration->instrumentation($context),
-          $operation, $ldap, \@args, sub { $orig->($ldap, @args) });
+      {
+        before => sub ($integration, $context, $ldap, @args) {
+          return $integration->_start($integration->instrumentation($context),
+            $operation, $ldap, \@args);
+        },
+        after   => \&_record,
+        finally => sub ($integration, $context, $state, $outcome) {
+          $state->{db}->end_span($state->{span}, $outcome);
+        },
+
+        # The returned message tells the outcome, also when the application
+        # ignores it
+        scalar_in_void => 1,
       }
     );
   }
   return;
 }
 
-sub _operation ($self, $db, $operation, $ldap, $args, $code) {
-  my $request = guarded(sub { _describe($db, $operation, $ldap, $args) })
-    or return $code->();
+sub _start ($self, $db, $operation, $ldap, $args) {
+  my $request = _describe($db, $operation, $ldap, $args);
 
   # Asynchronous operations return before the server answered
-  return $code->() if $ldap->can('async') && $ldap->async;
+  return if $ldap->can('async') && $ldap->async;
+  return { db => $db, request => $request, span => $db->start_span($request) };
+}
 
-  # The returned message tells the outcome, also when the application
-  # ignores it (void context)
-  my $want   = wantarray;
-  my @result = $db->in_span(
-    $request,
-    sub ($span) { $code->() },
-    sub ($span, $error, $message = undef, @) {
-      _set_result($span, $message) if $span && !defined $error;
-      $db->add_query_source($span);
-      my %as_is = $request->{parameterized}->%*;
-      $db->add_breadcrumb({
-        type     => 'query',
-        category => 'ldap',
-        message  => $request->{data}{'db.query.text'}
-          // $as_is{'db.query.text'},
-        data          => { $request->{data}->%* },
-        parameterized => {
-          %as_is ? (message => $as_is{'db.query.text'}) : (),
-          data => \%as_is,
-        },
-      })
-        if $self->breadcrumbs;
-    }
-  );
-  return $want ? @result : $result[0];
+sub _record ($self, $context, $state, $outcome) {
+  my ($db, $span, $request) = $state->@{qw(db span request)};
+  _set_result($span, $outcome->value) if $span && $outcome->has_returned;
+  $db->add_query_source($span);
+  my %as_is = $request->{parameterized}->%*;
+  $db->add_breadcrumb({
+    type     => 'query',
+    category => 'ldap',
+    message  => $request->{data}{'db.query.text'} // $as_is{'db.query.text'},
+    data     => { $request->{data}->%* },
+    parameterized =>
+      { %as_is ? (message => $as_is{'db.query.text'}) : (), data => \%as_is, },
+  })
+    if $self->breadcrumbs;
+  return;
 }
 
 # Failed operations return a message with a result code (they die only on

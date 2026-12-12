@@ -5,9 +5,9 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 # the application's line, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-use Sentry::Instrumentation      ();
-use Sentry::Internal::HttpTiny   qw(is_internal_error);
-use Sentry::Internal::SpanStatus ();
+use Sentry::Instrumentation::Local qw(local_elements);
+use Sentry::Internal::HttpTiny     qw(is_internal_error);
+use Sentry::Internal::SpanStatus   ();
 
 sub origin ($self) {'auto.http.http_tiny'}
 
@@ -22,78 +22,92 @@ sub install ($self) {
 
   # Every method sending a request (get, post, mirror, post_form, ...) calls
   # request(), which follows redirects itself: one span, as the application
-  # sees it
+  # sees it. It returns one response in any context: called for it in void
+  # context, too, the SDK gets it.
   $self->patch(
     'HTTP::Tiny',
     'HTTP::Tiny',
     'request',
-    sub ($integration, $context, $orig, $http, @args) {
-      my ($method, $url, @options) = @args;
-      my $options = $options[0];
-
-      # Wrong arguments croak in HTTP::Tiny, as without the SDK
-      my $http_client = $integration->instrumentation($context);
-      my $headers     = ref $options eq 'HASH' ? $options->{headers} : undef;
-      return $orig->($http, @args)
-        if $http_client->is_to_sentry($url,
-          ref $headers eq 'HASH' ? $headers : undef);
-      my $request
-        = (@options ? @options == 1 && ref $options eq 'HASH' : @args == 2)
-        && Sentry::Instrumentation::guarded(
-          sub { $http_client->request($method, $url) })
-        or return $orig->($http, @args);
-
-      # HTTP::Tiny keeps state in the options, and the trace headers go into
-      # them: a copy, the application's hash stays as it is
-      my $copy = { ($options // {})->%* };
-
-      # request() returns one response in any context: called for it in
-      # void context, too, the SDK gets it
-      return scalar $http_client->in_span(
-        sub { $request->span_context },
-        sub ($span) {
-          local $Request = {    ## no critic (Variables::ProhibitLocalVars)
-            span    => $span,
-            headers => $copy->{headers},
-            http    => $http_client,
-          };
-          return $orig->($http, $method, $url, $copy);
-        },
-        sub ($span, $error, $response = undef) {
-          _record(
-            $http_client,
-            $span, $request,
-            $response,
-            sub { {
-              method  => $method,
-              url     => $url,
-              headers => _headers($http, $options),
-            } }
-          );
-        }
-      );
+    {
+      before         => \&_start_request,
+      arguments      => \&_with_copied_options,
+      after          => \&_record_request,
+      finally        => \&_end_request,
+      scalar_in_void => 1,
     }
   );
 
   # Each request of the redirect chain, to which the trace headers go only
   # if its URL matches trace_propagation_targets
-  $self->patch(
-    'HTTP::Tiny',
-    'HTTP::Tiny',
-    '_request',
-    sub ($integration, $context, $orig, @args) {
-      my ($http, $method, $url, $options, @rest) = @args;
-      return $orig->(@args) if !$Request || ref $options ne 'HASH';
-
-      my $headers
-        = Sentry::Instrumentation::guarded(sub { _trace_headers($http, $url) })
-        // $options->{headers};
-      local $options->{headers} = $headers;    ## no critic (Variables::ProhibitLocalVars)
-      return $orig->($http, $method, $url, $options, @rest);
-    }
-  );
+  $self->patch('HTTP::Tiny', 'HTTP::Tiny', '_request',
+    { before => \&_with_trace_headers });
 
   return;
+}
+
+# Wrong arguments croak in HTTP::Tiny, as without the SDK
+sub _start_request ($integration, $context, $http, @args) {
+  my ($method, $url, @options) = @args;
+  my $options = $options[0];
+
+  my $http_client = $integration->instrumentation($context);
+  my $headers     = ref $options eq 'HASH' ? $options->{headers} : undef;
+  return
+    if $http_client->is_to_sentry($url,
+      ref $headers eq 'HASH' ? $headers : undef);
+  return if !(@options ? @options == 1 && ref $options eq 'HASH' : @args == 2);
+  my $request = $http_client->request($method, $url) or return;
+
+  # HTTP::Tiny keeps state in the options, and the trace headers go into
+  # them: a copy, the application's hash stays as it is
+  my $copy  = { ($options // {})->%* };
+  my $span  = $http_client->start_span(sub { $request->span_context });
+  my $state = {
+    tiny    => $http,
+    http    => $http_client,
+    request => $request,
+    span    => $span,
+    options => $options,
+    copy    => $copy,
+    headers => $copy->{headers},
+    method  => $method,
+    url     => $url,
+    outer   => $Request,
+  };
+
+  # Until finally, which runs however the call ends
+  return $Request = $state;
+}
+
+sub _with_copied_options ($integration, $context, $state, $http, @) {
+  return ($http, $state->{method}, $state->{url}, $state->{copy});
+}
+
+sub _record_request ($integration, $context, $state, $outcome) {
+  _record(
+    $state->{http},
+    $state->{span},
+    $state->{request},
+    $outcome->value,
+    sub { {
+      method  => $state->{method},
+      url     => $state->{url},
+      headers => _headers($state->{tiny}, $state->{options}),
+    } }
+  );
+  return;
+}
+
+sub _end_request ($integration, $context, $state, $outcome) {
+  $Request = $state->{outer};
+  $state->{http}->end_span($state->{span}, $outcome);
+  return;
+}
+
+sub _with_trace_headers ($integration, $context, $http, $method, $url,
+  $options = undef, @) {
+  return if !$Request || ref $options ne 'HASH';
+  return local_elements($options, headers => _trace_headers($http, $url));
 }
 
 sub incompatibility ($self, $module) {

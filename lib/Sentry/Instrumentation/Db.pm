@@ -107,13 +107,16 @@ Sentry::Instrumentation::Db - What database integrations record
 
   sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 
-  # In a wrapper, see Sentry::Integration::Base's patch
-  my $db = $integration->instrumentation($context);
-  $db->in_span(
-    { op => 'db', description => $sql, data => { 'db.query.text' => $sql } },
-    sub ($span) { $orig->(...) },
-    sub ($span, $error, @result) { $db->add_query_source($span) },
-  );
+  # In the phases of Sentry::Integration::Base's patch
+  before => sub ($integration, $context, $dbh, $sql, @) {
+    return $integration->instrumentation($context)->start_span(
+      { op => 'db', description => $sql, data => { 'db.query.text' => $sql } });
+  },
+  finally => sub ($integration, $context, $span, $outcome) {
+    my $db = $integration->instrumentation($context);
+    $db->add_query_source($span);
+    $db->end_span($span, $outcome);
+  },
 
 =head1 DESCRIPTION
 

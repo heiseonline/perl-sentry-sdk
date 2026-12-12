@@ -38,12 +38,14 @@ use Sentry::Transport::Memory;
       'My::Store',
       'My::Store',
       'fetch',
-      sub ($integration, $context, $orig, $class, $key) {
-        $integration->instrumentation($context)->add_breadcrumb({
-          category => 'store',
-          message  => $context->options->send_default_pii ? $key : 'a key',
-        });
-        return $orig->($class, $key);
+      {
+        before => sub ($integration, $context, $class, $key) {
+          $integration->instrumentation($context)->add_breadcrumb({
+            category => 'store',
+            message  => $context->options->send_default_pii ? $key : 'a key',
+          });
+          return;
+        }
       }
     );
   }

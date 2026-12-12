@@ -4,6 +4,7 @@ use Local::Spec;
 use Local::NeedsMojolicious;
 
 use Fixture::MojoUserAgent ();
+use Local::Capture         qw(stderr_of);
 use Local::Event           qw(throw_frames);
 use Local::HttpStatus      qw(HTTP_CREATED);
 use Local::Match           qw(is_matching timestamp);
@@ -20,6 +21,7 @@ use Sentry::Scope;
 use Sentry::Integration::MojoUserAgent;
 use Sentry::Transport::Memory;
 use Sentry::Instrumentation::Patcher ();
+use Sentry::Internal::Phases         ();
 use Sentry::Internal::Process        ();
 
 # The breadcrumb of a request to the application's own server (relative)
@@ -283,6 +285,24 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
         ],
         [[http_crumb()], []];
     };
+  };
+
+  it 'ends the span of a non-blocking request whose callback failed' => sub {
+    my $called;
+    stderr_of {
+      Sentry::Internal::Phases->with_hook(
+        sub ($name, $phase) {
+          return $phase eq 'arguments' ? sub (@) { die "broken\n" } : undef;
+        },
+        sub {
+          $ua->get('/created' => sub (@) { $called = 1; Mojo::IOLoop->stop });
+        }
+      );
+    };
+    Mojo::IOLoop->start;
+
+    is_deeply [$called, [map { $_->{name} } children($span)->@*]],
+      [1, ['GET /created']];
   };
 
   it 'adds the trace headers, keeping baggage of others' => sub {

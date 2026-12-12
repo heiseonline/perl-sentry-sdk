@@ -42,10 +42,20 @@ use constant _BINDS_ITSELF =>
 # the application set, as without the SDK
 fieldhash my %Original;
 
+# The phases of the wrappers: callbacks bound on their way in, and those
+# returned replaced by the application's again
+use constant {
+  _BOUND   => { arguments => \&_with_bound_callbacks },
+  _WATCHER => { arguments => \&_with_bound_watcher },
+  _LAST    => { arguments => \&_with_bound_last },
+  _KEPT    =>
+    { arguments => \&_with_kept_callbacks, result => \&_originals_returned },
+};
+
 sub install ($self) {
-  my $bound = \&_with_bound_callbacks;
-  my $kept  = \&_with_kept_callbacks;
-  my $watch = \&_with_bound_watcher;
+  my $bound = _BOUND;
+  my $kept  = _KEPT;
+  my $watch = _WATCHER;
 
   # Callbacks other code calls later, from whatever watcher fires then:
   # postponed ones from the first postponer's timer, condvar callbacks from
@@ -60,10 +70,11 @@ sub install ($self) {
   # A handle reads with one watcher, started by the first read: the
   # callbacks of later reads run in the scopes they were registered in, not
   # in those of the first
-  $self->patch('AnyEvent::Handle', 'AnyEvent::Handle', new => \&_new_handle);
+  $self->patch('AnyEvent::Handle', 'AnyEvent::Handle',
+    new => { arguments => \&_new_handle });
   $self->patch('AnyEvent::Handle', 'AnyEvent::Handle', $_, $kept)
     for _HANDLE_SETTERS;
-  $self->patch('AnyEvent::Handle', 'AnyEvent::Handle', $_, \&_with_bound_last)
+  $self->patch('AnyEvent::Handle', 'AnyEvent::Handle', $_, _LAST)
     for qw(push_read unshift_read);
 
   Sentry::Instrumentation::Patcher::when_loaded(
@@ -135,8 +146,7 @@ sub _patch_methods ($self) {
     my $name = "AnyEvent::$method";
     $self->patch(
       AnyEvent => 'AnyEvent',
-      $method,
-      $method eq 'condvar' ? \&_with_kept_callbacks : \&_with_bound_watcher
+      $method, $method eq 'condvar' ? _KEPT : _WATCHER
     );
     $Wrapper{$name} = \&{$name};
   }
@@ -150,15 +160,9 @@ sub _patch_backend ($self) {
   AnyEvent->condvar;
 
   # Hot, and C code with EV: its messages need no relocating
-  $self->patch(
-    AnyEvent => 'AE',
-    $_, \&_with_bound_watcher, relocate_messages => 0
-  ) for _WATCHERS;
-  $self->patch(
-    AnyEvent          => 'AE',
-    cv                => \&_with_kept_callbacks,
-    relocate_messages => 0
-  );
+  $self->patch(AnyEvent => 'AE', $_, _WATCHER, relocate_messages => 0)
+    for _WATCHERS;
+  $self->patch(AnyEvent => 'AE', cv => _KEPT, relocate_messages => 0);
   return;
 }
 
@@ -168,13 +172,12 @@ sub _restore_wrappers () {
   return;
 }
 
-sub _with_bound_callbacks ($integration, $context, $orig, @args) {
-  return $orig->(map { _bind($_) } @args);
+sub _with_bound_callbacks ($integration, $context, $state, @args) {
+  return map { _bind($_) } @args;
 }
 
-sub _with_bound_watcher ($integration, $context, $orig, @args) {
-  return $orig->(@args) if _registered_by_anyevent();
-  return $orig->(map { _bind($_) } @args);
+sub _with_bound_watcher ($integration, $context, $state, @args) {
+  return _registered_by_anyevent() ? @args : map { _bind($_) } @args;
 }
 
 # Whether the caller of the wrapped function, past the SDK's wrappers, is
@@ -184,6 +187,7 @@ sub _registered_by_anyevent () {
   while (my ($package, $file) = caller $level++) {
     next
       if $file eq __FILE__
+      || $file eq $INC{'Sentry/Internal/Phases.pm'}
       || $file eq $INC{'Sentry/Integration/Base.pm'}
       || Sentry::Instrumentation::Patcher::is_wrapper_file($file);
     return $package =~ _BINDS_ITSELF;
@@ -191,24 +195,23 @@ sub _registered_by_anyevent () {
   return !!0;
 }
 
-sub _with_bound_last ($integration, $context, $orig, @args) {
+sub _with_bound_last ($integration, $context, $state, @args) {
   $args[-1] = _bind($args[-1]) if @args > 1;
-  return $orig->(@args);
+  return @args;
 }
 
-sub _with_kept_callbacks ($integration, $context, $orig, @args) {
-  my @bound = map { _bind_kept($_) } @args;
-  return
-    wantarray
-    ? map { _original($_) } $orig->(@bound)
-    : _original(scalar $orig->(@bound));
+sub _with_kept_callbacks ($integration, $context, $state, @args) {
+  return map { _bind_kept($_) } @args;
+}
+
+sub _originals_returned ($integration, $context, $state, $outcome) {
+  return map { _original($_) } $outcome->result;
 }
 
 # AnyEvent::Handle->new(on_read => $cb, connect => [...], ...)
-sub _new_handle ($integration, $context, $orig, $class, @args) {
-  return $orig->($class, @args) if @args % 2;
-  return $orig->($class,
-    pairmap { ($a, $a =~ /\Aon_/ ? _bind_kept($b) : $b) } @args);
+sub _new_handle ($integration, $context, $state, $class, @args) {
+  return ($class, @args) if @args % 2;
+  return ($class, pairmap { ($a, $a =~ /\Aon_/ ? _bind_kept($b) : $b) } @args);
 }
 
 sub _bind ($cb) {

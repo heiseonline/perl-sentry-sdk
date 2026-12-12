@@ -1,7 +1,6 @@
 package Sentry::Integration::MojoUserAgent;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Internal::Guard      ();
 use Sentry::Instrumentation      qw(guarded);
 use Sentry::Scope                ();
 use Sentry::Internal::SpanStatus ();
@@ -11,38 +10,58 @@ sub origin ($self) {'auto.http.mojo_useragent'}
 sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
 
 sub install ($self) {
+
+  # Blocking, start() returns the transaction (that of the last redirect)
+  # once the response arrived: in void context, too, the SDK gets it
   $self->patch(
     'Mojo::UserAgent',
     'Mojo::UserAgent',
     'start',
-    sub ($integration, $context, $orig, $ua, $tx, $cb = undef) {
-
-      my $http = $integration->instrumentation($context);
-      return $orig->($ua, $tx, $cb)
-        if $http->is_to_sentry($tx->req->url->to_abs,
-          sub ($name) { $tx->req->headers->header($name) });
-
-      my $on_response = guarded(sub { _start($http, $tx, !!$cb) }) // sub { };
-
-      # Non-blocking: start() returns right away, the response arrives later.
-      # The caller's callback must run even if recording fails, or promises
-      # and event loops waiting for it would hang.
-      return $orig->(
-        $ua, $tx,
-        sub ($ua, $tx) {
-          guarded(sub { $on_response->($tx) });
-          $cb->($ua, $tx);
-        }
-      ) if $cb;
-
-      # The response has arrived when start() returns, unless it died
-      my $result = Sentry::Internal::Guard->call(sub { $orig->($ua, $tx) },
-        sub ($failed, $) { $on_response->($tx, $failed) });
-      guarded(sub { $on_response->($result) });
-      return $result;
+    {
+      before         => \&_start_request,
+      arguments      => \&_with_recording_callback,
+      after          => \&_record_blocking,
+      scalar_in_void => 1,
     }
   );
 
+  return;
+}
+
+sub _start_request ($integration, $context, $ua, $tx, $cb = undef, @) {
+  my $http = $integration->instrumentation($context);
+  return
+    if $http->is_to_sentry($tx->req->url->to_abs,
+      sub ($name) { $tx->req->headers->header($name) });
+  my ($on_response, $span) = _start($http, $tx, !!$cb);
+  return { tx => $tx, cb => $cb, on_response => $on_response, span => $span };
+}
+
+# Non-blocking: start() returns right away, the response arrives later. The
+# caller's callback must run even if recording fails, or promises and
+# event loops waiting for it would hang.
+sub _with_recording_callback ($integration, $context, $state, @args) {
+  my ($on_response, $cb) = $state->@{qw(on_response cb)};
+  return @args if !$cb;
+  return (
+    @args[0, 1],
+    sub ($ua, $tx) {
+      guarded(sub { $on_response->($tx) });
+      $cb->($ua, $tx);
+    }
+  );
+}
+
+# Blocking: the response has arrived when start() returns, unless it died
+sub _record_blocking ($integration, $context, $state, $outcome) {
+
+  # Sent without the SDK's callback, which would have ended the span
+  if ($state->{cb}) {
+    $state->{span}->end if $state->{span} && !$outcome->has_replaced_arguments;
+    return;
+  }
+  if ($outcome->has_returned) { $state->{on_response}->($outcome->value) }
+  else { $state->{on_response}->($state->{tx}, $outcome->has_failed) }
   return;
 }
 
@@ -59,7 +78,7 @@ sub incompatibility ($self, $module) {
   return Sentry::Integration::Base::missing_api(_USED_API);
 }
 
-# Starts the span and returns the code recording the response
+# Starts the span; returns the code recording the response, and the span
 sub _start ($http, $tx, $asynchronous) {
 
   # Callbacks of non-blocking requests may run in other scopes: the
@@ -79,7 +98,7 @@ sub _start ($http, $tx, $asynchronous) {
     sub (@args) { $req->headers->header(@args) }
   );
 
-  return sub ($tx, $died = !!0) {
+  my $record = sub ($tx, $died = !!0) {
     my $status = $tx->res->code;
     $span->set_status(Sentry::Internal::SpanStatus::ERROR)
       if $span && ($died || (!$status && $tx->error));
@@ -103,6 +122,7 @@ sub _start ($http, $tx, $asynchronous) {
     );
     $span->end if $span;
   };
+  return ($record, $span);
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

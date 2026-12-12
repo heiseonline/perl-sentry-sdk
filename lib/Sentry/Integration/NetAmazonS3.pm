@@ -69,49 +69,48 @@ use constant _OPS => {
 sub install ($self) {
 
   # Every request of both APIs, Net::Amazon::S3 with its buckets and
-  # Net::Amazon::S3::Client, is an operation performed here
+  # Net::Amazon::S3::Client, is an operation performed here. The HTTP
+  # request (LWP::UserAgent's span) is a child.
   $self->patch(
     'Net::Amazon::S3',
     'Net::Amazon::S3',
     '_perform_operation',
-    sub ($integration, $context, $orig, @args) {
-      my ($s3, $operation, @params) = @args;
-      return $orig->(@args) if @params % 2;
-      my %params = @params;
-
-      my $instrumentation = $integration->instrumentation($context);
-      my $parent          = $instrumentation->parent_span;
-      my $span_context
-        = $parent
-        && guarded(
-          sub { _span_context($instrumentation, $operation, \%params) })
-        or return $orig->($s3, $operation, %params);
-
-      # The error handler decides whether a failed request dies or returns
-      # false: the response is recorded before it does
-      my $span;
-      my $handler = $params{error_handler} // $s3->error_handler;
-      $params{error_handler}
-        = Sentry::Internal::Integration::NetAmazonS3::Recorder->new(
-          handler     => $handler,
-          on_response => sub ($response) {
-            guarded(sub { _record($instrumentation, $span, $response) });
-          },
-        );
-
-      # The HTTP request (LWP::UserAgent's span) is a child
-      return $instrumentation->in_active_child_span(
-        $parent,
-        $span_context,
-        sub ($operation_span) {
-          $span = $operation_span;
-          return $orig->($s3, $operation, %params);
+    {
+      before =>
+        sub ($integration, $context, $s3, $operation = undef, @params) {
+          return if @params % 2;
+          my $instrumentation = $integration->instrumentation($context);
+          my $parent          = $instrumentation->parent_span or return;
+          return {
+            instrumentation => $instrumentation,
+            span            => $instrumentation->start_active_child_span(
+              $parent, _span_context($instrumentation, $operation, {@params})
+            ),
+          };
         },
-      );
+      arguments => \&_with_recorder,
+      finally   => sub ($integration, $context, $state, $outcome) {
+        $state->{instrumentation}->end_span($state->{span}, $outcome);
+      },
     }
   );
 
   return;
+}
+
+# The error handler decides whether a failed request dies or returns
+# false: the response is recorded before it does, by code Net::Amazon::S3
+# calls, outside of the phases
+sub _with_recorder ($integration, $context, $state, $s3, $operation, %params) {
+  my ($instrumentation, $span) = $state->@{qw(instrumentation span)};
+  $params{error_handler}
+    = Sentry::Internal::Integration::NetAmazonS3::Recorder->new(
+      handler     => $params{error_handler} // $s3->error_handler,
+      on_response => sub ($response) {
+        guarded(sub { _record($instrumentation, $span, $response) });
+      },
+    );
+  return ($s3, $operation, %params);
 }
 
 sub incompatibility ($self, $module) {

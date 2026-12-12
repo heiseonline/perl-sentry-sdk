@@ -1,6 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Fixture::HTMLTemplate ();
+use Local::Capture        qw(capture);
 use Local::Event          qw(throw_frames throw_frame);
 use Local::Spec;
 
@@ -325,6 +326,24 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
 
     is_deeply [$template->output, scalar $sentry->envelopes->@*],
       ['<h1>Hi</h1><p>x</p>', 0];
+  };
+};
+
+# A program whose template fails to parse and which catches nothing: the
+# die handler captures the error while it is thrown, which must already
+# have the frame of the template (see the escape hatch of new)
+describe 'A syntax error in a template ending the program' => sub {
+  it 'is captured with the frame of the template' => sub {
+    my ($stdout) = capture {
+      system $^X, (map {"-I$_"} grep { !ref } @INC), '-MLocal::EventsAtExit',
+        '-e', 'use HTML::Template; HTML::Template->new(filename => shift)',
+        "$path/syntax.tmpl";
+    };
+    my ($event)
+      = map { Sentry::Internal::JSON::decode_json($_) }
+      grep {/\A\{/} split /\n/, $stdout;
+
+    is_deeply [map { $_->{frame} } $event->{exceptions}->@*], [':2'];
   };
 };
 

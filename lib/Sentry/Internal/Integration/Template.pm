@@ -1,7 +1,8 @@
 package Sentry::Internal::Integration::Template;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation                       qw(guarded);
+use Sentry::Instrumentation                       ();
+use Sentry::Instrumentation::Local                qw(local_value);
 use Sentry::Internal::Integration::TemplateFrames qw(INLINE_TEMPLATE);
 use Sentry::Internal::SpanStatus                  ();
 use Sentry::Internal::Transport::ClientReports    qw(IGNORED);
@@ -37,16 +38,44 @@ sub template_name ($class, $filename) {
 
 # A span context naming the template only if the span is recorded:
 # $describe digs the name out of the engine's object
+# A template that cannot be named still gets its span
 sub described_span ($class, $op, $describe) {
-  return sub { +{ op => $op, description => guarded($describe) } };
+  return sub {
+    +{ op => $op,
+      description => Sentry::Instrumentation::guarded($describe) };
+  };
 }
 
-# Renders in a span of the template, active so that spans and errors of
-# the code it calls (e.g. code refs in parameters, nested templates)
-# belong to it. $instrumentation is the integration's for the call, the
-# other arguments as for Sentry::Instrumentation's in_span.
-sub in_template_span ($self, $instrumentation, $span_context, $code,
-  $on_finish = undef) {
+# For the phases of a wrapper rendering a template (see
+# Sentry::Integration::Base's patch): the state of the call, with the span
+# of the template, active so that spans and errors of the code it calls
+# (e.g. code refs in parameters, nested templates) belong to it. The
+# phases after and finally are template_done and end_template.
+sub start_template ($self, $instrumentation, $span_context) {
+  my %state = (instrumentation => $instrumentation);
+  return \%state if !$instrumentation->tracing;
+  $state{included}  = $In_template;
+  $state{rendering} = local_value(\$In_template, 1);
+  $state{span}      = $instrumentation->start_active_span($span_context);
+  return \%state;
+}
+
+sub template_done ($self, $context, $state, $outcome) {
+  $self->_drop_if_quick($state->{span})
+    if $state->{included} && $state->{span} && $outcome->has_returned;
+  return;
+}
+
+sub end_template ($self, $context, $state, $outcome) {
+  $state->{instrumentation}->end_span($state->{span}, $outcome);
+  return;
+}
+
+# Like start_template and the phases after it, around $code, for the
+# wrapper that cannot be phased (HTML::Template's new). $instrumentation
+# is the integration's for the call, the other arguments as for
+# Sentry::Instrumentation's in_span.
+sub in_template_span ($self, $instrumentation, $span_context, $code) {
   return $code->(undef) if !$instrumentation->tracing;
 
   my $is_included = $In_template;
@@ -63,11 +92,25 @@ sub in_template_span ($self, $instrumentation, $span_context, $code,
       $returned = !!1;
       return $want ? @result : $result[0];
     },
-    sub ($span, $error, @result) {
-      $on_finish->($span, $error, @result) if $on_finish;
+    sub ($span, $error, @) {
       $self->_drop_if_quick($span) if $is_included && $returned && $span;
     }
   );
+}
+
+# The phases of a wrapper that only renders a template in its span,
+# described by $span_context_of->($integration, @args)
+sub template_phases ($class, $span_context_of) {
+  return {
+    before => sub ($integration, $context, @args) {
+      return $integration->start_template(
+        $integration->instrumentation($context),
+        $span_context_of->($integration, @args)
+      );
+    },
+    after   => \&template_done,
+    finally => \&end_template,
+  };
 }
 
 # Counted as the spans ignore_spans drops: the client report reason

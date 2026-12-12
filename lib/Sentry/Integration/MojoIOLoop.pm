@@ -13,6 +13,7 @@ use Sentry::Internal::Guard                ();
 use Sentry::Internal::Unhandled            ();
 use Sentry::Internal::Stacktrace::Registry ();
 use Sentry::Internal::Transport::Protocol  ();
+use Sentry::Instrumentation::Local         qw(local_value);
 use Sentry::Instrumentation::Patcher       ();
 use Sentry::Internal::CallContext          ();
 use Sentry::Internal::Logger               ();
@@ -77,20 +78,21 @@ sub process_event ($self, $event, $hint, $client) {
 }
 
 sub install ($self) {
-  $self->_patch_all('Mojo::Promise', \&_with_bound_callbacks,
+  $self->_patch_all('Mojo::Promise', { arguments => \&_with_bound_callbacks },
     [_PROMISE_METHODS]);
 
   # A promise settles through a next tick (or a timer) of its own, whose
   # callback only calls those registered with then etc., bound already
   $self->_patch_all(
     $_->[0],
-    \&_with_bound_loop_callbacks,
+    { arguments => \&_with_bound_loop_callbacks },
     [$_->@[1 .. $_->$#*]],
     records => \&_is_not_from_promise
   ) for _LOOP_METHODS;
 
   # Private, but shared by run and run_p in Mojolicious 8 and 9
-  $self->_patch_all('Mojo::IOLoop::Subprocess', \&_traced_subprocess,
+  $self->_patch_all('Mojo::IOLoop::Subprocess',
+    { before => \&_forking, arguments => \&_traced_subprocess },
     ['_start']);
 
   return;
@@ -98,10 +100,10 @@ sub install ($self) {
 
 # Promises can be awaited since Mojolicious 9: then AWAIT_ON_READY must be
 # there, otherwise it need not
-sub _patch_all ($self, $package, $wrapper, $methods, %options) {
+sub _patch_all ($self, $package, $phases, $methods, %options) {
   Sentry::Instrumentation::Patcher::when_loaded(
     $package => sub {
-      $self->patch($package, $package, $_, $wrapper, %options)
+      $self->patch($package, $package, $_, $phases, %options)
         for grep { $_ ne 'AWAIT_ON_READY' || $package->can('AWAIT_GET') }
         $methods->@*;
     }
@@ -131,10 +133,15 @@ sub incompatibility ($self, $module) {
     (_USED_API->{$module} // [])->@*);
 }
 
-sub _traced_subprocess ($integration, $context, $orig, $subprocess, $child,
-  $parent) {
-  local $Forking = Sentry::Internal::Process->id;    ## no critic (Variables::ProhibitLocalVars)
-  return $orig->(
+# The fork happens in the call: the child never returns from it, so it keeps
+# the value
+sub _forking ($integration, $context, @) {
+  return local_value(\$Forking, Sentry::Internal::Process->id);
+}
+
+sub _traced_subprocess ($integration, $context, $forking, $subprocess, $child,
+  $parent, @rest) {
+  return (
     $subprocess,
     _in_child(
       $child,
@@ -143,22 +150,21 @@ sub _traced_subprocess ($integration, $context, $orig, $subprocess, $child,
     $integration->_bind_loop_callback(
       $subprocess->ioloop,
       _subprocess_span($integration->instrumentation($context), $parent)
-    )
+    ),
+    @rest
   );
 }
 
-sub _with_bound_callbacks ($integration, $context, $orig, $invocant, @args) {
-  return $orig->($invocant, map { $integration->_bind($_) } @args);
+sub _with_bound_callbacks ($integration, $context, $state, $invocant, @args) {
+  return ($invocant, map { $integration->_bind($_) } @args);
 }
 
-sub _with_bound_loop_callbacks ($integration, $context, $orig, $invocant, @args)
-{
-  return $orig->($invocant, @args) if _is_request_to_sentry(@args);
-
+sub _with_bound_loop_callbacks ($integration, $context, $state, $invocant,
+  @args) {
+  return ($invocant, @args) if _is_request_to_sentry(@args);
   my $loop = $invocant->isa('Mojo::IOLoop') ? $invocant : 'Mojo::IOLoop';
-  return $orig->(
-    $invocant, map { $integration->_bind_loop_callback($loop, $_) } @args
-  );
+  return ($invocant,
+    map { $integration->_bind_loop_callback($loop, $_) } @args);
 }
 
 # The SDK's own requests (see Sentry::Internal::Transport::Delivery::Mojo),
@@ -371,11 +377,10 @@ sub _flush (@) {
 
 # The span ends when the parent gets the results
 sub _subprocess_span ($instrumentation, $parent) {
-  my $span = guarded(sub {
-    my $active = $instrumentation->parent_span or return;
-    return $instrumentation->start_child_span($active,
-      { op => 'subprocess', description => 'Mojo::IOLoop::Subprocess' });
-  }) or return $parent;
+  my $span
+    = $instrumentation->start_span(
+      { op => 'subprocess', description => 'Mojo::IOLoop::Subprocess' })
+    or return $parent;
 
   return sub ($subprocess, $error, @results) {
     guarded(sub {

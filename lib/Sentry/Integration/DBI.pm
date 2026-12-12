@@ -6,8 +6,8 @@ use Sentry::Internal::SpanStatus ();
 
 use List::Util                             qw(sum0);
 use Sentry::Internal::Exception            ();
-use Sentry::Internal::Guard                ();
 use Sentry::Instrumentation::Db            ();
+use Sentry::Instrumentation::Local         qw(local_value);
 use Sentry::Instrumentation::Db::Sql       qw(parameterize_sql sql_operation);
 use Sentry::Internal::Stacktrace::Registry ();
 use Scalar::Util                           qw(blessed);
@@ -89,8 +89,7 @@ my %SELECTED_ROWS = (
 our $In_statement;    ## no critic (Variables::ProhibitPackageVars)
 
 # Set by integrations of modules that run statements through DBI (e.g.
-# DBIx::Class) while one of theirs runs: the origin of its span and further
-# data
+# DBIx::Class) while one of theirs runs, see local_statement_context
 our $Context;         ## no critic (Variables::ProhibitPackageVars)
 
 # Set while DBI->connect connects and sets up the handle
@@ -117,31 +116,27 @@ sub _patch_statements ($self) {
 
 sub _patch_database_method ($self, $method) {
   my $first_bind = $DB_METHODS{$method};
+  my $rows_of    = $SELECTED_ROWS{$method};
   $self->patch(
-    'DBI', 'DBI::db', $method,
-
-    # The arguments go to the driver as given: an attribute left out is
-    # not the same as one passed as undef to every driver
-    sub ($integration, $context, $orig, $dbh, @args) {
-      return $orig->($dbh, @args) if $In_statement;
-
-      my $statement = $args[0];
-      my $sql       = ref $statement ? $statement->{Statement} : $statement;
-      my $rows_of   = $SELECTED_ROWS{$method};
-      return $integration->_record(
-        $integration->instrumentation($context),
-        $dbh, $sql,
-        [@args[$first_bind .. $#args]],
-        sub { $orig->($dbh, @args) },
-        $rows_of && sub ($span, $want, @result) {
-
-          # Called in void context, the result is unknown
-          return if !defined $want;
-          my $rows = $rows_of->($dbh, \@args, $want, @result);
-          $span->set_attribute('db.response.returned_rows' => $rows)
-            if defined $rows;
-        }
-      );
+    'DBI',
+    'DBI::db',
+    $method,
+    {
+      # The arguments go to the driver as given: an attribute left out is
+      # not the same as one passed as undef to every driver
+      before => sub ($integration, $context, $dbh, @args) {
+        return if $In_statement;
+        my $statement = $args[0];
+        return $integration->_start_statement(
+          $integration->instrumentation($context),
+          $dbh,
+          ref $statement ? $statement->{Statement} : $statement,
+          [@args[$first_bind .. $#args]],
+          $rows_of && { of => $rows_of, arguments => \@args },
+        );
+      },
+      after   => \&_statement_done,
+      finally => \&_end_span,
     }
   );
   return;
@@ -152,14 +147,15 @@ sub _patch_execute ($self) {
     'DBI',
     'DBI::st',
     'execute',
-    sub ($integration, $context, $orig, $sth, @bind) {
-      return $orig->($sth, @bind) if $In_statement;
-
-      return $integration->_record(
-        $integration->instrumentation($context),
-        $sth->{Database}, $sth->{Statement}, \@bind,
-        sub { $orig->($sth, @bind) },
-      );
+    {
+      before => sub ($integration, $context, $sth, @bind) {
+        return if $In_statement;
+        return $integration->_start_statement(
+          $integration->instrumentation($context),
+          $sth->{Database}, $sth->{Statement}, \@bind);
+      },
+      after   => \&_statement_done,
+      finally => \&_end_span,
     }
   );
   return;
@@ -172,9 +168,11 @@ sub _patch_prepare ($self) {
     'DBI',
     'DBI::db',
     'prepare',
-    sub ($integration, $context, $orig, $dbh, @args) {
-      return $orig->($dbh, @args) if $In_statement;
-      return _noting_error(sub { $orig->($dbh, @args) }, $dbh);
+    {
+      before => sub ($integration, $context, $dbh, @) {
+        return $In_statement ? () : $dbh;
+      },
+      after => \&_noting_error,
     }
   );
   return;
@@ -191,14 +189,15 @@ sub _patch_transaction_method ($self, $method) {
     'DBI',
     'DBI::db',
     $method,
-    sub ($integration, $context, $orig, $dbh, @args) {
-      my $code = sub { $orig->($dbh, @args) };
-
+    {
       # Ineffective (DBI warns): there is no transaction to end
-      return $code->()
-        if $method ne 'begin_work' && _attribute($dbh, 'AutoCommit');
-      return $integration->record_operation($context, $dbh,
-        $TRANSACTION_METHODS{$method}, $code);
+      before => sub ($integration, $context, $dbh, @) {
+        return if $method ne 'begin_work' && _attribute($dbh, 'AutoCommit');
+        return $integration->start_operation($context, $dbh,
+          $TRANSACTION_METHODS{$method});
+      },
+      after   => \&operation_done,
+      finally => \&_end_span,
     }
   );
   return;
@@ -213,12 +212,15 @@ sub _patch_autocommit ($self) {
     'DBI',
     'DBI::common',
     'STORE',
-    sub ($integration, $context, $orig, $handle, $key, $value) {
-      my $code = sub { $orig->($handle, $key, $value) };
-      my $was  = _fetch($handle, 'AutoCommit');
-      return $code->() if !defined $was || !$was == !$value;
-      return $integration->record_operation($context, $handle,
-        $value ? 'COMMIT' : 'BEGIN', $code);
+    {
+      before => sub ($integration, $context, $handle, $key, $value) {
+        my $was = _fetch($handle, 'AutoCommit');
+        return if !defined $was || !$was == !$value;
+        return $integration->start_operation($context, $handle,
+          $value ? 'COMMIT' : 'BEGIN');
+      },
+      after   => \&operation_done,
+      finally => \&end_operation,
     },
     records => sub ($handle, $key, @) {
       $key eq q{AutoCommit} && !$Connecting && !$In_statement;
@@ -241,48 +243,58 @@ sub _patch_dbi_connect ($self) {
   $self->patch(
     'DBI', 'DBI',
     'connect',
-    sub ($integration, $context, $orig, @args) {
-      local $Connecting = 1;    ## no critic (Variables::ProhibitLocalVars)
-      return _noting_error(sub { $orig->(@args) });
+    {
+      before => sub ($integration, $context, @) {
+        return local_value(\$Connecting, 1);
+      },
+      after => sub ($integration, $context, $connecting, $outcome) {
+        _note_error(_last_handle(), $outcome->error)
+          if defined $outcome->error;
+      },
     }
   );
   return;
 }
 
 # Called by DBI->connect, connect_cached (on a cache miss) and
-# Apache::DBI for connections actually made, not for reused ones
+# Apache::DBI for connections actually made, not for reused ones. A span
+# "connect", with the data source of the statements' spans and the user,
+# but never the password.
 sub _patch_driver_connect ($self) {
   $self->patch(
     'DBI',
     'DBI::dr',
     'connect',
-    sub ($integration, $context, $orig, $drh, $source, @args) {
-      return $integration->_connect($integration->instrumentation($context),
-        $drh, $source, $args[0], sub { $orig->($drh, $source, @args) });
+    {
+      before => sub ($integration, $context, $drh, $source, $user = undef, @)
+      {
+        my $db = $integration->instrumentation($context);
+        return {
+          db   => $db,
+          span => $db->start_span({
+            op          => 'db',
+            description => 'connect',
+            data        => $db->span_data(
+              _driver_fields(_attribute($drh, 'Name')),
+              _connection_fields($source),
+              user => $user,
+            ),
+          }),
+        };
+      },
+      after => sub ($integration, $context, $state, $outcome) {
+        $state->{span}->set_status(Sentry::Internal::SpanStatus::ERROR)
+          if $state->{span} && $outcome->has_returned && !$outcome->value;
+      },
+      finally => \&_end_span,
     }
   );
   return;
 }
 
-# A span "connect", with the data source of the statements' spans and the
-# user, but never the password
-sub _connect ($self, $db, $drh, $source, $user, $code) {
-  return $db->in_span(
-    {
-      op          => 'db',
-      description => 'connect',
-      data        => $db->span_data(
-        _driver_fields(_attribute($drh, 'Name')),
-        _connection_fields($source),
-        user => $user,
-      ),
-    },
-    $code,
-    sub ($span, $error, $dbh = undef) {
-      $span->set_status(Sentry::Internal::SpanStatus::ERROR)
-        if $span && !defined $error && !$dbh;
-    }
-  );
+sub _end_span ($integration, $context, $state, $outcome) {
+  $state->{db}->end_span($state->{span}, $outcome);
+  return;
 }
 
 sub _row_if_defined ($handle, $args, $want, @result) {
@@ -299,8 +311,13 @@ sub _rows_of_hash ($hash, $key_fields) {
   return sum0 map { ref eq 'HASH' ? scalar keys $_->%* : 0 } @level;
 }
 
-sub _record ($self, $db, $dbh, $sql, $bind, $code, $on_result = undef) {
-  local $In_statement = 1;    ## no critic (Variables::ProhibitLocalVars)
+# The state of a statement being recorded: its span and what its
+# breadcrumb tells. $rows: { of => counting the rows of the result,
+# arguments }.
+sub _start_statement ($self, $db, $dbh, $sql, $bind, $rows = undef) {
+
+  # What the SDK reads of the handles below is no statement either
+  my $nested = local_value(\$In_statement, 1);
 
   # Bind values may be credentials or personal data and, unlike request
   # parameters, have no names a scrubber could judge them by
@@ -318,86 +335,102 @@ sub _record ($self, $db, $dbh, $sql, $bind, $code, $on_result = undef) {
     %text = ('db.query.text' => $text);
   }
 
-  my $want = wantarray;
-  return $db->in_span(
-    sub {
-      my $operation
-        = defined $parameterized ? sql_operation($parameterized) : undef;
-      _span_context(
-        $db,
-        defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
-        {
-          $db->span_data(
-            %driver,
-            _connection_fields(_attribute($dbh, 'Name')),
-            operation => $operation
-          )->%*,
-          %params,
-          $text_parameterized ? () : %text
-        },
-        $parameterized,
-        $text_parameterized ? \%text : {},
-      );
-    },
-    $code,
-    sub ($span, $error, @result) {
-      _note_error($dbh, $error) if defined $error;
-      $db->add_query_source($span);
-      $on_result->($span, $want, @result)
-        if $span && $on_result && !defined $error;
-      $self->_add_breadcrumb($db, $text, %params ? \%params : undef,
-        $text_parameterized);
-    }
-  );
+  my $span = $db->start_span(sub {
+    my $operation
+      = defined $parameterized ? sql_operation($parameterized) : undef;
+    _span_context(
+      $db,
+      defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
+      {
+        $db->span_data(
+          %driver,
+          _connection_fields(_attribute($dbh, 'Name')),
+          operation => $operation
+        )->%*,
+        %params,
+        $text_parameterized ? () : %text
+      },
+      $parameterized,
+      $text_parameterized ? \%text : {},
+    );
+  });
+  return {
+    db                 => $db,
+    dbh                => $dbh,
+    span               => $span,
+    text               => $text,
+    params             => %params ? \%params : undef,
+    text_parameterized => $text_parameterized,
+    rows               => $rows,
+    nested             => $nested,
+  };
+}
+
+sub _statement_done ($self, $context, $state, $outcome) {
+  my ($db, $dbh, $span, $rows) = $state->@{qw(db dbh span rows)};
+  _note_error($dbh, $outcome->error) if defined $outcome->error;
+  $db->add_query_source($span);
+
+  # Called in void context, the result is unknown
+  if ($span && $rows && $outcome->has_returned && defined $outcome->want) {
+    my $returned = $rows->{of}
+      ->($dbh, $rows->{arguments}, $outcome->want, $outcome->result);
+    $span->set_attribute('db.response.returned_rows' => $returned)
+      if defined $returned;
+  }
+  $self->_add_breadcrumb($db, $state->{text}, $state->{params},
+    $state->{text_parameterized});
+  return;
 }
 
 # What DBI and drivers do through methods rather than SQL of the
 # application, named after the SQL it stands for. Statements and attributes
 # DBI runs and stores meanwhile (e.g. begin_work turning AutoCommit off) are
 # part of it. Spec: telemetry/traces/sql-transactions/
-sub record_operation ($self, $context, $dbh, $operation, $code,
-  $description = undef) {
-  return $code->() if $In_statement;
-  local $In_statement = 1;    ## no critic (Variables::ProhibitLocalVars)
+# For the phases of other integrations too (see DBIx::Class's savepoints):
+# the state of the operation, or nothing inside a statement; the phases
+# after and finally of the operation are operation_done and end_operation.
+sub start_operation ($self, $context, $dbh, $operation, $description = undef) {
+  return if $In_statement;
+  my $nested = local_value(\$In_statement, 1);
 
   $description //= $operation;
-  my $db   = $self->instrumentation($context);
-  my $want = wantarray;
-  return $db->in_span(
-    sub {
+  my $db = $self->instrumentation($context);
+  return {
+    db          => $db,
+    dbh         => $dbh,
+    description => $description,
+    nested      => $nested,
+    span        => $db->start_span(sub {
       _span_context($db, 'db',
         $db->span_data(_handle_fields($dbh), operation => $operation),
         $description, {});
-    },
-    $code,
-    sub ($span, $error, @result) {
-      _note_error($dbh, $error) if defined $error;
-
-      # Without RaiseError, a failure returns false (unseen in void context)
-      $span->set_status(Sentry::Internal::SpanStatus::ERROR)
-        if $span && !defined $error && defined $want && !$result[0];
-      $db->add_query_source($span);
-      $self->_add_breadcrumb($db, $description);
-    }
-  );
+    }),
+  };
 }
 
-# Runs $code without a span, noting the error of $handle (by default the
-# last one used) if it dies. Guards take arguments rather than closures:
-# prepare is called often.
-sub _noting_error ($code, $handle = undef) {
-  my $want  = wantarray;
-  my $guard = Sentry::Internal::Guard->new(\&_unwound, $handle);
-  my @result;
-  if    ($want)         { @result = $code->() }
-  elsif (defined $want) { $result[0] = $code->() }
-  else                  { $code->() }
-  $guard->dismiss;
-  return $want ? @result : $result[0];
+sub operation_done ($self, $context, $state, $outcome) {
+  my ($db, $span) = $state->@{qw(db span)};
+  _note_error($state->{dbh}, $outcome->error) if defined $outcome->error;
+
+  # Without RaiseError, a failure returns false (unseen in void context)
+  $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+    if $span
+    && $outcome->has_returned
+    && defined $outcome->want
+    && !$outcome->value;
+  $db->add_query_source($span);
+  $self->_add_breadcrumb($db, $state->{description});
+  return;
 }
 
-sub _unwound ($failed, $error, $handle) {
-  _note_error($handle // _last_handle(), $error) if defined $error;
+sub end_operation ($self, $context, $state, $outcome) {
+  return _end_span($self, $context, $state, $outcome);
+}
+
+# The error of the handle of a call that died
+sub _noting_error ($self, $context, $handle, $outcome) {
+  _note_error($handle, $outcome->error) if defined $outcome->error;
   return;
 }
 
@@ -465,6 +498,13 @@ sub _driver_name ($handle) {
     : $type eq 'st' ? $handle->FETCH('Database')->FETCH('Driver')
     :                 return undef;
   return $driver->FETCH('Name');
+}
+
+# For integrations of modules that run statements through DBI (e.g.
+# DBIx::Class): { origin, data } of the spans of the statements run until
+# the returned object goes, see Sentry::Instrumentation::Local
+sub local_statement_context ($class, $context) {
+  return local_value(\$Context, $context);
 }
 
 # Named after the parameterized statement, see Sentry::Instrumentation::Db.
@@ -728,20 +768,42 @@ See L<Sentry::Integration::Base/"install">.
 
 See L<Sentry::Integration::Base/"instrumentation_class">.
 
-=head2 record_operation
+=head2 start_operation, operation_done, end_operation
 
-  my $result = $integration->record_operation($context, $dbh, 'SAVEPOINT',
-    sub { $storage->_exec_svp_begin($name) }, "SAVEPOINT $name");
+  before => sub ($integration, $context, $storage, $name) {
+    my $dbi = $context->integration('Sentry::Integration::DBI') or return;
+    my $operation = $dbi->start_operation($context, $storage->dbh,
+      'SAVEPOINT', "SAVEPOINT $name") or return;
+    return { dbi => $dbi, operation => $operation };
+  },
+  after => sub ($integration, $context, $call, $outcome) {
+    $call->{dbi}->operation_done($context, $call->{operation}, $outcome);
+  },
+  finally => sub ($integration, $context, $call, $outcome) {
+    $call->{dbi}->end_operation($context, $call->{operation}, $outcome);
+  },
 
-Records C<$code>, which does on C<$dbh> what the SQL C<$operation> would
-(e.g. a method of the driver instead of SQL), as a span (op C<db>, the
-name defaulting to C<$operation>, which is its
-C<db.operation.name>) and breadcrumb, and returns its result in the
-caller's context. C<$context> is the context the calling integration's
-wrapper got (see L<Sentry::Integration::Base/"patch">): the client of
-that call records it. Statements and operations C<$code> runs are part of it,
-not recorded on their own. For integrations of modules on top of DBI
-(see L<Sentry::Integration::DBIxClass>).
+For integrations of modules on top of DBI (see
+L<Sentry::Integration::DBIxClass>), in the phases of
+L<Sentry::Integration::Base/"patch"> of a method that does on C<$dbh> what
+the SQL C<$operation> would (e.g. a method of the driver instead of SQL):
+records it as a span (op C<db>, the name defaulting to C<$operation>,
+which is its C<db.operation.name>) and breadcrumb. C<start_operation>
+returns the state of the call, nothing inside a statement or operation
+being recorded: statements and operations the method runs are part of it,
+not recorded on their own. C<$context> is the context of the call: its
+client records it.
+
+=head2 local_statement_context
+
+  before => sub ($integration, $context, $storage, $source, @) {
+    return Sentry::Integration::DBI->local_statement_context(
+      { origin => $integration->origin, data => { 'db.collection.name' => $source } });
+  },
+
+For integrations of modules running statements through DBI: the spans of
+the statements run until the returned object goes (see
+L<Sentry::Instrumentation::Local>) get the C<origin> and C<data> given.
 
 =head2 handle_data
 

@@ -42,9 +42,14 @@ use Sentry::Internal::Process                      ();
       'My::Remote',
       'My::Remote',
       'fetch',
-      sub ($integration, $context, $orig, @args) {
-        return $integration->instrumentation($context)
-          ->in_span({ op => 'remote' }, sub ($) { $orig->(@args) });
+      {
+        before => sub ($integration, $context, @) {
+          return $integration->instrumentation($context)
+            ->start_span({ op => 'remote' });
+        },
+        finally => sub ($integration, $context, $span, $outcome) {
+          $integration->instrumentation($context)->end_span($span, $outcome);
+        },
       }
     );
   }

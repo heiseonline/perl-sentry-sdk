@@ -4,6 +4,7 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use List::Util                       qw(any);
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::Logger         qw(logger);
+use Sentry::Internal::Phases         ();
 use Sentry::Scope                    ();
 use Sentry::Internal::Stacktrace     ();
 use Sentry::Internal::SdkIo          qw(is_sdk_io);
@@ -48,27 +49,33 @@ sub install ($self) {
   # Devel::StackTrace records the stack when it is created, a wrapper of
   # its constructor would be part of it; its frames are made of the
   # recorded ones when first asked for
-  _wrap(
+  _wrap_phased(
     'Devel::StackTrace',
     '_make_frames',
-    sub ($orig, $trace, @args) {
-      _fold_recorded($trace) if _is_on();
-      return $orig->($trace, @args);
+    {
+      before => sub ($integration, $context, $trace, @) {
+        _fold_recorded($trace);
+        return;
+      }
     }
   );
 
   # Its stack traces are set by trace, which records the stack itself, and
   # changed in place (see Sentry::Integration::MojoTemplate)
-  _wrap(
+  _wrap_phased(
     'Mojo::Exception',
     'frames',
-    sub ($orig, $exception, @args) {
-      return $orig->($exception, @args)
-        if !_is_on()
-        || @args != 1
-        || ref $args[0] ne 'ARRAY'
-        || any { ref $_ ne 'ARRAY' } $args[0]->@*;
-      return $orig->($exception, _visible_frames($args[0]));
+    {
+      before => sub ($integration, $context, $exception, @args) {
+        return
+             if @args != 1
+          || ref $args[0] ne 'ARRAY'
+          || any { ref $_ ne 'ARRAY' } $args[0]->@*;
+        return _visible_frames($args[0]);
+      },
+      arguments => sub ($integration, $context, $visible, $exception, @) {
+        return ($exception, $visible);
+      },
     }
   );
   $self->activate;
@@ -85,6 +92,7 @@ sub _install_carp () {
       . " keep the SDK's frames")
     if !_CARP_VERSIONS->{ $Carp::VERSION // '' };
 
+  # Not phased: the frames Carp reads are counted from the wrapper's
   for my $entry (_CARP_ENTRIES) {
     _around(
       'Carp', $entry,
@@ -110,6 +118,15 @@ sub _wrap ($package, $method, $wrapper) {
   return;
 }
 
+# Phases: they read recorded frames, not the stack the wrapper is on
+sub _wrap_phased ($package, $method, $phases) {
+  my $phased = Sentry::Internal::Phases->new(__PACKAGE__,
+    __PACKAGE__ . " ${package}::$method", $phases);
+  _wrap($package, $method,
+    $phased->resolving_wrapper(sub { _integration() // () }));
+  return;
+}
+
 sub _around ($package, $method, $wrapper) {
   return logger->warn(__PACKAGE__
       . ": $package has no $method, its stack traces keep the SDK's frames")
@@ -120,11 +137,13 @@ sub _around ($package, $method, $wrapper) {
 }
 
 # Per call, like the wrappers of Sentry::Integration::Base->patch
+sub _integration () {
+  return undef if is_sdk_io() || ${^GLOBAL_PHASE} eq 'DESTRUCT';
+  return Sentry::Scope->get_client->get_integration(__PACKAGE__);
+}
+
 sub _is_on () {
-  return
-       !is_sdk_io()
-    && ${^GLOBAL_PHASE} ne 'DESTRUCT'
-    && !!Sentry::Scope->get_client->get_integration(__PACKAGE__);
+  return !!_integration();
 }
 
 # Answers caller($height) as asked in Carp's code. Carp's own frames up to

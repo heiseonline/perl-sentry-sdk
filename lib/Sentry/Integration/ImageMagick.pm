@@ -1,7 +1,6 @@
 package Sentry::Integration::ImageMagick;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
 use B                                        ();
@@ -112,26 +111,31 @@ sub _patch_alias ($self, $module, $name, $method) {
 
   $self->patch(
     $module, $module, $name,
-    sub ($integration, $context, $orig, @args) {
-      my $instrumentation = $integration->instrumentation($context);
-      my $parent = $instrumentation->parent_span or return $orig->(@args);
-
-      return $instrumentation->in_child_span(
-        $parent,
-        {
-          op          => $op,
-          origin      => $origin,
-          description => guarded(sub {
-            _description($instrumentation->scrubber,
-              $name, $canonical, @args[1 .. $#args]);
-          }),
-        },
-        sub ($) { $orig->(@args) },
-        sub ($span, $error, @result) {
-          $span->set_status(Sentry::Internal::SpanStatus::ERROR)
-            if $span && is_failure(@result);
-        },
-      );
+    {
+      before => sub ($integration, $context, $image, @args) {
+        my $instrumentation = $integration->instrumentation($context);
+        my $parent          = $instrumentation->parent_span or return;
+        my $span            = $instrumentation->start_child_span(
+          $parent,
+          {
+            op          => $op,
+            origin      => $origin,
+            description => _description(
+              $instrumentation->scrubber, $name, $canonical, @args
+            ),
+          }
+        );
+        return { instrumentation => $instrumentation, span => $span };
+      },
+      after => sub ($integration, $context, $state, $outcome) {
+        $state->{span}->set_status(Sentry::Internal::SpanStatus::ERROR)
+          if $state->{span}
+          && $outcome->has_returned
+          && is_failure($outcome->result);
+      },
+      finally => sub ($integration, $context, $state, $outcome) {
+        $state->{instrumentation}->end_span($state->{span}, $outcome);
+      },
     }
   );
   return;

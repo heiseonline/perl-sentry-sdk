@@ -4,6 +4,7 @@ use Sentry::Internal::Base 'Sentry::Instrumentation';
 use List::Util                                          qw(any);
 use Sentry::Instrumentation::HttpClient::FailedRequests ();
 use Sentry::Instrumentation::HttpClient::Request        ();
+use Sentry::Instrumentation::Local                      qw(local_value);
 use Sentry::Internal::HttpStatus
   qw(FIRST_CLIENT_ERROR FIRST_SERVER_ERROR FIRST_SUCCESS);
 use Sentry::Internal::JSON                qw(true);
@@ -23,12 +24,11 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # What a client library sending its requests over HTTP (e.g. GraphQL::Client)
 # knows about the request it is sending, for the HTTP client integration
-# recording it (see with_request_details)
+# recording it (see local_request_details)
 our $Request_details;    ## no critic (Variables::ProhibitPackageVars)
 
-sub with_request_details ($class, $details, $code) {
-  local $Request_details = $details;    ## no critic (Variables::ProhibitLocalVars)
-  return $code->();
+sub local_request_details ($class, $details) {
+  return local_value(\$Request_details, $details);
 }
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:
@@ -52,7 +52,7 @@ sub _has_auth_header ($headers) {
 
 # An outgoing request as recorded: its URL scrubbed (see
 # Sentry::DataScrubber->outgoing_url), with the details of
-# with_request_details and the frames of the code sending it where they
+# local_request_details and the frames of the code sending it where they
 # are needed: the response of an asynchronous client arrives in the event
 # loop, without them. Taking them costs some microseconds, so only for
 # enable_http_request_source (record_response resolves them only for slow
@@ -315,22 +315,28 @@ Sentry::Instrumentation::HttpClient - What HTTP client integrations record
 
   sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
 
-  my $http    = $integration->instrumentation($context);
-  my $request = $http->request($method, $url);
-  $http->in_span(
-    sub { $request->span_context },
-    sub ($span) {
-      $http->propagate_trace($span, $url, sub (@args) { $req->header(@args) });
-      return $orig->(...);
-    },
-    sub ($span, $error, $response = undef) {
-      $http->record_response(
-        $span, $request,
-        status    => $response && $response->code,
-        body_size => $response && $response->header('Content-Length'),
-      );
-    }
-  );
+  # In the phases of Sentry::Integration::Base's patch
+  before => sub ($integration, $context, $ua, $req, @) {
+    my $http    = $integration->instrumentation($context);
+    my $request = $http->request($req->method, $req->uri) or return;
+    return { request => $request, span => $http->start_span(sub { $request->span_context }) };
+  },
+  arguments => sub ($integration, $context, $call, $ua, $req, @rest) {
+    $integration->instrumentation($context)->propagate_trace(
+      $call->{span}, $req->uri, sub (@args) { $req->header(@args) });
+    return ($ua, $req, @rest);
+  },
+  after => sub ($integration, $context, $call, $outcome) {
+    my $response = $outcome->value;
+    $integration->instrumentation($context)->record_response(
+      $call->{span}, $call->{request},
+      status    => $response && $response->code,
+      body_size => $response && $response->header('Content-Length'),
+    );
+  },
+  finally => sub ($integration, $context, $call, $outcome) {
+    $integration->instrumentation($context)->end_span($call->{span}, $outcome);
+  },
 
 =head1 DESCRIPTION
 
@@ -367,7 +373,7 @@ asks.
 
 The request as recorded, a L<Sentry::Instrumentation::HttpClient::Request>:
 its URL scrubbed (see L<Sentry::DataScrubber/"outgoing_url">), with the
-details of L</with_request_details>. C<< asynchronous => 1 >> in C<%how>
+details of L</local_request_details>. C<< asynchronous => 1 >> in C<%how>
 tells a request whose response arrives in an event loop: the error event
 of a failed one (see L</record_response>) gets the stack of the code that
 sent it, as the loop's would not show it.
@@ -420,31 +426,31 @@ ones as lists, sensitive ones filtered), sent only with
 L<Sentry::SDK/"send_default_pii">, and the hint (see L<Sentry::SDK/"before_send">).
 It is called only then.
 
-=head2 with_request_details
+=head2 local_request_details
 
-  my $result = Sentry::Instrumentation::HttpClient->with_request_details(
-    {
+  before => sub ($integration, $context, $client, @args) {
+    return Sentry::Instrumentation::HttpClient->local_request_details({
       operation                  => 'query GetUser',
       attributes                 => { 'graphql.operation.name' => 'GetUser' },
       sensitive_query_parameters => ['variables'],
       take_breadcrumb            => sub ($breadcrumb) { ... },
       records_failure            => 0,
-    },
-    sub { $client->send_over_http(...) }
-  );
+    });
+  },
 
 For integrations of libraries that send their requests through an HTTP
-client (e.g. L<Sentry::Integration::GraphQLClient>): calls the code in the
-caller's context, and the HTTP client integrations add the details to the
-requests it starts (see L</request>): the C<operation> to the names of
-their spans, the C<attributes> to the spans. The values of the
-C<sensitive_query_parameters> in their URLs are filtered. Instead of
-adding the breadcrumb of a request, they pass it to C<take_breadcrumb>,
-which may merge it into one of its own; with a false C<records_failure>,
-a failed response becomes no error event (the library records failures
-itself). The details apply to the requests
-started while the code runs: also to those that callbacks of an event loop
-it runs (e.g. a blocking Mojo::UserAgent request) start, not to those
-started by callbacks after it returned.
+client (e.g. L<Sentry::Integration::GraphQLClient>): until the returned
+object goes (see L<Sentry::Instrumentation::Local>), e.g. with the state of
+a phase of L<Sentry::Integration::Base/"patch">, the HTTP client
+integrations add the details to the requests started (see L</request>): the
+C<operation> to the names of their spans, the C<attributes> to the spans.
+The values of the C<sensitive_query_parameters> in their URLs are
+filtered. Instead of adding the breadcrumb of a request, they pass it to
+C<take_breadcrumb>, which may merge it into one of its own; with a false
+C<records_failure>, a failed response becomes no error event (the library
+records failures itself). The details apply to the requests started
+meanwhile: also to those that callbacks of an event loop the call runs
+(e.g. a blocking Mojo::UserAgent request) start, not to those started by
+callbacks after it returned.
 
 =cut

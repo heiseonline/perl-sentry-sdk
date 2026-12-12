@@ -1,8 +1,6 @@
 package Sentry::Integration::Elasticsearch;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation qw(guarded);
-
 use Scalar::Util                   qw(blessed);
 use Sentry::Internal::Parameterize qw(parameterize_segment);
 
@@ -24,39 +22,43 @@ sub install ($self) {
     $self->patch(
       $class, $class,
       'perform_request',
-      sub ($integration, $context, $orig, $cxn, $params, @args) {
-        return $integration->_request($integration->instrumentation($context),
-          $cxn, $params, sub { $orig->($cxn, $params, @args) });
+      {
+        before  => \&_start,
+        after   => \&_record,
+        finally => sub ($integration, $context, $state, $outcome) {
+          $state->{db}->end_span($state->{span}, $outcome);
+        },
       }
     );
   }
   return;
 }
 
-sub _request ($self, $db, $cxn, $params, $code) {
-  my $request = guarded(sub { $self->_describe($db, $cxn, $params) })
-    or return $code->();
+sub _start ($self, $context, $cxn, $params, @) {
+  my $db      = $self->instrumentation($context);
+  my $request = $self->_describe($db, $cxn, $params);
+  return { db => $db, request => $request, span => $db->start_span($request) };
+}
 
-  return $db->in_span(
-    $request,
-    sub ($span) { $code->() },
-    sub ($span, $error, $status = undef, @) {
+sub _record ($self, $context, $state, $outcome) {
+  my ($db, $span, $request) = $state->@{qw(db span request)};
 
-      # Status codes of failed requests are only in the error
-      $status = $error->{vars}{status_code}
-        if blessed $error && ref $error->{vars} eq 'HASH';
-      $span->set_http_status($status)
-        if $span && defined $status && $status =~ /\A\d+\z/;
-      $db->add_query_source($span);
-      $db->add_breadcrumb({
-        type     => 'query',
-        category => 'elasticsearch',
-        message  => $request->{description},
-        data     => { $request->{data}->%* },
-      })
-        if $self->breadcrumbs;
-    }
-  );
+  # Status codes of failed requests are only in the error
+  my $error  = $outcome->error;
+  my $status = $outcome->value;
+  $status = $error->{vars}{status_code}
+    if blessed $error && ref $error->{vars} eq 'HASH';
+  $span->set_http_status($status)
+    if $span && defined $status && $status =~ /\A\d+\z/;
+  $db->add_query_source($span);
+  $db->add_breadcrumb({
+    type     => 'query',
+    category => 'elasticsearch',
+    message  => $request->{description},
+    data     => { $request->{data}->%* },
+  })
+    if $self->breadcrumbs;
+  return;
 }
 
 # APIs whose next segment is a document id, which may be anything (a user

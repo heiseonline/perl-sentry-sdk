@@ -18,64 +18,79 @@ fieldhash my %Prepared;
 # Neither adds trace headers: APNs is no service of the application, and
 # its trace would end there
 sub install ($self) {
-  $self->patch('Net::APNS::Simple', 'Net::APNS::Simple', prepare => \&_prepare);
-  $self->patch('Net::APNS::Simple', 'Net::APNS::Simple', notify  => \&_notify);
+  $self->patch(
+    'Net::APNS::Simple',
+    'Net::APNS::Simple',
+    prepare => {
+      before         => \&_new_notification,
+      arguments      => \&_with_response_callback,
+      after          => \&_prepared,
+      scalar_in_void => 1,
+    }
+  );
+  $self->patch('Net::APNS::Simple', 'Net::APNS::Simple',
+    notify => { before => \&_sending, after => \&_sent });
   return;
 }
+
+# Of prepare's arguments, after the object
+use constant _CALLBACK => 3;
 
 # prepare($device_token, $payload, $cb), which dies on a payload it cannot
 # encode: the notification counts once prepared. Its response arrives in
 # notify: it keeps the instrumentation of this call.
-sub _prepare ($integration, $context, $orig, $apns, @args) {
-  my ($token, undef, $cb) = @args;
-  my $http         = $integration->instrumentation($context);
-  my $notification = guarded(sub {
-    return { http => $http, request => _request($http, $apns, $token) };
-  }) or return $orig->($apns, @args);
+sub _new_notification ($integration, $context, $apns, $token = undef, @) {
+  my $http = $integration->instrumentation($context);
+  return {
+    apns         => $apns,
+    notification =>
+      { http => $http, request => _request($http, $apns, $token) },
+  };
+}
 
-  $args[2] = sub (@response) {
+sub _with_response_callback ($integration, $context, $state, @args) {
+  my $notification = $state->{notification};
+  my $cb           = $args[_CALLBACK];
+  $args[_CALLBACK] = sub (@response) {
     _finish($notification, @response);
     $cb->(@response) if ref $cb eq 'CODE';
     _start($notification->{next});
     return;
   };
-  my $want   = wantarray;
-  my @result = $want ? $orig->($apns, @args) : scalar $orig->($apns, @args);
-  push $Prepared{$apns}->@*, $notification;
-  return $want ? @result : $result[0];
+  return @args;
 }
 
-sub _notify ($integration, $context, $orig, $apns, @args) {
-  my $notifications = delete $Prepared{$apns} or return $orig->($apns, @args);
+sub _prepared ($integration, $context, $state, $outcome) {
+  push $Prepared{ $state->{apns} }->@*, $state->{notification}
+    if $outcome->has_returned;
+  return;
+}
 
-  my $http = $integration->instrumentation($context);
-  guarded(sub {
-    my $parent = $http->parent_span(scalar $notifications->@*);
-    for my $i (0 .. $notifications->$#*) {
-      $notifications->[$i]{parent} = $parent;
-      $notifications->[$i]{next}   = $notifications->[$i + 1];
-    }
-    _start($notifications->[0]);
-  });
+sub _sending ($integration, $context, $apns, @) {
+  my $notifications = delete $Prepared{$apns} or return;
+  my $parent        = $integration->instrumentation($context)
+    ->parent_span(scalar $notifications->@*);
+  for my $i (0 .. $notifications->$#*) {
+    $notifications->[$i]{parent} = $parent;
+    $notifications->[$i]{next}   = $notifications->[$i + 1];
+  }
+  _start($notifications->[0]);
+  return $notifications;
+}
 
-  # The notifications without response when notify ends, e.g. because the
-  # connection failed
-  return $http->in_child_span(
-    undef,
-    {},
-    sub ($) { $orig->($apns, @args) },
-    sub ($, $error, @) {
-      # Net::APNS::Simple sends those left over with the next notify: their
-      # responses then get breadcrumbs, no spans in this one's trace
-      for my $notification ($notifications->@*) {
-        delete $notification->@{qw(parent next)};
-        my $span = delete $notification->{span} or next;
-        $span->set_status(Sentry::Internal::SpanStatus::ERROR)
-          if !$span->has_status;
-        $span->end;
-      }
-    }
-  );
+# The notifications without response when notify ends, e.g. because the
+# connection failed. Net::APNS::Simple sends those left over with the next
+# notify: their responses then get breadcrumbs, no spans in this one's
+# trace.
+sub _sent ($integration, $context, $notifications, $outcome) {
+  for my $notification ($notifications->@*) {
+    delete $notification->@{qw(parent next)};
+    my $span = delete $notification->{span} or next;
+    $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+      if !$span->has_status;
+    $span->end;
+  }
+  return;
 }
 
 sub _start ($notification) {
