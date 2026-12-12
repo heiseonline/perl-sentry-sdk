@@ -391,6 +391,20 @@ describe 'Sentry::Integration::HttpTiny' => sub {
       [[], [], undef];
   };
 
+  # Also those of another client of the process, sending to its own DSN
+  it 'leaves requests with the auth header of Sentry alone' => sub {
+    my $server = Local::HttpServer->start(OK);
+
+    HTTP::Tiny->new->post($server->url('/api/2/envelope/'),
+      { content => '{}', headers => { 'x-sentry-auth' => 'Sentry key' } });
+
+    is_deeply [
+      spans($span), breadcrumbs(),
+      header($server->requests->[0], 'sentry-trace')
+      ],
+      [[], [], undef];
+  };
+
   it 'records nothing without the integration' => sub {
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
       _options => {

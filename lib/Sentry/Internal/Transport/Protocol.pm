@@ -28,6 +28,9 @@ use Sentry::Internal::Try                            qw(try_catch);
 
 use constant _SENTRY_API_VERSION => '7';
 
+# What every request of the SDK to Sentry carries
+use constant AUTH_HEADER => 'X-Sentry-Auth';
+
 # Pending discards travel with the next envelope at most this often, and
 # on flush in an envelope of their own
 # Spec: telemetry/client-reports/#sdk-recommendations
@@ -74,9 +77,9 @@ has _headers => sub ($self) {
   push @auth, "sentry_secret=$pass" if $pass;
 
   return {
-    'Content-Type'  => 'application/x-sentry-envelope',
-    'User-Agent'    => $self->sentry_client,
-    'X-Sentry-Auth' => join(', ', @auth),
+    'Content-Type' => 'application/x-sentry-envelope',
+    'User-Agent'   => $self->sentry_client,
+    AUTH_HEADER()  => join(', ', @auth),
   };
 };
 

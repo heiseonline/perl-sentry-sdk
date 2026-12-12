@@ -36,7 +36,10 @@ sub install ($self) {
 
       # Wrong arguments croak in HTTP::Tiny, as without the SDK
       my $http_client = $integration->instrumentation;
-      return $orig->($http, @args) if $http_client->is_to_sentry($url);
+      my $headers     = ref $options eq 'HASH' ? $options->{headers} : undef;
+      return $orig->($http, @args)
+        if $http_client->is_to_sentry($url,
+          ref $headers eq 'HASH' ? $headers : undef);
       my $request
         = (@options ? @options == 1 && ref $options eq 'HASH' : @args == 2)
         && Sentry::Instrumentation::guarded(

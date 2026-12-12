@@ -46,6 +46,36 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
     $clock->unfreeze;
   };
 
+  describe 'is_to_sentry()' => sub {
+    my $dsn = 'https://key@sentry.example.com/42';
+
+    it 'is true for the endpoints of the DSN' => sub {
+      start({ dsn => $dsn });
+
+      is_deeply [
+        map { http->is_to_sentry($_) } undef,
+        'https://sentry.example.com/api/42/envelope/',
+        'https://api.example.com/v1/items'
+        ],
+        [!!0, !!1, !!0];
+    };
+
+    # The SDK's own requests carry it, also to the DSN of another client
+    it 'is true for requests with the auth header of Sentry' => sub {
+      start({ dsn => $dsn });
+      my $url     = 'https://other.example.com/api/1/envelope/';
+      my %headers = ('X-Sentry-Auth' => 'Sentry sentry_key=other');
+
+      is_deeply [
+        http->is_to_sentry($url, { 'x-sentry-auth' => 'Sentry' }),
+        http->is_to_sentry($url, sub ($name) { $headers{$name} }),
+        http->is_to_sentry($url, { 'Content-Type' => 'text/plain' }),
+        http->is_to_sentry($url, sub ($name) {undef}),
+        ],
+        [!!1, !!1, !!0, !!0];
+    };
+  };
+
   describe 'request()' => sub {
     # Values of the query only with send_default_pii, as in the events of
     # failed requests: search terms, mail addresses and ids name people

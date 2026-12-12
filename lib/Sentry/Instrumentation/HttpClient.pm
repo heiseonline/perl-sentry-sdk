@@ -1,16 +1,18 @@
 package Sentry::Instrumentation::HttpClient;
 use Sentry::Internal::Base 'Sentry::Instrumentation';
 
+use List::Util                                          qw(any);
 use Sentry::Instrumentation::HttpClient::FailedRequests ();
 use Sentry::Instrumentation::HttpClient::Request        ();
 use Sentry::Internal::HttpStatus
   qw(FIRST_CLIENT_ERROR FIRST_SERVER_ERROR FIRST_SUCCESS);
-use Sentry::Internal::JSON               qw(true);
-use Sentry::Internal::Parameterize       qw(parameterize_key);
-use Sentry::Internal::Tracing::SpanStart ();
-use Sentry::Scope                        ();
-use Sentry::Severity                     ();
-use Sentry::Internal::Stacktrace         ();
+use Sentry::Internal::JSON                qw(true);
+use Sentry::Internal::Parameterize        qw(parameterize_key);
+use Sentry::Internal::Tracing::SpanStart  ();
+use Sentry::Internal::Transport::Protocol ();
+use Sentry::Scope                         ();
+use Sentry::Severity                      ();
+use Sentry::Internal::Stacktrace          ();
 use Sentry::Internal::Tracing::PropagationContext
   qw(BAGGAGE_HEADER SENTRY_TRACE_HEADER TRACEPARENT_HEADER);
 use Sentry::Internal::Tracing::Baggage qw(with_sentry_entries);
@@ -32,12 +34,20 @@ sub with_request_details ($class, $details, $code) {
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:
 # "Every HTTP client integration MUST exclude HTTP requests that match the
 # configured DSN": recorded, a request failing there would be sent to the
-# same endpoint again
-sub is_to_sentry ($self, $url) {
-  return
-    defined $url
-    && !!Sentry::Instrumentation::guarded(
-      sub { Sentry::Scope->get_client->is_sentry_url("$url") });
+# same endpoint again. The SDK's own requests carry its auth header, also
+# those to the DSN of another client. $headers: a hash (names in any case)
+# or code returning a header by name.
+sub is_to_sentry ($self, $url, $headers = undef) {
+  return !!Sentry::Instrumentation::guarded(sub {
+    return !!1 if defined $headers && _has_auth_header($headers);
+    return defined $url && Sentry::Scope->get_client->is_sentry_url("$url");
+  });
+}
+
+sub _has_auth_header ($headers) {
+  my $name = Sentry::Internal::Transport::Protocol::AUTH_HEADER;
+  return defined $headers->($name) if ref $headers eq 'CODE';
+  return any { lc eq lc $name } keys $headers->%*;
 }
 
 # An outgoing request as recorded: its URL scrubbed (see
@@ -336,8 +346,15 @@ L<Sentry::Instrumentation/"STABILITY">.
 =head2 is_to_sentry
 
   return $orig->(@args) if $http->is_to_sentry($url);
+  return $orig->(@args)
+    if $http->is_to_sentry($url, sub ($name) { $request->header($name) });
+  return $orig->(@args) if $http->is_to_sentry($url, \%headers);
 
-Whether C<$url> is an endpoint of the DSN (see L<Sentry::DSN/"is_endpoint">).
+Whether C<$url> is an endpoint of the DSN (see L<Sentry::DSN/"is_endpoint">)
+or the headers of the request, if given, have Sentry's auth header
+(C<X-Sentry-Auth>), which the SDK's own requests carry, also those to the
+DSN of another client. C<$headers> is a hash of the headers, their names
+in any case, or code returning a header by its name.
 Integrations leave such requests alone, no span, breadcrumb, trace headers
 or error event, as the
 L<HTTP client spec|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/>
