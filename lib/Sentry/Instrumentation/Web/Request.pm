@@ -37,6 +37,10 @@ has session  => undef;    # of release health
 has failed   => 0;
 has finished => 0;
 
+# Whether the server sends what is due while it waits for requests (see
+# Sentry::Client->send_due), as Mojolicious' loop does
+has sends_due_while_waiting => !!0;
+
 # Of servers that read the HTTP status from the CGI header the application
 # prints (CGI, FastCGI): the status a nested adapter falls back to
 has response_header => undef;    # Sentry::Instrumentation::Web::CGIHeader
@@ -64,8 +68,8 @@ sub in_scopes ($class, $cb) {
 # Starts a request in the isolation scope in effect, which belongs to it, or
 # adopts the one already started there. %args: data, name, source, route
 # (names the request instead of name and source, see set_route), origin
-# (of the span), response_header and hold (hold sending until release,
-# default 1). Returns the adapter's
+# (of the span), response_header, hold (hold sending until release,
+# default 1) and sends_due_while_waiting. Returns the adapter's
 # Sentry::Instrumentation::Web::Request::Handle.
 sub begin ($class, %args) {
   if (my $outer = $class->current) {
@@ -82,8 +86,9 @@ sub begin ($class, %args) {
   }
 
   my $self = $class->new(
-    data            => $args{data},
-    response_header => $args{response_header},
+    data                    => $args{data},
+    response_header         => $args{response_header},
+    sends_due_while_waiting => !!$args{sends_due_while_waiting},
   );
   Sentry::Internal::Runtime->runs_web_application;
 
@@ -470,8 +475,11 @@ sub finish ($self, $http_status = undef) {
   $self->_end_session;
 
   # With the request's events, after the response, instead of whenever the
-  # next log comes: a worker may wait long for its next request
-  guarded(sub { Sentry::Scope->get_client->send_buffered });
+  # next log comes: a worker may wait long for its next request. A server
+  # sending what is due while it waits lets logs and metrics fill their
+  # batches (Spec: telemetry/logs/#buffering).
+  guarded(sub { Sentry::Scope->get_client->send_buffered })
+    if !$self->sends_due_while_waiting;
   return $self->finish_span($http_status);
 }
 

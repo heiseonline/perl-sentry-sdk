@@ -192,6 +192,19 @@ describe 'Sentry::Integration::ModPerl' => sub {
       ];
   };
 
+  # Without sender process nothing would send them while the worker waits
+  # for its next request
+  it 'sends the logs of each request as it ends' => sub {
+    my @sent_by_then;
+    for my $number (1, 2) {
+      serve(request(unparsed_uri => '/perl/hello.pl'),
+        sub ($r) { Sentry::SDK->logger->info("request $number") });
+      push @sent_by_then, [map { $_->{body} } $transport->logs->@*];
+    }
+
+    is_deeply \@sent_by_then, [['request 1'], ['request 1', 'request 2']];
+  };
+
   it 'gives traces_sampler the request' => sub {
     my @requests;
     Sentry::SDK->init({

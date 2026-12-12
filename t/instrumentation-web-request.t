@@ -482,6 +482,24 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       [0, [['log'], ['span']]];
   };
 
+  # Spec: telemetry/logs/#buffering
+  it 'leaves the logs to their batch where the server sends what is due' =>
+    sub {
+      for (1 .. 2) {
+        Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+          my $request = begin(sends_due_while_waiting => !!1);
+          Sentry::SDK->logger->info('in the request');
+          $request->finish(200);
+        });
+      }
+      my @before_flush
+      = map { [map { $_->type } $_->items->@*] } $transport->envelopes->@*;
+      Sentry::SDK->flush;
+
+      is_deeply [\@before_flush, [map { $_->{body} } $transport->logs->@*]],
+      [[['span'], ['span']], ['in the request', 'in the request']];
+    };
+
   it 'gives errors the request data and its name' => sub {
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();

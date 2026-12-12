@@ -4,6 +4,7 @@ use Sentry::Internal::Base 'Sentry::Transport';
 use List::Util                 qw(all any max);
 use Sentry::Internal::Clock    ();
 use Sentry::Internal::Deadline ();
+use Sentry::Options            ();
 use Sentry::DSN                ();
 use Sentry::Envelope           ();
 use Sentry::Internal::Logger   qw(logger);
@@ -30,8 +31,9 @@ Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
 use constant _DEFAULT_FLUSH_TIMEOUT => 2;
 
 # logs.mdx, buffering: the logs waiting in envelopes held back, handed to
-# the sender process or pending in the background, at most. With the up to
-# 99 the client buffers until it has a batch of 100, below the spec's 1000.
+# the sender process (also those it batches) or pending in the background,
+# at most. With the up to 99 the client buffers until it has a batch of
+# 100, below the spec's 1000.
 use constant _MAX_QUEUED_LOGS => 900;
 
 # The servers that get a sender process without asking. Not mod_perl: its
@@ -63,6 +65,11 @@ has background_sender => undef;
 
 # What the sender process may take to send what it got when it ends
 has shutdown_timeout => 2;
+
+# Seconds the sender process lets a batch of logs or metrics wait for more
+# (the option)
+has batch_flush_interval =>
+  sub { Sentry::Options->default('batch_flush_interval') };
 
 # While sending_by runs: the Sentry::Internal::Deadline sending ends by
 has _send_by => undef;
@@ -125,6 +132,7 @@ sub from_options ($class, $options) {
     map { ($_ => $options->{$_}) }
       grep { defined $options->{$_} }
       qw(http_proxy https_proxy ca_certs http_timeout shutdown_timeout),
+    qw(batch_flush_interval),
     qw(transport_compression_level send_client_reports transport_queue_size),
     qw(background_sender)
   );
@@ -139,7 +147,8 @@ has _sender_process_config => sub ($self) {
     $self->_protocol->config->%*,
     proxy       => $connection->proxy,
     ssl_options => $connection->ssl_options,
-    map { ($_ => $self->$_) } qw(shutdown_timeout transport_queue_size),
+    map { ($_ => $self->$_) }
+      qw(shutdown_timeout transport_queue_size batch_flush_interval),
   };
 };
 

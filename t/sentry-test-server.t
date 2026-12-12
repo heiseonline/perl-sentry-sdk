@@ -263,6 +263,23 @@ describe 'Sentry::Test::Server' => sub {
 
     is $response->{status}, 200;
   };
+
+  # Debian's FCGI catches SIGTERM once loaded, and so would the server
+  # forked from such a test. In a child: a stop that waits forever ends in
+  # its alarm.
+  it 'stops though the test catches SIGTERM' => sub {
+    my $pid = fork // die "fork: $!";
+    if (!$pid) {
+      $SIG{TERM} = sub { };
+      alarm 10;
+      my $caught = Sentry::Test::Server->start;
+      $caught->stop;
+      POSIX::_exit(0);
+    }
+    waitpid $pid, 0;
+
+    is $?, 0;
+  };
 };
 
 runtests;

@@ -56,6 +56,13 @@ Revision history for Sentry-SDK
     - DBI: db.response.returned_rows of selectcol_arrayref with Columns
       was sent as a double; the conventions of Sentry make it an integer.
 
+    - Sentry::Test::Server->stop no longer waits forever in tests that
+      catch SIGTERM, e.g. by loading Debian's FCGI.
+
+    - A sender process that got SIGTERM with its worker's process group
+      (e.g. systemd stopping the service) while it started was killed with
+      what the worker had handed over. It now sends that, too.
+
   Grouping
 
     - GraphQL::Client: a request that got no response (a timeout, a
@@ -123,6 +130,11 @@ Revision history for Sentry-SDK
       largest attribute values first) instead of being sent whole: Relay
       may reject such envelopes with all spans of the trace
       (too_large:span).
+
+    - Logs and metrics of Mojolicious servers and of FastCGI and PSGI
+      workers with a sender process are batched across requests (up to
+      100, or after batch_flush_interval) instead of sent at the end of
+      every request: far fewer envelopes and connections to Sentry.
 
 2.1.4 2026-12-11T10:54:44Z
 

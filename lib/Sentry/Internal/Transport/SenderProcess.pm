@@ -1,20 +1,22 @@
 package Sentry::Internal::Transport::SenderProcess;
 use Sentry::Internal::Base -base;
 
-use Config                                            qw(%Config);
-use File::Basename                                    qw(basename);
-use File::Spec                                        ();
-use IO::Select                                        ();
-use List::Util                                        qw(any first min sum0);
-use POSIX                                             ();
-use Sentry::Internal::Clock                           ();
-use Sentry::Internal::JSON                            qw(encode_json);
-use Sentry::Internal::Logger                          qw(logger);
-use Sentry::Internal::Process                         ();
-use Sentry::Internal::Runtime                         ();
-use Sentry::Internal::Transport::ClientReports        qw(INTERNAL_SDK_ERROR);
-use Sentry::Internal::Transport::Protocol             ();
-use Sentry::Internal::Transport::SenderProcess::Frame qw(
+use Config                                              qw(%Config);
+use File::Basename                                      qw(basename);
+use File::Spec                                          ();
+use IO::Select                                          ();
+use List::Util                                          qw(any first min sum0);
+use POSIX                                               ();
+use Sentry::Internal::Clock                             ();
+use Sentry::Internal::JSON                              qw(encode_json);
+use Sentry::Internal::Logger                            qw(logger);
+use Sentry::Internal::Process                           ();
+use Sentry::Internal::Runtime                           ();
+use Sentry::Internal::Transport::ClientReports          qw(INTERNAL_SDK_ERROR);
+use Sentry::Internal::Transport::Protocol               ();
+use Sentry::Internal::Transport::SenderProcess::Batches ();
+use Sentry::Internal::Transport::SenderProcess::Frame   qw(
+  BATCHED
   CONFIG
   DONE
   ENVELOPE
@@ -55,6 +57,20 @@ use constant _EXEC_FAILED  => 127;
 use constant _STANDARD_FDS => 3;
 use constant _SAFE_PATH    => '/usr/bin:/bin';
 
+# Servers signal their process group (systemd, Apache) or terminal (Ctrl-C)
+# to stop: the sender ends with its socket, after sending what it got.
+# Ignored from the fork on: a fresh perl takes a moment to compile, and
+# killed meanwhile, the sender would lose what the worker handed over.
+use constant _IGNORED_SIGNALS => {
+  HUP  => POSIX::SIGHUP(),
+  INT  => POSIX::SIGINT(),
+  PIPE => POSIX::SIGPIPE(),
+  QUIT => POSIX::SIGQUIT(),
+  TERM => POSIX::SIGTERM(),
+  USR1 => POSIX::SIGUSR1(),
+  USR2 => POSIX::SIGUSR2(),
+};
+
 # What the sender needs to send (see Sentry::Transport::Http)
 has config => sub { {} };
 
@@ -74,6 +90,11 @@ has _out        => sub { [] };    # messages not (completely) written yet
 has _offset     => 0;             # of the first of them written
 has _inflight =>
   sub { [] };    # [number, envelope, logs] handed over, oldest first
+
+# Of those, the ones whose logs or metrics wait in the sender's batches,
+# with only these: lost if it dies, but no longer in its queue; it sent
+# the rest
+has _batched => sub { [] };
 has _handed  => 0;             # envelopes handed to this sender
 has _flushes => 0;
 has _flushed => 0;
@@ -163,10 +184,11 @@ sub send_sessions ($self, $envelope) {
   return !!1;
 }
 
-# The logs in the envelopes handed over and not yet done
+# The logs in the envelopes handed over and not yet done, also those the
+# sender holds in its batch
 sub logs ($self) {
   $self->_poll;
-  return sum0 map { $_->[2] } $self->_inflight->@*;
+  return sum0 map { $_->[2] } $self->_inflight->@*, $self->_batched->@*;
 }
 
 # Whether it takes envelopes now. One that ended unexpectedly is started
@@ -261,9 +283,17 @@ sub _start ($self) {
 
   # With CHLD ignored (as daemons do), waitpid would wait for all children
   local $SIG{CHLD} = 'DEFAULT';
+
+  # Blocked until the child ignores them (see _exec)
+  my $worker_mask = POSIX::SigSet->new;
+  POSIX::sigprocmask(POSIX::SIG_BLOCK(),
+    POSIX::SigSet->new(values _IGNORED_SIGNALS->%*), $worker_mask)
+    or return $self->_fail("Cannot block signals: $!");
   my $pid = fork;
-  return $self->_fail("Cannot fork: $!")  if !defined $pid;
-  _run_detached($mine, $theirs, @command) if !$pid;
+  POSIX::sigprocmask(POSIX::SIG_SETMASK(), $worker_mask)
+    if !defined $pid || $pid;
+  return $self->_fail("Cannot fork: $!")                if !defined $pid;
+  _run_detached($mine, $theirs, $worker_mask, @command) if !$pid;
 
   waitpid $pid, 0;
   undef $theirs;
@@ -280,22 +310,26 @@ sub _start ($self) {
 
 # In the first child, which exits at once, so that its child, the sender,
 # is reparented to init. Never returns.
-sub _run_detached ($mine, $theirs, @command) {
+sub _run_detached ($mine, $theirs, $worker_mask, @command) {
   my $pid = fork;
   POSIX::_exit(defined $pid ? 0 : 1) if !defined $pid || $pid;
 
   # Whatever dies here must not return into the worker's code: this copy
   # would serve its request a second time
-  eval { _exec($mine, $theirs, @command); 1 } or POSIX::_exit(_EXEC_FAILED);
+  eval { _exec($mine, $theirs, $worker_mask, @command); 1 }
+    or POSIX::_exit(_EXEC_FAILED);
   POSIX::_exit(_EXEC_FAILED);
 }
 
-sub _exec ($mine, $theirs, @command) {
+sub _exec ($mine, $theirs, $worker_mask, @command) {
 
-  # Until exec, a signal must not run a handler of the worker
+  # Until exec, a signal must not run a handler of the worker. Ignored
+  # ones stay ignored in the program exec runs.
   ## no critic (Variables::RequireLocalizedPunctuationVars)
   $SIG{$_} = 'DEFAULT' for grep { $_ ne 'ZERO' } keys %SIG;
+  $SIG{$_} = 'IGNORE'  for keys _IGNORED_SIGNALS->%*;
   ## use critic
+  POSIX::sigprocmask(POSIX::SIG_SETMASK(), $worker_mask);
 
   # The socket becomes STDIN; the server's (e.g. FastCGI's listening
   # socket) must not stay open, nor STDOUT (CGI's response)
@@ -413,6 +447,7 @@ sub _fail ($self, $reason) {
 use constant _HEARD => {
   READY()   => sub ($self, $pid) { $self->_ready(1)->_child($pid) },
   DONE()    => sub ($self, $number) { $self->_done($number) },
+  BATCHED() => sub ($self, $number) { $self->_batch($number) },
   FLUSHED() => sub ($self, $flush) { $self->_flushed($flush) },
 
   # In seconds from now: the clocks of the two processes need not agree
@@ -454,6 +489,18 @@ sub _poll ($self) {
 
 sub _done ($self, $number) {
   $self->_inflight([grep { $_->[0] != $number } $self->_inflight->@*]);
+  $self->_batched([grep { $_->[0] != $number } $self->_batched->@*]);
+  return;
+}
+
+sub _batch ($self, $number) {
+  my @inflight = $self->_inflight->@*;
+  push $self->_batched->@*, map { [
+    $number,
+    Sentry::Internal::Transport::SenderProcess::Batches->batched_of($_->[1]),
+    $_->[2]
+  ] } grep { $_->[0] == $number } @inflight;
+  $self->_inflight([grep { $_->[0] != $number } @inflight]);
   return;
 }
 
@@ -486,13 +533,16 @@ sub _write ($self) {
 # (e.g. perl cannot load the SDK): the caller sends what it had. Else the
 # caller sends what it did not get, its last envelopes, whose frames are not
 # (completely) written. What it got, it sent unless it ended unexpectedly:
-# possibly not, but sending again could send twice. A new one starts with
+# possibly not, but sending again could send twice; what it batched it
+# had not sent. A new one starts with
 # the next envelope (see _RESTART_INTERVAL).
 sub _ended ($self, $why, $stopped = 0) {
   $self->_close;
   my @inflight  = map  { $_->[1] } $self->_inflight->@*;
+  my @batched   = map  { $_->[1] } $self->_batched->@*;
   my $unwritten = grep { substr($_, 0, 1) eq ENVELOPE } $self->_out->@*;
-  $self->_inflight([])->_out([])->_offset(0);
+  $self->_inflight([])->_batched([]);
+  $self->_out([])->_offset(0);
   $self->_in('')->_flushed($self->_flushes);
 
   if (!$self->_ready && !$stopped) {
@@ -505,7 +555,7 @@ sub _ended ($self, $why, $stopped = 0) {
   return if $stopped;
 
   logger->warn("The sender process ended ($why)", __PACKAGE__);
-  push $self->_lost->@*, map { [INTERNAL_SDK_ERROR, $_] } @got;
+  push $self->_lost->@*, map { [INTERNAL_SDK_ERROR, $_] } @batched, @got;
   return;
 }
 

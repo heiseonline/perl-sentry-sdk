@@ -200,9 +200,10 @@ describe_sender_process sub {
     };
 
     # logs.mdx, buffering: "a hard limit of 1000 queued log events", with
-    # the up to 99 the client buffers
+    # the up to 99 the client buffers. Those the sender process batches
+    # count until sent, in envelopes of 100.
     it 'hands over 900 logs at most' => sub {
-      my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
+      my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 8);
       my ($transport, $sender) = stopped_sender($sentry);
       my $logs = sub ($count) {
         return Sentry::Envelope->new->add_item(
@@ -232,7 +233,7 @@ describe_sender_process sub {
           ['log_byte', 'log_item'],
           [400],
           ['buffer_overflow', 'buffer_overflow'],
-          ['log',             'log'],
+          [('log') x 8],
           ['Too many logs handed over']
         ];
     };
