@@ -2,20 +2,20 @@ package Sentry::Internal::Transport::SenderProcess;
 use Sentry::Internal::Base -base;
 
 use Config                                              qw(%Config);
-use File::Basename                                      qw(basename);
-use File::Spec                                          ();
 use IO::Select                                          ();
-use List::Util                                          qw(any first min sum0);
+use List::Util                                          qw(any min sum0);
 use POSIX                                               ();
 use Sentry::Internal::Clock                             ();
 use Sentry::Internal::JSON                              qw(encode_json);
 use Sentry::Internal::Logger                            qw(logger);
 use Sentry::Internal::Process                           ();
-use Sentry::Internal::Runtime                           ();
 use Sentry::Internal::Transport::ClientReports          qw(INTERNAL_SDK_ERROR);
 use Sentry::Internal::Transport::Protocol               ();
 use Sentry::Internal::Transport::SenderProcess::Batches ();
-use Sentry::Internal::Transport::SenderProcess::Frame   qw(
+## no perlimports
+use Sentry::Internal::Transport::SenderProcess::Command ();    # see command
+## use perlimports
+use Sentry::Internal::Transport::SenderProcess::Frame qw(
   BATCHED
   CONFIG
   DONE
@@ -56,7 +56,6 @@ use constant _RESTART_INTERVAL => 30;
 use constant _MAX_FD       => 65_536;
 use constant _EXEC_FAILED  => 127;
 use constant _STANDARD_FDS => 3;
-use constant _SAFE_PATH    => '/usr/bin:/bin';
 
 # Servers signal their process group (systemd, Apache) or terminal (Ctrl-C)
 # to stop: the sender ends with its socket, after sending what it got.
@@ -77,6 +76,10 @@ has config => sub { {} };
 
 # Envelopes handed over and not yet done, at most
 has queue_size => 100;
+
+# How it starts the sender process: Sentry::Internal::Transport::SenderProcess::Command
+# or a subclass
+has command => 'Sentry::Internal::Transport::SenderProcess::Command';
 
 # Called with the sender when a request ends and it has envelopes it lost
 # or did not get (see take_lost, take_unsent)
@@ -144,6 +147,11 @@ sub pump_all ($class) {
   return;
 }
 
+# For tests: the senders of this process
+sub all ($class) {
+  return values $Senders->get->%*;
+}
+
 # For tests: forgets the senders, which end
 sub reset_all ($class) {
   $_->_close for values $Senders->get->%*;
@@ -206,6 +214,26 @@ sub is_usable ($self) {
 sub is_running ($self) {
   $self->_poll;
   return !!$self->_socket;
+}
+
+# For tests: the sender's process id, once it told it is ready
+sub pid ($self) {
+  $self->_poll;
+  return $self->_child;
+}
+
+# For tests: how many envelopes it handed over are not done yet, those
+# whose logs or metrics wait in the sender's batches included
+sub pending ($self) {
+  $self->_poll;
+  return $self->_inflight->@* + $self->_batched->@*;
+}
+
+# For tests: waits up to $timeout seconds until the sender tells something
+# or ends, which is left to be read. Returns whether it did.
+sub wait_readable ($self, $timeout) {
+  my $socket = $self->_socket or return !!0;
+  return !!IO::Select->new($socket)->can_read($timeout);
 }
 
 # Spec: telemetry/traces/backpressure/#conditions. Whether the sender keeps
@@ -279,8 +307,10 @@ sub _start ($self) {
   setsockopt($mine,   SOL_SOCKET, SO_SNDBUF, _SOCKET_BUFFER);
   setsockopt($theirs, SOL_SOCKET, SO_RCVBUF, _SOCKET_BUFFER);
 
-  my $perl    = _perl() // return $self->_fail('No perl to run found');
-  my @command = _command($perl);
+  my $perl = $self->command->perl
+    // return $self->_fail('No perl to run found');
+  my @command     = $self->command->argv($perl);
+  my %environment = $self->command->environment;
 
   # With CHLD ignored (as daemons do), waitpid would wait for all children
   local $SIG{CHLD} = 'DEFAULT';
@@ -293,8 +323,8 @@ sub _start ($self) {
   my $pid = fork;
   POSIX::sigprocmask(POSIX::SIG_SETMASK(), $worker_mask)
     if !defined $pid || $pid;
-  return $self->_fail("Cannot fork: $!")                if !defined $pid;
-  _run_detached($mine, $theirs, $worker_mask, @command) if !$pid;
+  return $self->_fail("Cannot fork: $!") if !defined $pid;
+  _run_detached($mine, $theirs, $worker_mask, \%environment, @command) if !$pid;
 
   waitpid $pid, 0;
   undef $theirs;
@@ -311,18 +341,18 @@ sub _start ($self) {
 
 # In the first child, which exits at once, so that its child, the sender,
 # is reparented to init. Never returns.
-sub _run_detached ($mine, $theirs, $worker_mask, @command) {
+sub _run_detached ($mine, $theirs, $worker_mask, $environment, @command) {
   my $pid = fork;
   POSIX::_exit(defined $pid ? 0 : 1) if !defined $pid || $pid;
 
   # Whatever dies here must not return into the worker's code: this copy
   # would serve its request a second time
-  eval { _exec($mine, $theirs, $worker_mask, @command); 1 }
+  eval { _exec($mine, $theirs, $worker_mask, $environment, @command); 1 }
     or POSIX::_exit(_EXEC_FAILED);
   POSIX::_exit(_EXEC_FAILED);
 }
 
-sub _exec ($mine, $theirs, $worker_mask, @command) {
+sub _exec ($mine, $theirs, $worker_mask, $environment, @command) {
 
   # Until exec, a signal must not run a handler of the worker. Ignored
   # ones stay ignored in the program exec runs.
@@ -343,67 +373,13 @@ sub _exec ($mine, $theirs, $worker_mask, @command) {
     if any { $_ == 2 } fileno($mine), $fd;
   POSIX::close($_) for grep { $_ > 2 } _open_fds();
 
-  local %ENV = _environment();
+  local %ENV = $environment->%*;
   exec { $command[0] } @command or die "exec: $!\n";
-}
-
-# The worker's perl and @INC, with its taint mode, which perl only takes
-# from its command line. Relative directories are meant as of the SDK's
-# loading: the worker may have changed its directory since.
-sub _command ($perl) {
-  my $directory = Sentry::Internal::Runtime->load_directory;
-  return (
-    $perl,
-    (${^TAINT} ? (${^TAINT} > 0 ? '-T' : '-t') : ()),
-    (map { '-I' . _untainted(_absolute($_, $directory)) } grep { !ref } @INC),
-    '-MSentry::Internal::Transport::SenderProcess::Main',
-    '-e',
-    'Sentry::Internal::Transport::SenderProcess::Main->run(@ARGV)',
-    $$,
-  );
-}
-
-# Relative to $directory; unknown (e.g. removed), as perl itself would
-# read it
-sub _absolute ($path, $directory) {
-  return defined $directory ? File::Spec->rel2abs($path, $directory) : $path;
-}
-
-# Taint mode: what the command consists of is the worker's own perl and
-# @INC, not input
-sub _untainted ($value) {
-  return $value =~ /\A(.*)\z/s ? $1 : $value;
 }
 
 sub _exit_unless ($ok) {
   POSIX::_exit(_EXEC_FAILED) if !$ok;
   return;
-}
-
-# Absolute, for taint mode and the worker's changing directory. mod_perl's
-# $^X is the web server. perlpath, where perl was configured to be
-# installed, is no more than a fallback: a relocated perl lacks it.
-sub _perl () {
-  for my $perl (_running_perl(), $Config{perlpath}) {
-    next if !defined $perl || basename($perl) !~ /perl/i;
-    my ($path) = $perl =~ m{\A(/[^\0]+)\z} or next;
-    return $path if -x $path;
-  }
-  return undef;
-}
-
-# Some systems leave $^X to argv[0]: relative to the directory the process
-# started in (taken to be the SDK's), or a name the shell found in PATH.
-# Under taint mode, PATH is the environment's, not to be trusted.
-sub _running_perl () {
-  return $^X if File::Spec->file_name_is_absolute($^X);
-  return _absolute($^X, Sentry::Internal::Runtime->load_directory)
-    if $^X =~ m{/};
-  return undef if ${^TAINT};
-  return
-    first { -f && -x }
-    map { File::Spec->catfile($_, $^X) }
-    grep { File::Spec->file_name_is_absolute($_) } File::Spec->path;
 }
 
 sub _open_fds () {
@@ -417,25 +393,6 @@ sub _open_fds () {
   }
   my $max = POSIX::sysconf(POSIX::_SC_OPEN_MAX()) // _MAX_FD;
   return 0 .. min($max, _MAX_FD) - 1;
-}
-
-# Without what describes a request (CGI, FastCGI): its headers, HTTP_PROXY
-# among them. The proxy is part of the configuration. Without PERL5OPT,
-# whose modules (e.g. Sentry::SDK::Auto, setting up the whole SDK) are the
-# worker's business. The rest is kept, e.g. what TLS libraries read. Under
-# taint mode, what perl refuses to exec with: the sender looks up no
-# program.
-sub _environment () {
-  my %environment = map { ($_ => $ENV{$_}) } grep {
-    !/\A(?:HTTP_|CONTENT_|REQUEST_|REMOTE_|SERVER_|SCRIPT_|PATH_INFO|PATH_TRANSLATED|QUERY_STRING|GATEWAY_INTERFACE|AUTH_TYPE|DOCUMENT_|HTTPS|FCGI_|MOD_PERL)/
-      && !/_proxy\z/i
-      && $_ ne 'PERL5OPT'
-  } keys %ENV;
-  if (${^TAINT}) {
-    delete @environment{qw(IFS CDPATH ENV BASH_ENV)};
-    $environment{PATH} = _SAFE_PATH;
-  }
-  return %environment;
 }
 
 sub _fail ($self, $reason) {
@@ -573,5 +530,42 @@ Sentry::Internal::Transport::SenderProcess - Internal: sends envelopes in a proc
 Internal sender of L<Sentry::Transport::Http> for processes serving many
 requests: hands envelopes to a sender process through a socket and returns
 at once. See L<Sentry::SDK/"SENDING">.
+
+=head1 FOR TESTS
+
+=head2 all
+
+  my @senders = Sentry::Internal::Transport::SenderProcess->all;
+
+The senders of this process.
+
+=head2 command
+
+  my $sender = Sentry::Internal::Transport::SenderProcess->new(
+    command => 'My::Command');
+
+How it starts the sender process: a subclass of
+L<Sentry::Internal::Transport::SenderProcess::Command>, e.g. one that finds
+no perl.
+
+=head2 pid
+
+  my $pid = $sender->pid;
+
+The process id of the sender process, once it told it is ready.
+
+=head2 pending
+
+  my $count = $sender->pending;
+
+How many envelopes it handed over are not done yet, those whose logs or
+metrics wait in the sender's batches included.
+
+=head2 wait_readable
+
+  my $told = $sender->wait_readable($seconds);
+
+Waits until the sender process tells something or ends, leaving it to be
+read; returns whether it did in time.
 
 =cut

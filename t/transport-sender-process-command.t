@@ -8,11 +8,11 @@ use File::Spec  ();
 use Local::Mock qw(stub);
 use File::Temp  qw(tempdir);
 use Sentry::Internal::Runtime;
-use Sentry::Internal::Transport::SenderProcess;
+use Sentry::Internal::Transport::SenderProcess::Command;
 
 # How the sender process is started: the perl, its arguments and its
 # environment
-describe 'Sentry::Internal::Transport::SenderProcess' => sub {
+describe 'Sentry::Internal::Transport::SenderProcess::Command' => sub {
   my $loaded_in = Sentry::Internal::Runtime->load_directory;
 
   # Runs $code in another directory, as applications do after loading the SDK
@@ -25,11 +25,12 @@ describe 'Sentry::Internal::Transport::SenderProcess' => sub {
     return @result;
   };
 
-  describe '_command()' => sub {
+  describe 'argv' => sub {
     it 'passes @INC, relative entries as of the SDK\'s loading' => sub {
       local @INC = ('relative/lib', '/absolute/lib', sub { });
       my @command = $elsewhere->(sub {
-        Sentry::Internal::Transport::SenderProcess::_command('/usr/bin/perl');
+        Sentry::Internal::Transport::SenderProcess::Command->argv(
+          '/usr/bin/perl');
       });
 
       is_deeply \@command,
@@ -52,7 +53,7 @@ describe 'Sentry::Internal::Transport::SenderProcess' => sub {
 
       is_deeply [
         (
-          Sentry::Internal::Transport::SenderProcess::_command(
+          Sentry::Internal::Transport::SenderProcess::Command->argv(
             '/usr/bin/perl')
         )[1, 2]
         ],
@@ -64,8 +65,8 @@ describe 'Sentry::Internal::Transport::SenderProcess' => sub {
       my $lib = File::Spec->rel2abs('lib');
       open my $output, '-|', $^X, '-T', "-I$lib",
         (map {"-I$_"} grep { !ref } @INC),
-        '-MSentry::Internal::Transport::SenderProcess', '-e',
-        'print join "\n", Sentry::Internal::Transport::SenderProcess::_command("/usr/bin/perl")'
+        '-MSentry::Internal::Transport::SenderProcess::Command', '-e',
+        'print join "\n", Sentry::Internal::Transport::SenderProcess::Command->argv("/usr/bin/perl")'
         or die "Cannot run perl: $!";
       my ($perl, $switch) = map { chomp; $_ } <$output>;
 
@@ -73,7 +74,7 @@ describe 'Sentry::Internal::Transport::SenderProcess' => sub {
     };
   };
 
-  describe '_environment()' => sub {
+  describe 'environment' => sub {
 
     # E.g. PERL5OPT=-MSentry::SDK::Auto would set up the whole SDK and its
     # integrations in the sender
@@ -85,12 +86,13 @@ describe 'Sentry::Internal::Transport::SenderProcess' => sub {
         LANG     => 'C',
       );
 
-      is_deeply { Sentry::Internal::Transport::SenderProcess::_environment() }
-      , { PATH => '/opt/bin:/usr/bin', PERL5LIB => '/opt/lib', LANG => 'C' };
+      is_deeply {
+        Sentry::Internal::Transport::SenderProcess::Command->environment
+      }, { PATH => '/opt/bin:/usr/bin', PERL5LIB => '/opt/lib', LANG => 'C' };
     };
   };
 
-  describe '_perl()' => sub {
+  describe 'perl' => sub {
     my $real_perl = Cwd::realpath($^X);
     my $bin       = tempdir(CLEANUP => 1);
     symlink $real_perl, "$bin/perl" or die "symlink: $!";
@@ -101,14 +103,15 @@ describe 'Sentry::Internal::Transport::SenderProcess' => sub {
       local $^X = 'perl';
       local $ENV{PATH} = "relative:$bin:/usr/bin";
 
-      is Sentry::Internal::Transport::SenderProcess::_perl(), "$bin/perl";
+      is(Sentry::Internal::Transport::SenderProcess::Command->perl,
+        "$bin/perl");
     };
 
     it 'resolves a relative $^X as of the SDK\'s loading' => sub {
       local $^X = File::Spec->abs2rel("$bin/perl", $loaded_in);
       my ($perl)
         = $elsewhere->(
-          sub { Sentry::Internal::Transport::SenderProcess::_perl() });
+          sub { Sentry::Internal::Transport::SenderProcess::Command->perl });
 
       is $perl, File::Spec->rel2abs($^X, $loaded_in);
     };
@@ -119,22 +122,23 @@ describe 'Sentry::Internal::Transport::SenderProcess' => sub {
       local $^X = 'perl';
       local $ENV{PATH} = "$dir:$bin";
 
-      is Sentry::Internal::Transport::SenderProcess::_perl(), "$bin/perl";
+      is(Sentry::Internal::Transport::SenderProcess::Command->perl,
+        "$bin/perl");
     };
 
     it 'falls back to perlpath' => sub {
       local $^X = 'perl';
       local $ENV{PATH} = '/nonexistent';
 
-      is Sentry::Internal::Transport::SenderProcess::_perl(),
-        $Config{perlpath};
+      is(Sentry::Internal::Transport::SenderProcess::Command->perl,
+        $Config{perlpath});
     };
 
     it 'takes no web server for perl' => sub {
       local $^X = '/usr/sbin/httpd';
 
-      is Sentry::Internal::Transport::SenderProcess::_perl(),
-        $Config{perlpath};
+      is(Sentry::Internal::Transport::SenderProcess::Command->perl,
+        $Config{perlpath});
     };
   };
 };
