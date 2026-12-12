@@ -1,6 +1,7 @@
 package Sentry::Client;
 use Sentry::Internal::Base -base;
 
+use Sentry::DataScrubber                             ();
 use Sentry::Internal::Client::Buffers                ();
 use Sentry::Internal::Client::EventPipeline          ();
 use Sentry::Internal::Client::EventPipeline::Capture ();
@@ -292,10 +293,12 @@ sub current_stacktrace ($self) {
 }
 
 sub stacktrace_options ($self) {
+  my $options = $self->_options;
   return (
     origin                 => $self->_origin,
-    include_source_context => $self->_options->{include_source_context},
-    source_context_exclude => $self->_options->{source_context_exclude} // [],
+    include_source_context => $options->include_source_context,
+    source_context_exclude => $options->source_context_exclude // [],
+    source_scrubber        => Sentry::DataScrubber->of_options($options),
   );
 }
 

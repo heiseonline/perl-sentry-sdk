@@ -58,7 +58,8 @@ Revision history for Sentry-SDK
       after the integration, sub ($integration, $context, $orig, @args),
       and pass it to instrumentation($context). An integration two clients
       share records each call with the options of the client making it.
-      cache_span_context takes the scrubber first.
+      Sentry::DataScrubber->from_current_client is gone (use from_options
+      or of_options); cache_span_context takes the scrubber first.
 
   Fixes
 

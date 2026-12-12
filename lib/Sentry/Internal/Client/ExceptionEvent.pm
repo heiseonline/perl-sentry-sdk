@@ -1,6 +1,7 @@
 package Sentry::Internal::Client::ExceptionEvent;
 use Sentry::Internal::Base -base;
 
+use Sentry::DataScrubber         ();
 use Sentry::Internal::Exception  ();
 use Sentry::Internal::JSON       qw(false true);
 use Sentry::Internal::Stacktrace ();
@@ -21,7 +22,10 @@ sub event ($self, $exception, $hint = undef) {
   my %mechanism = (type => 'generic', (($hint // {})->{mechanism} // {})->%*);
   $mechanism{handled} = ($mechanism{handled} // 1) ? true : false;
 
-  my @chain = Sentry::Internal::Exception->new(thrown => $exception)->chain;
+  my @chain = Sentry::Internal::Exception->new(
+    thrown   => $exception,
+    scrubber => Sentry::DataScrubber->of_options($self->client->get_options),
+  )->chain;
   my @values;
   for my $id (0 .. $#chain) {
     my $value = $self->_exception_value($chain[$id], $id == 0);

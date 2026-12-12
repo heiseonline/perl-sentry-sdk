@@ -3,9 +3,8 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Mock qw(spy);
-use Sentry::Client;
 use Sentry::DataScrubber;
-use Sentry::Scope;
+use Sentry::Options;
 use Sentry::SDK;
 use Sentry::Test;
 
@@ -153,13 +152,11 @@ describe 'Sentry::DataScrubber' => sub {
       ], [!!1, !!1, !!1, !!0, !!1, !!0];
     };
 
-    it 'is taken from the client options' => sub {
-      my $global = Sentry::Scope->get_global_scope;
-      $global->set_client(
-        Sentry::Client->new(options => { denylist => 'customer_id' }));
-
-      my $scrubber = Sentry::DataScrubber->from_current_client('mojolicious');
-      $global->set_client(undef);
+    it 'is taken from the options' => sub {
+      my $scrubber
+        = Sentry::DataScrubber->of_options(
+          Sentry::Options->new({ denylist => 'customer_id' }),
+          'mojolicious');
 
       is_deeply $scrubber->params(
         { customerId => 1, mojolicious => 2, other => 3 }),
@@ -213,12 +210,9 @@ describe 'Sentry::DataScrubber' => sub {
           1 .. 3];
     };
 
-    it 'is taken from the client options' => sub {
-      my $global = Sentry::Scope->get_global_scope;
-      $global->set_client(
-        Sentry::Client->new(options => { pii_denylist => 'birth_date' }));
-      my $scrubber = Sentry::DataScrubber->from_current_client;
-      $global->set_client(undef);
+    it 'is taken from the options' => sub {
+      my $scrubber = Sentry::DataScrubber->of_options(
+        Sentry::Options->new({ pii_denylist => 'birth_date' }));
 
       is_deeply $scrubber->params({ birth_date => 1, city => 'H' }),
         { birth_date => '[Filtered]', city => 'H' };
@@ -964,6 +958,17 @@ describe 'Sentry::DataScrubber' => sub {
         'a=1;api_key=[Filtered]',
         { HTTP_REFERER => 'https://example.com/?view=1;password=[Filtered]' },
       ];
+  };
+};
+
+# Scrubbing knows options, not where they come from: the core does not
+# reach back to the scopes and the client
+describe 'Loading Sentry::DataScrubber' => sub {
+  it 'loads neither the scopes nor the client' => sub {
+    my $lib = "$FindBin::RealBin/../lib";
+    is
+      `$^X -I$lib -MSentry::DataScrubber -e 'print join q( ), grep { m{\\ASentry/(?:Scope|Client)\\b} } sort keys %INC'`,
+      '';
   };
 };
 

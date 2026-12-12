@@ -1,6 +1,7 @@
 package Sentry::Internal::Stacktrace::Frame;
 use Sentry::Internal::Base -base;
 
+use Sentry::DataScrubber                 ();
 use Sentry::Internal::JSON               qw(false true);
 use Sentry::Internal::SourceFileRegistry ();
 
@@ -14,6 +15,10 @@ has include_source_context => (default => 1);
 has is_template => (is => 'rw', default => 0);
 has source_file_registry =>
   (is => 'lazy', default => sub { Sentry::Internal::SourceFileRegistry->new });
+
+# What scrubs its source context: that of the client's options
+has source_scrubber =>
+  (is => 'lazy', default => sub { Sentry::DataScrubber->new });
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
@@ -39,8 +44,10 @@ sub to_payload ($self) {
     in_app   => $self->in_app ? true : false,
     filename => $self->filename,
     $self->_has_source_context
-    ? $self->source_file_registry->get_context_lines($self->abs_path,
-      $self->line, $self->is_template)->%*
+    ? $self->source_file_registry->get_context_lines(
+      $self->abs_path,    $self->line,
+      $self->is_template, $self->source_scrubber
+      )->%*
     : (),
   );
 

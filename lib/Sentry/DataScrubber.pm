@@ -18,17 +18,11 @@ use Sentry::Internal::Normalizer             ();
 use Sentry::Internal::Parameterize qw(is_mail_address parameterize_key);
 use Sentry::Internal::Text         qw(base_name);
 use Sentry::Internal::Try          qw(try_catch);
-use Sentry::Scope                  ();
 
 has denylist              => (is      => 'lazy', default => sub { [] });
 has pii_denylist          => (is      => 'lazy', default => sub { [] });
 has send_default_pii      => (default => 0);
 has max_request_body_size => (default => 'medium');
-
-sub from_current_client ($package, @sensitive_names) {
-  return $package->of_options(Sentry::Scope->get_client->get_options,
-    @sensitive_names);
-}
 
 # What scrubs events under these options: the option event_scrubber (false
 # scrubs nothing), or one configured by them
@@ -464,7 +458,7 @@ Sentry::DataScrubber - Removes credentials and personal data from request data
 
 =head1 SYNOPSIS
 
-  my $scrubber = Sentry::DataScrubber->from_current_client;
+  my $scrubber = Sentry::DataScrubber->from_options($client->get_options);
 
   my $request = {
     url          => $scrubber->url($url),
@@ -633,20 +627,14 @@ L<Sentry::SDK/"max_request_body_size">.
 
 =head1 METHODS
 
-=head2 from_current_client
-
-  my $scrubber = Sentry::DataScrubber->from_current_client;
-  my $scrubber = Sentry::DataScrubber->from_current_client(@names);
-
-A scrubber configured with the options of the current client. Further
-sensitive names, e.g. the session cookie of a framework, are added to its
-L</"denylist">.
-
 =head2 from_options
 
   my $scrubber = Sentry::DataScrubber->from_options($client->get_options);
+  my $scrubber = Sentry::DataScrubber->from_options($options, @names);
 
-Like L</"from_current_client">, with the options given.
+A scrubber configured with the options given (L<Sentry::Options> or a
+hash of them). Further sensitive names, e.g. the session cookie of a
+framework, are added to its L</"denylist">.
 
 =head2 of_options
 
@@ -659,7 +647,8 @@ names.
 
   my $scrubber = Sentry::DataScrubber->in_effect($options, @names);
 
-What scrubs events under the options: the option C<event_scrubber>, which
+What scrubs events under the client's L<Sentry::Options>: the option
+C<event_scrubber>, which
 may be false to scrub nothing, or else L</"from_options"> with the further
 sensitive names, e.g. the session cookie of the request.
 

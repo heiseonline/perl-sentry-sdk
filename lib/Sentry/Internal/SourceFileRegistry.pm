@@ -2,8 +2,8 @@ package Sentry::Internal::SourceFileRegistry;
 use Sentry::Internal::Base -base;
 
 use Encode                                            qw(decode);
+use Scalar::Util                                      qw(refaddr);
 use Sentry::Internal::Cache                           ();
-use Sentry::DataScrubber                              ();
 use Sentry::Internal::SourceFileRegistry::ContextLine ();
 
 # Source context is read from files named in stack traces, and those names
@@ -24,12 +24,11 @@ has cache =>
   (is => 'lazy', default => sub { Sentry::Internal::Cache->get_instance });
 
 # A template is cached apart: the file may have been refused before by its
-# name
-sub _get_cached_context_line ($self, $file, $is_template) {
-  my $key = $is_template ? "$file\0template" : $file;
+# name. Per scrubber: clients with different denylists scrub differently.
+sub _get_cached_context_line ($self, $file, $is_template, $scrubber) {
+  my $key = join "\0", $file, $is_template ? 'template' : (), refaddr $scrubber;
   if (!$self->cache->exists($key)) {
-    my $content = Sentry::DataScrubber->from_current_client->source_code(
-      _read_source($file, $is_template));
+    my $content = $scrubber->source_code(_read_source($file, $is_template));
     my $context = Sentry::Internal::SourceFileRegistry::ContextLine->new(
       content => $content);
 
@@ -64,8 +63,9 @@ sub _is_source ($file, $is_template) {
 }
 
 # $is_template: the file is one a template engine rendered
-sub get_context_lines ($self, $file, $line, $is_template = 0) {
-  return $self->_get_cached_context_line($file, !!$is_template)->get($line);
+sub get_context_lines ($self, $file, $line, $is_template, $scrubber) {
+  return $self->_get_cached_context_line($file, !!$is_template, $scrubber)
+    ->get($line);
 }
 
 1;
