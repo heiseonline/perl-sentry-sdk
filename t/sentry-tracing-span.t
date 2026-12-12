@@ -1741,6 +1741,18 @@ describe 'Spans' => sub {
   };
 };
 
+describe 'A root span recording nothing' => sub {
+  it 'starts a trace of its own if given none' => sub {
+    local $SIG{ALRM} = sub { die "no trace after 5 seconds\n" };
+    alarm 5;
+    my $root = Sentry::Tracing::NoopSpan->new(name => 'GET /');
+    my @ids  = ($root->trace_id, $root->propagation_context->trace_id);
+    alarm 0;
+
+    is_deeply [map {"$_"} @ids], [("$ids[1]") x 2];
+  };
+};
+
 describe 'join_trace()' => sub {
   my $trace = Sentry::Internal::Tracing::PropagationContext->new;
 

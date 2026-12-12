@@ -29,6 +29,17 @@ has 'propagated_sampled';
 
 has _ended => (is => 'rw', default => !!0);
 
+# Its ids are those of its trace: a root given none starts its own trace,
+# rather than taking its trace from its ids as a recorded span does
+has propagation_context => (
+  is      => 'lazy',
+  default => sub ($self) {
+    return undef if !$self->is_root_span;
+    require Sentry::Internal::Tracing::PropagationContext;
+    return Sentry::Internal::Tracing::PropagationContext->new;
+  }
+);
+
 sub has_ended ($self)    { return $self->_ended }
 sub ignore    ($self)    {$self}
 sub drop      ($self, @) {$self}
