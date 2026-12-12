@@ -7,6 +7,7 @@ use Sentry::Internal::SpanStatus ();
 use List::Util                             qw(sum0);
 use Sentry::Internal::Exception            ();
 use Sentry::Internal::Guard                ();
+use Sentry::Instrumentation::Db            ();
 use Sentry::Instrumentation::Db::Sql       qw(parameterize_sql sql_operation);
 use Sentry::Scope                          ();
 use Sentry::Internal::Stacktrace::Registry ();
@@ -268,11 +269,11 @@ sub _connect ($self, $drh, $source, $user, $code) {
     {
       op          => 'db',
       description => 'connect',
-      data        => {
-        _driver_data(_attribute($drh, 'Name')),
-        _connection_data($source),
-        (defined $user && length $user ? ('db.user' => $user) : ()),
-      },
+      data        => $self->instrumentation->span_data(
+        _driver_fields(_attribute($drh, 'Name')),
+        _connection_fields($source),
+        user => $user,
+      ),
     },
     $code,
     sub ($span, $error, $dbh = undef) {
@@ -308,10 +309,10 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
     : ();
 
   # The system for the breadcrumb's query, the rest for a recorded span
-  my %data = _driver_data(_attribute($dbh, 'Driver', 'Name'));
+  my %driver = _driver_fields(_attribute($dbh, 'Driver', 'Name'));
   my ($parameterized, $text, $text_parameterized, %text);
   if (defined $sql) {
-    $parameterized = parameterize_sql($sql, $data{'db.system.name'});
+    $parameterized = parameterize_sql($sql, $driver{system});
     ($text, $text_parameterized) = $db->query_text($parameterized, $sql);
     %text = ('db.query.text' => $text);
   }
@@ -325,11 +326,13 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
         $db,
         defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
         {
-          %data,
-          _connection_data(_attribute($dbh, 'Name')),
+          $db->span_data(
+            %driver,
+            _connection_fields(_attribute($dbh, 'Name')),
+            operation => $operation
+          )->%*,
           %params,
-          defined $operation  ? ('db.operation.name' => $operation) : (),
-          $text_parameterized ? ()                                  : %text
+          $text_parameterized ? () : %text
         },
         $parameterized,
         $text_parameterized ? \%text : {},
@@ -361,7 +364,7 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
   return $db->in_span(
     sub {
       _span_context($db, 'db',
-        { $self->handle_data($dbh), 'db.operation.name' => $operation },
+        $db->span_data(_handle_fields($dbh), operation => $operation),
         $description, {});
     },
     $code,
@@ -490,18 +493,22 @@ sub _add_breadcrumb ($self, $message, $data = undef, $parameterized = !!0) {
 
 # The database and server of $dbh, for spans of other integrations as well
 sub handle_data ($class, $dbh) {
+  return Sentry::Instrumentation::Db->span_data(_handle_fields($dbh))->%*;
+}
+
+sub _handle_fields ($dbh) {
   return (
-    _driver_data(_attribute($dbh, 'Driver', 'Name')),
-    _connection_data(_attribute($dbh, 'Name')),
+    _driver_fields(_attribute($dbh, 'Driver', 'Name')),
+    _connection_fields(_attribute($dbh, 'Name')),
   );
 }
 
 # The database and the module talking to it
-sub _driver_data ($driver) {
+sub _driver_fields ($driver) {
   $driver //= '';
   return (
-    'db.system.name' => $DB_SYSTEM{$driver} // lc $driver,
-    length $driver ? ('db.driver.name' => "DBD::$driver") : (),
+    system => $DB_SYSTEM{$driver} // lc $driver,
+    length $driver ? (driver => "DBD::$driver") : (),
   );
 }
 
@@ -510,9 +517,9 @@ sub _driver_data ($driver) {
 # which may include a password. A value that looks like a URL or another
 # pair may carry credentials as well and is left out. The separator matches
 # only from the start of a run of spaces, which keeps it linear.
-sub _connection_data ($source) {
-  return ()                                if !defined $source;
-  return _plain('db.namespace' => $source) if $source !~ /=/;
+sub _connection_fields ($source) {
+  return ()                             if !defined $source;
+  return (namespace => _plain($source)) if $source !~ /=/;
 
   my %pairs;
   for my $pair (split /;|(?<!\s)\s++(?=\w+\s*=)/, $source) {
@@ -520,20 +527,15 @@ sub _connection_data ($source) {
     $pairs{ lc $key } = $value if defined $value && length $key;
   }
   return (
-    _plain('db.namespace'   => _first(\%pairs, qw(dbname database db))),
-    _plain('server.address' => _first(\%pairs, qw(host hostname server))),
-    _port(_first(\%pairs, qw(port))),
+    namespace => _plain(_first(\%pairs, qw(dbname database db))),
+    address   => _plain(_first(\%pairs, qw(host hostname server))),
+    port      => _first(\%pairs, qw(port)),
   );
 }
 
-sub _port ($port) {
-  return () if !defined $port || $port !~ /\A[0-9]+\z/;
-  return ('server.port' => 0+ $port);
-}
-
-sub _plain ($key, $value) {
-  return () if !defined $value || $value eq '' || $value =~ m{=|@|://};
-  return ($key => $value);
+# Undef for a value that may carry credentials
+sub _plain ($value) {
+  return defined $value && $value !~ m{=|@|://} ? $value : undef;
 }
 
 sub _first ($pairs, @keys) {

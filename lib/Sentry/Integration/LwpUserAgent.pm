@@ -24,11 +24,10 @@ sub install ($self) {
     'simple_request',
     sub ($integration, $orig, $ua, $request, @args) {
 
-      # Requests to Sentry: with its auth header, or to the client's DSN
       my $http = $integration->instrumentation;
       return $orig->($ua, $request, @args)
-        if $request->header('x-sentry-auth')
-        || $http->is_to_sentry($request->uri);
+        if $http->is_to_sentry($request->uri,
+          sub ($name) { $request->header($name) });
 
       my $recorded
         = $http->request($request->method, $request->uri->as_string);

@@ -9,6 +9,7 @@ BEGIN {
 
 use File::Temp      qw(tempdir);
 use Local::Recorded qw(recorded_spans);
+use Sentry::Integration::HTMLTemplatePro;
 use Sentry::SDK;
 use Sentry::Test;
 
@@ -67,6 +68,13 @@ describe 'Sentry::Integration::HTMLTemplatePro' => sub {
     close $fh or die $!;
 
     is $output, '<h1>Hi</h1>';
+  };
+
+  # It adds no frames of templates, unlike Sentry::Integration::HTMLTemplate
+  it 'takes no fix_stacktrace' => sub {
+    like dies {
+      Sentry::Integration::HTMLTemplatePro->new(fix_stacktrace => 0)
+    }, qr/fix_stacktrace/;
   };
 
   it 'renders as without the SDK outside of a span' => sub {

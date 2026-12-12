@@ -23,6 +23,12 @@ package My::App::Other {
   sub install ($self) { }
 }
 
+# Sends nothing: it does not implement send_envelope
+package My::App::IncompleteTransport {
+  use parent -norequire, 'Sentry::Transport';
+  sub flush ($self, $timeout = undef) {1}
+}
+
 sub normalized_with_warnings ($options) {
   my $normalized;
   my $stderr = stderr_of { $normalized = Sentry::Options->new($options) };
@@ -78,6 +84,7 @@ my %DEFAULTS = (
   enable_db_query_source           => 1,
   enable_http_request_source       => 1,
   http_request_source_threshold_ms => 100,
+  template_span_min_duration_ms    => 1,
 );
 
 describe 'Sentry::Options' => sub {
@@ -653,6 +660,24 @@ describe 'Sentry::Options' => sub {
           q{Invalid option transport, 'No::Such::Transport': Can't locate No},
           'Invalid option transport, a HASH reference: not a class name',
         ]
+      ];
+  };
+
+  # Rather than at the first event, which would be lost
+  it 'refuses a transport that does not implement send_envelope' => sub {
+    is_deeply [
+      map { error_of({ transport => $_ }) } 'My::App::IncompleteTransport',
+      My::App::IncompleteTransport->new,
+      ],
+      [
+        (
+            q{Invalid option transport, 'My::App::IncompleteTransport': }
+          . 'does not implement send_envelope'
+        ),
+        (
+            'Invalid option transport, a My::App::IncompleteTransport object: '
+          . 'does not implement send_envelope'
+        ),
       ];
   };
 

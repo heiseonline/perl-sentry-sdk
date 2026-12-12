@@ -85,7 +85,7 @@ sub release_hold ($class, $owner, %args) {
 
 sub _first_transport_timeout () {
   my $transport = (($Queued[0] // [])->[0]) or return undef;
-  return $transport->can('http_timeout') ? $transport->http_timeout : undef;
+  return $transport->request_timeout;
 }
 
 # Sends the queued envelopes in order, those with events first (see

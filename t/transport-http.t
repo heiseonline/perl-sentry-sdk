@@ -173,6 +173,25 @@ describe 'Sentry::Transport::Http' => sub {
       [0.5, 1, 0, 3];
   };
 
+  it 'has the defaults of the options' => sub {
+    my $transport = Sentry::Transport::Http->new;
+    my @names     = qw(http_timeout transport_compression_level
+      send_client_reports transport_queue_size shutdown_timeout
+      batch_flush_interval);
+
+    is_deeply {
+      map { ($_ => $transport->$_) } @names
+    },
+      {
+        http_timeout                => 2,
+        transport_compression_level => 6,
+        send_client_reports         => 1,
+        transport_queue_size        => 100,
+        shutdown_timeout            => 2,
+        batch_flush_interval        => 5,
+      };
+  };
+
   describe '_sentry_url' => sub {
     it 'builds the API URL' => sub {
       is sentry_url('https://key@sentry.example.com/42'),

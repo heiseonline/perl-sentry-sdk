@@ -215,6 +215,22 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       [[], [], undef, []];
   };
 
+  # Also those of another client of the process, sending to its own DSN
+  it 'leaves requests with the auth header of Sentry alone' => sub {
+    my $server = Local::HttpServer->start(
+      "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+
+    fetch(
+      POST    => $server->url('/api/2/envelope/'),
+      body    => '{}',
+      headers => { 'X-Sentry-Auth' => 'Sentry sentry_key=other' }
+    );
+    my ($request) = $server->requests->@*;
+
+    is_deeply [spans($span), breadcrumbs(), header($request, 'sentry-trace')],
+      [[], [], undef];
+  };
+
   it 'captures a failed request with capture_failed_requests' => sub {
     my %hint;
     my $client = with_options(

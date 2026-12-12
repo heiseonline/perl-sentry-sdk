@@ -8,19 +8,21 @@ use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
 use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port ttl);
-use Sentry::DataScrubber                ();
-use Sentry::Internal::DataScrubber::Url qw(FILTERED);
-use Sentry::Internal::Clock             ();
-use Sentry::Internal::Guard             ();
-use Sentry::Instrumentation::Patcher    ();
-use Sentry::Internal::JSON              qw(false true);
-use Sentry::Internal::Parameterize      qw(parameterize_key);
+use Sentry::DataScrubber                     ();
+use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
+use Sentry::Internal::Clock                  ();
+use Sentry::Internal::Guard                  ();
+use Sentry::Instrumentation::Patcher         ();
+use Sentry::Internal::JSON                   qw(false true);
+use Sentry::Internal::Parameterize           qw(parameterize_key);
 
 # Its wrappers sit between the application and Redis: croak of the client
 # reports the application's line, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.db.redis'}
+
+sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 
 # Keys starting with one of these are cache entries: their GET, MGET, SET,
 # SETEX, PSETEX, DEL and UNLINK get a span for Sentry's Caches insight as
@@ -281,14 +283,15 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
     op          => 'db.query',
     description => $parameterized,
     data        => {
-      'db.system.name'    => 'redis',
-      'db.driver.name'    => $client,
-      'db.operation.name' => $name,
-      'db.namespace'      => "$database",
+      $self->instrumentation->span_data(
+        system    => 'redis',
+        driver    => $client,
+        operation => $name,
+        namespace => $database,
+        address   => $host,
+        port      => $port,
+      )->%*,
       $as_is ? () : %text,
-      defined $host
-      ? ('server.address' => $host, 'server.port' => $port)
-      : (),
     },
     parameterized => $as_is ? \%text : {},
   };
@@ -453,6 +456,10 @@ does not tell. An array reference; default: none.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 instrumentation_class
+
+See L<Sentry::Integration::Base/"instrumentation_class">.
 
 =head2 incompatibility
 

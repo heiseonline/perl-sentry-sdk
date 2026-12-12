@@ -5,6 +5,9 @@ use Sentry::Internal::Logger qw(logger);
 
 has '_rank';
 
+# The attribute of a root span holding its source
+use constant ATTRIBUTE => 'sentry.segment.name.source';
+
 # How the name of a transaction (a root span) was made, see
 # https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/transaction/#transaction-annotations.
 # Ranked by how telling the name is: the one the application gave (custom)
@@ -53,5 +56,6 @@ transaction was made
   my $source = Sentry::Internal::TransactionSource->of($given);    # custom if undef
   $span->set_name($name, Sentry::Internal::TransactionSource::ROUTE);
   Sentry::Internal::TransactionSource::ROUTE->outranks($source);
+  $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE };
 
 =cut

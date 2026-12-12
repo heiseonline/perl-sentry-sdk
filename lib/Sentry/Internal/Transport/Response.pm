@@ -1,6 +1,7 @@
 package Sentry::Internal::Transport::Response;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
 use Sentry::Internal::HttpStatus
   qw(CONTENT_TOO_LARGE FIRST_REDIRECTION FIRST_SUCCESS TOO_MANY_REQUESTS);
 
@@ -38,8 +39,8 @@ sub new ($class, @args) {
 # Errors of HTTP clients may quote the proxy URL or the auth header, and they
 # end up in the log
 sub _scrub ($error) {
-  return $error =~ s{//[^/\s@]*@}{//[Filtered]@}gr
-    =~ s{(sentry_secret=)[^,\s]*}{$1\[Filtered\]}gr;
+  return $error =~ s{//[^/\s@]*@}{//${\ FILTERED}@}gr
+    =~ s{(sentry_secret=)[^,\s]*}{$1${\ FILTERED}}gr;
 }
 
 sub is_success ($self) {

@@ -6,7 +6,7 @@ use Sentry::Internal::Base 'Sentry::Internal::Transport::Delivery';
 # not matter: verify_SSL is always passed.
 use HTTP::Tiny 0.076                      ();
 use Sentry::Internal::Clock               ();
-use Sentry::Internal::HttpStatus          qw(CLIENT_FAILED);
+use Sentry::Internal::HttpTiny            qw(is_internal_error);
 use Sentry::Internal::Logger              qw(logger);
 use Sentry::Internal::Process             ();
 use Sentry::Internal::Transport::Response ();
@@ -23,7 +23,7 @@ use Time::HiRes                           ();
 has connection => undef;    # Sentry::Internal::Transport::Connection
 
 # Seconds a request may take as a whole (option http_timeout)
-has timeout => 2;
+has timeout => sub { die 'timeout is required' };
 
 # Called with the seconds to pause between attempts instead of sleeping,
 # e.g. by the sender process to read from its worker meanwhile. Returns a
@@ -154,10 +154,6 @@ sub _pause ($self, $seconds) {
   return undef;
 }
 
-# HTTP::Tiny reports failures without response (connection, TLS, timeout)
-# like this, with the error as content
-use constant _INTERNAL_ERROR_REASON => 'Internal Exception';
-
 # The errors of HTTP::Tiny that may be gone a moment later: connecting (see
 # Sentry::Internal::Transport::Retry), the connection reset or closed without
 # response, the timeout. Not those the SDK causes itself (max_size, a
@@ -204,8 +200,7 @@ sub _is_transient ($error) {
 }
 
 sub _response ($response) {
-  if ( $response->{status} == CLIENT_FAILED
-    && $response->{reason} eq _INTERNAL_ERROR_REASON) {
+  if (is_internal_error($response)) {
     my $error = $response->{content};
     return Sentry::Internal::Transport::Response->new(
       error         => $error,

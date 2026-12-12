@@ -38,6 +38,13 @@ Revision history for Sentry-SDK
       says what is wrong; used as boolean it dies. An invalid dsn option
       names the reason at init.
 
+    - init dies with a transport that does not implement send_envelope,
+      instead of losing the first event. Sentry::Transport defines
+      disconnect, sending_by and request_timeout for custom transports.
+
+    - Sentry::Integration::HTMLTemplatePro no longer takes fix_stacktrace,
+      which did nothing for it: passing it dies like any unknown argument.
+
   Fixes
 
     - Failed requests of non-blocking Mojo::UserAgent and AnyEvent::HTTP
@@ -79,6 +86,11 @@ Revision history for Sentry-SDK
       operation. Such errors start new issues once.
 
   Other changes
+
+    - Templates included by another (Template Toolkit, HTML::Template,
+      Mojo::Template) that took no longer than the new option
+      template_span_min_duration_ms (default 1) and have no spans of
+      their own are no longer sent; 0 sends them all.
 
     - A transaction source Sentry does not know (set_transaction_name,
       set_name or the attributes of spans) is taken as custom, with a

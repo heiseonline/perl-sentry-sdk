@@ -1,11 +1,8 @@
 package Sentry::Integration::HTMLTemplatePro;
-use Sentry::Internal::Base 'Sentry::Integration::HTMLTemplate';
+use Sentry::Internal::Base 'Sentry::Internal::Integration::Template';
 
 use Scalar::Util                                  qw(reftype);
-use Sentry::Instrumentation                       qw(guarded);
-use Sentry::Internal::Integration::TemplateFrames qw(INLINE_TEMPLATE RENDER_OP);
-
-Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
+use Sentry::Internal::Integration::TemplateFrames qw(RENDER_OP);
 
 sub origin ($self) {'auto.template.html_template_pro'}
 
@@ -17,13 +14,10 @@ sub install ($self) {
     'HTML::Template::Pro',
     'output',
     sub ($integration, $orig, $template, @args) {
-      return $integration->instrumentation->in_active_span(
-        sub {
-          +{
-            op          => RENDER_OP,
-            description => guarded(sub { _name_of_template($template) })
-          };
-        },
+      return $integration->in_template_span(
+        $integration->described_span(
+          RENDER_OP, sub { _name_of_template($template) }
+        ),
         sub { $orig->($template, @args) }
       );
     }
@@ -34,9 +28,8 @@ sub install ($self) {
 
 # The object is the hash of options
 sub _name_of_template ($template) {
-  my $filename
-    = (reftype $template // '') eq 'HASH' ? $template->{filename} : undef;
-  return defined $filename && !ref $filename ? $filename : INLINE_TEMPLATE;
+  return __PACKAGE__->template_name(
+    (reftype $template // '') eq 'HASH' ? $template->{filename} : undef);
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
@@ -61,8 +54,7 @@ are never recorded; return values and errors are unchanged.
 HTML::Template::Pro reports errors in templates as warnings and renders
 what it can, without dying, and tells no line but a position: unlike
 L<Sentry::Integration::HTMLTemplate>, it adds no frame of the template to
-stack traces; the inherited L<Sentry::Integration::HTMLTemplate/"fix_stacktrace">
-has no effect.
+stack traces and has no attribute C<fix_stacktrace>.
 
 =head1 ATTRIBUTES
 

@@ -77,12 +77,7 @@ sub _child_span ($client, $parent, $name, $attributes) {
     )
     if $root->is_ignored
     || _is_ignored($client->get_options, $name, $attributes);
-  return Sentry::Tracing::Span->new(
-    trace_id       => $parent->trace_id,
-    parent_span_id => $parent->span_id,
-    _root          => $root,
-    name           => $name,
-  );
+  return $parent->new_child($name);
 }
 
 # %internal: propagation_context (the trace of an integration's unit of
@@ -94,9 +89,9 @@ sub _root_span ($client, $name, $attributes, %internal) {
   $propagation //= $isolation->propagation_context
     if $isolation->propagation_context->is_continued;
   $propagation //= Sentry::Internal::Tracing::PropagationContext->new;
-  $attributes->{'sentry.segment.name.source'}
+  $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE }
     = Sentry::Internal::TransactionSource->of(
-      $attributes->{'sentry.segment.name.source'})->value;
+      $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE })->value;
 
   my $options = $client->get_options;
   if (ignores_root_span($options, $name, $attributes)) {
@@ -135,7 +130,8 @@ sub _root_span ($client, $name, $attributes, %internal) {
   return Sentry::Tracing::Span->new(
     %root,
     name        => $name,
-    name_source => $attributes->{'sentry.segment.name.source'}
+    name_source =>
+      $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE }
   ) if $decision{sampled};
   return Sentry::Tracing::NoopSpan->new(
     %root,

@@ -770,6 +770,31 @@ More: [Feature flags](https://metacpan.org/pod/Sentry::SDK::Manual#FEATURE-FLAGS
 
 </details>
 
+<details>
+<summary><a id="recipe-custom-transport"></a><b>Send envelopes your own way</b></summary>
+
+Where events must not leave the host directly, e.g. through a queue a relay process empties, a transport of your own takes the envelopes. It implements `send_envelope`; `init` dies with one that does not, rather than losing the first event:
+
+<!-- recipe: custom-transport -->
+```perl
+package My::SentryQueue {
+  use parent 'Sentry::Transport';
+  use feature 'signatures';
+
+  sub send_envelope ($self, $envelope) {
+    My::Queue->push(sentry => $envelope->serialize);
+  }
+}
+
+Sentry::SDK->init({ transport => 'My::SentryQueue' });
+```
+
+The base class [`Sentry::Transport`](https://metacpan.org/pod/Sentry::Transport) gives every other method a default the SDK relies on: `flush` (nothing pending), `disconnect` (nothing kept open), `sending_by`, `request_timeout`, `is_healthy` and `aggregates_sessions`. Override them where your transport sends in the background or keeps connections open.
+
+More: [`Sentry::Transport`](https://metacpan.org/pod/Sentry::Transport) · [Envelopes](https://develop.sentry.dev/sdk/foundations/envelopes/)
+
+</details>
+
 ## Follows Sentry's SDK specification
 
 Sentry::SDK implements the [SDK specification](https://develop.sentry.dev/sdk/) Sentry publishes for its SDKs: scopes, the event pipeline, span streaming, trace propagation, sessions, client reports, logs, metrics and check-ins.
@@ -824,6 +849,7 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `capture_failed_requests` | on (the spec: off) | responses with a status of `failed_request_status_codes` (500–599) become errors; headers and query values only with `send_default_pii` |
 | `in_app_include` | | modules that are your application's code |
 | `db_query_source_threshold_ms`, `http_request_source_threshold_ms` | 100 | slower queries and outgoing requests name the line of your code that made them |
+| `template_span_min_duration_ms` | 1 | included templates (partials) without spans of their own that took no longer are not sent; 0 sends all |
 | `enable_logs` | `SENTRY_ENABLE_LOGS` (`Log4perl,MojoLog`), else none | the logging integrations whose messages are sent as Sentry logs, e.g. `['Log4perl']` |
 | `debug` | `SENTRY_DEBUG` | diagnostic output on STDERR |
 | `send_in_tests` | `SENTRY_SEND_IN_TESTS`, else off | send under a test harness, see [testing](#testing-your-application) |

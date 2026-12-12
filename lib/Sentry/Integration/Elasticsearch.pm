@@ -94,13 +94,15 @@ sub _describe ($self, $cxn, $params) {
     op          => 'db',
     description => "$method /" . join('/', @masked),
     data        => {
-      'db.system.name'      => 'elasticsearch',
+      $self->instrumentation->span_data(
+        system     => 'elasticsearch',
+        operation  => $operation,
+        collection => $index,
+        address    => $host,
+        port       => $port,
+      )->%*,
       'http.request.method' => $method,
-      $pii               ? ('url.path'           => $path)              : (),
-      defined $operation ? ('db.operation.name'  => $operation)         : (),
-      defined $index     ? ('db.collection.name' => $index)             : (),
-      defined $host      ? ('server.address'     => $host)              : (),
-      defined $port && $port =~ /\A\d+\z/ ? ('server.port' => 0+ $port) : (),
+      $pii ? ('url.path' => $path) : (),
     },
   };
 }

@@ -389,6 +389,51 @@ describe 'parent_span() of several spans' => sub {
   };
 };
 
+describe 'Sentry::Instrumentation::Db->span_data()' => sub {
+  it 'names what integrations know as Sentry\'s conventions do' => sub {
+    is_deeply(
+      Sentry::Instrumentation::Db->span_data(
+        system     => 'postgresql',
+        driver     => 'DBD::Pg',
+        namespace  => 0,
+        collection => 'users',
+        operation  => 'SELECT',
+        user       => 'app',
+        address    => 'db.example.com',
+        port       => '5432',
+      ),
+      {
+        'db.system.name'     => 'postgresql',
+        'db.driver.name'     => 'DBD::Pg',
+        'db.namespace'       => '0',
+        'db.collection.name' => 'users',
+        'db.operation.name'  => 'SELECT',
+        'db.user'            => 'app',
+        'server.address'     => 'db.example.com',
+        'server.port'        => 5432,
+      }
+    );
+  };
+
+  it 'leaves out what is unknown, empty, a reference or no port' => sub {
+    is_deeply(
+      Sentry::Instrumentation::Db->span_data(
+        system     => 'redis',
+        namespace  => undef,
+        collection => '',
+        operation  => ['GET'],
+        port       => '/tmp/redis.sock',
+      ),
+      { 'db.system.name' => 'redis' }
+    );
+  };
+
+  it 'dies on names it does not know' => sub {
+    like dies { Sentry::Instrumentation::Db->span_data(table => 'users') },
+      qr/\AUnknown span data: table /;
+  };
+};
+
 describe 'Sentry::Instrumentation::Db->query_parameters()' => sub {
   it 'keeps references for the normalizer, stringifies the rest' => sub {
     my $list = [1, 2];

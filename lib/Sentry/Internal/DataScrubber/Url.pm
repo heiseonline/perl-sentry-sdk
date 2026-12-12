@@ -1,16 +1,11 @@
 package Sentry::Internal::DataScrubber::Url;
 use Sentry::Internal::Base;
 
-use Exporter                              qw(import);
-use Sentry::Internal::DataScrubber::Names qw(is_oauth_flow);
+use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
+use Sentry::Internal::DataScrubber::Names    qw(is_oauth_flow);
 use Sentry::Internal::Parameterize
   qw(is_mail_address parameterize_segment without_mail_addresses);
 use Sentry::Internal::URL ();
-
-our @EXPORT_OK = qw(FILTERED);
-
-# What replaces a credential
-use constant FILTERED => '[Filtered]';
 
 # Removes credentials (user:password@) and the fragment and filters sensitive
 # query parameters. Servers never receive fragments, but they may hold tokens
@@ -149,9 +144,5 @@ See the methods of that name of L<Sentry::DataScrubber>.
 
 The query of a L<Sentry::Internal::URL> with sensitive parameters
 filtered.
-
-=head2 FILTERED
-
-C<[Filtered]>, what replaces a credential.
 
 =cut

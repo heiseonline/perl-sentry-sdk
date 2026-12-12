@@ -1,6 +1,8 @@
 package Sentry::Instrumentation::Db;
 use Sentry::Internal::Base 'Sentry::Instrumentation';
 
+use Carp                         qw(croak);
+use Hash::Util                   qw(lock_hashref);
 use Sentry::Scope                ();
 use Sentry::Internal::Stacktrace ();
 
@@ -38,6 +40,34 @@ sub span_name ($self, $data, $parameterized = undef) {
   my $operation = $data->{'db.operation.name'};
   return "$operation $target" if defined $operation && defined $target;
   return $target // $data->{'db.system.name'};
+}
+
+# https://getsentry.github.io/sentry-conventions/attributes/db/ and
+# .../server/: the attributes of a database call, by the names span_data
+# takes
+use constant _SPAN_DATA => lock_hashref({
+  system     => 'db.system.name',
+  driver     => 'db.driver.name',
+  namespace  => 'db.namespace',
+  collection => 'db.collection.name',
+  operation  => 'db.operation.name',
+  user       => 'db.user',
+  address    => 'server.address',
+  port       => 'server.port',
+});
+
+# Integrations know what they know of a call: what is unknown, empty or (a
+# port) no number is left out rather than sent as an empty attribute
+sub span_data ($class, @fields) {
+  my %data;
+  while (my ($field, $value) = splice @fields, 0, 2) {
+    croak "Unknown span data: $field" if !exists _SPAN_DATA->{$field};
+    my $key = _SPAN_DATA->{$field};
+    next if !defined $value || ref $value || $value eq '';
+    next if $field eq 'port' && $value !~ /\A[0-9]+\z/;
+    $data{$key} = $field eq 'port' ? 0+ $value : "$value";
+  }
+  return \%data;
 }
 
 # The query as it is may hold any value of the application; the same
@@ -110,6 +140,25 @@ qualified, e.g. C<My::Repository::find>), the attributes
 L<enableDbQuerySource|https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource>
 names. Call it from the code ending the span, while the
 application's call is still on the stack. Does nothing without span.
+
+=head2 span_data
+
+  my $data = Sentry::Instrumentation::Db->span_data(
+    system    => 'postgresql',
+    driver    => 'DBD::Pg',
+    namespace => $database,
+    operation => 'SELECT',
+    address   => $host,
+    port      => $port,
+  );
+
+The attributes of a database call as Sentry's conventions name them, for
+the C<data> of a span: C<system> (C<db.system.name>), C<driver>
+(C<db.driver.name>), C<namespace> (C<db.namespace>), C<collection>
+(C<db.collection.name>), C<operation> (C<db.operation.name>), C<user>
+(C<db.user>), C<address> (C<server.address>) and C<port> (C<server.port>,
+a number). Undefined and empty values, references and ports that are no
+number are left out; unknown names die.
 
 =head2 span_name
 

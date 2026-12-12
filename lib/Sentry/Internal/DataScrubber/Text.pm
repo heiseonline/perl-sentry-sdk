@@ -1,9 +1,10 @@
 package Sentry::Internal::DataScrubber::Text;
 use Sentry::Internal::Base;
 
-use MIME::Base64                        qw(decode_base64);
-use Sentry::Internal::DataScrubber::Url qw(FILTERED);
-use Sentry::Internal::URL               ();
+use MIME::Base64                             qw(decode_base64);
+use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
+use Sentry::Internal::DataScrubber::Url      ();
+use Sentry::Internal::URL                    ();
 
 # Credentials recognized by their form in any text: URLs (for their user
 # info, query and fragment), DBI data sources, the values of authorization

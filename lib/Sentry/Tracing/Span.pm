@@ -79,6 +79,14 @@ has request         => undef;
 # dropped after it started (see drop)
 has _drop_reason => undef;
 
+# What a span dropped alone (see drop) would leave without its parent: its
+# recorded children not dropped, and its ids once handed out (events,
+# logs, outgoing requests, also those of ignored children standing in
+# for it). The parent, held weakly, counts its children.
+has _kept_children => 0;
+has _referenced    => !!0;
+has _parent        => undef;
+
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
   $self->{_owner} //= Sentry::Internal::Process->id;
@@ -160,6 +168,24 @@ sub is_own ($self) {
 
 sub is_root_span ($self) { return !$self->_root }
 
+# A recorded child of this span, started now
+sub new_child ($self, $name) {
+  $self->{_kept_children}++;
+  my $child = __PACKAGE__->new(
+    trace_id       => $self->trace_id,
+    parent_span_id => $self->span_id,
+    _root          => $self->root_span,
+    name           => $name,
+  );
+  weaken($child->{_parent} = $self);
+  return $child;
+}
+
+# Whether dropping it alone would leave something referring to it
+sub has_dependents ($self) {
+  return $self->_kept_children > 0 || $self->_referenced;
+}
+
 # The spec ignores spans only when they start (ignore_spans), but the spans
 # of a root span wait in the buffer until it ends: a decision taken later,
 # e.g. after the dispatch of a request, can still drop them. Outgoing
@@ -174,9 +200,16 @@ sub ignore ($self) {
 
 # Of a root span: it and its children are not sent, which the client
 # reports count under $reason. Before it ends, while they wait in the
-# buffer.
+# buffer. Of another span: it alone, if nothing refers to it.
 sub drop ($self, $reason) {
-  return $self if !$self->is_root_span || $self->is_ignored || $self->has_ended;
+  return $self if $self->is_ignored || $self->has_ended;
+  if (!$self->is_root_span) {
+    return $self if $self->has_dependents;
+    $self->_drop_reason($reason);
+    my $parent = $self->_parent;
+    $parent->_kept_children($parent->_kept_children - 1) if $parent;
+    return $self;
+  }
   $self->_drop_reason($reason);
 
   # A forked child drops what it buffered: the spans it started in it
@@ -184,12 +217,11 @@ sub drop ($self, $reason) {
   return $self;
 }
 
-# Whether its root span was dropped once started
+# Whether it or its root span was dropped once started
 sub is_ignored ($self) { return defined $self->drop_reason }
 
 sub drop_reason ($self) {
-  my $root = $self->root_span;
-  return $root == $self ? $self->_drop_reason : $root->drop_reason;
+  return $self->_drop_reason // ($self->_root && $self->_root->drop_reason);
 }
 
 sub get_name ($self) { return $self->name }
@@ -225,16 +257,12 @@ sub set_http_status ($self, $status) {
 }
 
 # The source of the name of a root span is its name_source
-use constant _NAME_SOURCE => 'sentry.segment.name.source';
-
 sub get_attributes ($self) {
   return {
     $self->_attributes->%*,
     $self->is_root_span
-    ? (
-      _NAME_SOURCE,
-      $self->name_source // Sentry::Internal::TransactionSource::CUSTOM->value
-      )
+    ? (Sentry::Internal::TransactionSource::ATTRIBUTE() => $self->name_source
+        // Sentry::Internal::TransactionSource::CUSTOM->value)
     : (),
   };
 }
@@ -246,7 +274,7 @@ sub set_attribute ($self, $key, $value) {
   return $self->remove_attribute($key) if !defined $value;
 
   # The spec allows it on root spans only
-  if ($key eq _NAME_SOURCE) {
+  if ($key eq Sentry::Internal::TransactionSource::ATTRIBUTE) {
     $self->name_source(Sentry::Internal::TransactionSource->of($value)->value)
       if $self->is_root_span;
     return $self;
@@ -262,7 +290,8 @@ sub set_attributes ($self, $attributes) {
 
 sub remove_attribute ($self, $key) {
   return $self->name_source(undef)
-    if $key eq _NAME_SOURCE && $self->is_root_span;
+    if $key eq Sentry::Internal::TransactionSource::ATTRIBUTE
+    && $self->is_root_span;
   delete $self->_attributes->{$key};
   return $self;
 }
@@ -425,6 +454,7 @@ sub _waits_for ($span, $self) {
 # The trace context of events. Ids as plain strings: events are data for
 # before_send and JSON encoders.
 sub get_trace_context ($self) {
+  $self->_referenced(!!1);
   my $attributes = $self->_attributes;
   return {
     trace_id => "@{[ $self->trace_id ]}",
@@ -440,9 +470,11 @@ sub get_trace_context ($self) {
   };
 }
 
-# Negative once its root span was dropped: callees would record spans
-# whose parents are never sent. Requests sent before cannot be recalled.
+# Negative once it or its root span was dropped: callees would record
+# spans whose parents are never sent. Requests sent before cannot be
+# recalled.
 sub to_trace_parent ($self, $client = undef) {
+  $self->_referenced(!!1);
   return join '-', $self->trace_id, $self->span_id, $self->is_ignored ? 0 : 1;
 }
 
@@ -625,8 +657,8 @@ Of a span started without parent: ignores it with all its children after
 it started, as L<Sentry::SDK/"ignore_current_request"> does for the unit of
 work running now, including that outgoing requests pass on a negative
 sampling decision until it ends; on other spans it warns and does
-nothing. C<is_ignored> tells whether the span's root span was ignored or
-dropped that way.
+nothing. C<is_ignored> tells whether the span or its root span was
+ignored or dropped.
 
 =head2 drop, drop_reason
 
@@ -634,8 +666,10 @@ dropped that way.
 
 Internal. Of a root span that has not ended: drops it with its children
 like L<ignore|/"ignore, is_ignored">, which the client reports count under the reason given
-(e.g. for L<Sentry::SDK/trace_ignore_status_codes>). C<drop_reason> is that
-reason, of the span's root span.
+(e.g. for L<Sentry::SDK/trace_ignore_status_codes>). Of another span that
+has not ended: drops it alone, unless something refers to it (see
+L</"new_child, has_dependents">). C<drop_reason> is that reason, of the
+span or its root span.
 
 =head2 sampled, is_recording, has_ended
 
@@ -655,6 +689,16 @@ Used by the SDK; not part of the public API, may change without notice.
 =head2 new
 
 Spans are started with L<Sentry::SDK/"start_span">.
+
+=head2 new_child, has_dependents
+
+  my $child = $span->new_child($name);
+
+A recorded child of the span, started now; spans are started with
+L<Sentry::SDK/"start_span">. C<has_dependents> tells whether something
+refers to the span: a recorded child not dropped, or its ids handed out
+(C<get_trace_context>, C<to_trace_parent>) for events, logs or
+outgoing requests.
 
 =head2 elapsed
 

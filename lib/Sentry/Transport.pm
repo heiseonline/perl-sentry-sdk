@@ -11,6 +11,7 @@ sub from_options ($class, $options) {
   return $class->new;
 }
 
+# Every transport implements it: init refuses one that does not
 sub send_envelope ($self, $envelope) {
   die ref($self) . " does not implement send_envelope\n";
 }
@@ -23,6 +24,23 @@ sub send_envelopes ($self, @envelopes) {
 
 sub flush ($self, $timeout = undef) {
   return 1;
+}
+
+# What $code sends ends by $deadline (a Sentry::Internal::Deadline); a
+# transport that sends right away has nothing to hold back
+sub sending_by ($self, $deadline, $code) {
+  return $code->();
+}
+
+# Seconds the request of one envelope may take, if the transport knows
+sub request_timeout ($self) {
+  return undef;
+}
+
+# Closes what it keeps open for the next envelope, e.g. before a server
+# forks its workers
+sub disconnect ($self) {
+  return;
 }
 
 # Whether it counts the sessions items it gets and sends them in its own
@@ -113,7 +131,8 @@ here.
 
   $transport->send_envelope($envelope);
 
-Sends the envelope. Every transport implements it.
+Sends the envelope. Every transport implements it: L<Sentry::SDK/"init">
+dies with a transport class (or instance) that does not.
 
 =head2 send_envelopes
 
@@ -127,6 +146,33 @@ Sends several envelopes, by default one after the other.
 
 Waits up to C<$timeout> seconds until the envelopes sent in the background
 are delivered and returns whether all were. The default returns true.
+
+=head2 sending_by
+
+  $transport->sending_by($deadline, sub { ... });
+
+Runs the code, whose envelopes should be sent by C<$deadline>, a
+C<Sentry::Internal::Deadline>; returns what the code returns.
+L<Sentry::Client/"flush"> sends what is buffered within it. The default
+just runs the code: right for transports that send at once or hand
+envelopes over without waiting.
+
+=head2 request_timeout
+
+  my $seconds = $transport->request_timeout;
+
+Seconds the request of one envelope may take, or C<undef> if the
+transport does not know (the default). The SDK sends envelopes held back
+during a request for about that long after the request.
+
+=head2 disconnect
+
+  $transport->disconnect;
+
+Closes the connections or processes the transport keeps for the next
+envelope; the next envelope opens them again. Called e.g. before a server
+forks its workers, which would otherwise share them. The default does
+nothing.
 
 =head2 is_healthy
 

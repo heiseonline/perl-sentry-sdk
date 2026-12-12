@@ -2310,6 +2310,18 @@ discarded; errors are captured as in any other request, and outgoing
 requests pass on the caller's sampling decision, if any, else leave it to
 the services they call.
 
+=head3 template_span_min_duration_ms
+
+  Sentry::SDK->init({ template_span_min_duration_ms => 5 });
+
+Templates included by another (e.g. C<INCLUDE> of Template Toolkit,
+C<include> of Mojolicious, or templates rendered by code a template calls)
+whose span took no longer than this many milliseconds and has no children
+are not sent: a list rendering a partial per row would make a span per row
+that tells nothing. Templates that failed are always sent. Default 1; 0
+sends them all. The client reports count the spans left out as
+C<ignored>, as those of L</"ignore_spans">.
+
 =head3 before_breadcrumb
 
   Sentry::SDK->init({

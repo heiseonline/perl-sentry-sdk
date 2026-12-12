@@ -14,6 +14,7 @@ use Sentry::Internal::Logger               qw(logger);
 use Sentry::Internal::Release              ();
 use Sentry::Internal::StatusCodes          ();
 use Sentry::Internal::Tracing::IgnoreSpans ();
+use Sentry::Transport                      ();
 use Sys::Hostname                          ();
 use Sentry::Internal::Try                  qw(try_catch);
 use Sentry::Internal::Value qw(described is_finite_number is_fraction);
@@ -50,40 +51,41 @@ my %VALIDATORS = (
   (map { ($_ => \&_string) } qw(dist project_root server_name)),
   (map { ($_ => \&_strings) } qw(context_tags in_app_include in_app_exclude)),
   (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
-  batch_flush_interval        => \&_batch_flush_interval,
-  ca_certs                    => \&_readable_file,
-  release                     => \&_release,
-  environment                 => \&_environment,
-  http_timeout                => \&_positive_number,
-  denylist                    => \&_patterns,
-  disabled_integrations       => \&_integration_classes,
-  dsn                         => \&_dsn,
-  enable_logs                 => \&_logging_integrations,
-  functions_to_trace          => \&_functions,
-  event_scrubber              => \&_event_scrubber,
-  failed_request_status_codes => \&_status_codes,
-  failed_request_targets      => \&_patterns,
-  ignore_errors               => \&_patterns,
-  ignore_spans                => \&_span_patterns,
-  integrations                => \&_integrations,
-  max_attachment_size         => \&_positive_integer,
-  max_breadcrumbs             => \&_count,
-  max_request_body_size       => \&_body_size,
-  max_value_length            => \&_count,
-  normalize_depth             => \&_count,
-  normalize_max_breadth       => \&_count,
-  org_id                      => \&_org_id,
-  pii_denylist                => \&_patterns,
-  sample_rate                 => \&_rate,
-  shutdown_timeout            => \&_non_negative_number,
-  source_context_exclude      => \&_patterns,
-  trace_ignore_status_codes   => \&_status_codes,
-  trace_propagation_targets   => \&_patterns,
-  traces_sample_rate          => \&_rate,
-  transport                   => \&_transport,
-  transport_compression_level => \&_compression_level,
-  transport_queue_size        => \&_positive_integer,
-  _metadata                   => \&_hash,
+  batch_flush_interval          => \&_batch_flush_interval,
+  ca_certs                      => \&_readable_file,
+  release                       => \&_release,
+  environment                   => \&_environment,
+  http_timeout                  => \&_positive_number,
+  denylist                      => \&_patterns,
+  disabled_integrations         => \&_integration_classes,
+  dsn                           => \&_dsn,
+  enable_logs                   => \&_logging_integrations,
+  functions_to_trace            => \&_functions,
+  event_scrubber                => \&_event_scrubber,
+  failed_request_status_codes   => \&_status_codes,
+  failed_request_targets        => \&_patterns,
+  ignore_errors                 => \&_patterns,
+  ignore_spans                  => \&_span_patterns,
+  integrations                  => \&_integrations,
+  max_attachment_size           => \&_positive_integer,
+  max_breadcrumbs               => \&_count,
+  max_request_body_size         => \&_body_size,
+  max_value_length              => \&_count,
+  normalize_depth               => \&_count,
+  normalize_max_breadth         => \&_count,
+  org_id                        => \&_org_id,
+  pii_denylist                  => \&_patterns,
+  sample_rate                   => \&_rate,
+  shutdown_timeout              => \&_non_negative_number,
+  source_context_exclude        => \&_patterns,
+  template_span_min_duration_ms => \&_non_negative_number,
+  trace_ignore_status_codes     => \&_status_codes,
+  trace_propagation_targets     => \&_patterns,
+  traces_sample_rate            => \&_rate,
+  transport                     => \&_transport,
+  transport_compression_level   => \&_compression_level,
+  transport_queue_size          => \&_positive_integer,
+  _metadata                     => \&_hash,
 
   # Spec: telemetry/traces/#dbquerysourcethresholdms
   db_query_source_threshold_ms => \&_non_negative_number,
@@ -105,46 +107,48 @@ use constant _DEFAULT_MAX_VALUE_LENGTH       => 8192;
 use constant _DEFAULT_NORMALIZE_DEPTH        => 10;
 use constant _DEFAULT_NORMALIZE_MAX_BREADTH  => 1000;
 use constant _DEFAULT_SHUTDOWN_TIMEOUT       => 2;
+use constant _DEFAULT_TEMPLATE_SPAN_MIN_MS   => 1;
 use constant _DEFAULT_TRANSPORT_QUEUE_SIZE   => 100;
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors
 use constant _DEFAULT_FAILED_REQUEST_STATUS_CODES => [[500, 599]];
 
 my %DEFAULTS = (
-  attach_stacktrace           => sub {0},
-  auto_session_tracking       => sub {1},
-  capture_failed_requests     => sub {1},
-  batch_flush_interval        => \&_DEFAULT_BATCH_FLUSH_INTERVAL,
-  context_tags                => sub { [] },
-  default_integrations        => sub {1},
-  enable_db_query_source      => sub {1},
-  enable_http_request_source  => sub {1},
-  environment                 => sub {'production'},
-  group_by_context_line       => sub {1},
-  http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
-  include_local_variables     => sub {1},
-  include_source_context      => sub {1},
-  enable_logs                 => sub { [] },
-  failed_request_status_codes => \&_DEFAULT_FAILED_REQUEST_STATUS_CODES,
-  max_attachment_size         => \&_DEFAULT_MAX_ATTACHMENT_SIZE,
-  ignore_errors               => sub { [] },
-  ignore_spans                => sub { [] },
-  max_breadcrumbs             => \&_DEFAULT_MAX_BREADCRUMBS,
-  max_value_length            => \&_DEFAULT_MAX_VALUE_LENGTH,
-  normalize_depth             => \&_DEFAULT_NORMALIZE_DEPTH,
-  normalize_max_breadth       => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
-  project_root                => sub { Cwd::getcwd() },
-  propagate_traceparent       => sub {0},
-  sample_rate                 => sub {1},
-  send_client_reports         => sub {1},
-  shutdown_timeout            => \&_DEFAULT_SHUTDOWN_TIMEOUT,
-  server_name                 => \&_hostname,
-  trace_health_checks         => sub {0},
-  trace_ignore_status_codes   => sub { [] },
-  trace_options_requests      => sub {0},
-  transport_compression_level => \&_DEFAULT_COMPRESSION_LEVEL,
-  transport_queue_size        => \&_DEFAULT_TRANSPORT_QUEUE_SIZE,
-  trust_incoming_sampling     => sub {1},
+  attach_stacktrace             => sub {0},
+  auto_session_tracking         => sub {1},
+  capture_failed_requests       => sub {1},
+  batch_flush_interval          => \&_DEFAULT_BATCH_FLUSH_INTERVAL,
+  context_tags                  => sub { [] },
+  default_integrations          => sub {1},
+  enable_db_query_source        => sub {1},
+  enable_http_request_source    => sub {1},
+  environment                   => sub {'production'},
+  group_by_context_line         => sub {1},
+  http_timeout                  => \&_DEFAULT_HTTP_TIMEOUT,
+  include_local_variables       => sub {1},
+  include_source_context        => sub {1},
+  enable_logs                   => sub { [] },
+  failed_request_status_codes   => \&_DEFAULT_FAILED_REQUEST_STATUS_CODES,
+  max_attachment_size           => \&_DEFAULT_MAX_ATTACHMENT_SIZE,
+  ignore_errors                 => sub { [] },
+  ignore_spans                  => sub { [] },
+  max_breadcrumbs               => \&_DEFAULT_MAX_BREADCRUMBS,
+  max_value_length              => \&_DEFAULT_MAX_VALUE_LENGTH,
+  normalize_depth               => \&_DEFAULT_NORMALIZE_DEPTH,
+  normalize_max_breadth         => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
+  project_root                  => sub { Cwd::getcwd() },
+  propagate_traceparent         => sub {0},
+  sample_rate                   => sub {1},
+  send_client_reports           => sub {1},
+  shutdown_timeout              => \&_DEFAULT_SHUTDOWN_TIMEOUT,
+  server_name                   => \&_hostname,
+  template_span_min_duration_ms => \&_DEFAULT_TEMPLATE_SPAN_MIN_MS,
+  trace_health_checks           => sub {0},
+  trace_ignore_status_codes     => sub { [] },
+  trace_options_requests        => sub {0},
+  transport_compression_level   => \&_DEFAULT_COMPRESSION_LEVEL,
+  transport_queue_size          => \&_DEFAULT_TRANSPORT_QUEUE_SIZE,
+  trust_incoming_sampling       => sub {1},
 
   # Spec: telemetry/traces/#dbquerysourcethresholdms,
   # telemetry/traces/backpressure/#configuration
@@ -577,10 +581,13 @@ sub _integration_classes ($value) {
   return [map { blessed $_ // $_ } $value->@*];
 }
 
-# A class name or an instance
+# A class name or an instance. One that cannot send would lose every
+# event, the first one being the first sign.
 sub _transport ($value) {
   my $class = blessed $value // _loaded_class($value);
   die "not a Sentry::Transport\n" unless $class->isa('Sentry::Transport');
+  die "does not implement send_envelope\n"
+    if $class->can('send_envelope') == Sentry::Transport->can('send_envelope');
   return $value;
 }
 

@@ -29,9 +29,11 @@ use constant SENTRY_MODULES => [
     Internal/Base
     Internal/Clock
     Internal/DataCategory
+    Internal/DataScrubber/Filtered
     Internal/Deadline
     Internal/Enum
     Internal/HttpStatus
+    Internal/HttpTiny
     Internal/ItemType
     Internal/JSON
     Internal/Logger

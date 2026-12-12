@@ -639,7 +639,9 @@ describe 'Sentry::Integration::DBI' => sub {
   };
 
   it 'records the database and server, never credentials' => sub {
-    my $data_of = \&Sentry::Integration::DBI::_connection_data;
+    my $data_of = sub ($source) {
+      Sentry::Integration::DBI->handle_data({ Name => $source });
+    };
 
     is_deeply [
       {
@@ -678,8 +680,9 @@ describe 'Sentry::Integration::DBI' => sub {
   it 'reads a data source with long runs of spaces' => sub {
     my $spaces = ' ' x 16384;
     is_deeply +{
-      Sentry::Integration::DBI::_connection_data(
-        "dbname=x${spaces}y host=db${spaces}z")
+      Sentry::Integration::DBI->handle_data(
+        { Name => "dbname=x${spaces}y host=db${spaces}z" }
+      )
       },
       {
         'db.namespace'   => 'x' . (' ' x 16384) . 'y',

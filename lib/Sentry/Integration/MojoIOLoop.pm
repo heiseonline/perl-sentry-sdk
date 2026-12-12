@@ -12,6 +12,7 @@ use Sentry::Internal::Client::ExceptionEvent ();
 use Sentry::Internal::Exception              ();
 use Sentry::Internal::Guard                  ();
 use Sentry::Internal::Stacktrace::Registry   ();
+use Sentry::Internal::Transport::Protocol    ();
 use Sentry::Instrumentation::Patcher         ();
 use Sentry::Internal::Logger                 ();
 use Sentry::Internal::Process                ();
@@ -153,13 +154,16 @@ sub _with_bound_loop_callbacks ($integration, $orig, $invocant, @args) {
   );
 }
 
-# The SDK's own requests (see Sentry::Internal::Transport::Delivery::Mojo): no scopes to
-# carry, no errors to capture, and their callbacks must also run while it
-# sends at exit
+# The SDK's own requests (see Sentry::Internal::Transport::Delivery::Mojo),
+# which carry its auth header: no scopes to carry, no errors to capture,
+# and their callbacks must also run while it sends at exit
 sub _is_request_to_sentry ($tx = undef, @) {
-  return !!(blessed $tx
+  return !!(
+       blessed $tx
     && $tx->isa('Mojo::Transaction')
-    && $tx->req->headers->header('x-sentry-auth'));
+    && $tx->req->headers->header(
+      Sentry::Internal::Transport::Protocol::AUTH_HEADER)
+  );
 }
 
 # The callbacks of promises, which do not run after exit (see

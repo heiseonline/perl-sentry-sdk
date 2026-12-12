@@ -28,6 +28,9 @@ use Sentry::Internal::Try                            qw(try_catch);
 
 use constant _SENTRY_API_VERSION => '7';
 
+# What every request of the SDK to Sentry carries
+use constant AUTH_HEADER => 'X-Sentry-Auth';
+
 # Pending discards travel with the next envelope at most this often, and
 # on flush in an envelope of their own
 # Spec: telemetry/client-reports/#sdk-recommendations
@@ -53,12 +56,13 @@ has deliveries => sub { die 'deliveries is required' };
 
 # The options of the same name (see Sentry::SDK): seconds all attempts of
 # a request may take together, the gzip level (0: uncompressed), whether
-# client reports are sent
+# client reports are sent. Required: Sentry::Options has their defaults,
+# which the sender process does not load.
 use constant OPTIONS =>
   qw(http_timeout transport_compression_level send_client_reports);
-has http_timeout                => 2;
-has transport_compression_level => 6;
-has send_client_reports         => 1;
+for my $name (OPTIONS) {
+  has $name => sub { die "$name is required" };
+}
 
 # The endpoint the requests go to, e.g. https://o1.ingest.sentry.io/api/1
 has url => sub ($self) { __PACKAGE__->url_for($self->dsn) };
@@ -74,9 +78,9 @@ has _headers => sub ($self) {
   push @auth, "sentry_secret=$pass" if $pass;
 
   return {
-    'Content-Type'  => 'application/x-sentry-envelope',
-    'User-Agent'    => $self->sentry_client,
-    'X-Sentry-Auth' => join(', ', @auth),
+    'Content-Type' => 'application/x-sentry-envelope',
+    'User-Agent'   => $self->sentry_client,
+    AUTH_HEADER()  => join(', ', @auth),
   };
 };
 
@@ -438,6 +442,8 @@ Sentry::Internal::Transport::Protocol - Internal: Sentry's envelope protocol, wh
     dsn           => $dsn,
     sentry_client => 'sentry.perl/2.1.0',
     deliveries    => [$loop_delivery, $blocking_delivery],
+    map { ($_ => $options->{$_}) }
+      Sentry::Internal::Transport::Protocol::OPTIONS,
   );
   $protocol->send($envelope, $deadline);
 

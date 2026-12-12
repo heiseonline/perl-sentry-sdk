@@ -16,6 +16,7 @@ use Sentry::Scope;
 use Sentry::Integration::MojoTemplate;
 use Sentry::Internal::Stacktrace;
 use Sentry::Internal::Stacktrace::Origin;
+use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Sentry::Instrumentation::Patcher qw(restore_all);
@@ -28,6 +29,9 @@ my %templates    = (
   'layouts/shop.html.ep' => qq{<main>\n<%= include 'a/index' %>\n</main>\n},
   'live/stack.html.ep'   => qq{a\n% main::take_stack();\n},
   'broken.html.ep'       => qq{a\n% my \$x = ;\nb\n},
+  'list.html.ep'         => qq{<%= include 'item' %><%= include 'slow' %>},
+  'item.html.ep'         => 'i',
+  'slow.html.ep'         => qq{% main::wait_a_bit();\ns},
 );
 
 for my $name (keys %templates) {
@@ -38,6 +42,9 @@ for my $name (keys %templates) {
 }
 
 my $HELPER_DIE_LINE;
+my $Clock;
+
+sub wait_a_bit { $Clock->advance(0.002) }
 my $STACK;
 
 my $origin = Sentry::Internal::Stacktrace::Origin->new;
@@ -123,6 +130,31 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
 
   after each => sub {
     restore_all();
+  };
+
+  # A partial per row of a list would make a span per row telling nothing
+  it 'leaves out quick templates included by another one' => sub {
+    $Clock = Sentry::Test::Clock->freeze;
+    on_finish(sub { $Clock->unfreeze });
+
+    my (undef, $output) = rendered_by_app(['list'])->@*;
+    my %name_of = map { ($_->{span_id} => $_->{name}) } sent_spans()->@*;
+
+    is_deeply [
+      [
+        map  { [$_->{name}, $name_of{ $_->{parent_span_id} }] }
+        grep { ($_->{attributes}{'sentry.op'} // '') eq 'template.render' }
+          sent_spans()->@*
+      ],
+      $output,
+      Sentry::Scope->get_client->transport->discarded_events
+      ],
+      [
+        # The root span is not sent: it has not ended
+        [['slow.html.ep', 'list.html.ep'], ['list.html.ep', undef]],
+        ["i\ns\n\n"],
+        [{ reason => 'ignored', category => 'span', quantity => 1 }],
+      ];
   };
 
   it 'creates a span when rendering template' => sub {

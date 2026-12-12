@@ -65,6 +65,16 @@ my $ABS_FILE = File::Spec->rel2abs(__FILE__);
   sub setup_once ($self)          { }
   sub setup      ($self, $client) { }
 
+  # A transport of an application: it implements send_envelope only
+  package My::Transport::Minimal;
+  use Sentry::Internal::Base 'Sentry::Transport';
+  has envelopes => sub { [] };
+
+  sub send_envelope ($self, $envelope) {
+    push $self->envelopes->@*, $envelope;
+    return;
+  }
+
   package My::Integration::Dropping;
   use Sentry::Internal::Base 'Sentry::Integration::Base';
   has failure => undef;
@@ -1438,6 +1448,23 @@ describe 'Sentry::Client' => sub {
       }
 
       is_deeply \@errsv, [("the application's error\n") x 2];
+    };
+  };
+
+  # What Sentry::Transport defines, the client calls on any transport
+  describe 'a transport implementing send_envelope only' => sub {
+    it 'sends, flushes, disconnects and closes' => sub {
+      my $minimal = My::Transport::Minimal->new;
+      my $client  = Sentry::Client->new(transport => $minimal);
+
+      my $event_id = $client->capture_message('sent');
+      my $flushed  = $client->flush(1);
+      $client->disconnect;
+      my $closed = $client->close(1);
+
+      is_deeply [[map { $_->headers->{event_id} } $minimal->envelopes->@*],
+        $flushed, $closed, $minimal->request_timeout],
+        [[$event_id], 1, 1, undef];
     };
   };
 

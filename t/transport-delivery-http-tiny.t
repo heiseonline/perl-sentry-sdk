@@ -25,9 +25,11 @@ delete @ENV{
 };
 
 sub delivery ($url, %connection) {
-  my %options
-    = map { exists $connection{$_} ? ($_ => delete $connection{$_}) : () }
-    qw(timeout waited on_pause);
+  my %options = (
+    timeout => 2,
+    map { exists $connection{$_} ? ($_ => delete $connection{$_}) : () }
+      qw(timeout waited on_pause)
+  );
   return Sentry::Internal::Transport::Delivery::HttpTiny->new(
     connection =>
       Sentry::Internal::Transport::Connection->new(url => $url, %connection),
@@ -236,8 +238,12 @@ it 'gives up on a server that never answers within the timeout' => sub {
     [1, 1];
 };
 
-it 'waits 2 seconds by default' => sub {
-  is delivery('http://127.0.0.1/')->timeout, 2;
+# The transport passes the option http_timeout, the one source of its
+# default
+it 'has no timeout of its own' => sub {
+  like dies {
+    Sentry::Internal::Transport::Delivery::HttpTiny->new->timeout
+  }, qr/\Atimeout is required/;
 };
 
 it 'limits the request as a whole, not each read' => sub {

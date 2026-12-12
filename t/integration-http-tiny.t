@@ -371,10 +371,10 @@ describe 'Sentry::Integration::HttpTiny' => sub {
   it 'leaves the requests of the SDK to Sentry alone' => sub {
     my $server = Local::HttpServer->start(OK);
     my $url    = $server->url('/api/1/envelope/');
-    my $sender
-      = Sentry::Internal::Transport::Delivery::HttpTiny->new(
-        connection => Sentry::Internal::Transport::Connection->new(url => $url)
-      );
+    my $sender = Sentry::Internal::Transport::Delivery::HttpTiny->new(
+      connection => Sentry::Internal::Transport::Connection->new(url => $url),
+      timeout    => 2,
+    );
 
     $sender->send(Sentry::Internal::Transport::Request->new(
       url         => $url,
@@ -383,6 +383,20 @@ describe 'Sentry::Integration::HttpTiny' => sub {
       envelope    => 'not used',
       on_response => sub (@) { },
     ));
+
+    is_deeply [
+      spans($span), breadcrumbs(),
+      header($server->requests->[0], 'sentry-trace')
+      ],
+      [[], [], undef];
+  };
+
+  # Also those of another client of the process, sending to its own DSN
+  it 'leaves requests with the auth header of Sentry alone' => sub {
+    my $server = Local::HttpServer->start(OK);
+
+    HTTP::Tiny->new->post($server->url('/api/2/envelope/'),
+      { content => '{}', headers => { 'x-sentry-auth' => 'Sentry key' } });
 
     is_deeply [
       spans($span), breadcrumbs(),

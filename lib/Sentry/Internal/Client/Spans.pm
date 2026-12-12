@@ -36,7 +36,7 @@ has integrations => sub { die 'integrations is required' };
 sub capture ($self, $span, $scope, $client) {
   my $options = $self->options;
   my $root    = $span->root_span;
-  if (my $reason = $root->drop_reason) {
+  if (my $reason = $span->drop_reason) {
     return $self->sender->record_lost_event($reason,
       Sentry::Internal::DataCategory::SPAN, 1);
   }
@@ -143,7 +143,7 @@ sub _root_attributes ($self, $root, $scope, $request) {
   my $runtime  = $contexts->{runtime}  // _runtime();
   my $response = $contexts->{response} // {};
   return (
-    'sentry.segment.name.source' => $root->name_source
+    Sentry::Internal::TransactionSource::ATTRIBUTE() => $root->name_source
       // Sentry::Internal::TransactionSource::CUSTOM->value,
     'server.address'            => $options->{server_name},
     'sentry.dist'               => $options->{dist},

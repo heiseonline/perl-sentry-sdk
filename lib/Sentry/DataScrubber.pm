@@ -10,14 +10,15 @@ use Sentry::Internal::DataScrubber::Headers
   qw(env_names header_name is_cookie_header is_pii_header is_url_header);
 use Sentry::Internal::DataScrubber::Names
   qw(is_credential is_oauth_flow is_personal_key is_spec_denylisted squashed);
-use Sentry::Internal::DataScrubber::Text ();
-use Sentry::Internal::DataScrubber::Url  qw(FILTERED);
-use Sentry::Internal::JSON               qw(decode_json encode_json);
-use Sentry::Internal::Normalizer         ();
-use Sentry::Internal::Parameterize       qw(is_mail_address parameterize_key);
-use Sentry::Internal::Text               qw(base_name);
-use Sentry::Internal::Try                qw(try_catch);
-use Sentry::Scope                        ();
+use Sentry::Internal::DataScrubber::Text     ();
+use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
+use Sentry::Internal::DataScrubber::Url      ();
+use Sentry::Internal::JSON                   qw(decode_json encode_json);
+use Sentry::Internal::Normalizer             ();
+use Sentry::Internal::Parameterize qw(is_mail_address parameterize_key);
+use Sentry::Internal::Text         qw(base_name);
+use Sentry::Internal::Try          qw(try_catch);
+use Sentry::Scope                  ();
 
 has denylist              => sub { [] };
 has pii_denylist          => sub { [] };

@@ -133,8 +133,7 @@ sub _context ($self, $ident) {
   my $table  = $source->name;
   return {
     origin => $self->origin,
-    data   =>
-      { defined $table && !ref $table ? ('db.collection.name' => $table) : () },
+    data   => $self->instrumentation->span_data(collection => $table),
   };
 }
 

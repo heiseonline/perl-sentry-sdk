@@ -6,16 +6,12 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 use Sentry::Instrumentation      ();
-use Sentry::Internal::HttpStatus qw(CLIENT_FAILED);
+use Sentry::Internal::HttpTiny   qw(is_internal_error);
 use Sentry::Internal::SpanStatus ();
 
 sub origin ($self) {'auto.http.http_tiny'}
 
 sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
-
-# HTTP::Tiny's response to a request that failed without one (connection,
-# TLS, timeout): the error is its content
-use constant _INTERNAL_ERROR_REASON => 'Internal Exception';
 
 # The request() being recorded: its span and the headers the application
 # passed, which each request of its redirect chain starts from
@@ -36,7 +32,10 @@ sub install ($self) {
 
       # Wrong arguments croak in HTTP::Tiny, as without the SDK
       my $http_client = $integration->instrumentation;
-      return $orig->($http, @args) if $http_client->is_to_sentry($url);
+      my $headers     = ref $options eq 'HASH' ? $options->{headers} : undef;
+      return $orig->($http, @args)
+        if $http_client->is_to_sentry($url,
+          ref $headers eq 'HASH' ? $headers : undef);
       my $request
         = (@options ? @options == 1 && ref $options eq 'HASH' : @args == 2)
         && Sentry::Instrumentation::guarded(
@@ -128,7 +127,7 @@ sub _joined ($value) {
 # one has it
 sub _record ($self, $span, $request, $response, $hint_request) {
   my $status = ref $response eq 'HASH'
-    && !_is_internal_error($response) ? $response->{status} : undef;
+    && !is_internal_error($response) ? $response->{status} : undef;
 
   $span->set_status(Sentry::Internal::SpanStatus::ERROR) if $span && !$status;
   $self->instrumentation->record_response(
@@ -156,11 +155,6 @@ sub _headers ($http, $options) {
   $headers{$_} = $defaults->{$_}
     for grep { !$given{ lc $_ } } keys $defaults->%*;
   return \%headers;
-}
-
-sub _is_internal_error ($response) {
-  return ($response->{status} // 0) == CLIENT_FAILED
-    && ($response->{reason} // '') eq _INTERNAL_ERROR_REASON;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

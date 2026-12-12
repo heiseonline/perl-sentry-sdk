@@ -15,6 +15,7 @@ use Sentry::Internal::JSON ();
 use Sentry::Integration::HTMLTemplate;
 use Sentry::SDK;
 use Sentry::Test;
+use Sentry::Test::Clock;
 
 my $path      = tempdir(CLEANUP => 1);
 my %templates = (
@@ -81,7 +82,8 @@ use constant RENDER => ['My::View', 'My::View::render'];
 
 describe 'Sentry::Integration::HTMLTemplate' => sub {
   before each => sub {
-    $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+    $sentry = Sentry::Test->start(
+      { traces_sample_rate => 1, template_span_min_duration_ms => 0 });
   };
 
   it 'records parsing and rendering, named after the file' => sub {
@@ -157,6 +159,43 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
         ['calls.tmpl', 'root'],
       ];
     };
+
+  # Templates rendered by code called while rendering are included
+  it 'leaves out quick templates rendered inside another one' => sub {
+    $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+    my $clock = Sentry::Test::Clock->freeze;
+    on_finish(sub { $clock->unfreeze });
+    my $slow = template(filename => 'calls.tmpl');
+    $slow->param(nested => sub { $clock->advance(0.002); 'slow' });
+    my $page = template(filename => 'calls.tmpl');
+    $page->param(nested =>
+        sub { template(filename => 'head.tmpl')->output . $slow->output });
+
+    is_deeply [recorded_spans(sub { $page->output }),
+      $sentry->discarded_events],
+      [
+        [
+          [
+            [
+              'template.render', 'calls.tmpl',
+              'ok',              'auto.template.html_template',
+              'calls.tmpl'
+            ],
+            [
+              'template.render',             'calls.tmpl', 'ok',
+              'auto.template.html_template', 'root'
+            ],
+          ],
+          '<h1>Hi</h1>slow'
+        ],
+
+        # Of head.tmpl; the others were parsed outside of any span
+        [
+          { reason => 'ignored',        category => 'span', quantity => 2 },
+          { reason => 'no_parent_span', category => 'span', quantity => 2 },
+        ],
+      ];
+  };
 
   it 'marks a failing template and leaves the error unchanged' => sub {
     my $error = eval { template(filename => 'missing.tmpl'); 1 } ? undef : $@;
