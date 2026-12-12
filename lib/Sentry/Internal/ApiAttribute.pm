@@ -9,6 +9,8 @@ our @EXPORT_OK = qw(parse_environment parse_release);
 # What Sentry takes as release and environment: its validate_release and
 # validate_environment (https://github.com/getsentry/sentry-release-parser),
 # which ingestion applies. Values failing them are stripped from events.
+# Taken as text: the JSON codecs would write digits perl also holds as
+# number as number, and Sentry drops sessions whose release is no string.
 use constant {
   BAD_CHARACTERS  => 'contains a control character, slash or backslash',
   RESTRICTED_NAME => 'a name Sentry reserves',
@@ -32,7 +34,7 @@ sub _parsed ($name, $max_bytes, $restricted) {
       _bytes($name) > $max_bytes ? Sentry::Result->fail(TOO_LONG)
     : $name =~ $restricted       ? Sentry::Result->fail(RESTRICTED_NAME)
     : $name =~ _BAD_CHARACTERS   ? Sentry::Result->fail(BAD_CHARACTERS)
-    :                              Sentry::Result->ok($name);
+    :                              Sentry::Result->ok("$name");
 }
 
 # Sentry counts the bytes of UTF-8. Byte strings are sent as

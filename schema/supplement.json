@@ -1,0 +1,328 @@
+{
+  "comment": [
+    "What the TypeScript types of @sentry/core cannot say, or say for JavaScript only.",
+    "items: the item types the SDK sends, with the definition of their [headers, payload].",
+    "envelope_headers: the definition of the envelope headers, by the type of the first item.",
+    "patches: replace the schema at path (a JSON pointer; [key=value] picks the variant whose key is that constant).",
+    "A patch with relay names the file and line at the Relay tag of versions.json that says so, and line the text",
+    "found there (check-relay verifies both). replaces is what the patch expects to replace, so that a change of",
+    "@sentry/core does not slip by. why says what Relay does with it, where that matters.",
+    "attributes: attribute types the SDK sends other than sentry-conventions gives them."
+  ],
+  "attributes": {
+    "sentry.status_code": {
+      "type": "string",
+      "why": "Sentry reads it as string (Sentry::Internal::Tracing::LegacyInsightsAttributes)"
+    }
+  },
+  "items": {
+    "attachment": "AttachmentItem",
+    "check_in": "CheckInItem",
+    "client_report": "ClientReportItem",
+    "event": "EventItem",
+    "feedback": "FeedbackItem",
+    "log": "LogContainerItem",
+    "session": "SessionItem",
+    "sessions": "SessionItem",
+    "span": "SpanContainerItem",
+    "trace_metric": "MetricContainerItem"
+  },
+  "envelope_headers": {
+    "check_in": "CheckInEnvelopeHeader",
+    "client_report": "ClientReportEnvelopeHeader",
+    "event": "EventEnvelopeHeader",
+    "feedback": "EventEnvelopeHeader",
+    "log": "LogEnvelopeHeader",
+    "session": "SessionEnvelopeHeader",
+    "sessions": "SessionEnvelopeHeader",
+    "span": "StreamedSpanEnvelopeHeader",
+    "trace_metric": "MetricEnvelopeHeader"
+  },
+  "patches": [
+    {
+      "paths": [
+        "/definitions/AttachmentItem/items/0/properties/length",
+        "/definitions/CheckInItem/items/0/properties/length",
+        "/definitions/ClientReportItem/items/0/properties/length",
+        "/definitions/EventItem/items/0/properties/length",
+        "/definitions/FeedbackItem/items/0/properties/length",
+        "/definitions/LogContainerItem/items/0/properties/length",
+        "/definitions/MetricContainerItem/items/0/properties/length",
+        "/definitions/SessionItem/anyOf/0/items/0/properties/length",
+        "/definitions/SessionItem/anyOf/1/items/0/properties/length",
+        "/definitions/SpanContainerItem/items/0/properties/length"
+      ],
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-server/src/envelope/item.rs:69",
+      "line": ".try_get::<usize>(ItemHeaderKey::Length)",
+      "why": "serde: a length of 42.0 makes the envelope invalid"
+    },
+    {
+      "paths": [
+        "/definitions/LogContainerItem/items/0/properties/item_count",
+        "/definitions/MetricContainerItem/items/0/properties/item_count",
+        "/definitions/SpanContainerItem/items/0/properties/item_count"
+      ],
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-server/src/envelope/item.rs:219",
+      "line": "pub fn item_count(&self) -> Option<u32>"
+    },
+    {
+      "path": "/definitions/SerializedLogContainer/properties/version",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/ourlog/container.rs:41",
+      "line": "pub version: Option<u16>"
+    },
+    {
+      "path": "/definitions/SerializedMetricContainer/properties/version",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/trace_metric/container.rs:34",
+      "line": "pub version: Option<u16>"
+    },
+    {
+      "path": "/definitions/SerializedStreamedSpanContainer/properties/version",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/span_v2/container.rs:35",
+      "line": "pub version: Option<u16>"
+    },
+    {
+      "path": "/definitions/TypedAttributeValue/anyOf/[type=integer]/properties/value",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-normalization/src/eap/mod.rs:240",
+      "line": "(Annotated(Some(Integer), _), Annotated(Some(Value::I64(_)), _)) => (),",
+      "why": "an integer attribute of another value, 42.0 too, is dropped"
+    },
+    {
+      "path": "/definitions/StackFrame/properties/lineno",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/stacktrace.rs:96",
+      "line": "pub lineno: Annotated<u64>,"
+    },
+    {
+      "path": "/definitions/StackFrame/properties/colno",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/stacktrace.rs:100",
+      "line": "pub colno: Annotated<u64>,"
+    },
+    {
+      "path": "/definitions/Mechanism/properties/exception_id",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/mechanism.rs:176",
+      "line": "pub exception_id: Annotated<u64>,"
+    },
+    {
+      "path": "/definitions/Mechanism/properties/parent_id",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/mechanism.rs:183",
+      "line": "pub parent_id: Annotated<u64>,"
+    },
+    {
+      "path": "/definitions/AppContext/properties/app_memory",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/contexts/app.rs:38",
+      "line": "pub app_memory: Annotated<u64>,"
+    },
+    {
+      "path": "/definitions/ResponseContext/properties/status_code",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/contexts/response.rs:28",
+      "line": "pub status_code: Annotated<u64>,"
+    },
+    {
+      "path": "/definitions/ResponseContext/properties/body_size",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/contexts/response.rs:31",
+      "line": "pub body_size: Annotated<u64>,"
+    },
+    {
+      "path": "/definitions/Outcome/properties/quantity",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/client_report.rs:9",
+      "line": "pub quantity: u64,",
+      "why": "serde: a quantity of 42.0 makes Relay drop the client report"
+    },
+    {
+      "path": "/definitions/Outcome/properties/reason",
+      "replaces": { "$ref": "#/definitions/EventDropReason" },
+      "schema": { "type": "string" },
+      "relay": "relay-event-schema/src/protocol/client_report.rs:7",
+      "line": "pub reason: String,",
+      "why": "@sentry/core lists the reasons JavaScript reports; Relay takes any"
+    },
+    {
+      "path": "/definitions/Outcome/properties/category",
+      "replaces": { "$ref": "#/definitions/DataCategory" },
+      "schema": { "type": "string" },
+      "relay": "relay-event-schema/src/protocol/client_report.rs:8",
+      "line": "pub category: DataCategory,",
+      "why": "@sentry/core lists the categories JavaScript reports; Relay knows more"
+    },
+    {
+      "path": "/definitions/SerializedSession/properties/errors",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/session.rs:218",
+      "line": "pub errors: u64,",
+      "why": "serde: errors of 1.0 make Relay drop the session"
+    },
+    {
+      "path": "/definitions/AggregationCounts/properties/exited",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/session.rs:310",
+      "line": "pub exited: u32,",
+      "why": "serde: a count of 1.0 makes Relay drop the session aggregates"
+    },
+    {
+      "path": "/definitions/AggregationCounts/properties/errored",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/session.rs:313",
+      "line": "pub errored: u32,"
+    },
+    {
+      "path": "/definitions/AggregationCounts/properties/abnormal",
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/session.rs:316",
+      "line": "pub abnormal: u32,",
+      "why": "not in @sentry/core"
+    },
+    {
+      "path": "/definitions/AggregationCounts/properties/unhandled",
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/session.rs:319",
+      "line": "pub unhandled: u32,",
+      "why": "not in @sentry/core"
+    },
+    {
+      "path": "/definitions/AggregationCounts/properties/crashed",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-event-schema/src/protocol/session.rs:322",
+      "line": "pub crashed: u32,"
+    },
+    {
+      "path": "/definitions/SerializedCheckIn/properties/monitor_config/properties/checkin_margin",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-monitors/src/lib.rs:100",
+      "line": "checkin_margin: Option<u64>,",
+      "why": "serde: a margin of 5.0 makes Relay drop the check-in"
+    },
+    {
+      "path": "/definitions/SerializedCheckIn/properties/monitor_config/properties/max_runtime",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-monitors/src/lib.rs:105",
+      "line": "max_runtime: Option<u64>,"
+    },
+    {
+      "path": "/definitions/SerializedCheckIn/properties/monitor_config/properties/failure_issue_threshold",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-monitors/src/lib.rs:113",
+      "line": "failure_issue_threshold: Option<u64>,"
+    },
+    {
+      "path": "/definitions/SerializedCheckIn/properties/monitor_config/properties/recovery_threshold",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-monitors/src/lib.rs:117",
+      "line": "recovery_threshold: Option<u64>,"
+    },
+    {
+      "path": "/definitions/SerializedCheckIn/properties/monitor_config/properties/schedule/anyOf/[type=interval]/properties/value",
+      "replaces": { "type": "number" },
+      "schema": { "type": "integer" },
+      "relay": "relay-monitors/src/lib.rs:77",
+      "line": "Interval { value: u64, unit: IntervalName },"
+    },
+    {
+      "path": "/definitions/Event/properties/tags/additionalProperties",
+      "replaces": { "$ref": "#/definitions/Primitive" },
+      "schema": { "type": "string" },
+      "relay": "relay-event-schema/src/protocol/tags.rs:35",
+      "line": "type TagTuple = (Annotated<LenientString>, Annotated<LenientString>);",
+      "why": "Relay keeps tag values as text and turns numbers into text itself: 1.10 would become 1.1"
+    },
+    {
+      "path": "/definitions/User/properties/id",
+      "replaces": { "type": ["string", "number"] },
+      "schema": { "type": "string" },
+      "relay": "relay-event-schema/src/protocol/user.rs:49",
+      "line": "pub id: Annotated<LenientString>,",
+      "why": "as tags: an id of 007 would become 7"
+    },
+    {
+      "path": "/definitions/Event/properties/breadcrumbs",
+      "replaces": { "items": { "$ref": "#/definitions/Breadcrumb" }, "type": "array" },
+      "schema": {
+        "properties": { "values": { "items": { "$ref": "#/definitions/Breadcrumb" }, "type": "array" } },
+        "required": ["values"],
+        "type": "object"
+      },
+      "relay": "relay-event-schema/src/protocol/event.rs:361",
+      "line": "pub breadcrumbs: Annotated<Values<Breadcrumb>>,",
+      "why": "the form of the protocol documentation, which Relay reads as well as a bare list"
+    },
+    {
+      "path": "/definitions/SerializedMetric/properties/unit",
+      "replaces": { "$ref": "#/definitions/MetricUnit" },
+      "schema": { "type": "string" },
+      "relay": "relay-event-schema/src/protocol/trace_metric/mod.rs:40",
+      "line": "pub unit: Annotated<MetricUnit>,",
+      "why": "Relay takes custom units; the generator makes of the custom units of @sentry/core an object"
+    },
+    {
+      "path": "/definitions/SerializedCheckIn/properties/contexts/properties/trace",
+      "replaces": { "$ref": "#/definitions/TraceContext" },
+      "schema": {
+        "properties": { "trace_id": { "type": "string" } },
+        "required": ["trace_id"],
+        "type": "object"
+      },
+      "relay": "relay-monitors/src/lib.rs:135",
+      "line": "trace_id: TraceId,",
+      "why": "the trace of a check-in is its trace id; @sentry/core asks for a span id too"
+    },
+    {
+      "path": "/definitions/SerializedSession/required",
+      "replaces": ["init", "sid", "timestamp", "started", "status", "errors"],
+      "schema": ["init", "sid", "timestamp", "started", "status"],
+      "relay": "relay-event-schema/src/protocol/session.rs:217",
+      "line": "#[serde(default)]",
+      "why": "Relay counts no errors without errors"
+    },
+    {
+      "path": "/definitions/Contexts/properties/feedback",
+      "schema": {
+        "properties": {
+          "associated_event_id": { "type": "string" },
+          "contact_email": { "type": "string" },
+          "message": { "type": "string" },
+          "name": { "type": "string" },
+          "replay_id": { "type": "string" },
+          "source": { "type": "string" },
+          "url": { "type": "string" }
+        },
+        "required": ["message"],
+        "type": "object"
+      },
+      "why": "FeedbackContext of @sentry/core (types/feedback/sendFeedback.d.ts), which the generator cannot read"
+    }
+  ]
+}

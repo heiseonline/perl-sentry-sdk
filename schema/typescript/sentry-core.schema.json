@@ -1,0 +1,2852 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "AggregationCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "crashed": {
+          "description": "Number of sessions that had unhandled errors",
+          "type": "number"
+        },
+        "errored": {
+          "description": "Number of sessions that had handled errors",
+          "type": "number"
+        },
+        "exited": {
+          "description": "Number of sessions that did not have errors",
+          "type": "number"
+        },
+        "started": {
+          "description": "ISO Timestamp rounded to the second",
+          "type": "string"
+        }
+      },
+      "required": [
+        "started"
+      ],
+      "type": "object"
+    },
+    "AppContext": {
+      "properties": {
+        "app_identifier": {
+          "type": "string"
+        },
+        "app_memory": {
+          "type": "number"
+        },
+        "app_name": {
+          "type": "string"
+        },
+        "app_start_time": {
+          "type": "string"
+        },
+        "app_version": {
+          "type": "string"
+        },
+        "build_type": {
+          "type": "string"
+        },
+        "free_memory": {
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "AttachmentItem": {
+      "items": [
+        {
+          "properties": {
+            "attachment_type": {
+              "$ref": "#/definitions/AttachmentType"
+            },
+            "content_type": {
+              "type": "string"
+            },
+            "filename": {
+              "type": "string"
+            },
+            "length": {
+              "type": "number"
+            },
+            "type": {
+              "const": "attachment",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filename",
+            "length",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "properties": {
+                "BYTES_PER_ELEMENT": {
+                  "type": "number"
+                },
+                "buffer": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "byteLength": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "byteLength"
+                  ],
+                  "type": "object"
+                },
+                "byteLength": {
+                  "type": "number"
+                },
+                "byteOffset": {
+                  "type": "number"
+                },
+                "length": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "BYTES_PER_ELEMENT",
+                "buffer",
+                "byteLength",
+                "byteOffset",
+                "length"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "AttachmentType": {
+      "enum": [
+        "event.attachment",
+        "event.minidump",
+        "event.applecrashreport",
+        "unreal.context",
+        "unreal.logs",
+        "event.view_hierarchy"
+      ],
+      "type": "string"
+    },
+    "Attributes": {
+      "additionalProperties": {
+        "$ref": "#/definitions/TypedAttributeValue"
+      },
+      "type": "object"
+    },
+    "Breadcrumb": {
+      "additionalProperties": false,
+      "description": "Sentry uses breadcrumbs to create a trail of events that happened prior to an issue. These events are very similar to traditional logs but can record more rich structured data.",
+      "properties": {
+        "category": {
+          "description": "Typically it is a module name or a descriptive string. For instance, `ui.click` could be used to indicate that a click happened in the UI or flask could be used to indicate that the event originated in the Flask framework.",
+          "type": "string"
+        },
+        "data": {
+          "description": "Contains a dictionary whose contents depend on the breadcrumb type. Additional parameters that are unsupported by the type are rendered as a key/value table.",
+          "type": "object"
+        },
+        "event_id": {
+          "type": "string"
+        },
+        "level": {
+          "$ref": "#/definitions/SeverityLevel",
+          "description": "Allowed values are, from highest to lowest: `fatal`, `error`, `warning`, `info`, and `debug`. Levels are used in the UI to emphasize and deemphasize the crumb. The default is `info`."
+        },
+        "message": {
+          "description": "If a message is provided, it is rendered as text with all whitespace preserved.",
+          "type": "string"
+        },
+        "timestamp": {
+          "description": "The format is a numeric (integer or float) value representing the number of seconds that have elapsed since the Unixepoch. Breadcrumbs are most useful when they include a timestamp, as it creates a timeline leading up to an event expection/error.",
+          "type": "number"
+        },
+        "type": {
+          "description": "By default, all breadcrumbs are recorded as default, which makes them appear as a Debug entry, but Sentry provides other types that influence how the breadcrumbs are rendered. For more information, see the description of recognized breadcrumb types.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "CheckInEnvelopeHeader": {
+      "properties": {
+        "dsn": {
+          "type": "string"
+        },
+        "sdk": {
+          "$ref": "#/definitions/SdkInfo"
+        },
+        "trace": {
+          "$ref": "#/definitions/DynamicSamplingContext"
+        }
+      },
+      "type": "object"
+    },
+    "CheckInItem": {
+      "items": [
+        {
+          "properties": {
+            "length": {
+              "type": "number"
+            },
+            "type": {
+              "const": "check_in",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/definitions/SerializedCheckIn"
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "ClientReport": {
+      "additionalProperties": false,
+      "properties": {
+        "discarded_events": {
+          "items": {
+            "$ref": "#/definitions/Outcome"
+          },
+          "type": "array"
+        },
+        "timestamp": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "timestamp",
+        "discarded_events"
+      ],
+      "type": "object"
+    },
+    "ClientReportEnvelopeHeader": {
+      "properties": {
+        "dsn": {
+          "type": "string"
+        },
+        "sdk": {
+          "$ref": "#/definitions/SdkInfo"
+        }
+      },
+      "type": "object"
+    },
+    "ClientReportItem": {
+      "items": [
+        {
+          "properties": {
+            "length": {
+              "type": "number"
+            },
+            "type": {
+              "const": "client_report",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/definitions/ClientReport"
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "CloudResourceContext": {
+      "properties": {
+        "cloud.account.id": {
+          "type": "string"
+        },
+        "cloud.availability_zone": {
+          "type": "string"
+        },
+        "cloud.platform": {
+          "type": "string"
+        },
+        "cloud.provider": {
+          "type": "string"
+        },
+        "cloud.region": {
+          "type": "string"
+        },
+        "host.id": {
+          "type": "string"
+        },
+        "host.type": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Context": {
+      "additionalProperties": {},
+      "type": "object"
+    },
+    "Contexts": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/Context"
+          },
+          {
+            "not": {}
+          }
+        ]
+      },
+      "properties": {
+        "app": {
+          "$ref": "#/definitions/AppContext"
+        },
+        "cloud_resource": {
+          "$ref": "#/definitions/CloudResourceContext"
+        },
+        "culture": {
+          "$ref": "#/definitions/CultureContext"
+        },
+        "device": {
+          "$ref": "#/definitions/DeviceContext"
+        },
+        "flags": {
+          "$ref": "#/definitions/FeatureFlagContext"
+        },
+        "os": {
+          "$ref": "#/definitions/OsContext"
+        },
+        "profile": {
+          "$ref": "#/definitions/ProfileContext"
+        },
+        "response": {
+          "$ref": "#/definitions/ResponseContext"
+        },
+        "state": {
+          "$ref": "#/definitions/StateContext"
+        },
+        "trace": {
+          "$ref": "#/definitions/TraceContext"
+        }
+      },
+      "type": "object"
+    },
+    "CultureContext": {
+      "properties": {
+        "calendar": {
+          "type": "string"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "is_24_hour_format": {
+          "type": "boolean"
+        },
+        "locale": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "DataCategory": {
+      "enum": [
+        "default",
+        "error",
+        "transaction",
+        "replay",
+        "security",
+        "attachment",
+        "session",
+        "internal",
+        "profile",
+        "monitor",
+        "feedback",
+        "span",
+        "log_item",
+        "log_byte",
+        "trace_metric",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "DebugImage": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code_file": {
+              "type": "string"
+            },
+            "code_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "debug_file": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "debug_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "wasm",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "debug_id",
+            "code_file"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code_file": {
+              "type": "string"
+            },
+            "debug_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "sourcemap",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "code_file",
+            "debug_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code_file": {
+              "type": "string"
+            },
+            "debug_id": {
+              "type": "string"
+            },
+            "image_addr": {
+              "type": "string"
+            },
+            "image_size": {
+              "type": "number"
+            },
+            "type": {
+              "const": "macho",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "debug_id",
+            "image_addr"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DebugMeta": {
+      "additionalProperties": false,
+      "description": "Holds meta information to customize the behavior of Sentry's server-side event processing.",
+      "properties": {
+        "images": {
+          "items": {
+            "$ref": "#/definitions/DebugImage"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "DeviceContext": {
+      "properties": {
+        "arch": {
+          "type": "string"
+        },
+        "battery_level": {
+          "type": "number"
+        },
+        "battery_status": {
+          "type": "string"
+        },
+        "boot_time": {
+          "type": "string"
+        },
+        "brand": {
+          "type": "string"
+        },
+        "charging": {
+          "type": "boolean"
+        },
+        "cpu_description": {
+          "type": "string"
+        },
+        "device_type": {
+          "type": "string"
+        },
+        "device_unique_identifier": {
+          "type": "string"
+        },
+        "external_free_storage": {
+          "type": "number"
+        },
+        "external_storage_size": {
+          "type": "number"
+        },
+        "family": {
+          "type": "string"
+        },
+        "free_memory": {
+          "type": "number"
+        },
+        "free_storage": {
+          "type": "number"
+        },
+        "low_memory": {
+          "type": "boolean"
+        },
+        "manufacturer": {
+          "type": "string"
+        },
+        "memory_size": {
+          "type": "number"
+        },
+        "model": {
+          "type": "string"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "orientation": {
+          "enum": [
+            "portrait",
+            "landscape"
+          ],
+          "type": "string"
+        },
+        "processor_count": {
+          "type": "number"
+        },
+        "processor_frequency": {
+          "type": "number"
+        },
+        "screen_density": {
+          "type": "number"
+        },
+        "screen_dpi": {
+          "type": "number"
+        },
+        "screen_height_pixels": {
+          "type": "number"
+        },
+        "screen_resolution": {
+          "type": "string"
+        },
+        "screen_width_pixels": {
+          "type": "number"
+        },
+        "simulator": {
+          "type": "boolean"
+        },
+        "storage_size": {
+          "type": "number"
+        },
+        "supports_accelerometer": {
+          "type": "boolean"
+        },
+        "supports_audio": {
+          "type": "boolean"
+        },
+        "supports_gyroscope": {
+          "type": "boolean"
+        },
+        "supports_location_service": {
+          "type": "boolean"
+        },
+        "supports_vibration": {
+          "type": "boolean"
+        },
+        "usable_memory": {
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "DurationUnit": {
+      "description": "A time duration.",
+      "enum": [
+        "nanosecond",
+        "microsecond",
+        "millisecond",
+        "second",
+        "minute",
+        "hour",
+        "day",
+        "week"
+      ],
+      "type": "string"
+    },
+    "DynamicSamplingContext": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "type": "string"
+        },
+        "org_id": {
+          "type": "string"
+        },
+        "public_key": {
+          "description": "Public authorization key.",
+          "type": "string"
+        },
+        "release": {
+          "type": "string"
+        },
+        "replay_id": {
+          "type": "string"
+        },
+        "sample_rand": {
+          "type": "string"
+        },
+        "sample_rate": {
+          "type": "string"
+        },
+        "sampled": {
+          "type": "string"
+        },
+        "trace_id": {
+          "type": "string"
+        },
+        "transaction": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "trace_id"
+      ],
+      "type": "object"
+    },
+    "Event": {
+      "additionalProperties": false,
+      "description": "An event to be sent to Sentry.",
+      "properties": {
+        "breadcrumbs": {
+          "items": {
+            "$ref": "#/definitions/Breadcrumb"
+          },
+          "type": "array"
+        },
+        "contexts": {
+          "$ref": "#/definitions/Contexts"
+        },
+        "debug_meta": {
+          "$ref": "#/definitions/DebugMeta"
+        },
+        "dist": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "event_id": {
+          "type": "string"
+        },
+        "exception": {
+          "additionalProperties": false,
+          "properties": {
+            "values": {
+              "items": {
+                "$ref": "#/definitions/Exception"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "extra": {
+          "$ref": "#/definitions/Extras"
+        },
+        "fingerprint": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "level": {
+          "$ref": "#/definitions/SeverityLevel"
+        },
+        "logentry": {
+          "additionalProperties": false,
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "params": {
+              "items": {},
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "logger": {
+          "type": "string"
+        },
+        "measurements": {
+          "$ref": "#/definitions/Measurements"
+        },
+        "message": {
+          "type": "string"
+        },
+        "modules": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "release": {
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/definitions/RequestEventData"
+        },
+        "sdk": {
+          "$ref": "#/definitions/SdkInfo"
+        },
+        "sdkProcessingMetadata": {
+          "$ref": "#/definitions/SdkProcessingMetadata"
+        },
+        "server_name": {
+          "type": "string"
+        },
+        "spans": {
+          "items": {
+            "$ref": "#/definitions/SpanJSON"
+          },
+          "type": "array"
+        },
+        "start_timestamp": {
+          "type": "number"
+        },
+        "tags": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Primitive"
+          },
+          "type": "object"
+        },
+        "threads": {
+          "additionalProperties": false,
+          "properties": {
+            "values": {
+              "items": {
+                "$ref": "#/definitions/Thread"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "values"
+          ],
+          "type": "object"
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "transaction": {
+          "type": "string"
+        },
+        "transaction_info": {
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "$ref": "#/definitions/TransactionSource"
+            }
+          },
+          "required": [
+            "source"
+          ],
+          "type": "object"
+        },
+        "type": {
+          "enum": [
+            "transaction",
+            "profile",
+            "replay_event",
+            "feedback"
+          ],
+          "type": "string"
+        },
+        "user": {
+          "$ref": "#/definitions/User"
+        }
+      },
+      "type": "object"
+    },
+    "EventDropReason": {
+      "enum": [
+        "before_send",
+        "callback_error",
+        "event_processor",
+        "network_error",
+        "queue_overflow",
+        "ratelimit_backoff",
+        "sample_rate",
+        "send_error",
+        "internal_sdk_error",
+        "buffer_overflow",
+        "ignored",
+        "invalid",
+        "no_parent_span"
+      ],
+      "type": "string"
+    },
+    "EventEnvelopeHeader": {
+      "properties": {
+        "dsn": {
+          "type": "string"
+        },
+        "event_id": {
+          "type": "string"
+        },
+        "sdk": {
+          "$ref": "#/definitions/SdkInfo"
+        },
+        "sent_at": {
+          "type": "string"
+        },
+        "trace": {
+          "additionalProperties": false,
+          "properties": {
+            "environment": {
+              "type": "string"
+            },
+            "org_id": {
+              "type": "string"
+            },
+            "public_key": {
+              "description": "Public authorization key.",
+              "type": "string"
+            },
+            "release": {
+              "type": "string"
+            },
+            "replay_id": {
+              "type": "string"
+            },
+            "sample_rand": {
+              "type": "string"
+            },
+            "sample_rate": {
+              "type": "string"
+            },
+            "sampled": {
+              "type": "string"
+            },
+            "trace_id": {
+              "type": "string"
+            },
+            "transaction": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "event_id",
+        "sent_at"
+      ],
+      "type": "object"
+    },
+    "EventItem": {
+      "items": [
+        {
+          "properties": {
+            "length": {
+              "type": "number"
+            },
+            "type": {
+              "enum": [
+                "event",
+                "transaction",
+                "profile",
+                "feedback"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/definitions/Event"
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "Exception": {
+      "additionalProperties": false,
+      "description": "JSDoc",
+      "properties": {
+        "mechanism": {
+          "$ref": "#/definitions/Mechanism"
+        },
+        "module": {
+          "type": "string"
+        },
+        "stacktrace": {
+          "$ref": "#/definitions/Stacktrace"
+        },
+        "thread_id": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Extra": {},
+    "Extras": {
+      "additionalProperties": {
+        "$ref": "#/definitions/Extra"
+      },
+      "type": "object"
+    },
+    "FeatureFlag": {
+      "additionalProperties": false,
+      "description": "Ordered LRU cache for storing feature flags in the scope context. The name of each flag in the buffer is unique, and the output of getAll() is ordered from oldest to newest.",
+      "properties": {
+        "flag": {
+          "type": "string"
+        },
+        "result": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "flag",
+        "result"
+      ],
+      "type": "object"
+    },
+    "FeatureFlagContext": {
+      "description": "Used to buffer flag evaluation data on the current scope and attach it to error events. `values` should be initialized as empty ([]), and modifying directly is not recommended. Use the functions in",
+      "properties": {
+        "values": {
+          "items": {
+            "$ref": "#/definitions/FeatureFlag"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "values"
+      ],
+      "type": "object"
+    },
+    "FeedbackItem": {
+      "items": [
+        {
+          "properties": {
+            "length": {
+              "type": "number"
+            },
+            "type": {
+              "const": "feedback",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/definitions/Event"
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "FractionUnit": {
+      "description": "Fractions such as percentages.",
+      "enum": [
+        "ratio",
+        "percent"
+      ],
+      "type": "string"
+    },
+    "GeoLocation": {
+      "additionalProperties": false,
+      "properties": {
+        "city": {
+          "type": "string"
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "InformationUnit": {
+      "description": "Size of information derived from bytes.",
+      "enum": [
+        "bit",
+        "byte",
+        "kilobyte",
+        "kibibyte",
+        "megabyte",
+        "mebibyte",
+        "gigabyte",
+        "gibibyte",
+        "terabyte",
+        "tebibyte",
+        "petabyte",
+        "pebibyte",
+        "exabyte",
+        "exbibyte"
+      ],
+      "type": "string"
+    },
+    "LogContainerItem": {
+      "items": [
+        {
+          "properties": {
+            "content_type": {
+              "const": "application/vnd.sentry.items.log+json",
+              "description": "The content type of the log items. This must be `application/vnd.sentry.items.log+json`.",
+              "type": "string"
+            },
+            "item_count": {
+              "description": "The number of log items in the container. This must be the same as the number of log items in the payload.",
+              "type": "number"
+            },
+            "length": {
+              "type": "number"
+            },
+            "type": {
+              "const": "log",
+              "type": "string"
+            }
+          },
+          "required": [
+            "content_type",
+            "item_count",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/definitions/SerializedLogContainer"
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "LogEnvelopeHeader": {
+      "properties": {
+        "dsn": {
+          "type": "string"
+        },
+        "sdk": {
+          "$ref": "#/definitions/SdkInfo"
+        }
+      },
+      "type": "object"
+    },
+    "LogSeverityLevel": {
+      "enum": [
+        "trace",
+        "debug",
+        "info",
+        "warn",
+        "error",
+        "fatal"
+      ],
+      "type": "string"
+    },
+    "MeasurementUnit": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DurationUnit"
+        },
+        {
+          "$ref": "#/definitions/InformationUnit"
+        },
+        {
+          "$ref": "#/definitions/FractionUnit"
+        },
+        {
+          "$ref": "#/definitions/NoneUnit"
+        },
+        {
+          "additionalProperties": false,
+          "type": "object"
+        }
+      ]
+    },
+    "Measurements": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "unit": {
+            "$ref": "#/definitions/MeasurementUnit"
+          },
+          "value": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "unit"
+        ],
+        "type": "object"
+      },
+      "type": "object"
+    },
+    "Mechanism": {
+      "additionalProperties": false,
+      "description": "Metadata about a captured exception, intended to provide a hint as to the means by which it was captured.",
+      "properties": {
+        "data": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "boolean"
+            ]
+          },
+          "description": "Arbitrary data to be associated with the mechanism (for example, errors coming from event handlers include the handler name and the event target. Will show up in the UI directly above the stacktrace.",
+          "type": "object"
+        },
+        "exception_id": {
+          "description": "An identifier for the exception inside the `event.exception.values` array. This identifier is referenced to via the `parent_id` attribute to link and aggregate errors.",
+          "type": "number"
+        },
+        "handled": {
+          "description": "In theory, whether or not the exception has been handled by the user. In practice, whether or not we see it before it hits the global error/rejection handlers, whether through explicit handling by the user or auto instrumentation. Converted to a tag on ingest and used in various ways in the UI.",
+          "type": "boolean"
+        },
+        "is_exception_group": {
+          "description": "Indicates whether the exception is an `AggregateException`.",
+          "type": "boolean"
+        },
+        "parent_id": {
+          "description": "References another exception via the `exception_id` field to indicate that this exception is a child of that exception in the case of aggregate or linked errors.",
+          "type": "number"
+        },
+        "source": {
+          "description": "Describes the source of the exception, in the case that this is a derived (linked or aggregate) error.\n\nThis should be populated with the name of the property where the exception was found on the parent exception. E.g. \"cause\", \"errors[0]\", \"errors[1]\"",
+          "type": "string"
+        },
+        "synthetic": {
+          "description": "True when `captureException` is called with anything other than an instance of `Error` (or, in the case of browser, an instance of `ErrorEvent`, `DOMError`, or `DOMException`). causing us to create a synthetic error in an attempt to recreate the stacktrace.",
+          "type": "boolean"
+        },
+        "type": {
+          "description": "For now, restricted to `onerror`, `onunhandledrejection` (both obvious), `instrument` (the result of auto-instrumentation), and `generic` (everything else). Converted to a tag on ingest.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "MetricContainerItem": {
+      "items": [
+        {
+          "properties": {
+            "content_type": {
+              "const": "application/vnd.sentry.items.trace-metric+json",
+              "type": "string"
+            },
+            "item_count": {
+              "type": "number"
+            },
+            "length": {
+              "type": "number"
+            },
+            "type": {
+              "const": "trace_metric",
+              "type": "string"
+            }
+          },
+          "required": [
+            "content_type",
+            "item_count",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/definitions/SerializedMetricContainer"
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "MetricEnvelopeHeader": {
+      "properties": {
+        "dsn": {
+          "type": "string"
+        },
+        "sdk": {
+          "$ref": "#/definitions/SdkInfo"
+        }
+      },
+      "type": "object"
+    },
+    "MetricType": {
+      "enum": [
+        "counter",
+        "gauge",
+        "distribution"
+      ],
+      "type": "string"
+    },
+    "MetricUnit": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DurationUnit"
+        },
+        {
+          "$ref": "#/definitions/InformationUnit"
+        },
+        {
+          "$ref": "#/definitions/FractionUnit"
+        },
+        {
+          "additionalProperties": false,
+          "type": "object"
+        }
+      ]
+    },
+    "NoneUnit": {
+      "description": "Untyped value without a unit.",
+      "enum": [
+        "",
+        "none"
+      ],
+      "type": "string"
+    },
+    "OsContext": {
+      "properties": {
+        "build": {
+          "type": "string"
+        },
+        "kernel_version": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Outcome": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "$ref": "#/definitions/DataCategory"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "reason": {
+          "$ref": "#/definitions/EventDropReason"
+        }
+      },
+      "required": [
+        "reason",
+        "category",
+        "quantity"
+      ],
+      "type": "object"
+    },
+    "Package": {
+      "additionalProperties": false,
+      "description": "JSDoc",
+      "properties": {
+        "dependencies": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "devDependencies": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "ParameterizedString": {
+      "type": "string"
+    },
+    "Primitive": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "boolean"
+        },
+        {},
+        {
+          "type": "null"
+        },
+        {
+          "not": {}
+        }
+      ]
+    },
+    "ProfileContext": {
+      "properties": {
+        "profile_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile_id"
+      ],
+      "type": "object"
+    },
+    "QueryParams": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "RequestEventData": {
+      "additionalProperties": false,
+      "description": "Request data included in an event as sent to Sentry.",
+      "properties": {
+        "cookies": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "data": {},
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "method": {
+          "type": "string"
+        },
+        "query_string": {
+          "$ref": "#/definitions/QueryParams"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ResponseContext": {
+      "properties": {
+        "body_size": {
+          "type": "number"
+        },
+        "cookies": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "status_code": {
+          "type": "number"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Scope": {
+      "additionalProperties": false,
+      "description": "Holds additional event information.",
+      "properties": {
+        "refs": {
+          "additionalProperties": {},
+          "description": "A place to stash references to objects that are associated with this scope but should not be serialized, such as the currently active span (core) or the OpenTelemetry context (opentelemetry). These are cloned as-is (shallow) when the scope is cloned, so they survive `clone()`.\n\nThis is non-enumerable so it does not leak into `toJSON`, `Object.keys` or structural comparisons.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "refs"
+      ],
+      "type": "object"
+    },
+    "SdkInfo": {
+      "additionalProperties": false,
+      "description": "See https://develop.sentry.dev/sdk/data-model/event-payloads/sdk/#attributes",
+      "properties": {
+        "integrations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "packages": {
+          "items": {
+            "$ref": "#/definitions/Package"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "additionalProperties": false,
+          "properties": {
+            "infer_ip": {
+              "enum": [
+                "auto",
+                "never"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SdkProcessingMetadata": {
+      "additionalProperties": {},
+      "properties": {
+        "capturedSpanIsolationScope": {
+          "$ref": "#/definitions/Scope"
+        },
+        "capturedSpanScope": {
+          "$ref": "#/definitions/Scope"
+        },
+        "dynamicSamplingContext": {
+          "additionalProperties": false,
+          "properties": {
+            "environment": {
+              "type": "string"
+            },
+            "org_id": {
+              "type": "string"
+            },
+            "public_key": {
+              "description": "Public authorization key.",
+              "type": "string"
+            },
+            "release": {
+              "type": "string"
+            },
+            "replay_id": {
+              "type": "string"
+            },
+            "sample_rand": {
+              "type": "string"
+            },
+            "sample_rate": {
+              "type": "string"
+            },
+            "sampled": {
+              "type": "string"
+            },
+            "trace_id": {
+              "type": "string"
+            },
+            "transaction": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "hasDefaultSyntheticStacktrace": {
+          "description": "Set on `captureMessage` events whose stack trace exists only because `attachStacktrace` defaults to `true`, so Replay does not treat them as errors in buffer mode.",
+          "type": "boolean"
+        },
+        "ipAddress": {
+          "type": "string"
+        },
+        "normalizedRequest": {
+          "$ref": "#/definitions/RequestEventData"
+        },
+        "requestSession": {
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "enum": [
+                "ok",
+                "errored",
+                "crashed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        "spanCountBeforeProcessing": {
+          "deprecated": "This is no longer set or read by the SDK and will be removed in the next major version.",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "SerializedCheckIn": {
+      "additionalProperties": false,
+      "properties": {
+        "check_in_id": {
+          "description": "Check-In ID (unique and client generated).",
+          "type": "string"
+        },
+        "contexts": {
+          "additionalProperties": false,
+          "properties": {
+            "trace": {
+              "$ref": "#/definitions/TraceContext"
+            }
+          },
+          "type": "object"
+        },
+        "duration": {
+          "description": "The duration of the check-in in seconds. Will only take effect if the status is ok or error.",
+          "type": "number"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "monitor_config": {
+          "additionalProperties": false,
+          "properties": {
+            "checkin_margin": {
+              "description": "The allowed allowed margin of minutes after the expected check-in time that the monitor will not be considered missed for.",
+              "type": "number"
+            },
+            "failure_issue_threshold": {
+              "description": "How many consecutive failed check-ins it takes to create an issue.",
+              "type": "number"
+            },
+            "max_runtime": {
+              "description": "The allowed allowed duration in minutes that the monitor may be `in_progress` for before being considered failed due to timeout.",
+              "type": "number"
+            },
+            "recovery_threshold": {
+              "description": "How many consecutive OK check-ins it takes to resolve an issue.",
+              "type": "number"
+            },
+            "schedule": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "const": "crontab",
+                      "type": "string"
+                    },
+                    "value": {
+                      "description": "The crontab schedule string, e.g. 0 * * * *.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "const": "interval",
+                      "type": "string"
+                    },
+                    "unit": {
+                      "enum": [
+                        "year",
+                        "month",
+                        "week",
+                        "day",
+                        "hour",
+                        "minute"
+                      ],
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "value",
+                    "unit"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "timezone": {
+              "description": "A tz database string representing the timezone which the monitor's execution schedule is in. See: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones",
+              "type": "string"
+            }
+          },
+          "required": [
+            "schedule"
+          ],
+          "type": "object"
+        },
+        "monitor_slug": {
+          "description": "The distinct slug of the monitor.",
+          "type": "string"
+        },
+        "release": {
+          "type": "string"
+        },
+        "status": {
+          "description": "The status of the check-in.",
+          "enum": [
+            "in_progress",
+            "ok",
+            "error"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "check_in_id",
+        "monitor_slug",
+        "status"
+      ],
+      "type": "object"
+    },
+    "SerializedLog": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "$ref": "#/definitions/Attributes",
+          "description": "Arbitrary structured data that stores information about the log - e.g., userId: 100."
+        },
+        "body": {
+          "$ref": "#/definitions/ParameterizedString",
+          "description": "The log body."
+        },
+        "level": {
+          "$ref": "#/definitions/LogSeverityLevel",
+          "description": "The severity level of the log. One of `trace`, `debug`, `info`, `warn`, `error`, `fatal`."
+        },
+        "severity_number": {
+          "description": "The severity number.",
+          "type": "number"
+        },
+        "timestamp": {
+          "description": "Timestamp in seconds (epoch time) indicating when the  log occurred.",
+          "type": "number"
+        },
+        "trace_id": {
+          "description": "The trace ID for this log",
+          "type": "string"
+        }
+      },
+      "required": [
+        "timestamp",
+        "level",
+        "body"
+      ],
+      "type": "object"
+    },
+    "SerializedLogContainer": {
+      "additionalProperties": false,
+      "properties": {
+        "ingest_settings": {
+          "additionalProperties": false,
+          "properties": {
+            "infer_ip": {
+              "enum": [
+                "auto",
+                "never"
+              ],
+              "type": "string"
+            },
+            "infer_user_agent": {
+              "enum": [
+                "auto",
+                "never"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/definitions/SerializedLog"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "SerializedMetric": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "$ref": "#/definitions/Attributes",
+          "description": "Arbitrary structured data that stores information about the metric."
+        },
+        "name": {
+          "description": "The name of the metric.",
+          "type": "string"
+        },
+        "span_id": {
+          "description": "The span ID for this metric.",
+          "type": "string"
+        },
+        "timestamp": {
+          "description": "Timestamp in seconds (epoch time) indicating when the metric was recorded.",
+          "type": "number"
+        },
+        "trace_id": {
+          "description": "The trace ID for this metric.",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/definitions/MetricType",
+          "description": "The type of metric."
+        },
+        "unit": {
+          "$ref": "#/definitions/MetricUnit",
+          "description": "The unit of the metric value."
+        },
+        "value": {
+          "description": "The value of the metric.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "timestamp",
+        "trace_id",
+        "name",
+        "type",
+        "value"
+      ],
+      "type": "object"
+    },
+    "SerializedMetricContainer": {
+      "additionalProperties": false,
+      "properties": {
+        "ingest_settings": {
+          "additionalProperties": false,
+          "properties": {
+            "infer_ip": {
+              "enum": [
+                "auto",
+                "never"
+              ],
+              "type": "string"
+            },
+            "infer_user_agent": {
+              "enum": [
+                "auto",
+                "never"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/definitions/SerializedMetric"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "SerializedSession": {
+      "additionalProperties": false,
+      "properties": {
+        "abnormal_mechanism": {
+          "type": "string"
+        },
+        "attrs": {
+          "additionalProperties": false,
+          "properties": {
+            "environment": {
+              "type": "string"
+            },
+            "ip_address": {
+              "type": "string"
+            },
+            "release": {
+              "type": "string"
+            },
+            "user_agent": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "did": {
+          "type": "string"
+        },
+        "duration": {
+          "type": "number"
+        },
+        "errors": {
+          "type": "number"
+        },
+        "init": {
+          "type": "boolean"
+        },
+        "sid": {
+          "type": "string"
+        },
+        "started": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/SessionStatus"
+        },
+        "timestamp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "init",
+        "sid",
+        "timestamp",
+        "started",
+        "status",
+        "errors"
+      ],
+      "type": "object"
+    },
+    "SerializedStreamedSpan": {
+      "additionalProperties": false,
+      "description": "Serialized span item. This is the final, serialized span format that is sent to Sentry. The intermediate representation is  {@link  StreamedSpanJSON } . Main differences: Attributes are converted to  {@link  Attributes } , thus including the `type` annotation, and `end_timestamp` is guaranteed to be set (we only ever send ended spans).",
+      "properties": {
+        "attributes": {
+          "$ref": "#/definitions/Attributes"
+        },
+        "end_timestamp": {
+          "type": "number"
+        },
+        "is_segment": {
+          "type": "boolean"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/definitions/SpanLinkJSON%3CAttributes%3E"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent_span_id": {
+          "type": "string"
+        },
+        "span_id": {
+          "type": "string"
+        },
+        "start_timestamp": {
+          "type": "number"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "error"
+          ],
+          "type": "string"
+        },
+        "trace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attributes",
+        "end_timestamp",
+        "is_segment",
+        "name",
+        "span_id",
+        "start_timestamp",
+        "status",
+        "trace_id"
+      ],
+      "type": "object"
+    },
+    "SerializedStreamedSpanContainer": {
+      "additionalProperties": false,
+      "description": "Envelope span item container.",
+      "properties": {
+        "ingest_settings": {
+          "additionalProperties": false,
+          "properties": {
+            "infer_ip": {
+              "enum": [
+                "auto",
+                "never"
+              ],
+              "type": "string"
+            },
+            "infer_user_agent": {
+              "enum": [
+                "auto",
+                "never"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/definitions/SerializedStreamedSpan"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "SessionAggregates": {
+      "additionalProperties": false,
+      "description": "JSDoc",
+      "properties": {
+        "aggregates": {
+          "items": {
+            "$ref": "#/definitions/AggregationCounts"
+          },
+          "type": "array"
+        },
+        "attrs": {
+          "additionalProperties": false,
+          "properties": {
+            "environment": {
+              "type": "string"
+            },
+            "ip_address": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "release": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "aggregates"
+      ],
+      "type": "object"
+    },
+    "SessionEnvelopeHeader": {
+      "properties": {
+        "dsn": {
+          "type": "string"
+        },
+        "sdk": {
+          "$ref": "#/definitions/SdkInfo"
+        },
+        "sent_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sent_at"
+      ],
+      "type": "object"
+    },
+    "SessionItem": {
+      "anyOf": [
+        {
+          "items": [
+            {
+              "properties": {
+                "length": {
+                  "type": "number"
+                },
+                "type": {
+                  "const": "session",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/definitions/SerializedSession"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        {
+          "items": [
+            {
+              "properties": {
+                "length": {
+                  "type": "number"
+                },
+                "type": {
+                  "const": "sessions",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/definitions/SessionAggregates"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      ]
+    },
+    "SessionStatus": {
+      "enum": [
+        "ok",
+        "exited",
+        "crashed",
+        "abnormal",
+        "unhandled"
+      ],
+      "type": "string"
+    },
+    "SeverityLevel": {
+      "enum": [
+        "fatal",
+        "error",
+        "warning",
+        "log",
+        "info",
+        "debug"
+      ],
+      "type": "string"
+    },
+    "SpanAttributeValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "items": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "not": {}
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        {
+          "items": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "not": {}
+              },
+              {
+                "type": "number"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        {
+          "items": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "not": {}
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "SpanAttributes": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/SpanAttributeValue"
+          },
+          {
+            "not": {}
+          }
+        ]
+      },
+      "properties": {
+        "sentry.kind": {
+          "$ref": "#/definitions/SpanKind"
+        },
+        "sentry.op": {
+          "type": "string"
+        },
+        "sentry.origin": {
+          "type": "string"
+        },
+        "sentry.sample_rate": {
+          "type": "number"
+        },
+        "sentry.segment.name.source": {
+          "$ref": "#/definitions/TransactionSource"
+        }
+      },
+      "type": "object"
+    },
+    "SpanContainerItem": {
+      "items": [
+        {
+          "properties": {
+            "content_type": {
+              "const": "application/vnd.sentry.items.span.v2+json",
+              "description": "The content type of the span items. This must be `application/vnd.sentry.items.span.v2+json`. (the presence of this field also distinguishes the span item from the v1 span item)",
+              "type": "string"
+            },
+            "item_count": {
+              "description": "The number of span items in the container. This must be the same as the number of span items in the payload.",
+              "type": "number"
+            },
+            "length": {
+              "type": "number"
+            },
+            "type": {
+              "const": "span",
+              "type": "string"
+            }
+          },
+          "required": [
+            "content_type",
+            "item_count",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/definitions/SerializedStreamedSpanContainer"
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "SpanJSON": {
+      "additionalProperties": false,
+      "description": "A JSON representation of a span.",
+      "properties": {
+        "data": {
+          "$ref": "#/definitions/SpanAttributes"
+        },
+        "description": {
+          "type": "string"
+        },
+        "exclusive_time": {
+          "type": "number"
+        },
+        "is_segment": {
+          "type": "boolean"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/definitions/SpanLinkJSON"
+          },
+          "type": "array"
+        },
+        "measurements": {
+          "$ref": "#/definitions/Measurements"
+        },
+        "op": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/definitions/SpanOrigin"
+        },
+        "parent_span_id": {
+          "type": "string"
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "segment_id": {
+          "type": "string"
+        },
+        "span_id": {
+          "type": "string"
+        },
+        "start_timestamp": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "trace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "data",
+        "span_id",
+        "start_timestamp",
+        "status",
+        "trace_id"
+      ],
+      "type": "object"
+    },
+    "SpanKind": {
+      "enum": [
+        "server",
+        "client",
+        "producer",
+        "consumer"
+      ],
+      "type": "string"
+    },
+    "SpanLinkJSON": {
+      "description": "Link interface for the event envelope item. It's a flattened representation of `SpanLink`. Can include additional fields defined by OTel.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/SpanAttributeValue"
+              },
+              {
+                "not": {}
+              }
+            ]
+          },
+          "properties": {
+            "sentry.link.type": {
+              "description": "Setting the link type to 'previous_trace' helps the Sentry product linking to the previous trace",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "sampled": {
+          "type": "boolean"
+        },
+        "span_id": {
+          "type": "string"
+        },
+        "trace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "span_id",
+        "trace_id"
+      ],
+      "type": "object"
+    },
+    "SpanLinkJSON<Attributes>": {
+      "description": "Link interface for the event envelope item. It's a flattened representation of `SpanLink`. Can include additional fields defined by OTel.",
+      "properties": {
+        "attributes": {
+          "$ref": "#/definitions/Attributes"
+        },
+        "sampled": {
+          "type": "boolean"
+        },
+        "span_id": {
+          "type": "string"
+        },
+        "trace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "span_id",
+        "trace_id"
+      ],
+      "type": "object"
+    },
+    "SpanOrigin": {
+      "type": "string"
+    },
+    "StackFrame": {
+      "additionalProperties": false,
+      "description": "JSDoc",
+      "properties": {
+        "abs_path": {
+          "type": "string"
+        },
+        "addr_mode": {
+          "type": "string"
+        },
+        "colno": {
+          "type": "number"
+        },
+        "context_line": {
+          "type": "string"
+        },
+        "debug_id": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "function": {
+          "type": "string"
+        },
+        "in_app": {
+          "type": "boolean"
+        },
+        "instruction_addr": {
+          "type": "string"
+        },
+        "lineno": {
+          "type": "number"
+        },
+        "module": {
+          "type": "string"
+        },
+        "module_metadata": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "post_context": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pre_context": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "vars": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "Stacktrace": {
+      "additionalProperties": false,
+      "description": "JSDoc",
+      "properties": {
+        "frames": {
+          "items": {
+            "$ref": "#/definitions/StackFrame"
+          },
+          "type": "array"
+        },
+        "frames_omitted": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "StateContext": {
+      "properties": {
+        "state": {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "value": {
+              "additionalProperties": {},
+              "type": "object"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "StreamedSpanEnvelopeHeader": {
+      "properties": {
+        "dsn": {
+          "type": "string"
+        },
+        "sdk": {
+          "$ref": "#/definitions/SdkInfo"
+        },
+        "trace": {
+          "$ref": "#/definitions/DynamicSamplingContext"
+        }
+      },
+      "type": "object"
+    },
+    "Thread": {
+      "additionalProperties": false,
+      "description": "JSDoc",
+      "properties": {
+        "crashed": {
+          "type": "boolean"
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "main": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "stacktrace": {
+          "$ref": "#/definitions/Stacktrace"
+        }
+      },
+      "type": "object"
+    },
+    "TraceContext": {
+      "properties": {
+        "data": {
+          "type": "object"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/definitions/SpanLinkJSON"
+          },
+          "type": "array"
+        },
+        "op": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/definitions/SpanOrigin"
+        },
+        "parent_span_id": {
+          "type": "string"
+        },
+        "span_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "tags": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Primitive"
+          },
+          "type": "object"
+        },
+        "trace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "span_id",
+        "trace_id"
+      ],
+      "type": "object"
+    },
+    "TransactionSource": {
+      "description": "Contains information about how the name of the transaction was determined. This will be used by the server to decide whether or not to scrub identifiers from the transaction name, or replace the entire name with a placeholder.",
+      "enum": [
+        "custom",
+        "url",
+        "route",
+        "view",
+        "component",
+        "task"
+      ],
+      "type": "string"
+    },
+    "TypedAttributeValue": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "string",
+              "type": "string"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/DurationUnit"
+                },
+                {
+                  "$ref": "#/definitions/InformationUnit"
+                },
+                {
+                  "$ref": "#/definitions/FractionUnit"
+                }
+              ]
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "integer",
+              "type": "string"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/DurationUnit"
+                },
+                {
+                  "$ref": "#/definitions/InformationUnit"
+                },
+                {
+                  "$ref": "#/definitions/FractionUnit"
+                }
+              ]
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "double",
+              "type": "string"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/DurationUnit"
+                },
+                {
+                  "$ref": "#/definitions/InformationUnit"
+                },
+                {
+                  "$ref": "#/definitions/FractionUnit"
+                }
+              ]
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "boolean",
+              "type": "string"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/DurationUnit"
+                },
+                {
+                  "$ref": "#/definitions/InformationUnit"
+                },
+                {
+                  "$ref": "#/definitions/FractionUnit"
+                }
+              ]
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "array",
+              "type": "string"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/DurationUnit"
+                },
+                {
+                  "$ref": "#/definitions/InformationUnit"
+                },
+                {
+                  "$ref": "#/definitions/FractionUnit"
+                }
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "boolean"
+                  },
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "User": {
+      "additionalProperties": {},
+      "description": "An interface describing a user of an application or a handled request.",
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "geo": {
+          "$ref": "#/definitions/GeoLocation"
+        },
+        "id": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "ip_address": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  }
+}

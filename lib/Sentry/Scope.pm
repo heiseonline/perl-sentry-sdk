@@ -132,7 +132,11 @@ sub set_span ($self, $span) {
   return $self;
 }
 
+# The id as text, as Sentry keeps it: the JSON codecs would write digits
+# perl also holds as number as number
 sub set_user ($self, $user) {
+  $user = { $user->%*, id => "$user->{id}" }
+    if ref $user eq 'HASH' && defined $user->{id} && !ref $user->{id};
   $self->user($user);
   $self->session->set_user($user) if $self->session;
   return $self;

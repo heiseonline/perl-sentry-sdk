@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Sentry::Internal::ApiAttribute qw(parse_environment parse_release);
 use Local::Result                  qw(is_result);
+use Sentry::Internal::JSON         qw(encode_json);
 use Sentry::Result;
 
 use constant {
@@ -74,6 +75,19 @@ describe 'Sentry::Internal::ApiAttribute' => sub {
       )
     };
   };
+
+  # The JSON codecs write text perl also holds as number as number, and
+  # Sentry drops sessions whose release is no string
+  it 'gives names of digits as text, also numbers and text used as one' =>
+    sub {
+      my $used_as_number = '2';
+      my $unused         = $used_as_number +0;
+      is encode_json([
+        map { $_->($used_as_number)->value, $_->(7)->value } \&parse_release,
+        \&parse_environment
+      ]),
+      '["2","7","2","7"]';
+    };
 };
 
 runtests;

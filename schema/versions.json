@@ -1,0 +1,8 @@
+{
+  "node_image": "node:24.22.1-alpine",
+  "relay": "26.11.0",
+  "sentry_conventions": "0.38.0",
+  "sentry_core": "11.27.0",
+  "ts_json_schema_generator": "2.10.0",
+  "typescript": "6.0.3"
+}
