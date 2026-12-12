@@ -23,7 +23,7 @@ use Time::HiRes                           ();
 has connection => undef;    # Sentry::Internal::Transport::Connection
 
 # Seconds a request may take as a whole (option http_timeout)
-has timeout => 2;
+has timeout => sub { die 'timeout is required' };
 
 # Called with the seconds to pause between attempts instead of sleeping,
 # e.g. by the sender process to read from its worker meanwhile. Returns a

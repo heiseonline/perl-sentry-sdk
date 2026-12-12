@@ -416,8 +416,12 @@ subtest 'gives up at once on a retry shutdown_timeout leaves no time for' =>
 subtest 'counts an envelope lost whose sending dies in the SDK' => sub {
   socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
     or die "socketpair: $!";
-  my $protocol = Sentry::Internal::Transport::Protocol->from_config(
-    { dsn => 'http://key@127.0.0.1:9/1' });
+  my $protocol = Sentry::Internal::Transport::Protocol->from_config({
+    dsn                         => 'http://key@127.0.0.1:9/1',
+    http_timeout                => 2,
+    transport_compression_level => 6,
+    send_client_reports         => 1,
+  });
   my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
     _socket   => $sender,
     _protocol => $protocol

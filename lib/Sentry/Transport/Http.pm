@@ -28,8 +28,6 @@ Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
 # every way (Sentry::Internal::Transport::Protocol): the sender process runs it as
 # well, with a delivery of its own.
 
-use constant _DEFAULT_FLUSH_TIMEOUT => 2;
-
 # logs.mdx, buffering: the logs waiting in envelopes held back, handed to
 # the sender process (also those it batches) or pending in the background,
 # at most. With the up to 99 the client buffers until it has a batch of
@@ -46,34 +44,22 @@ use constant _SENDER_PROCESS_BY_DEFAULT => {
 
 has dsn => undef;
 
-# The options of the same name (see Sentry::SDK)
+# The options of the same name (see Sentry::SDK), their defaults those of
+# Sentry::Options
 has [qw(http_proxy https_proxy ca_certs)];
-has http_timeout => 2;
+for my $name (qw(http_timeout transport_compression_level send_client_reports
+  transport_queue_size shutdown_timeout batch_flush_interval)) {
+  has $name => sub { Sentry::Options->default($name) };
+}
 
 sub request_timeout ($self) {
   return $self->http_timeout;
 }
 
-# 0 sends envelopes uncompressed
-has transport_compression_level => 6;
-has send_client_reports         => 1;
-
-# Envelopes held back while a request runs, or handed to the sender
-# process and not yet sent, at most
-has transport_queue_size => 100;
-
 # Whether a process serving many requests sends in a process of its own:
 # 1 under any such server, 0 never, undef (default) under the servers of
 # _SENDER_PROCESS_BY_DEFAULT
 has background_sender => undef;
-
-# What the sender process may take to send what it got when it ends
-has shutdown_timeout => 2;
-
-# Seconds the sender process lets a batch of logs or metrics wait for more
-# (the option)
-has batch_flush_interval =>
-  sub { Sentry::Options->default('batch_flush_interval') };
 
 # While sending_by runs: the Sentry::Internal::Deadline sending ends by
 has _send_by => undef;
@@ -394,7 +380,7 @@ sub disconnect ($self) {
 sub flush ($self, $timeout = undef) {
   # A timeout computed by the application may come out below 0: no waiting
   my $deadline = Sentry::Internal::Deadline->after(max 0,
-    $timeout // _DEFAULT_FLUSH_TIMEOUT);
+    $timeout // $self->shutdown_timeout);
   return $self->sending_by($deadline, sub { $self->_flush($deadline) });
 }
 
@@ -547,7 +533,8 @@ it got; the next envelope starts a new one.
 
   my $all_sent = $transport->flush($timeout);
 
-Within C<$timeout> seconds (default 2; below 0 is 0): sends the envelopes held back, the
+Within C<$timeout> seconds (default L<Sentry::SDK/"shutdown_timeout">; below
+0 is 0): sends the envelopes held back, the
 pending client reports, and waits for envelopes sent in the background, see
 L<Sentry::SDK/"flush">.
 

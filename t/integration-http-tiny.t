@@ -371,10 +371,10 @@ describe 'Sentry::Integration::HttpTiny' => sub {
   it 'leaves the requests of the SDK to Sentry alone' => sub {
     my $server = Local::HttpServer->start(OK);
     my $url    = $server->url('/api/1/envelope/');
-    my $sender
-      = Sentry::Internal::Transport::Delivery::HttpTiny->new(
-        connection => Sentry::Internal::Transport::Connection->new(url => $url)
-      );
+    my $sender = Sentry::Internal::Transport::Delivery::HttpTiny->new(
+      connection => Sentry::Internal::Transport::Connection->new(url => $url),
+      timeout    => 2,
+    );
 
     $sender->send(Sentry::Internal::Transport::Request->new(
       url         => $url,

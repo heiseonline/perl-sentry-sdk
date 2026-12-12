@@ -56,12 +56,13 @@ has deliveries => sub { die 'deliveries is required' };
 
 # The options of the same name (see Sentry::SDK): seconds all attempts of
 # a request may take together, the gzip level (0: uncompressed), whether
-# client reports are sent
+# client reports are sent. Required: Sentry::Options has their defaults,
+# which the sender process does not load.
 use constant OPTIONS =>
   qw(http_timeout transport_compression_level send_client_reports);
-has http_timeout                => 2;
-has transport_compression_level => 6;
-has send_client_reports         => 1;
+for my $name (OPTIONS) {
+  has $name => sub { die "$name is required" };
+}
 
 # The endpoint the requests go to, e.g. https://o1.ingest.sentry.io/api/1
 has url => sub ($self) { __PACKAGE__->url_for($self->dsn) };
@@ -441,6 +442,8 @@ Sentry::Internal::Transport::Protocol - Internal: Sentry's envelope protocol, wh
     dsn           => $dsn,
     sentry_client => 'sentry.perl/2.1.0',
     deliveries    => [$loop_delivery, $blocking_delivery],
+    map { ($_ => $options->{$_}) }
+      Sentry::Internal::Transport::Protocol::OPTIONS,
   );
   $protocol->send($envelope, $deadline);
 
