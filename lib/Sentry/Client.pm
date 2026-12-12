@@ -2,6 +2,7 @@ package Sentry::Client;
 use Sentry::Internal::Base -base;
 
 use Sentry::Internal::Client::Core ();
+use Sub::Util                      qw(set_subname);
 
 # The public part of a client. Its state and work are those of its
 # Sentry::Internal::Client::Core, which the SDK's own code finds by the
@@ -11,57 +12,34 @@ use Sentry::Internal::Client::Core ();
 # Arguments: those of Sentry::Internal::Client::Core
 sub new ($class, %args) {
   my $self = $class->SUPER::new;
-  $self->{_core} = Sentry::Internal::Client::Core->new(%args, client => $self);
+  my $core = $self->{_core}
+    = Sentry::Internal::Client::Core->new(%args, client => $self);
+
+  # Read by every instrumented call: without a detour through the core
+  $self->{_options} = $core->get_options;
   return $self;
 }
 
-sub is_active ($self) { $self->{_core}->is_active }
+sub get_options ($self) { $self->{_options} }
 
-sub get_options ($self) { $self->{_core}->get_options }
-
-# Called on every instrumented call
-sub get_integration ($self, $class) {
-  return $self->{_core}->get_integration($class);
-}
-
-sub flush ($self, $timeout = undef) { $self->{_core}->flush($timeout) }
-
-sub close ($self, $timeout = undef) { $self->{_core}->close($timeout) }
-
-sub capture_message ($self, @args) {
-  return $self->{_core}->capture_message(@args);
-}
-
-sub capture_exception ($self, @args) {
-  return $self->{_core}->capture_exception(@args);
-}
-
-sub capture_event ($self, @args) {
-  return $self->{_core}->capture_event(@args);
-}
-
-sub capture_feedback ($self, @args) {
-  return $self->{_core}->capture_feedback(@args);
-}
-
-sub capture_log ($self, @args) {
-  return $self->{_core}->capture_log(@args);
-}
-
-sub capture_metric ($self, @args) {
-  return $self->{_core}->capture_metric(@args);
-}
-
-sub capture_span ($self, @args) {
-  return $self->{_core}->capture_span(@args);
-}
-
-sub capture_check_in ($self, @args) {
-  return $self->{_core}->capture_check_in(@args);
-}
-
-sub capture_session ($self, @args) {
-  return $self->{_core}->capture_session(@args);
+# The methods of its core, called by goto: on hot paths (every span, log
+# and instrumented call) a delegating frame with signature would cost as
+# much as the method itself. The core checks the arguments.
+for my $method (
+  qw(is_active get_integration flush close),
+  map {"capture_$_"}
+  qw(message exception event feedback log metric span check_in session)
+) {
+  my $of_core = Sentry::Internal::Client::Core->can($method)
+    or die "Sentry::Internal::Client::Core has no $method\n";
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  *{$method} = set_subname(
+    __PACKAGE__ . "::$method",
+    sub {
+      unshift @_, shift->{_core};
+      goto &$of_core;
+    }
+  );
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

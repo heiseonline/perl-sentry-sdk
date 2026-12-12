@@ -273,8 +273,15 @@ for my $name (map { $_->name } grep { !$_->is_internal } @OPTIONS) {
   die "The option $name would replace a method of Sentry::Options\n"
     if __PACKAGE__->can($name);
   no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
-  *{$name}
-    = set_subname(__PACKAGE__ . "::$name", sub ($self) { $self->{$name} });
+
+  # Without signature: read on every instrumented call
+  *{$name} = set_subname(
+    __PACKAGE__ . "::$name",
+    sub {
+      Carp::croak("Sentry::Options->$name is read-only") if @_ > 1;
+      $_[0]{$name};
+    }
+  );
 }
 
 # The declarations (Sentry::Internal::Option), in the order of the

@@ -9,6 +9,7 @@ use Scalar::Util                    qw(blessed);
 use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Client::NoOp;
+use mro ();
 use Sentry::Internal::Client::Core;
 use Sentry::Logs;
 use Sentry::Metrics;
@@ -340,8 +341,13 @@ describe 'The NoOp variant' => sub {
   );
   for my $class (sort keys %variant_of) {
     my $noop = $variant_of{$class};
+    # Also those it inherits of Sentry::Internal::Client::NoOp
     it "of $class has its methods" => sub {
-      is_deeply public_methods($noop),
+      my %methods
+        = map { ($_ => 1) }
+        map   { public_methods($_)->@* }
+        grep  {/::NoOp\z/} mro::get_linear_isa($noop)->@*;
+      is_deeply [sort keys %methods],
         [grep { $_ ne 'new' } public_methods($class)->@*];
     };
   }

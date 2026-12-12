@@ -9,6 +9,7 @@ use Sentry::Attachment                               ();
 use Sentry::Internal::Client::EventPipeline::Failure ();
 use Sentry::Internal::Clock                          ();
 use Sentry::DataScrubber                             ();
+use Sentry::Internal::Scope::Trace                   ();
 use Sentry::Envelope::Item                           ();
 use Sentry::Internal::Event                          ();
 use Sentry::Internal::Exception                      ();
@@ -358,8 +359,12 @@ sub step_send ($self, $event, $capture) {
       ($capture->hint->{attachments} // [])->@*
   );
   my $scope = $capture->scope;
+
+  # Of the client capturing: no need to look its core up again
   my $sampling_context
-    = $scope && $scope->dynamic_sampling_context_of($event->trace_id);
+    = $scope
+    && Sentry::Internal::Scope::Trace::dynamic_sampling_context_of($scope,
+      $capture->core, $event->trace_id);
   $self->sender->send_event($event, $sampling_context, @items);
   return $event;
 }

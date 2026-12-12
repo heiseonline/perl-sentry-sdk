@@ -106,8 +106,8 @@ describe 'Sentry::Options' => sub {
 
     it 'set nothing' => sub {
       ok !eval { $options->traces_sample_rate(1); 1 };
-      is_deeply [$@ =~ /\A(Too many arguments)/,
-        $options->traces_sample_rate], ['Too many arguments', 0.25];
+      is_deeply [$@ =~ /\A(\S+ is read-only)/, $options->traces_sample_rate],
+        ['Sentry::Options->traces_sample_rate is read-only', 0.25];
     };
   };
 

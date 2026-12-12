@@ -9,11 +9,19 @@ use Sentry::Options        ();
 use Sentry::Internal::Text qw(truncate);
 use Sentry::Internal::Try  qw(try_catch);
 
-has depth => (default => sub { Sentry::Options->default('normalize_depth') });
-has max_breadth =>
-  (default => sub { Sentry::Options->default('normalize_max_breadth') });
-has max_value_length =>
-  (default => sub { Sentry::Options->default('max_value_length') });
+# Lazy: a normalizer is made per log or span, mostly with all given
+has depth => (
+  is      => 'lazy',
+  default => sub { Sentry::Options->default('normalize_depth') }
+);
+has max_breadth => (
+  is      => 'lazy',
+  default => sub { Sentry::Options->default('normalize_max_breadth') }
+);
+has max_value_length => (
+  is      => 'lazy',
+  default => sub { Sentry::Options->default('max_value_length') }
+);
 
 # For data the application did not hand over, e.g. the variables of a
 # frame, which normalizing must neither change nor spend much time on: the

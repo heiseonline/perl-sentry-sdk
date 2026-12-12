@@ -1,25 +1,14 @@
 package Sentry::Internal::Client::Core::NoOp;
-use Sentry::Internal::Base -base;
-
-use Sentry::Options ();
+use Sentry::Internal::Base 'Sentry::Internal::Client::NoOp';
 
 # The core of a client before init and without DSN (Sentry::Client::NoOp):
 # code asking for a core never has to check for undef, and nothing is
 # recorded or sent. Holds nothing: one for all, see
-# Sentry::Internal::Client::Cores.
+# Sentry::Internal::Client::Cores. The public methods of a client are
+# those of Sentry::Internal::Client::NoOp.
 
 # Shared by all clients without a core of their own: none of them
 sub client ($self) {undef}
-
-sub is_active ($self) { !!0 }
-
-# The defaults: a disabled SDK records nothing the options would limit
-sub get_options ($self) {
-  state $options = Sentry::Options->new;
-  return $options;
-}
-
-sub get_integration ($self, $class) {undef}
 
 sub transport ($self) {undef}
 
@@ -58,24 +47,6 @@ sub event_from_message ($self, @) { {} }
 
 sub event_from_exception ($self, @) { {} }
 
-sub capture_message ($self, @) {undef}
-
-sub capture_exception ($self, @) {undef}
-
-sub capture_event ($self, @) {undef}
-
-sub capture_feedback ($self, @) {undef}
-
-sub capture_log ($self, @) {return}
-
-sub capture_metric ($self, @) {return}
-
-sub capture_span ($self, @) {return}
-
-sub capture_check_in ($self, @) {undef}
-
-sub capture_session ($self, @) {return}
-
 sub drop_buffered_spans_of ($self, @) {return}
 
 sub send_buffered ($self, @) {return}
@@ -93,10 +64,6 @@ sub continue_application_session ($self, @) {undef}
 sub end_session ($self, @) {return}
 
 sub end_application_session ($self, @) {return}
-
-sub flush ($self, $timeout = undef) { !!1 }
-
-sub close ($self, $timeout = undef) { !!1 }
 
 1;
 
