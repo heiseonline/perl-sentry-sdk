@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Instrumentation::Patcher qw(restore_all when_loaded);
+use Sentry::Instrumentation::Patcher qw(when_loaded);
 
 # Local::Spec exports its own around()
 sub patch_around { Sentry::Instrumentation::Patcher::around(@_) }
@@ -14,6 +14,7 @@ use Sentry::SDK                  ();
 use Sentry::Internal::Stacktrace ();
 use Sub::Util                    ();
 use Sentry::Transport::Memory    ();
+use Sentry::Internal::Process    ();
 
 {
 
@@ -56,7 +57,7 @@ use Sentry::Transport::Memory    ();
 }
 
 describe 'Sentry::Instrumentation::Patcher' => sub {
-  after each => sub { restore_all() };
+  after each => sub { Sentry::Internal::Process->reset_for_tests };
 
   describe 'around()' => sub {
     it 'wraps a method once and passes the original' => sub {
@@ -96,14 +97,14 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
       is_deeply [\@calls, $counter->count], [[qw(outer inner)], 2];
     };
 
-    it 'is undone by restore_all()' => sub {
+    it 'is undone by Sentry::Internal::Process->reset_for_tests' => sub {
       my $original = My::Counter->can('increment');
       patch_around(
         'My::Counter',
         increment => sub ($orig, @args) { $orig->(@args) },
         $_
       ) for qw(first second);
-      restore_all();
+      Sentry::Internal::Process->reset_for_tests;
 
       is(My::Counter->can('increment'), $original);
     };
@@ -145,7 +146,7 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
         part => sub ($orig, @) {'wrapped'},
         '', imported => 1
       );
-      restore_all();
+      Sentry::Internal::Process->reset_for_tests;
 
       is_deeply [map { "${_}::part"->() } qw(My::Exporter My::Importer)],
         [qw(part part)];
@@ -299,15 +300,17 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
         is(My::Skipped::Child->greet('you'), 'late you');
       };
 
-      it 'leaves the method to the parent after restore_all()' => sub {
-        @My::Restored::Child::ISA = ('My::Restored::Parent');
-        $define->('My::Restored::Parent', greet => sub ($class) {'early'});
-        $wrap->('My::Restored::Child', 'greet');
-        restore_all();
-        $define->('My::Restored::Parent', greet => sub ($class) {'late'});
+      it
+        'leaves the method to the parent after Sentry::Internal::Process->reset_for_tests'
+        => sub {
+          @My::Restored::Child::ISA = ('My::Restored::Parent');
+          $define->('My::Restored::Parent', greet => sub ($class) {'early'});
+          $wrap->('My::Restored::Child', 'greet');
+          Sentry::Internal::Process->reset_for_tests;
+          $define->('My::Restored::Parent', greet => sub ($class) {'late'});
 
-        is(My::Restored::Child->greet, 'late');
-      };
+          is(My::Restored::Child->greet, 'late');
+        };
     };
 
     it 'dies for unknown methods' => sub {

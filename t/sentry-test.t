@@ -17,6 +17,7 @@ use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 use Sentry::Transport::Memory;
 use Sentry::Instrumentation::Web::Request;
+use Sentry::Internal::Process ();
 
 {
 
@@ -250,7 +251,7 @@ describe 'Sentry::Test' => sub {
     # Frozen before start: the program's session starts then. A program
     # that served requests (here: of the tests before) has none.
     before each => sub {
-      Sentry::Internal::Runtime->reset;
+      Sentry::Internal::Process->reset_for_tests;
       $clock = Sentry::Test::Clock->freeze(1_767_225_600);
       $ids   = Sentry::Test::Ids->sequential;
     };

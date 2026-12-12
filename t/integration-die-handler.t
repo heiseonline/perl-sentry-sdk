@@ -13,7 +13,8 @@ use Sentry::Internal::Exception;
 use Sentry::Integration::DieHandler;
 use Sentry::Internal::Stacktrace::Registry;
 use Try::Tiny;
-use File::Spec ();
+use File::Spec                ();
+use Sentry::Internal::Process ();
 
 # Frames name files absolutely, also when perl got them relatively
 my $ABS_FILE = File::Spec->rel2abs(__FILE__);
@@ -117,7 +118,7 @@ sub captured_frames ($exception) {
 
 sub install_handler ($previous = undef) {
   $SIG{__DIE__} = $previous;
-  Sentry::Internal::Stacktrace::Registry->clear;
+  Sentry::Internal::Process->reset_for_tests;
   Sentry::Integration::DieHandler->new->setup_once;
 }
 
@@ -396,7 +397,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
     # In caller() layout, innermost first: each names the subroutine called
     # there, Sentry the one the line is in
     it 'takes the frames of an unknown class it did not see thrown' => sub {
-      Sentry::Internal::Stacktrace::Registry->clear;
+      Sentry::Internal::Process->reset_for_tests;
       my $exception = My::ParsedTrace->new([
         ['main', 'other.pl', 3, 'main::g'],
         ['main', 'other.pl', 9, 'main::f'],
@@ -436,7 +437,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
     };
 
     it 'falls back to the capture location without a recorded stack' => sub {
-      Sentry::Internal::Stacktrace::Registry->clear;
+      Sentry::Internal::Process->reset_for_tests;
       my $innermost = captured_frames("unknown\n")->[-1];
 
       is_deeply [$innermost->@{qw(abs_path lineno function)}],

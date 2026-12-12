@@ -26,6 +26,7 @@ use Sentry::Transport::Http;
 use Sentry::Internal::Transport::Delivery::Mojo;
 use Sentry::Internal::Transport::State;
 use Time::HiRes;
+use Sentry::Internal::Process ();
 
 # The proxy of the developer's machine must not get in the way
 delete @ENV{
@@ -103,8 +104,7 @@ describe 'Sentry::Internal::Transport::Delivery::Mojo' => sub {
   };
 
   before each => sub {
-    Sentry::Internal::Transport::Delivery::Mojo->reset_process_state;
-    Sentry::Internal::Transport::State->reset_all;
+    Sentry::Internal::Process->reset_for_tests;
     $http      = Mock::Mojo::UserAgent->new(defer => 1);
     $blocking  = Mock::Sentry::Delivery->new;
     $transport = Sentry::Transport::Http->new(

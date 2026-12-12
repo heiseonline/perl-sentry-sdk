@@ -1,10 +1,11 @@
 package Sentry::Internal::Logger;
 use Sentry::Internal::Base -base;
 
-use Exporter                qw(import);
-use List::Util              qw(any);
-use Sentry::Internal::Clock ();
-use Sentry::Env             ();
+use Exporter                  qw(import);
+use List::Util                qw(any);
+use Sentry::Internal::Clock   ();
+use Sentry::Internal::Process ();
+use Sentry::Env               ();
 
 our @EXPORT_OK = qw(logger);
 
@@ -113,6 +114,9 @@ sub set_debug ($self, $debug) {
 }
 
 my $Instance;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_WARNINGS,
+  __PACKAGE__, sub { undef $Instance });
 
 sub logger() {
   $Instance //= Sentry::Internal::Logger->new;

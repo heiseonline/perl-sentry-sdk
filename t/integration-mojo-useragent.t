@@ -17,7 +17,8 @@ use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Integration::MojoUserAgent;
 use Sentry::Transport::Memory;
-use Sentry::Instrumentation::Patcher qw(restore_all);
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Internal::Process        ();
 
 # The breadcrumb of a request to the application's own server (relative)
 sub http_crumb (%data) {
@@ -89,7 +90,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
   };
 
   after each => sub {
-    restore_all();
+    Sentry::Internal::Process->reset_for_tests;
   };
 
   it 'records blocking requests' => sub {

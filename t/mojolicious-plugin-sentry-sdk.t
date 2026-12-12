@@ -27,6 +27,7 @@ use Mojo::IOLoop;
 use Mojo::Promise;
 use Scalar::Util 'weaken';
 use Test::Mojo;
+use Sentry::Internal::Process ();
 
 # Whether the application has begun /slow, for the client to give up then
 my $slow_started;
@@ -847,7 +848,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   # routes, job workers) and the manager of a preforking server: the
   # release health is that of the requests
   it 'sends no session of the program, also without requests' => sub {
-    Sentry::Internal::Runtime->reset;
+    Sentry::Internal::Process->reset_for_tests;
     my $transport = Sentry::Transport::Memory->new;
     Mojolicious->new->plugin(
       SentrySDK => {
@@ -872,12 +873,12 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     my $signals
       = sub { [Sentry::Internal::Runtime->signals_ignored_after_server] };
     before each =>
-      sub { Sentry::Internal::Runtime->reset; $app = MyApp->new };
+      sub { Sentry::Internal::Process->reset_for_tests; $app = MyApp->new };
 
     # Taken over, the handlers outside of the server would ignore these
     # signals in the rest of the test
     after each => sub {
-      Sentry::Internal::Runtime->reset;
+      Sentry::Internal::Process->reset_for_tests;
       $SIG{$_} = 'DEFAULT' for qw(QUIT TTIN TTOU USR2);
     };
 

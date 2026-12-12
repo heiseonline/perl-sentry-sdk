@@ -130,6 +130,14 @@ my $Loop = Sentry::Internal::Process->per_process(
 my $Last_id = 0;
 my ($Loop_api_checked, $Client_api_checked);
 my $Unusable;    # why the blocking delivery sends everything
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_RUNTIME,
+  __PACKAGE__,
+  sub {
+    $Last_id = 0;
+    undef $_ for $Unusable, $Loop_api_checked, $Client_api_checked;
+  }
+);
 
 # Mojo::IOLoop->reset drops the requests without calling back. Mojolicious
 # 8.0 does not tell (no reset event); there they are counted until their
@@ -168,16 +176,6 @@ sub _on_reset ($loop) {
   my $requests = $Requests->get;
   $Requests->clear;
   _give_up($requests, keys $requests->%*);
-  return;
-}
-
-# For tests: forgets everything this process learned
-sub reset_process_state ($package) {
-  $Requests->clear;
-  $Loop->clear;
-  undef $Unusable;
-  undef $Loop_api_checked;
-  undef $Client_api_checked;
   return;
 }
 

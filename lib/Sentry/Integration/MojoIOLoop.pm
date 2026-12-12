@@ -47,6 +47,9 @@ use constant _LOOP_METHODS => (
 # If the exception is caught before it reaches the reactor, it stays until
 # a callback of the loop starts or the next failure.
 my $Failed_callback;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_RUNTIME,
+  __PACKAGE__, sub { undef $Failed_callback });
 
 # The process forking a Mojo::IOLoop::Subprocess (see Sentry::Internal::Process->id),
 # while it does so, and whether the child's callback runs. Set with local:

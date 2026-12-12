@@ -8,6 +8,7 @@ use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Internal::Transport::Queue;
 use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
+use Sentry::Internal::Process             ();
 
 {
 
@@ -124,7 +125,7 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
   };
 
   after each => sub {
-    Sentry::Internal::Transport::Queue->reset_all;
+    Sentry::Internal::Process->reset_for_tests;
   };
 
   it 'sends its root span with name, source and HTTP status' => sub {

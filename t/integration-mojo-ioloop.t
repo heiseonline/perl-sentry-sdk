@@ -27,6 +27,7 @@ use Sentry::Scope;
 use Sentry::Transport::Http;
 use Sentry::Internal::Transport::Delivery::Mojo;
 use Sentry::Internal::Transport::Queue;
+use Sentry::Internal::Process ();
 
 my $integration = Sentry::Integration::MojoIOLoop->new;
 $integration->setup_once;
@@ -576,8 +577,8 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
 
     before each => sub {
       $previous = $SIG{__DIE__};
-      Sentry::Internal::Stacktrace::Registry->clear;
-      Sentry::Integration::DieHandler->new->setup_once;
+      Sentry::Internal::Process->reset_for_tests;
+      $_->setup_once for $integration, Sentry::Integration::DieHandler->new;
     };
 
     after each => sub { $SIG{__DIE__} = $previous };
@@ -701,7 +702,8 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
       stderr_of { Sentry::Integration::MojoIOLoop->disable('test') };
       my $warnings = $warnings_of_failing_timer->();
-      Sentry::Integration::Base->reset_disabled;
+      Sentry::Internal::Process->reset_for_tests;
+      $integration->setup_once;
 
       is_deeply [scalar $warnings->@*, $transport->events_sent], [1, []];
     };

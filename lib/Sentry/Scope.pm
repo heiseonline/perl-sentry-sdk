@@ -489,9 +489,15 @@ sub update ($self, $capture_context) {
   return $self;
 }
 
+my @Global_event_processors;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_INSTALLED,
+  'Sentry::Scope: global event processors',
+  sub { @Global_event_processors = () }
+);
+
 sub get_global_event_processors () {
-  state $processors = [];
-  return $processors;
+  return \@Global_event_processors;
 }
 
 sub add_global_event_processor ($processor) {

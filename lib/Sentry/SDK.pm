@@ -13,6 +13,7 @@ use Sentry::Env                              ();
 use Sentry::FeatureFlags                     ();
 use Sentry::LogEntry                         ();
 use Sentry::Internal::Logger                 ();
+use Sentry::Internal::Process                ();
 use Sentry::Logs                             ();
 use Sentry::Metrics                          ();
 use Sentry::Options                          ();
@@ -104,6 +105,11 @@ sub init ($package, $given_options = {}) {
 # differ in details like addresses.
 {
   my %warned;
+  Sentry::Internal::Process->register_test_reset(
+    Sentry::Internal::Process::RESET_WARNINGS,
+    'Sentry::SDK: transports warned about',
+    sub { %warned = () }
+  );
 
   sub _new_client ($options) {
     # Outside: a broken installation dies, as loading the SDK did
@@ -129,6 +135,11 @@ sub init ($package, $given_options = {}) {
 # (https://develop.sentry.dev/sdk/foundations/client/#concepts).
 {
   my $logged;
+  Sentry::Internal::Process->register_test_reset(
+    Sentry::Internal::Process::RESET_WARNINGS,
+    'Sentry::SDK: tests running logged',
+    sub { undef $logged }
+  );
 
   sub _held_back ($options) {
     return !!0
@@ -155,6 +166,11 @@ use constant _NO_DSN => 'Sentry::SDK sends nothing: it has no DSN';
 # after an init in a startup file inherit the flag.
 {
   my $warned;
+  Sentry::Internal::Process->register_test_reset(
+    Sentry::Internal::Process::RESET_WARNINGS,
+    'Sentry::SDK: missing DSN warned about',
+    sub { undef $warned }
+  );
 
   sub _report_missing_dsn ($options) {
     my $hint = Sentry::Internal::Client::Integrations->from_options($options)

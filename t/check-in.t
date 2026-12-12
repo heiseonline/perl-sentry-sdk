@@ -12,6 +12,7 @@ use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 use Sentry::Transport::Memory;
+use Sentry::Internal::Process ();
 
 my $transport;
 
@@ -39,7 +40,7 @@ sub check_in (%payload) {
 # What the callback returns, and the reason of the warning naming the
 # line of the caller
 sub warns_at ($cb, $line = (caller)[2]) {
-  logger->_last_reported({});
+  Sentry::Internal::Process->reset_for_tests;
   my $result;
   my $stderr = stderr_of { $result = $cb->() };
   return [$result,
@@ -260,7 +261,7 @@ describe 'Cron monitoring' => sub {
 
       # The monitor_config sent, and the warnings, naming the caller
       my $sent_with = sub ($config) {
-        logger->_last_reported({});
+        Sentry::Internal::Process->reset_for_tests;
         my $id;
         my $line   = __LINE__ + 2;
         my $stderr = stderr_of {

@@ -15,6 +15,7 @@ use Sentry::Integration::DBI;
 use Sentry::Integration::DieHandler;
 use Sentry::Internal::Stacktrace::Registry;
 use Sentry::Transport::Memory;
+use Sentry::Internal::Process ();
 
 Sentry::Integration::DBI->new->setup_once;
 
@@ -714,8 +715,9 @@ describe 'Sentry::Integration::DBI' => sub {
 
     before each => sub {
       $SIG{__DIE__} = undef;
-      Sentry::Internal::Stacktrace::Registry->clear;
-      Sentry::Integration::DieHandler->new->setup_once;
+      Sentry::Internal::Process->reset_for_tests;
+      $_->new->setup_once
+        for qw(Sentry::Integration::DBI Sentry::Integration::DieHandler);
       $dbh->do('CREATE TABLE ids (id INTEGER PRIMARY KEY)');
       $dbh->do('INSERT INTO ids VALUES (1)');
     };
@@ -860,9 +862,10 @@ describe 'Sentry::Integration::DBI' => sub {
         # What the application sees after the failure
         my $seen = sub ($name) {
           my $dies = 0;
-          Sentry::Internal::Stacktrace::Registry->clear;
+          Sentry::Internal::Process->reset_for_tests;
           local $SIG{__DIE__} = sub (@) { $dies++ };
-          Sentry::Integration::DieHandler->new->setup_once;
+          $_->new->setup_once
+          for qw(Sentry::Integration::DBI Sentry::Integration::DieHandler);
           my $error = $error_of->(sub {
             $failing{$name}->(sub (@) { ($!, $?) = (2, 512); return 0 });
           });

@@ -539,11 +539,11 @@ describe 'Sentry::Internal::Client::Buffer::Sessions' => sub {
   };
 
   it 'holds the start of a program back while it serves requests' => sub {
-    Sentry::Internal::Runtime->reset;
+    Sentry::Internal::Process->reset_for_tests;
     $buffer->add(session(mode => APPLICATION));
     Sentry::Internal::Runtime->runs_web_application;
     my $payloads = $payloads->();
-    Sentry::Internal::Runtime->reset;
+    Sentry::Internal::Process->reset_for_tests;
 
     is_deeply $payloads, [];
   };

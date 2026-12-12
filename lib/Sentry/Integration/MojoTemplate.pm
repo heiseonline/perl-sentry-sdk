@@ -16,6 +16,7 @@ use Sentry::Internal::Integration::TemplateFrames
   qw(INLINE_TEMPLATE RENDER_OP rendered_template_file template_file);
 use Sentry::Scope                ();
 use Sentry::Internal::Stacktrace ();
+use Sentry::Internal::Process    ();
 
 sub origin ($self) {'auto.template.mojo_template'}
 
@@ -43,6 +44,9 @@ fieldhash my %Path_of;
 # name them also after rendering (an exception captured later), and there
 # are no more than the application has templates and renderers.
 my %Templates;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_RUNTIME,
+  __PACKAGE__, sub { %Templates = () });
 
 # Mojo::Template puts a die handler of its own in effect right before the
 # code of a template runs, which hides the SDK's: an exception object it

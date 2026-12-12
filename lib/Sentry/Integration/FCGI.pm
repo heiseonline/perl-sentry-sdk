@@ -34,6 +34,16 @@ my $Before_init;
 # header: the request's state
 my %Reading_header;
 
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_RUNTIME,
+  __PACKAGE__,
+  sub {
+    %Serving        = ();
+    %Reading_header = ();
+    undef $_ for $Adopted, $Before_init;
+  }
+);
+
 # Of its root spans
 sub origin ($self) {'auto.http.fcgi'}
 

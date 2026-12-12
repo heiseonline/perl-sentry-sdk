@@ -7,6 +7,7 @@ use Sentry::Internal::Stacktrace::Registry;
 use Sentry::Transport::Memory;
 use Sentry::Internal::Try qw(try_catch);
 use Try::Tiny;
+use Sentry::Internal::Process ();
 
 my $Registry = 'Sentry::Internal::Stacktrace::Registry';
 
@@ -58,7 +59,7 @@ sub try_tiny_fails_in_catch {
 
 describe 'A rethrow from a catch block' => sub {
   before each => sub {
-    $Registry->clear;
+    Sentry::Internal::Process->reset_for_tests;
     Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
   };
 

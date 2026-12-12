@@ -6,6 +6,7 @@ use List::Util                       qw(any pairkeys);
 use Scalar::Util                     qw(weaken);
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::Logger         qw(logger);
+use Sentry::Internal::Process        ();
 use Sentry::Internal::Runtime        ();
 use Sentry::Internal::Try            qw(try_catch);
 
@@ -89,6 +90,16 @@ my %Waiting;
 
 # Integrations that failed to compile, logged once
 my %Unloadable;
+
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_INSTALLED,
+  __PACKAGE__,
+  sub {
+    %Installed  = ();
+    %Waiting    = ();
+    %Unloadable = ();
+  }
+);
 
 sub default_classes ($package) {
   return @Default_classes;
@@ -174,14 +185,6 @@ sub setup ($package, $integrations, $client = undef) {
 
 sub _module_file ($module) {
   return $module =~ s{::}{/}gr . '.pm';
-}
-
-# For tests
-sub reset_installed ($package) {
-  %Installed  = ();
-  %Waiting    = ();
-  %Unloadable = ();
-  return;
 }
 
 # For tests

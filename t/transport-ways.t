@@ -10,6 +10,7 @@ use Sentry::Test::Server;
 use Sentry::Internal::Transport::Delivery::Mojo;
 use Sentry::Internal::Transport::SenderProcess;
 use Sentry::Internal::Transport::State;
+use Sentry::Internal::Process ();
 
 # The protocol is the same whichever way an envelope takes to Sentry: what
 # Sentry rate-limits is dropped, counted, and reported to Sentry, by the
@@ -59,13 +60,13 @@ my %capture = (
 );
 
 my %setup = (
-  'the application'  => sub { Sentry::Internal::Runtime->reset },
+  'the application'  => sub { Sentry::Internal::Process->reset_for_tests },
   'a sender process' => sub {
-    Sentry::Internal::Runtime->reset;
+    Sentry::Internal::Process->reset_for_tests;
     Sentry::Internal::Runtime->serves_requests(
       Sentry::Internal::Runtime::FASTCGI);
   },
-  'Mojo::IOLoop' => sub { Sentry::Internal::Runtime->reset },
+  'Mojo::IOLoop' => sub { Sentry::Internal::Process->reset_for_tests },
 );
 
 for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
@@ -75,10 +76,8 @@ for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
 
     before each => sub {
       %In_background = %Sender_process = ();
-      Sentry::Internal::Transport::State->reset_all;
-      Sentry::Internal::Transport::SenderProcess->reset_all;
-      Sentry::Internal::Transport::Delivery::Mojo->reset_process_state
-        if $Has_mojolicious;
+      Sentry::Internal::Process->reset_for_tests;
+      Sentry::Internal::Process->reset_for_tests if $Has_mojolicious;
       $setup{$way}->();
       $server = Sentry::Test::Server->start;
       Sentry::SDK->init({ dsn => $server->dsn, http_timeout => 10 });
@@ -86,8 +85,7 @@ for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
 
     after each => sub {
       Sentry::SDK->init;
-      Sentry::Internal::Transport::SenderProcess->reset_all;
-      Sentry::Internal::Runtime->reset;
+      Sentry::Internal::Process->reset_for_tests;
       $server->stop;
     };
 

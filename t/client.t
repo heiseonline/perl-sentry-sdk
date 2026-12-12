@@ -21,7 +21,8 @@ use Sentry::DataScrubber;
 use Sentry::Scope;
 use Sentry::Severity;
 use Sentry::Tracing::Span;
-use File::Spec ();
+use File::Spec                ();
+use Sentry::Internal::Process ();
 
 # Frames name files absolutely, also when perl got them relatively
 my $ABS_FILE = File::Spec->rel2abs(__FILE__);
@@ -868,9 +869,7 @@ describe 'Sentry::Client' => sub {
       return [map { $_->{extra}{processed_by} } $transport->events_sent->@*];
     };
 
-    after each => sub {
-      splice Sentry::Scope::get_global_event_processors()->@*, 0;
-    };
+    after each => sub { Sentry::Internal::Process->reset_for_tests };
 
     it 'runs after the processors of the scope, before the global ones' =>
       sub {
@@ -969,7 +968,7 @@ describe 'Sentry::Client' => sub {
       my $stderr = stderr_of {
         $client->capture_message('hello', undef, undef, $scope);
       };
-      splice Sentry::Scope::get_global_event_processors()->@*, 0;
+      Sentry::Internal::Process->reset_for_tests;
       return [$transport->events_sent, $stderr, $transport->discarded_events];
     };
     my $plain = sub () {
@@ -1414,7 +1413,7 @@ describe 'Sentry::Client' => sub {
       http://k@10.1.2.3/1);
       my @warned = map {
         my $dsn = $_;
-        Sentry::Internal::Logger::logger()->_last_reported({});
+        Sentry::Internal::Process->reset_for_tests;
         my $stderr
         = stderr_of { Sentry::Client->new(_options => { dsn => $dsn }) };
         !!($stderr =~ /unencrypted/);

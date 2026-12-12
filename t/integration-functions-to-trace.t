@@ -9,6 +9,7 @@ use Sentry::Instrumentation::Patcher ();
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
+use Sentry::Internal::Process ();
 
 {
 
@@ -61,7 +62,7 @@ sub in_root_span ($code) {
 
 describe 'functions_to_trace' => sub {
   after all => sub {
-    Sentry::Instrumentation::Patcher::restore_all();
+    Sentry::Internal::Process->reset_for_tests;
   };
 
   before each => sub {

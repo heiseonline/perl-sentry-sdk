@@ -1,23 +1,23 @@
 package Sentry::Instrumentation::Patcher;
 use Sentry::Internal::Base;
 
-use B                        ();
-use Exporter                 qw(import);
-use Hash::Util::FieldHash    qw(fieldhash);
-use List::Util               qw(any);
-use mro                      ();
-use Sentry::Internal::Logger qw(logger);
-use Scalar::Util             qw(set_prototype);
-use Sub::Util                qw(set_subname);
-use Sentry::Internal::Try    qw(try_catch);
-use Sentry::Internal::Signal qw(signal_handler);
+use B                         ();
+use Exporter                  qw(import);
+use Hash::Util::FieldHash     qw(fieldhash);
+use List::Util                qw(any);
+use mro                       ();
+use Sentry::Internal::Logger  qw(logger);
+use Sentry::Internal::Process ();
+use Scalar::Util              qw(set_prototype);
+use Sub::Util                 qw(set_subname);
+use Sentry::Internal::Try     qw(try_catch);
+use Sentry::Internal::Signal  qw(signal_handler);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-our @EXPORT_OK
-  = qw(around call_with_messages_at location_pattern restore_all when_loaded);
+our @EXPORT_OK = qw(around call_with_messages_at location_pattern when_loaded);
 
 my %Pending;      # module file => [callbacks]
 my %Loading;      # module file => 1 while the hook loads it itself
@@ -26,6 +26,10 @@ my %Inherited;    # "Package::method" => 1, wrapped where it was inherited
 my %Wrapped;      # "Package::method owner" => 1
 my %Imported;     # "Package::function" => original, copies of wrapped ones
 my $Hook_installed;
+
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_INSTALLED,
+  __PACKAGE__, \&_restore_all);
 
 # Wrapper => the method it wraps, see _install
 fieldhash my %Wrapped_method;
@@ -271,8 +275,8 @@ sub _relocating_warn ($message, @) {
   return $handler ? $handler->($message) : warn $message;
 }
 
-# For tests
-sub restore_all () {
+# Takes all wrappers off, for tests: the integrations are installed again
+sub _restore_all () {
   for my $name (keys %Original) {
     my ($package, $method) = $name =~ /^(.+)::(\w+)$/;
     my $orig = delete $Original{$name};
@@ -433,9 +437,5 @@ C<records>, a predicate called with the arguments, lets calls it rejects
 run the original alone, at no cost but the predicate; C<imported>, for
 functions modules export (e.g. C<http_request> of L<AnyEvent::HTTP>),
 wraps the copies packages imported before, too.
-
-=head2 restore_all
-
-Removes all wrappers. For tests.
 
 =cut

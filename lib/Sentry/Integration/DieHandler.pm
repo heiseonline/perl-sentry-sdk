@@ -32,7 +32,8 @@ use constant _UNCAUGHT_MECHANISM =>
 # The exception itself is left untouched: code catching it must not notice
 # the SDK (`ref $@`, `$@ eq ...`). A handler installed before is called
 # afterwards.
-my $Handler;    # ours, once installed
+my $Handler;     # ours, once installed
+my $Replaced;    # the handler that was in effect before the SDK's
 
 # Every handler of ours, also those in_front sets for a while: one in front
 # already needs no other, which would record each die twice
@@ -55,13 +56,28 @@ our $Rethrowing_reported = 0;    ## no critic (Variables::ProhibitPackageVars)
 # die again with messages of their own ("BEGIN failed--compilation aborted")
 my $Program_ends = 0;
 
+# Puts back the handler from before the SDK if one of ours is in effect
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_INSTALLED,
+  __PACKAGE__,
+  sub {
+    my $current = $SIG{__DIE__};
+    $SIG{__DIE__} = $Replaced    ## no critic (Variables::RequireLocalizedPunctuationVars)
+      if ref $current && $Ours{$current};
+    undef $_ for $Handler, $Replaced;
+    $Program_ends = 0;
+  }
+);
+
 # Subroutines dying with a message made of the exception in $@: name =>
 # what precedes it, see register_rethrowing_sub
 my %Rethrowing_prefixes;
 
 sub setup_once ($self) {
-  $Handler = _handler_before($SIG{__DIE__});
-  $SIG{__DIE__} = $Handler;                         ## no critic (Variables::RequireLocalizedPunctuationVars)
+  my $current = $SIG{__DIE__};
+  $Replaced     = $current if !(ref $current && $Ours{$current});
+  $Handler      = _handler_before($current);
+  $SIG{__DIE__} = $Handler;                                         ## no critic (Variables::RequireLocalizedPunctuationVars)
   $self->activate;
   return;
 }

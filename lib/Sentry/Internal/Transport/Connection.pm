@@ -1,10 +1,11 @@
 package Sentry::Internal::Transport::Connection;
 use Sentry::Internal::Base -base;
 
-use List::Util               qw(any);
-use Sentry::Env              ();
-use Sentry::Internal::Logger qw(logger);
-use Sentry::Internal::URL    ();
+use List::Util                qw(any);
+use Sentry::Env               ();
+use Sentry::Internal::Logger  qw(logger);
+use Sentry::Internal::URL     ();
+use Sentry::Internal::Process ();
 
 # How the requests to one Sentry get there: through which proxy, trusting
 # which certificates. Shared by both senders, so that the path to Sentry
@@ -79,6 +80,9 @@ sub _bypasses_proxy ($self) {
 # that can't be used is ignored with a warning naming its source, never its
 # value, which may hold credentials.
 my %Warned;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_WARNINGS,
+  __PACKAGE__, sub { %Warned = () });
 
 sub _valid_proxy ($value, $source) {
   my $url

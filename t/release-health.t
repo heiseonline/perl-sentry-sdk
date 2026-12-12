@@ -17,6 +17,7 @@ use Sentry::Test::Ids;
 use Sentry::Transport::Memory;
 use Sentry::Internal::Transport::Queue;
 use Sentry::Instrumentation::Web::Request;
+use Sentry::Internal::Process ();
 
 use constant EPOCH => 1_767_225_630;    # 2026-01-01T00:00:30Z
 
@@ -113,7 +114,7 @@ sub request ($cb = sub ($request) { }) {
 
 describe 'Release health' => sub {
   before each => sub {
-    Sentry::Internal::Runtime->reset;
+    Sentry::Internal::Process->reset_for_tests;
     fresh_scopes();
     $transport = Sentry::Transport::Memory->new;
     $clock     = Sentry::Test::Clock->freeze(EPOCH);
@@ -121,7 +122,7 @@ describe 'Release health' => sub {
   };
 
   after each => sub {
-    Sentry::Internal::Transport::Queue->reset_all;
+    Sentry::Internal::Process->reset_for_tests;
     $_->restore for grep {defined} $ids;
     $clock->unfreeze if $clock;
     undef $_ for $ids, $clock;

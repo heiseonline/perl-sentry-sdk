@@ -25,6 +25,7 @@ use Sentry::Internal::Stacktrace::LocalVariables ();
 use Sentry::Internal::Stacktrace::Registry       ();
 use Sentry::Internal::Try                        qw(try_catch);
 use Sub::Util                                    qw(set_subname subname);
+use Sentry::Internal::Process                    ();
 
 sub origin ($self) {'auto.template.template_toolkit'}
 
@@ -72,6 +73,9 @@ fieldhash my %Throw_of;
 # last, to name templates on the stack (see _template_file). Bounded for
 # INCLUDE_PATHs computed per request.
 my @Include_dirs;
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_RUNTIME,
+  __PACKAGE__, sub { @Include_dirs = () });
 use constant _MAX_INCLUDE_DIRS => 64;
 
 # Set while Template::Service->process records a template: the context then

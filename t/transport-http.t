@@ -22,8 +22,9 @@ use Sentry::Internal::Transport::Response;
 use Sentry::Internal::Transport::ClientReports;
 use Sentry::Internal::Transport::Queue;
 use Sentry::Internal::Transport::State;
-use Sentry::Internal::JSON  qw(encode_json);
-use Sentry::Internal::Clock ();
+use Sentry::Internal::JSON    qw(encode_json);
+use Sentry::Internal::Clock   ();
+use Sentry::Internal::Process ();
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -121,11 +122,10 @@ describe 'Sentry::Transport::Http' => sub {
   my $transport;
 
   before each => sub {
-    Sentry::Internal::Transport::State->reset_all;
-    Sentry::Internal::Transport::Queue->reset_all;
+    Sentry::Internal::Process->reset_for_tests;
 
     # Repeated warnings are only printed once a minute
-    logger->_last_reported({});
+    Sentry::Internal::Process->reset_for_tests;
     $http      = Mock::Sentry::Delivery->new;
     $transport = transport_with($http);
   };
@@ -368,14 +368,17 @@ describe 'Sentry::Transport::Http' => sub {
         sdk_error     => !!1,
         misconfigured => !!1,
       ));
-      my $stderr = stderr_of { send_event($transport, {}) };
-
-      # Not the logger's repetition limit keeps it quiet
-      logger->_last_reported({});
-      $stderr .= stderr_of { send_event($transport, {}) };
+      # While debugging, the logger prints every repetition: not its
+      # repetition limit keeps the warning quiet
+      logger->set_debug(1);
+      my $warnings = sub ($stderr) { join '', $stderr =~ /^.*WARNING.*\n/mg };
+      my $stderr   = join '', map {
+        $warnings->(stderr_of { send_event($transport, {}) })
+      } 1 .. 2;
       my $in_child = in_child(sub {
-        stderr_of { send_event($transport, {}) };
+        $warnings->(stderr_of { send_event($transport, {}) });
       });
+      logger->set_debug(undef);
 
       my $warning
         = '[Sentry::Transport::Protocol] WARNING: Cannot send to Sentry:'

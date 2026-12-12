@@ -23,6 +23,7 @@ use Sentry::SDK;
 use Sentry::Internal::Stacktrace::Registry;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
+use Sentry::Internal::Process ();
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -150,7 +151,7 @@ describe 'Sentry::Integration::Log4perl' => sub {
 
   before each => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
-    Sentry::Internal::Stacktrace::Registry->clear;
+    Sentry::Internal::Process->reset_for_tests;
     init();
     configure_log4perl();
     Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
