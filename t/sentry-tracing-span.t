@@ -712,6 +712,39 @@ describe 'Spans' => sub {
         ];
       };
 
+    # What refers to them keeps them: children not dropped, their ids in
+    # events, logs and outgoing requests
+    it 'are children dropped before they end, if nothing refers to them' =>
+      sub {
+        my $root  = Sentry::SDK->start_span({ name => 'job' });
+        my $list  = Sentry::SDK->start_span({ name => 'list' });
+        my $row   = Sentry::SDK->start_span({ name => 'row' });
+        my $quick = Sentry::SDK->start_span({ name => 'partial' });
+        $quick->drop('ignored')->end;
+        $row->drop('ignored')->end;
+        my $busy  = Sentry::SDK->start_span({ name => 'busy' });
+        my $query = Sentry::SDK->start_span({ name => 'SELECT 1' });
+        $query->end;
+        $busy->drop('ignored')->end;
+        my $called = Sentry::SDK->start_span({ name => 'called' });
+        my $header = Sentry::SDK->get_traceparent;
+        $called->drop('ignored')->end;
+        $list->end;
+        $root->end;
+
+        is_deeply [
+          (map { $_->has_dependents } $root, $list, $busy, $called, $query),
+          (map { $_->drop_reason } $row, $quick, $busy, $called),
+          [map { $_->{name} } sent()->@*],
+          discarded(),
+        ],
+        [
+          !!1, !!1, !!1, !!1, !!0, 'ignored', 'ignored', undef, undef,
+          ['SELECT 1', 'busy', 'called', 'list', 'job'],
+          [{ reason => 'ignored', category => 'span', quantity => 2 }]
+        ];
+      };
+
     it 'of an ignored root span pass on a negative decision' => sub {
       $sentry = Sentry::Test->start({
         traces_sample_rate => 1, ignore_spans => ['health'] })->reset;

@@ -67,6 +67,7 @@ sub default_options () {
     enable_db_query_source           => 1,
     enable_http_request_source       => 1,
     http_request_source_threshold_ms => 100,
+    template_span_min_duration_ms    => 1,
 
     # Set by Local::Hermetic
     send_in_tests => 1,

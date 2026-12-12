@@ -3,10 +3,30 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation                       qw(guarded);
 use Sentry::Internal::Integration::TemplateFrames qw(INLINE_TEMPLATE);
+use Sentry::Internal::SpanStatus                  ();
+use Sentry::Internal::Transport::ClientReports    qw(IGNORED);
+use Sentry::Options                               ();
 
 # Its wrappers sit between the application and the template engine: croak
 # reports the application's line, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
+
+# Milliseconds a template included by another must take to be sent if
+# nothing in it got a span (the option template_span_min_duration_ms): a
+# page including a partial per row makes hundreds of spans that tell
+# nothing but that the engine ran
+has _min_include_duration =>
+  sub { Sentry::Options->default('template_span_min_duration_ms') };
+
+# Set while a template renders: the templates it renders in turn are
+# included
+our $In_template;    ## no critic (Variables::ProhibitPackageVars)
+
+sub setup ($self, $client) {
+  $self->_min_include_duration(
+    $client->get_options->template_span_min_duration_ms);
+  return;
+}
 
 # Templates from text, an array or a file handle have no file name
 sub template_name ($class, $filename) {
@@ -23,8 +43,43 @@ sub described_span ($class, $op, $describe) {
 # the code it calls (e.g. code refs in parameters, nested templates)
 # belong to it. Arguments as for Sentry::Instrumentation's in_span.
 sub in_template_span ($self, $span_context, $code, $on_finish = undef) {
-  return $self->instrumentation->in_active_span($span_context, $code,
-    $on_finish);
+  my $instrumentation = $self->instrumentation;
+  return $code->(undef) if !$instrumentation->tracing;
+
+  my $is_included = $In_template;
+  my $returned    = !!0;
+  return $instrumentation->in_active_span(
+    $span_context,
+    sub ($span) {
+      local $In_template = 1;    ## no critic (Variables::ProhibitLocalVars)
+      my $want = wantarray;
+      my @result;
+      if    ($want)         { @result = $code->($span) }
+      elsif (defined $want) { $result[0] = $code->($span) }
+      else                  { $code->($span) }
+      $returned = !!1;
+      return $want ? @result : $result[0];
+    },
+    sub ($span, $error, @result) {
+      $on_finish->($span, $error, @result) if $on_finish;
+      $self->_drop_if_quick($span) if $is_included && $returned && $span;
+    }
+  );
+}
+
+# Counted as the spans ignore_spans drops: the client report reason
+# ignored is for spans the SDK leaves out by its configuration
+# (https://develop.sentry.dev/sdk/telemetry/client-reports/). Spans of
+# templates that failed stay, and so do those something refers to:
+# children, events, outgoing requests (see Sentry::Tracing::Span's drop).
+sub _drop_if_quick ($self, $span) {
+  my $min = $self->_min_include_duration;
+  $span->drop(IGNORED)
+    if $min > 0
+    && $span->is_recording
+    && $span->get_status ne Sentry::Internal::SpanStatus::ERROR->value
+    && !$span->took_longer_than($min);
+  return;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
@@ -44,6 +99,7 @@ Internal; not part of the public API, may change without notice. What the
 integrations of template engines (e.g.
 L<Sentry::Integration::HTMLTemplate>,
 L<Sentry::Integration::HTMLTemplatePro>) share: the span of a template and
-its name.
+its name, and the threshold below which templates included by another
+are not sent (L<Sentry::SDK/"template_span_min_duration_ms">).
 
 =cut

@@ -13,6 +13,7 @@ use File::Temp      qw(tempdir);
 use List::Util      qw(first);
 use Local::Recorded qw(sent_spans start_root_span);
 use Sentry::SDK;
+use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 
 my $include_path = tempdir(CLEANUP => 1);
@@ -35,7 +36,14 @@ my %templates    = (
   'blocks.tt' => '[% BLOCK row %]<[% component.name %]>[% END %]'
     . '[% FOREACH i IN [1, 2] %][% INCLUDE row %][% END %]'
     . '[% PROCESS "lib.tt" %][% INCLUDE shared %][% INCLUDE "lib.tt/shared" %]',
-  'lib.tt' => '[% BLOCK shared %]s[% END %]',
+  'lib.tt'      => '[% BLOCK shared %]s[% END %]',
+  'includes.tt' => '[% INCLUDE empty.tt %][% INCLUDE row.tt %]'
+    . '[% INCLUDE slow.tt %][% INCLUDE busy.tt %][% INCLUDE reports.tt %]'
+    . '[% TRY %][% INCLUDE broken.tt %][% CATCH %]caught[% END %]',
+  'row.tt'     => '[% INCLUDE empty.tt %]',
+  'slow.tt'    => '[% wait %]',
+  'busy.tt'    => '[% work %]',
+  'reports.tt' => '[% report %]',
 );
 
 mkdir "$include_path/parts" or die "$include_path/parts: $!";
@@ -135,7 +143,46 @@ sub tt (%config) {
 describe 'Sentry::Integration::TemplateToolkit' => sub {
   before each => sub {
     $transport = Sentry::Transport::Memory->new;
-    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1, });
+    Sentry::SDK->init({
+      transport                     => $transport,
+      traces_sample_rate            => 1,
+      template_span_min_duration_ms => 0,
+    });
+  };
+
+  # Each partial of a list rendered per row would be a span telling nothing
+  it 'leaves out quick includes without spans of their own' => sub {
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
+    my $clock = Sentry::Test::Clock->freeze;
+    on_finish(sub { $clock->unfreeze });
+    my %variables = (
+      wait   => sub { $clock->advance(0.002);                            '' },
+      work   => sub { Sentry::SDK->start_span({ name => 'query' })->end; '' },
+      report => sub { Sentry::SDK->capture_message('odd row');           '' },
+    );
+
+    is_deeply [
+      recorded_spans(
+        sub { tt->process('includes.tt', \%variables, \my $output) }
+      ),
+      $transport->discarded_events
+      ],
+      [
+        [
+          [
+            rendered('includes.tt', 'ok', 'root'),
+            rendered('slow.tt',     'ok', 'includes.tt'),
+            rendered('busy.tt',     'ok', 'includes.tt'),
+            [undef, 'query', 'ok', 'manual', 'busy.tt'],
+            rendered('reports.tt', 'ok',    'includes.tt'),
+            rendered('broken.tt',  'error', 'includes.tt'),
+          ],
+          1,
+        ],
+
+        # empty.tt twice, and row.tt, empty once empty.tt is left out
+        [{ reason => 'ignored', category => 'span', quantity => 3 }],
+      ];
   };
 
   it 'records templates and those they include' => sub {

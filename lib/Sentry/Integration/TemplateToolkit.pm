@@ -1,5 +1,5 @@
 package Sentry::Integration::TemplateToolkit;
-use Sentry::Internal::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Internal::Integration::Template';
 
 use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
@@ -188,7 +188,7 @@ sub _frame_rewriter () {
 sub _render ($self, $description, $code) {
   return $code->(undef) if !$self->_is_recording;
 
-  return $self->instrumentation->in_active_span(
+  return $self->in_template_span(
     { op => RENDER_OP, description => $description },
     $code,
     sub ($span, $error, @) {
@@ -463,8 +463,10 @@ configuration) get child spans. C<BLOCK>s do not, wherever they are defined
 (in the template, in another one, or in the C<BLOCKS> configuration), nor do
 C<MACRO>s: like partials elsewhere, a span marks a file, and a loop
 rendering a block for each of 1000 rows does not make 1000 spans. A loop
-including a template file for each row still does; disable
-L</"included_templates"> for such pages. Loading and compiling an included
+including a template file for each row still does, unless the included
+templates are quicker than L<Sentry::SDK/"template_span_min_duration_ms">
+and have no spans of their own; disable L</"included_templates"> for such
+pages. Loading and compiling an included
 file counts towards the
 template including it: whether a name is a file is known only once it is
 loaded. This covers L<CGI::Application::Plugin::TT> and other code

@@ -77,12 +77,7 @@ sub _child_span ($client, $parent, $name, $attributes) {
     )
     if $root->is_ignored
     || _is_ignored($client->get_options, $name, $attributes);
-  return Sentry::Tracing::Span->new(
-    trace_id       => $parent->trace_id,
-    parent_span_id => $parent->span_id,
-    _root          => $root,
-    name           => $name,
-  );
+  return $parent->new_child($name);
 }
 
 # %internal: propagation_context (the trace of an integration's unit of

@@ -36,7 +36,7 @@ has integrations => sub { die 'integrations is required' };
 sub capture ($self, $span, $scope, $client) {
   my $options = $self->options;
   my $root    = $span->root_span;
-  if (my $reason = $root->drop_reason) {
+  if (my $reason = $span->drop_reason) {
     return $self->sender->record_lost_event($reason,
       Sentry::Internal::DataCategory::SPAN, 1);
   }

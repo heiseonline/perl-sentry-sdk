@@ -1,5 +1,5 @@
 package Sentry::Integration::MojoTemplate;
-use Sentry::Internal::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Internal::Integration::Template';
 
 use Sentry::Instrumentation      qw(guarded);
 use Sentry::Internal::SpanStatus ();
@@ -134,17 +134,14 @@ sub install ($self) {
 sub _in_template_span ($self, $mojo_template, $render) {
   guarded(sub { _remember($mojo_template) });
 
-  my $instrumentation = $self->instrumentation;
-  my $parent          = $instrumentation->parent_span
-    or return $self->_fix_exception($mojo_template, $render->());
-
   # Errors raised while rendering belong to the template's span
-  return $instrumentation->in_active_child_span(
-    $parent,
-    {
-      op          => RENDER_OP,
-      description => _description($mojo_template->name),
-      data        => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
+  return $self->in_template_span(
+    sub {
+      +{
+        op          => RENDER_OP,
+        description => _description($mojo_template->name),
+        data        => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
+      };
     },
     sub ($span) {
       my $output = $self->_fix_exception($mojo_template, $render->());

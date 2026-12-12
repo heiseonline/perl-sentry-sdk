@@ -824,6 +824,7 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `capture_failed_requests` | on (the spec: off) | responses with a status of `failed_request_status_codes` (500–599) become errors; headers and query values only with `send_default_pii` |
 | `in_app_include` | | modules that are your application's code |
 | `db_query_source_threshold_ms`, `http_request_source_threshold_ms` | 100 | slower queries and outgoing requests name the line of your code that made them |
+| `template_span_min_duration_ms` | 1 | included templates (partials) without spans of their own that took no longer are not sent; 0 sends all |
 | `enable_logs` | `SENTRY_ENABLE_LOGS` (`Log4perl,MojoLog`), else none | the logging integrations whose messages are sent as Sentry logs, e.g. `['Log4perl']` |
 | `debug` | `SENTRY_DEBUG` | diagnostic output on STDERR |
 | `send_in_tests` | `SENTRY_SEND_IN_TESTS`, else off | send under a test harness, see [testing](#testing-your-application) |
