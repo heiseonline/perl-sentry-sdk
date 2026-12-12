@@ -1,10 +1,11 @@
 package Sentry::Internal::JSON;
 use Sentry::Internal::Base;
 
-use Exporter              qw(import);
-use overload              ();
-use Scalar::Util          qw(blessed looks_like_number refaddr);
-use Sentry::Internal::Try qw(try_catch);
+use Exporter                 qw(import);
+use overload                 ();
+use Scalar::Util             qw(blessed isdual looks_like_number refaddr);
+use Sentry::Internal::Random qw(random_bytes);
+use Sentry::Internal::Try    qw(try_catch);
 
 our @EXPORT_OK = qw(decode_json encode_json false true);
 
@@ -31,8 +32,23 @@ use constant false => $False;
 # Both codecs die beyond 512 levels
 use constant _MAX_DEPTH => 500;
 
+# Both codecs write a floating point number as perl stringifies it, with 15
+# significant digits (NV_DIG): an epoch with microseconds has 16, so
+# timestamps lost their microseconds and spans their order. A number that
+# needs more goes to the codec as a placeholder string, replaced by its
+# digits in the JSON. The placeholders differ per process: no text of the
+# data can pass for one.
+use constant _DIGITS => length(1 / 3) - length '0.';
+use constant _FORMAT => '%.' . _DIGITS . 'g';
+use constant _PLACEHOLDER => 'sentry-number-'
+  . unpack('H*', random_bytes(8)) . '-';
+use constant _PLACED => qr/"${\ _PLACEHOLDER}([0-9]+)"/;
+
 sub encode_json ($data) {
-  return $Codec->encode(_jsonable($data, _MAX_DEPTH, {}));
+  my @numbers;
+  my $json = $Codec->encode(_jsonable($data, _MAX_DEPTH, {}, \@numbers));
+  $json =~ s/${\ _PLACED}/$numbers[$1]/g if @numbers;
+  return $json;
 }
 
 # Text that needs no look at its characters
@@ -46,11 +62,11 @@ use constant _NON_ASCII => qr/[^\x00-\x7f]/;
 # and ASCII text. A container whose values all stay as they are goes to the
 # codec itself; only those with something to change are copied, so the
 # caller's data stays as it was either way.
-sub _jsonable ($value, $depth, $ancestors) {
+sub _jsonable ($value, $depth, $ancestors, $numbers) {
   no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   my $type = ref $value;
-  return _is_as_is($value) ? $value : _scalar($value) if !$type;
-  return undef                                        if $depth <= 0;
+  return _is_as_is($value) ? $value : _scalar($value, $numbers) if !$type;
+  return undef                                                  if $depth <= 0;
 
   my $address = refaddr $value;
   return undef if $ancestors->{$address};
@@ -62,36 +78,65 @@ sub _jsonable ($value, $depth, $ancestors) {
 
     my ($data, $failed)
       = try_catch(sub { (scalar $value->TO_JSON, 0) }, sub ($) { (undef, 1) });
-    return $failed ? _string($value) : _jsonable($data, $depth, $ancestors);
+    return $failed
+      ? _string($value)
+      : _jsonable($data, $depth, $ancestors, $numbers);
   }
 
-  return _hash($value, $depth - 1, $ancestors)  if $type eq 'HASH';
-  return _array($value, $depth - 1, $ancestors) if $type eq 'ARRAY';
-  return $$value ? true : false                 if $type eq 'SCALAR';
+  return _hash($value, $depth - 1, $ancestors, $numbers)  if $type eq 'HASH';
+  return _array($value, $depth - 1, $ancestors, $numbers) if $type eq 'ARRAY';
+  return $$value ? true : false                           if $type eq 'SCALAR';
   return "$value";
 }
 
-# Every value of every payload passes here: finite numbers and ASCII text
-# stay. Infinity and NaN look like numbers, JSON knows neither. Of a copy:
-# numeric use would make the codecs write a string as number.
+# Every value of every payload passes here: finite numbers the codecs
+# write whole and ASCII text stay. Infinity and NaN look like numbers, JSON
+# knows neither. Of a copy: numeric use would make the codecs write a
+# string as number. Text that looks like a number is a dualvar once used as
+# one (by $value - $value), which the codecs write from its text: isdual
+# tells it at a fraction of the cost of B's flags, before the costlier
+# sprintf.
 sub _is_as_is ($value) {
   return !defined $value
     || (
-      looks_like_number($value) ? $value - $value == 0 : $value !~ _NON_ASCII);
+      looks_like_number($value)
+      ? $value - $value == 0
+      && ( $value == int $value
+        || isdual($value)
+        || sprintf(_FORMAT, $value) == $value)
+      : $value !~ _NON_ASCII
+    );
 }
 
-sub _scalar ($value) {
-  return looks_like_number($value) ? "$value" : _unicode($value);
+sub _scalar ($value, $numbers) {
+  return _unicode($value) if !looks_like_number($value);
+  return "$value"         if $value - $value != 0;
+  push @$numbers, _digits($value);
+  return _PLACEHOLDER . $#$numbers;
+}
+
+# The fewest digits that give the same number back: at most two more than
+# perl's for doubles, three for long doubles. Of fractions only: %g would
+# round integers beyond 2**53.
+use constant _MORE_DIGITS => 3;
+
+sub _digits ($number) {
+  my $digits;
+  for my $count (_DIGITS + 1 .. _DIGITS + _MORE_DIGITS) {
+    $digits = sprintf '%.*g', $count, $number;
+    last if $digits == $number;
+  }
+  return $digits;
 }
 
 # The values of containers, without a call for those that stay (see
 # _is_as_is). Tied containers are read once, into a copy: their methods may
 # return other values each time, or do I/O.
-sub _hash ($hash, $depth, $ancestors) {
+sub _hash ($hash, $depth, $ancestors, $numbers) {
   no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   return {
     map { (($_ !~ _NON_ASCII ? $_ : _unicode($_)) =>
-        _jsonable($hash->{$_}, $depth, $ancestors)) } keys $hash->%*
+        _jsonable($hash->{$_}, $depth, $ancestors, $numbers)) } keys $hash->%*
     }
     if tied %$hash;
 
@@ -100,7 +145,7 @@ sub _hash ($hash, $depth, $ancestors) {
     my $value    = $hash->{$key};
     my $json_key = $key !~ _NON_ASCII ? $key : _unicode($key);
     if (ref $value) {
-      my $jsonable = _jsonable($value, $depth, $ancestors);
+      my $jsonable = _jsonable($value, $depth, $ancestors, $numbers);
       next
         if ref $jsonable
         && refaddr $jsonable == refaddr $value
@@ -108,14 +153,19 @@ sub _hash ($hash, $depth, $ancestors) {
       $value = $jsonable;
     } elsif (
       !defined $value
-      || (looks_like_number($value)
+      || (
+        looks_like_number($value)
         ? $value - $value == 0
-        : $value !~ _NON_ASCII)
+          && ( $value == int $value
+            || isdual($value)
+            || sprintf(_FORMAT, $value) == $value)
+        : $value !~ _NON_ASCII
+      )
     ) {
       next if $json_key eq $key;
       $value = $hash->{$key};
     } else {
-      $value = _scalar($value);
+      $value = _scalar($value, $numbers);
     }
     $copy //= {%$hash};
     delete $copy->{$key};
@@ -124,26 +174,32 @@ sub _hash ($hash, $depth, $ancestors) {
   return $copy // $hash;
 }
 
-sub _array ($array, $depth, $ancestors) {
+sub _array ($array, $depth, $ancestors, $numbers) {
   no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
-  return [map { _jsonable($_, $depth, $ancestors) } $array->@*] if tied @$array;
+  return [map { _jsonable($_, $depth, $ancestors, $numbers) } $array->@*]
+    if tied @$array;
 
   my $copy;
   for my $index (0 .. $#$array) {
     my $value = $array->[$index];
     if (ref $value) {
-      my $jsonable = _jsonable($value, $depth, $ancestors);
+      my $jsonable = _jsonable($value, $depth, $ancestors, $numbers);
       next if ref $jsonable && refaddr $jsonable == refaddr $value;
       $value = $jsonable;
     } elsif (
       !defined $value
-      || (looks_like_number($value)
+      || (
+        looks_like_number($value)
         ? $value - $value == 0
-        : $value !~ _NON_ASCII)
+          && ( $value == int $value
+            || isdual($value)
+            || sprintf(_FORMAT, $value) == $value)
+        : $value !~ _NON_ASCII
+      )
     ) {
       next;
     } else {
-      $value = _scalar($value);
+      $value = _scalar($value, $numbers);
     }
     $copy //= [@$array];
     $copy->[$index] = $value;
@@ -211,8 +267,10 @@ Strings without Perl's UTF-8 flag (bytes, e.g. from CGI parameters, DBI or
 die messages of code without C<use utf8>) are taken as UTF-8 if they are
 valid UTF-8, otherwise as Latin-1; keys too. Characters that are no Unicode
 scalar values become U+FFFD.
-Both codecs give the same JSON, apart from the formatting of floating point
-numbers. C<true> and C<false> are L<JSON::PP::Boolean>
-values, which both decode JSON booleans to.
+Fractions keep all their digits, also those perl stringifies with fewer
+(epoch seconds with microseconds); floating point integers beyond 15
+digits do not. Both codecs give the same JSON, apart
+from the formatting of floating point numbers. C<true> and C<false> are
+L<JSON::PP::Boolean> values, which both decode JSON booleans to.
 
 =cut
