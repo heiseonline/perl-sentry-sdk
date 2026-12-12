@@ -32,7 +32,7 @@ use constant _MONTH_INDEX => do {
 
 # category (its string) => until when, by the monotonic clock: setting the system's
 # time must not end or prolong a limit
-has _until => sub { {} };
+has _until => (is => 'lazy', default => sub { {} });
 
 # $category: a Sentry::Internal::DataCategory
 sub is_limited ($self, $category) {

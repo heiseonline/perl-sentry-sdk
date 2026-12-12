@@ -21,8 +21,8 @@ use Sentry::Scope::Context                   ();
 
 sub origin ($self) {'auto.function.mojo_ioloop'}
 
-has async_context  => 1;
-has capture_errors => 1;
+has async_context  => (default => 1);
+has capture_errors => (default => 1);
 
 use constant _MECHANISM_TYPE => 'auto.function.mojo_reactor';
 

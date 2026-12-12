@@ -1,6 +1,7 @@
 package Sentry::Internal::Transport::Retry;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::Type     qw(POSITIVE_NUMBER);
 use Errno                      ();
 use Sentry::Internal::Deadline ();
 use Sentry::Internal::Random   ();
@@ -32,17 +33,21 @@ use constant _JITTER => 0.25;
 use constant MIN_ATTEMPT => 0.25;
 
 # Seconds all attempts may take where the application waits (http_timeout)
-has timeout => sub { die 'timeout is required' };
+has timeout => (required => 1, isa => POSITIVE_NUMBER);
 
 # Whether sending may go on at all, asked before each retry: Sentry may
 # have become unreachable or rate limited the envelope meanwhile, as other
 # requests learned (see Sentry::Internal::Transport::Protocol)
-has allows => sub {
-  sub () { !!1 }
-};
+has allows => (
+  is      => 'lazy',
+  default => sub {
+    sub () { !!1 }
+  }
+);
 
-has _started => undef;    # a Sentry::Internal::Deadline: the first attempt
-has _retries => 0;
+# A Sentry::Internal::Deadline: the first attempt
+has _started => (is => 'rw');
+has _retries => (is => 'rw', default => 0);
 
 sub new ($class, @args) {
   return $class->SUPER::new(@args)

@@ -43,7 +43,7 @@ use Sentry::Internal::Process ();
   package My::Fragile;
   use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-  has method => 'fetch';
+  has method => (default => 'fetch');
 
   sub install ($self) {
     $self->patch('My::Library', 'My::Library', $self->method,

@@ -77,52 +77,58 @@ use constant _IGNORED_SIGNALS => {
 };
 
 # What the sender needs to send (see Sentry::Transport::Http)
-has config => sub { {} };
+has config => (is => 'lazy', default => sub { {} });
 
 # Envelopes handed over and not yet done, at most
-has queue_size => 100;
+has queue_size => (default => 100);
 
 # How it starts the sender process: Sentry::Internal::Transport::SenderProcess::Command
 # or a subclass
-has command => 'Sentry::Internal::Transport::SenderProcess::Command';
+has command =>
+  (default => 'Sentry::Internal::Transport::SenderProcess::Command');
 
 # Called with the sender when a request ends and it has envelopes it lost
 # or did not get (see take_lost, take_unsent)
-has on_pending => undef;
+has on_pending => (is => 'rw');
 
-has _socket     => undef;
-has _started_at => undef;         # by Sentry::Internal::Clock::system_monotonic
-has _ready      => 0;
-has _child      => undef;         # its pid, once ready
-has _in         => '';
-has _out        => sub { [] };    # messages not (completely) written yet
-has _offset     => 0;             # of the first of them written
-has _inflight =>
-  sub { [] };    # [number, envelope, logs] handed over, oldest first
+has _socket => (is => 'rw');
+
+# By Sentry::Internal::Clock::system_monotonic
+has _started_at => (is => 'rw');
+has _ready      => (is => 'rw', default => 0);
+has _child      => (is => 'rw');                  # its pid, once ready
+has _in         => (is => 'rw', default => '');
+
+# Messages not (completely) written yet, and the offset of the first
+has _out    => (is => 'rw', default => sub { [] });
+has _offset => (is => 'rw', default => 0);
+
+# [number, envelope, logs] handed over, oldest first
+has _inflight => (is => 'rw', default => sub { [] });
 
 # Of those, the ones whose logs or metrics wait in the sender's batches,
 # with only these: lost if it dies, but no longer in its queue; it sent
 # the rest
-has _batched => sub { [] };
+has _batched => (is => 'rw', default => sub { [] });
 
 # Envelopes of session counts handed over before the sender was ready,
 # which it took as it read them: lost if it declines
-has _early_sessions => sub { [] };
-has _handed         => 0;             # envelopes handed to this sender
-has _flushes        => 0;
-has _flushed        => 0;
-has _lost           => sub { [] };    # [reason, envelope]
+has _early_sessions => (is => 'rw', default => sub { [] });
+has _handed  => (is => 'rw', default => 0);    # envelopes handed to this sender
+has _flushes => (is => 'rw', default => 0);
+has _flushed => (is => 'rw', default => 0);
+has _lost    => (is => 'rw', default => sub { [] });    # [reason, envelope]
 
 # Until when (monotonic) the sender drops envelopes on its own, as it told.
 # A new sender starts unthrottled and tells once it is not.
-has _throttled_until => 0;
+has _throttled_until => (is => 'rw', default => 0);
 
 # Why the sender cannot work in this process
-has failed => undef;
+has failed => (is => 'rw');
 
 # Envelopes it took that no sender got, left to the caller: those not yet
 # written when it ended
-has _unsent => sub { [] };
+has _unsent => (is => 'rw', default => sub { [] });
 
 # Per process (configuration => sender): a forked child starts senders of
 # its own. The parent's sender ends with the parent, not with its children.

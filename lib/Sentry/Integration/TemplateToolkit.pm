@@ -29,8 +29,8 @@ use Sentry::Internal::Process                    ();
 
 sub origin ($self) {'auto.template.template_toolkit'}
 
-has included_templates => 1;
-has fix_stacktrace     => 1;
+has included_templates => (default => 1);
+has fix_stacktrace     => (default => 1);
 
 # BLOCKs are anonymous subroutines: named, stack traces can tell them apart
 use constant _BLOCK_PREFIX => 'Template::Document::BLOCK ';

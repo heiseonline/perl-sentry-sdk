@@ -175,8 +175,14 @@ for my $name (sort keys %FIELDS) {
 }
 
 # Name and default of each attribute, for `has`
+# Writable: the scope's methods set them. Containers are made when first
+# read, see cloned.
 sub declarations () {
-  return map { ($_ => $FIELDS{$_}{default}) } sort keys %FIELDS;
+  return map { ($_ => _declaration($FIELDS{$_}{default})) } sort keys %FIELDS;
+}
+
+sub _declaration ($default) {
+  return { is => 'rw', defined $default ? (default => $default) : () };
 }
 
 # Those events are captured with
@@ -251,7 +257,7 @@ L<Sentry::Scope/"clear"> removes it.
 
 =head2 declarations
 
-Pairs of attribute name and default, for C<has>.
+Pairs of attribute name and declaration, for C<has>.
 
 =head2 merged_names
 

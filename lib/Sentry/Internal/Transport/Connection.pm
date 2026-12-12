@@ -15,7 +15,10 @@ use Sentry::Internal::Process ();
 # environment, empty: none)
 has [qw(url http_proxy https_proxy ca_certs)];
 
-has _url => sub ($self) { Sentry::Internal::URL->parse($self->url) };
+has _url => (
+  is      => 'lazy',
+  default => sub ($self) { Sentry::Internal::URL->parse($self->url) }
+);
 
 sub is_https ($self) {
   return $self->_url->protocol eq 'https';
@@ -24,21 +27,24 @@ sub is_https ($self) {
 # The URL of the HTTP proxy for the requests, if any. An https Sentry is
 # reached through https_proxy, else through http_proxy.
 # Spec: foundations/transport/#http-proxy
-has proxy => sub ($self) {
-  my @candidates = $self->is_https ? qw(https http) : qw(http);
-  for my $scheme (@candidates) {
-    my $name   = "${scheme}_proxy";
-    my $option = $self->$name;
-    next if defined $option && $option eq '';
+has proxy => (
+  is      => 'lazy',
+  default => sub ($self) {
+    my @candidates = $self->is_https ? qw(https http) : qw(http);
+    for my $scheme (@candidates) {
+      my $name   = "${scheme}_proxy";
+      my $option = $self->$name;
+      next if defined $option && $option eq '';
 
-    my $proxy
-      = defined $option
-      ? _valid_proxy($option, "option $name")
-      : $self->_proxy_from_env($scheme);
-    return $proxy if defined $proxy;
+      my $proxy
+        = defined $option
+        ? _valid_proxy($option, "option $name")
+        : $self->_proxy_from_env($scheme);
+      return $proxy if defined $proxy;
+    }
+    return undef;
   }
-  return undef;
-};
+);
 
 # Like curl and HTTP::Tiny: the environment names the proxy per scheme,
 # all_proxy for any. Ignoring the variable of the other scheme keeps an
@@ -111,18 +117,21 @@ sub _valid_proxy ($value, $source) {
 # SSL_CERT_DIR, OpenSSL's, finally Mozilla::CA). HTTP::Tiny adds a bundle
 # file of its own choice where that is only a directory. None for an http
 # Sentry: IO::Socket::SSL costs some MB in every process that loads it.
-has ssl_options => sub ($self) {
-  return {} if !$self->is_https;
+has ssl_options => (
+  is      => 'lazy',
+  default => sub ($self) {
+    return {} if !$self->is_https;
 
-  require IO::Socket::SSL;
-  my $ca_certs = $self->ca_certs;
-  return {
-    SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
-    defined $ca_certs
-    ? (SSL_ca_file => $ca_certs)
-    : IO::Socket::SSL::default_ca(),
-  };
-};
+    require IO::Socket::SSL;
+    my $ca_certs = $self->ca_certs;
+    return {
+      SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+      defined $ca_certs
+      ? (SSL_ca_file => $ca_certs)
+      : IO::Socket::SSL::default_ca(),
+    };
+  }
+);
 
 1;
 

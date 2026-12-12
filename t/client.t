@@ -37,7 +37,8 @@ my $ABS_FILE = File::Spec->rel2abs(__FILE__);
 
   package My::Chained;
   use Sentry::Internal::Base -base;
-  has [qw(message cause)];
+  has 'message';
+  has cause => (is => 'rw');
 
   package My::Integration::Active;
   use Sentry::Internal::Base 'Sentry::Integration::Base';
@@ -50,8 +51,8 @@ my $ABS_FILE = File::Spec->rel2abs(__FILE__);
   # Notes in the event that it processed it, and with which client
   package My::Integration::Processing;
   use Sentry::Internal::Base 'Sentry::Integration::Base';
-  has mark    => 'processing';
-  has clients => sub { [] };
+  has mark    => (default => 'processing');
+  has clients => (is      => 'lazy', default => sub { [] });
   sub install ($self) { }
 
   sub process_event ($self, $event, $hint, $client) {
@@ -69,7 +70,7 @@ my $ABS_FILE = File::Spec->rel2abs(__FILE__);
   # A transport of an application: it implements send_envelope only
   package My::Transport::Minimal;
   use Sentry::Internal::Base 'Sentry::Transport';
-  has envelopes => sub { [] };
+  has envelopes => (is => 'lazy', default => sub { [] });
 
   sub send_envelope ($self, $envelope) {
     push $self->envelopes->@*, $envelope;
@@ -78,7 +79,7 @@ my $ABS_FILE = File::Spec->rel2abs(__FILE__);
 
   package My::Integration::Dropping;
   use Sentry::Internal::Base 'Sentry::Integration::Base';
-  has failure => undef;
+  has 'failure';
   sub install ($self) { }
 
   sub process_event ($self, $event, $hint, $client) {

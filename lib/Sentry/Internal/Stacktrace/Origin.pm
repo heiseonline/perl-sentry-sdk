@@ -31,8 +31,8 @@ my $Program = $0;
 # by the constructor and cannot change, so that no answer remembered goes
 # stale. library_dirs returns a copy.
 has [qw(project_root program library_dirs)];
-has in_app_include => sub { [] };
-has in_app_exclude => sub { [] };
+has in_app_include => (is => 'rw', default => sub { [] });
+has in_app_exclude => (is => 'rw', default => sub { [] });
 
 sub new ($class, @arguments) {
   my $self = $class->SUPER::new(@arguments);

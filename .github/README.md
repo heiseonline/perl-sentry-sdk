@@ -837,13 +837,16 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `dsn` | `SENTRY_DSN` | where to send events; without one the SDK is off |
 | `release` | `SENTRY_RELEASE`, else detected ([recipe](#recipe-release)) | version of your application |
 | `environment` | `SENTRY_ENVIRONMENT`, else `production` | |
+| `dist` | `SENTRY_DIST` | the build of a release built more than once, e.g. a build number |
+| `server_name` | `SENTRY_SERVER_NAME`, else the host name | |
 | `traces_sample_rate` | `SENTRY_TRACES_SAMPLE_RATE`, else off | share of root spans (requests, jobs) to send, 0 to 1 |
 | `traces_sampler` | | decides per root span, also by the request's URL, method and headers |
-| `sample_rate` | 1 | share of errors to send |
+| `sample_rate` | `SENTRY_SAMPLE_RATE`, else 1 | share of errors to send |
 | `send_default_pii` | `SENTRY_SEND_DEFAULT_PII`, else off | cookies, client IPs |
 | `before_send` | | change or drop events |
 | `before_send_span` | | change spans |
 | `ignore_errors`, `ignore_spans` | | drop errors by class or message, spans by name or attributes |
+| `max_breadcrumbs` | `SENTRY_MAX_BREADCRUMBS`, else 100 | breadcrumbs kept for the next event |
 | `trace_health_checks` | off | trace requests named like health checks (`GET /health`, `GET /ping` …), by the patterns of Sentry's health check filter |
 | `trace_propagation_targets` | all URLs | where outgoing requests carry the trace headers |
 | `capture_failed_requests` | on (the spec: off) | responses with a status of `failed_request_status_codes` (500–599) become errors; headers and query values only with `send_default_pii` |
@@ -851,7 +854,7 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `db_query_source_threshold_ms`, `http_request_source_threshold_ms` | 100 | slower queries and outgoing requests name the line of your code that made them |
 | `template_span_min_duration_ms` | 1 | included templates (partials) without spans of their own that took no longer are not sent; 0 sends all |
 | `enable_logs` | `SENTRY_ENABLE_LOGS` (`Log4perl,MojoLog`), else none | the logging integrations whose messages are sent as Sentry logs, e.g. `['Log4perl']` |
-| `debug` | `SENTRY_DEBUG` | diagnostic output on STDERR |
+| `debug` | `SENTRY_DEBUG`, else off | diagnostic output on STDERR |
 | `send_in_tests` | `SENTRY_SEND_IN_TESTS`, else off | send under a test harness, see [testing](#testing-your-application) |
 
 ### Checking a DSN

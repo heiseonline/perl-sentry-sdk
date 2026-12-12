@@ -1,6 +1,7 @@
 package Sentry::Internal::Client::Buffers;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::Type qw(CODE instance_of POSITIVE_NUMBER);
 use Sentry::Internal::Client::Buffer::Batch    ();
 use Sentry::Internal::Client::Buffer::Sessions ();
 use Sentry::Internal::Client::Buffer::Spans    ();
@@ -15,26 +16,29 @@ use Sentry::Internal::Try                      qw(try_catch);
 # are counted for a minute. Spans go by trace (see Sentry::Internal::Client::Buffer::Spans).
 
 # A Sentry::Internal::Client::Sender
-has sender => undef;
+has sender => (isa => instance_of('Sentry::Internal::Client::Sender'));
 
 # Seconds a batch of logs or metrics, or a trace's spans, waits for more
 # (the option)
-has batch_flush_interval => sub { die 'batch_flush_interval is required' };
+has batch_flush_interval => (required => 1, isa => POSITIVE_NUMBER);
 
 # For the span buffer: the dynamic sampling context of a root span's trace
-has sampling_context_of => undef;
+has sampling_context_of => (isa => CODE);
 
-has _by_name => sub ($self) {
-  return {
-    sessions     => Sentry::Internal::Client::Buffer::Sessions->new,
-    log          => $self->_batch(log          => 100),
-    trace_metric => $self->_batch(trace_metric => 100),
-    span         => Sentry::Internal::Client::Buffer::Spans->new(
-      interval            => $self->batch_flush_interval,
-      sampling_context_of => $self->sampling_context_of,
-    ),
-  };
-};
+has _by_name => (
+  is      => 'lazy',
+  default => sub ($self) {
+    return {
+      sessions     => Sentry::Internal::Client::Buffer::Sessions->new,
+      log          => $self->_batch(log          => 100),
+      trace_metric => $self->_batch(trace_metric => 100),
+      span         => Sentry::Internal::Client::Buffer::Spans->new(
+        interval            => $self->batch_flush_interval,
+        sampling_context_of => $self->sampling_context_of,
+      ),
+    };
+  }
+);
 
 # The order in which they are sent at a flush
 use constant _NAMES => qw(sessions log trace_metric span);

@@ -3,11 +3,11 @@ use Sentry::Internal::Base 'Sentry::Internal::Client::Buffer';
 
 use Sentry::Envelope::Item ();
 
-has item_type => sub { die 'item_type is required' };
+has item_type => (required => 1);
 
 # An envelope carries only so many logs or metric values
-has max_items => sub { die 'max_items is required' };
-has _items    => sub { [] };
+has max_items => (is => 'rw', required => 1);
+has _items    => (is => 'rw', default  => sub { [] });
 
 sub keep ($self, $item) {
   push $self->_items->@*, $item;

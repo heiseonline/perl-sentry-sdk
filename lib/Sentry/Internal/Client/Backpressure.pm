@@ -1,6 +1,7 @@
 package Sentry::Internal::Client::Backpressure;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::Type    qw(instance_of);
 use List::Util                qw(min);
 use Sentry::Internal::Clock   ();
 use Sentry::Internal::Logger  qw(logger);
@@ -18,12 +19,12 @@ use Sentry::Internal::Try     qw(try_catch);
 
 use constant MAX_DOWNSAMPLE_FACTOR => 10;
 
-has transport => undef;    # a Sentry::Transport
-has interval  => 10;       # seconds
+has transport => (isa     => instance_of('Sentry::Transport'));
+has interval  => (default => 10);                                 # seconds
 
-has _factor     => 0;
-has _checked_at => undef;    # monotonic
-has _owner      => undef;    # see Sentry::Internal::Process->id
+has _factor     => (is => 'rw', default => 0);
+has _checked_at => (is => 'rw');                                  # monotonic
+has _owner      => (is => 'rw');    # see Sentry::Internal::Process->id
 
 # Sample rates are divided by 2 to the power of it
 sub downsample_factor ($self) {

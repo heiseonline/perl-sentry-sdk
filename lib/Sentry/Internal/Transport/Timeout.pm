@@ -1,7 +1,8 @@
 package Sentry::Internal::Transport::Timeout;
 use Sentry::Internal::Base -base;
 
-use List::Util qw(max);
+use Sentry::Internal::Type qw(instance_of);
+use List::Util             qw(max);
 
 # A timeout that shrinks as time passes, for HTTP::Tiny: its timeout limits
 # each step (connect, TLS handshake, every read and write) on its own, so a
@@ -19,7 +20,8 @@ use overload
 # Never 0: for IO::Socket::SSL and HTTP::Tiny that means no timeout at all
 use constant _MINIMUM => 0.001;
 
-has deadline => sub { die 'deadline is required' }; # Sentry::Internal::Deadline
+has deadline =>
+  (required => 1, isa => instance_of('Sentry::Internal::Deadline'));
 
 sub seconds_left ($self, @) {
   return max _MINIMUM, $self->deadline->remaining;

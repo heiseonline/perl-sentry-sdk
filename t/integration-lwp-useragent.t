@@ -8,6 +8,7 @@ use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
 use Local::Recorded
   qw(attributes_of breadcrumbs http_attributes sent_spans start_root_span);
 use Local::Scopes qw(fresh_scopes);
+use HTTP::Request;
 use Mock::LWP::UserAgent;
 use Sentry::Client;
 use Sentry::Scope;
@@ -56,6 +57,14 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   };
 
   after each => sub { $clock->unfreeze };
+
+  # LWP answers it with 400 itself; the SDK must not die in the call
+  it 'leaves a request without method to LWP' => sub {
+    my $response
+      = $http->request(HTTP::Request->new(undef, 'http://example.com/'));
+
+    is_deeply [$response->code, breadcrumbs()], [400, []];
+  };
 
   it 'sets request information as breadcrumb item' => sub {
     $http->get('http://example.com/');

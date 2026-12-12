@@ -11,11 +11,11 @@ use Time::HiRes ();
 # The sender process (Sentry::Internal::Transport::SenderProcess::Main) in
 # a child, spoken to frame by frame as its worker does
 
-has worker => undef;         # the worker's end of the socket
-has pid    => undef;
-has stderr => undef;         # what the sender logs
-has in     => '';
-has told   => sub { [] };    # [type, payload]
+has 'worker';    # the worker's end of the socket
+has 'pid';
+has 'stderr';    # what the sender logs
+has in   => (default => '');
+has told => (is      => 'lazy', default => sub { [] });    # [type, payload]
 
 # Runs the sender in a child, which runs $before first (e.g. to make
 # sending fail)

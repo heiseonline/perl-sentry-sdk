@@ -3,7 +3,7 @@ use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 # A CGI environment: of a FastCGI request, or of PSGI, whose environment
 # extends the CGI one
-has environment => sub { {} };
+has environment => (is => 'lazy', default => sub { {} });
 
 # Copies the plain values: FastCGI replaces its environment per request, and
 # a PSGI environment refers to what refers to the request (e.g. its cleanup

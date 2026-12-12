@@ -3,8 +3,8 @@ use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 # The request data of the server and of the framework that adopted its
 # request (see Sentry::Instrumentation::Web::Request/begin)
-has server    => undef;
-has framework => undef;
+has 'server';
+has 'framework';
 
 sub new ($class, %args) {
   my $self = $class->SUPER::new(%args);

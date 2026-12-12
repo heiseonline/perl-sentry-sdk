@@ -1,6 +1,7 @@
 package Sentry::Internal::Telemetry;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::Type              qw(instance_of);
 use Sentry::Internal::Attributes        qw(typed_attributes);
 use Sentry::Internal::Clock             ();
 use Sentry::Envelope::Item              ();
@@ -21,15 +22,16 @@ use Sentry::Internal::Value qw(is_finite_number);
 
 # The client's options (read-only), its Sentry::Internal::Client::Sender and
 # Sentry::Internal::Client::Buffers
-has options => sub { die 'options is required' };
-has [qw(sender buffers)];
+has options => (required => 1, isa => instance_of('Sentry::Options'));
+has sender  => (isa      => instance_of('Sentry::Internal::Client::Sender'));
+has buffers => (isa      => instance_of('Sentry::Internal::Client::Buffers'));
 
 # sentry.timestamp.sequence of the metrics: their order within a
 # timestamp, counted from the init
-has _metric_sequence => 0;
+has _metric_sequence => (is => 'rw', default => 0);
 
 # The item types whose before_send hook is running
-has _in_hook => sub { {} };
+has _in_hook => (is => 'lazy', default => sub { {} });
 
 use constant _SEVERITY_NUMBERS =>
   { trace => 1, debug => 5, info => 9, warn => 13, error => 17, fatal => 21 };

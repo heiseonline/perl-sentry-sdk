@@ -5,22 +5,22 @@ use Sentry::Internal::Base -base;
 # what its steps share besides the event
 
 # The client capturing it, which process_event of the integrations gets
-has client => sub { die 'client is required' };
+has client => (required => 1);
 
 # A copy of the hint given: steps add to it (the attachments, the data of
 # processors), the caller's hash stays as it is
-has hint => sub { {} };
+has hint => (is => 'lazy', default => sub { {} });
 
 # The scope whose data the event gets, the capture context applied (see
 # the step capture_context); undef for events captured without scope
-has scope => undef;
+has scope => (is => 'rw');
 
 # Captured by capture_message, see Sentry::Internal::ReleaseHealth::Session/record_event
-has is_message => !!0;
+has is_message => (default => !!0);
 
 # The envelope items of the session update the step session made (a
 # crash), sent with the event, or alone if sampling drops it
-has session_update => sub { [] };
+has session_update => (is => 'rw', default => sub { [] });
 
 1;
 

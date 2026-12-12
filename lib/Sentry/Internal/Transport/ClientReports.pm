@@ -35,7 +35,8 @@ our @EXPORT_OK = qw(BACKPRESSURE BEFORE_SEND BUFFER_OVERFLOW CALLBACK_ERROR
 # client-reports.mdx, envelope item
 use constant _MAX_ITEM_SIZE => 4 * 1024;
 
-has _quantities => sub { {} };    # reason => category => quantity
+# reason => category => quantity
+has _quantities => (is => 'lazy', default => sub { {} });
 
 # $category: a Sentry::Internal::DataCategory
 sub record ($self, $reason, $category, $quantity = 1) {

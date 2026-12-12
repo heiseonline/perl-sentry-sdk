@@ -192,6 +192,18 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
         }];
       };
 
+    # The HTTP client refuses it itself, e.g. LWP with 400
+    it 'records no request without method or URL' => sub {
+      start();
+      my $http = http();
+
+      is_deeply [
+        $http->request(undef, 'https://example.com/a'),
+        $http->request(GET => undef)
+        ],
+        [undef, undef];
+    };
+
     it 'records a request without response without level' => sub {
       start();
       my $http    = http();

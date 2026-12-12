@@ -26,9 +26,9 @@ use Time::HiRes;
 package Local::KeptConnection {
   use Sentry::Internal::Base -base;
 
-  has closes_in => undef;
-  has closes_at => undef;
-  has log       => undef;
+  has 'closes_in';
+  has closes_at => (is => 'rw');
+  has log       => (is => 'rw');
 
   sub start ($self) {
     $self->closes_at(Sentry::Internal::Clock::monotonic() + $self->closes_in)
@@ -125,8 +125,8 @@ package Local::RecordingProtocol {
   use Sentry::Internal::Base -base;
   use Sentry::Internal::JSON qw(decode_json);
 
-  has sent => sub { [] };
-  has then => sub { {} };
+  has sent => (is => 'lazy', default => sub { [] });
+  has then => (is => 'lazy', default => sub { {} });
 
   sub send ($self, $envelope, @) {
     push $self->sent->@*, [
@@ -154,10 +154,13 @@ package Local::RecordingProtocol {
 package Local::IdleDelivery {
   use Sentry::Internal::Base -base;
 
-  has disconnects => 0;
-  has wait        => sub {
-    sub { }
-  };
+  has disconnects => (default => 0);
+  has wait => (
+    is      => 'lazy',
+    default => sub {
+      sub { }
+    }
+  );
 
   sub disconnect ($self) { $self->{disconnects}++; return }
   sub close_idle ($self) {return}
@@ -399,6 +402,7 @@ subtest 'counts an envelope lost whose sending dies in the SDK' => sub {
     http_timeout                => 1,
     transport_compression_level => 0,
     send_client_reports         => 1,
+    sentry_client               => 'sentry.perl/test',
   });
   my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
     worker_socket => $sender,

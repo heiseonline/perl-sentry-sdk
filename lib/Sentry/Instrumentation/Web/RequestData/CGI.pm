@@ -9,7 +9,7 @@ use constant _FORM_CONTENT_TYPE =>
 use constant _JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
 
 # A CGI object, or one of a subclass (CGI::Fast)
-has cgi => undef;
+has 'cgi';
 
 # CGI reads the request from %ENV whenever it is asked, and FastCGI loops
 # may reset %ENV once a request is served, before its root span is sent:

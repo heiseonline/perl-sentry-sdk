@@ -8,7 +8,8 @@ use Sentry::Scope::Context    ();
 use Sentry::SDK               ();
 use Sentry::Transport::Memory ();
 
-has transport => sub { Sentry::Transport::Memory->new };
+has transport =>
+  (is => 'lazy', default => sub { Sentry::Transport::Memory->new });
 
 # The options of start win over those of every init, wherever the
 # application calls it; $Last_given are the options it gave last, to

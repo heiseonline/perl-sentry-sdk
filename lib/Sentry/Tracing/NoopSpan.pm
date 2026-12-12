@@ -16,17 +16,17 @@ use Sentry::Internal::SpanStatus               ();
 Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'warn');
 
 # The recorded span an ignored child stands in for
-has parent => undef;
+has 'parent';
 
 # The discard reason of the client reports (sample_rate, ignored ...),
 # recorded once it ends; undef while tracing is disabled
-has reason => undef;
+has 'reason';
 
 # Of a root: whether its trace passes on a sampling decision (false if it
 # was sampled out here), see to_trace_parent
-has propagated_sampled => undef;
+has 'propagated_sampled';
 
-has _ended => !!0;
+has _ended => (is => 'rw', default => !!0);
 
 sub has_ended ($self)    { return $self->_ended }
 sub ignore    ($self)    {$self}

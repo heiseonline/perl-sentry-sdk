@@ -6,10 +6,10 @@ use Test::More;
 
 # The timeouts, up to a tenth of a second: Sentry::Client passes what is
 # left of its own
-has flushes => sub { [] };
+has flushes => (is => 'lazy', default => sub { [] });
 
 # Called with the events sent so far on each flush
-has on_flush => undef;
+has on_flush => (is => 'rw');
 
 # Errors and messages, in the order sent
 sub events_sent ($self) {

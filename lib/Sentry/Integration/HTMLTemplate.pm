@@ -24,7 +24,7 @@ sub origin ($self) {'auto.template.html_template'}
 # Of templates from text, in HTML::Template's errors
 use constant _FAKE_PATH => '/fake/path/for/non/file/template';
 
-has fix_stacktrace => 1;
+has fix_stacktrace => (default => 1);
 
 # Set while HTML::Template renders a TMPL_LOOP: it renders each row with
 # output() of a template of its own, which must not get a span per row.

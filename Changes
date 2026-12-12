@@ -45,6 +45,15 @@ Revision history for Sentry-SDK
     - Sentry::Integration::HTMLTemplatePro no longer takes fix_stacktrace,
       which did nothing for it: passing it dies like any unknown argument.
 
+    - The accessors of the SDK's objects only read, unless the object is
+      meant to change: Sentry::Transport::Http takes its settings in new
+      only, validated like the options of the same name, and its
+      from_options takes the client's Sentry::Options, as for other
+      transports.
+
+    - get_options: options that turn something on or off hold native
+      booleans; an empty dsn stays an empty string.
+
   Fixes
 
     - Failed requests of non-blocking Mojo::UserAgent and AnyEvent::HTTP

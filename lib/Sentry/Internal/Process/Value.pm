@@ -1,10 +1,11 @@
 package Sentry::Internal::Process::Value;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::Type qw(CODE);
 # Made by Sentry::Internal::Process->per_process, which loads this module
 
-has build  => sub { die 'build is required' };
-has let_go => undef;
+has build  => (required => 1, isa => CODE);
+has let_go => (isa      => CODE);
 
 sub get ($self) {
   Sentry::Internal::Process->detect_fork;

@@ -3,9 +3,12 @@ use Sentry::Internal::Base -base;
 
 use List::Util qw(max min uniq);
 
-has content    => undef;
-has line_count => 5;
-has _lines     => sub ($self) { [split(/\r?\n/, $self->content // '')] };
+has 'content';
+has line_count => (default => 5);
+has _lines => (
+  is      => 'lazy',
+  default => sub ($self) { [split(/\r?\n/, $self->content // '')] }
+);
 
 sub _get_lower_bound ($self, $line) {
   my $lower_bound = max(0, $line - $self->line_count);

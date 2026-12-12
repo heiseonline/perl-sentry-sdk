@@ -6,8 +6,8 @@ use Sentry::Internal::Process ();
 # Released by Sentry::Internal::Transport::Queue, which loads this module
 
 # A forked child must not release the hold of its parent's request
-has owner     => sub { Sentry::Internal::Process->id };
-has _released => 0;
+has owner => (is => 'lazy', default => sub { Sentry::Internal::Process->id });
+has _released => (is => 'rw', default => 0);
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);

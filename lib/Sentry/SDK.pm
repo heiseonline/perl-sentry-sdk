@@ -41,11 +41,10 @@ sub init ($package, $given_options = {}) {
   Sentry::Internal::Logger::logger()
     ->set_debug(Sentry::Env::flag($given_options->{debug}));
 
-  my %given   = Sentry::Options->for_init($given_options)->%*;
-  my $options = Sentry::Options->new({
-    %given,
+  my $options = Sentry::Options->for_init({
+    $given_options->%*,
     _metadata => {
-      ($given{_metadata} // {})->%*,
+      ($given_options->{_metadata} // {})->%*,
       sdk => {
         name     => 'sentry.perl',
         packages => [{ name => 'cpan:Sentry-SDK', version => "$VERSION" }],
@@ -92,7 +91,7 @@ sub init ($package, $given_options = {}) {
 
   # An empty DSN turns the SDK off on purpose
   _report_missing_dsn($options)
-    if !$client && !defined $given{dsn} && !$options->{transport};
+    if !$client && !defined $options->dsn && !$options->transport;
 
   # Events still queued in the previous client would be lost otherwise
   $previous->close;
@@ -144,7 +143,7 @@ sub init ($package, $given_options = {}) {
   sub _held_back ($options) {
     return !!0
       if $options->{transport}
-      || !Sentry::Options->is_test_run($options)
+      || !$options->is_test_run
       || $options->parsed_dsn->is_on_loopback;
     my $logger = Sentry::Internal::Logger::logger();
     if (!$logged && $logger->is_logging) {
@@ -1508,7 +1507,8 @@ L</failed_request_status_codes>, L</failed_request_targets>
 
 L</traces_sample_rate>, L</traces_sampler>, L</before_send_span>,
 L</ignore_spans>, L</trace_health_checks>, L</trace_ignore_status_codes>,
-L</trace_options_requests>, L</functions_to_trace>,
+L</trace_options_requests>, L</template_span_min_duration_ms>,
+L</functions_to_trace>,
 L</"enable_db_query_source, db_query_source_threshold_ms">,
 L</"enable_http_request_source, http_request_source_threshold_ms">,
 L</trace_propagation_targets>, L</propagate_traceparent>, L</org_id>,

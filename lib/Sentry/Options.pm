@@ -17,8 +17,20 @@ use Sentry::Internal::StatusCodes          ();
 use Sentry::Internal::Tracing::IgnoreSpans ();
 use Sentry::Transport                      ();
 use Sys::Hostname                          ();
-use Sentry::Internal::Try                  qw(try_catch);
-use Sentry::Internal::Value qw(described is_finite_number is_fraction);
+use Sentry::Internal::Option               ();
+use Sentry::Internal::Type                 qw(
+  CODE
+  FLAG
+  GZIP_LEVEL
+  NON_NEGATIVE_INTEGER
+  NON_NEGATIVE_NUMBER
+  one_of
+  POSITIVE_INTEGER
+  POSITIVE_NUMBER
+  RATE
+  STRING
+);
+use Sentry::Internal::Value qw(described is_finite_number);
 use Sub::Util               qw(set_subname);
 
 # Unknown options die (with debug) where init was called
@@ -27,139 +39,206 @@ our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
 # Options are validated once at init, which dies on invalid values: a
 # misconfigured SDK must not run on as if configured, and the code reading
 # options runs inside instrumented calls of the application, where it must
-# not die. A validator returns the normalized value or dies with the reason.
-# The validators that get all options given as well
-use constant _WITH_OPTIONS => { enable_logs => 1 };
+# not die.
 
-use constant _CALLBACKS => qw(before_breadcrumb before_send
-  before_send_feedback before_send_log before_send_metric before_send_span
-  traces_sampler);
+# Each option once, with all the SDK knows of it: how it is validated (see
+# Sentry::Internal::Type), its default, whether SENTRY_<NAME> sets it
+# (true, or code parsing the variable's words), whether the transport takes
+# it, and where the reference in Sentry::SDK documents it (topic, and doc
+# for a heading shared with others). The README and the reference are
+# checked against it (xt/author/options-documented.t).
+my @OPTIONS;
+my %OPTION;
 
-my %VALIDATORS = (
-  (map { ($_ => \&_code) } _CALLBACKS),
-  (
-    map { ($_ => \&_flag) }
-      qw(attach_stacktrace auto_session_tracking background_sender
-      capture_failed_requests debug default_integrations enable_backpressure_handling
-      enable_db_query_source enable_http_request_source
-      group_by_context_line
-      include_local_variables
-      include_source_context propagate_traceparent record_sql_params
-      send_client_reports send_default_pii send_in_tests
-      strict_trace_continuation
-      trace_health_checks trace_options_requests trust_incoming_sampling)
-  ),
-  (map { ($_ => \&_string) } qw(dist project_root server_name)),
-  (map { ($_ => \&_strings) } qw(context_tags in_app_include in_app_exclude)),
-  (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
-  batch_flush_interval          => \&_batch_flush_interval,
-  ca_certs                      => \&_readable_file,
-  release                       => \&_release,
-  environment                   => \&_environment,
-  http_timeout                  => \&_positive_number,
-  denylist                      => \&_patterns,
-  disabled_integrations         => \&_integration_classes,
-  dsn                           => \&_dsn,
-  enable_logs                   => \&_logging_integrations,
-  functions_to_trace            => \&_functions,
-  event_scrubber                => \&_event_scrubber,
-  failed_request_status_codes   => \&_status_codes,
-  failed_request_targets        => \&_patterns,
-  ignore_errors                 => \&_patterns,
-  ignore_spans                  => \&_span_patterns,
-  integrations                  => \&_integrations,
-  max_attachment_size           => \&_positive_integer,
-  max_breadcrumbs               => \&_count,
-  max_request_body_size         => \&_body_size,
-  max_value_length              => \&_count,
-  normalize_depth               => \&_count,
-  normalize_max_breadth         => \&_count,
-  org_id                        => \&_org_id,
-  pii_denylist                  => \&_patterns,
-  sample_rate                   => \&_rate,
-  shutdown_timeout              => \&_non_negative_number,
-  source_context_exclude        => \&_patterns,
-  template_span_min_duration_ms => \&_non_negative_number,
-  trace_ignore_status_codes     => \&_status_codes,
-  trace_propagation_targets     => \&_patterns,
-  traces_sample_rate            => \&_rate,
-  transport                     => \&_transport,
-  transport_compression_level   => \&_compression_level,
-  transport_queue_size          => \&_positive_integer,
-  _metadata                     => \&_hash,
-
-  # Spec: telemetry/traces/#dbquerysourcethresholdms
-  db_query_source_threshold_ms => \&_non_negative_number,
-
- # https://develop.sentry.dev/sdk/telemetry/traces/#httprequestsourcethresholdms
-  http_request_source_threshold_ms => \&_non_negative_number,
-);
-
-use constant _BODY_SIZES => qw(none small medium always);
-
-use constant _DEFAULT_BATCH_FLUSH_INTERVAL   => 5;
-use constant _DEFAULT_COMPRESSION_LEVEL      => 6;
-use constant _DEFAULT_DB_QUERY_SOURCE_MS     => 100;
-use constant _DEFAULT_HTTP_REQUEST_SOURCE_MS => 100;
-use constant _DEFAULT_MAX_ATTACHMENT_SIZE    => 20 * 1024 * 1024;
-use constant _DEFAULT_HTTP_TIMEOUT           => 2;
-use constant _DEFAULT_MAX_BREADCRUMBS        => 100;
-use constant _DEFAULT_MAX_VALUE_LENGTH       => 8192;
-use constant _DEFAULT_NORMALIZE_DEPTH        => 10;
-use constant _DEFAULT_NORMALIZE_MAX_BREADTH  => 1000;
-use constant _DEFAULT_SHUTDOWN_TIMEOUT       => 2;
-use constant _DEFAULT_TEMPLATE_SPAN_MIN_MS   => 1;
-use constant _DEFAULT_TRANSPORT_QUEUE_SIZE   => 100;
+use constant _MAX_ATTACHMENT_SIZE => 20 * 1024 * 1024;
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors
-use constant _DEFAULT_FAILED_REQUEST_STATUS_CODES => [[500, 599]];
+use constant _SERVER_ERRORS => (500, 599);
 
-my %DEFAULTS = (
-  attach_stacktrace             => sub {0},
-  auto_session_tracking         => sub {1},
-  capture_failed_requests       => sub {1},
-  batch_flush_interval          => \&_DEFAULT_BATCH_FLUSH_INTERVAL,
-  context_tags                  => sub { [] },
-  default_integrations          => sub {1},
-  enable_db_query_source        => sub {1},
-  enable_http_request_source    => sub {1},
-  environment                   => sub {'production'},
-  group_by_context_line         => sub {1},
-  http_timeout                  => \&_DEFAULT_HTTP_TIMEOUT,
-  include_local_variables       => sub {1},
-  include_source_context        => sub {1},
-  enable_logs                   => sub { [] },
-  failed_request_status_codes   => \&_DEFAULT_FAILED_REQUEST_STATUS_CODES,
-  max_attachment_size           => \&_DEFAULT_MAX_ATTACHMENT_SIZE,
-  ignore_errors                 => sub { [] },
-  ignore_spans                  => sub { [] },
-  max_breadcrumbs               => \&_DEFAULT_MAX_BREADCRUMBS,
-  max_value_length              => \&_DEFAULT_MAX_VALUE_LENGTH,
-  normalize_depth               => \&_DEFAULT_NORMALIZE_DEPTH,
-  normalize_max_breadth         => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
-  project_root                  => sub { Cwd::getcwd() },
-  propagate_traceparent         => sub {0},
-  sample_rate                   => sub {1},
-  send_client_reports           => sub {1},
-  shutdown_timeout              => \&_DEFAULT_SHUTDOWN_TIMEOUT,
-  server_name                   => \&_hostname,
-  template_span_min_duration_ms => \&_DEFAULT_TEMPLATE_SPAN_MIN_MS,
-  trace_health_checks           => sub {0},
-  trace_ignore_status_codes     => sub { [] },
-  trace_options_requests        => sub {0},
-  transport_compression_level   => \&_DEFAULT_COMPRESSION_LEVEL,
-  transport_queue_size          => \&_DEFAULT_TRANSPORT_QUEUE_SIZE,
-  trust_incoming_sampling       => sub {1},
+sub _declare ($topic, @declarations) {
+  while (my ($name, $declaration) = splice @declarations, 0, 2) {
+    my $option = Sentry::Internal::Option->new(
+      name => $name,
+      ($topic ? (topic => $topic) : ()), $declaration->%*
+    );
+    die "The option $name is declared twice\n" if $OPTION{$name};
+    push @OPTIONS, $option;
+    $OPTION{$name} = $option;
+  }
+  return;
+}
 
-  # Spec: telemetry/traces/#dbquerysourcethresholdms,
-  # telemetry/traces/backpressure/#configuration
-  db_query_source_threshold_ms => \&_DEFAULT_DB_QUERY_SOURCE_MS,
-  enable_backpressure_handling => sub {1},
+_declare(
+  'Basics',
+  dsn         => { validator => \&_dsn,     env => !!1 },
+  release     => { validator => \&_release, env => !!1 },
+  environment =>
+    { validator => \&_environment, env => !!1, default => 'production' },
+  dist        => { validator => STRING, env => !!1 },
+  server_name => { validator => STRING, env => !!1, default => \&_hostname },
+
+  # SENTRY_DEBUG is the logger's, which takes contexts, too
+  debug                 => { validator => FLAG },
+  auto_session_tracking => { validator => FLAG, default => !!1 },
+  send_in_tests => { validator => FLAG, env => !!1, env_parser => \&_env_flag },
+);
+
+_declare(
+  'Errors',
+  sample_rate       => { validator => RATE,        env => !!1, default => 1 },
+  before_send       => { validator => CODE,        callback => !!1 },
+  ignore_errors     => { validator => \&_patterns, default  => sub { [] } },
+  attach_stacktrace => { validator => FLAG,        default  => !!0 },
+  include_source_context  => { validator => FLAG, default => !!1 },
+  source_context_exclude  => { validator => \&_patterns },
+  group_by_context_line   => { validator => FLAG, default => !!1 },
+  include_local_variables => { validator => FLAG, default => !!1 },
+  project_root   => { validator => STRING, default => sub { Cwd::getcwd() } },
+  in_app_include =>
+    { validator => \&_strings, doc => 'in_app_include, in_app_exclude' },
+  in_app_exclude =>
+    { validator => \&_strings, doc => 'in_app_include, in_app_exclude' },
+  before_breadcrumb => { validator => CODE, callback => !!1 },
+  max_breadcrumbs   =>
+    { validator => NON_NEGATIVE_INTEGER, env => !!1, default => 100 },
+  max_attachment_size =>
+    { validator => POSITIVE_INTEGER, default => _MAX_ATTACHMENT_SIZE },
+  capture_failed_requests => { validator => FLAG, default => !!1 },
+
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors
+  failed_request_status_codes => {
+    validator => \&_status_codes,
+    default   => sub { [[_SERVER_ERRORS]] }
+  },
+  failed_request_targets => { validator => \&_patterns },
+);
+
+_declare(
+  'Tracing',
+  traces_sample_rate => { validator => RATE, env      => !!1 },
+  traces_sampler     => { validator => CODE, callback => !!1 },
+  before_send_span   => { validator => CODE, callback => !!1 },
+  ignore_spans => { validator => \&_span_patterns, default => sub { [] } },
+  trace_health_checks       => { validator => FLAG, default => !!0 },
+  trace_ignore_status_codes =>
+    { validator => \&_status_codes, default => sub { [] } },
+  trace_options_requests        => { validator => FLAG, default => !!0 },
+  template_span_min_duration_ms =>
+    { validator => NON_NEGATIVE_NUMBER, default => 1 },
+  functions_to_trace => { validator => \&_functions },
+
+  # https://develop.sentry.dev/sdk/telemetry/traces/#dbquerysourcethresholdms
+  enable_db_query_source => {
+    validator => FLAG,
+    default   => !!1,
+    doc       => 'enable_db_query_source, db_query_source_threshold_ms'
+  },
+  db_query_source_threshold_ms => {
+    validator => NON_NEGATIVE_NUMBER,
+    default   => 100,
+    doc       => 'enable_db_query_source, db_query_source_threshold_ms'
+  },
 
   # https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource:
   # the same threshold as for database queries
-  http_request_source_threshold_ms => \&_DEFAULT_HTTP_REQUEST_SOURCE_MS,
+  enable_http_request_source => {
+    validator => FLAG,
+    default   => !!1,
+    doc       => 'enable_http_request_source, http_request_source_threshold_ms'
+  },
+  http_request_source_threshold_ms => {
+    validator => NON_NEGATIVE_NUMBER,
+    default   => 100,
+    doc       => 'enable_http_request_source, http_request_source_threshold_ms'
+  },
+  trace_propagation_targets => { validator => \&_patterns },
+  propagate_traceparent     => { validator => FLAG, default => !!0 },
+  org_id                    => { validator => \&_org_id },
+  strict_trace_continuation => { validator => FLAG },
+  trust_incoming_sampling   => { validator => FLAG, default => !!1 },
+
+  # https://develop.sentry.dev/sdk/telemetry/traces/backpressure/#configuration
+  enable_backpressure_handling => { validator => FLAG, default => !!1 },
 );
+
+_declare(
+  'Logs and metrics',
+  enable_logs => {
+    validator    => \&_logging_integrations,
+    with_options => !!1,
+    env          => !!1,
+    env_parser   => \&_env_logging_integrations,
+    default      => sub { [] }
+  },
+  before_send_log      => { validator => CODE, callback => !!1 },
+  before_send_metric   => { validator => CODE, callback => !!1 },
+  batch_flush_interval =>
+    { validator => \&_batch_flush_interval, default => 5, transport => !!1 },
+  context_tags => { validator => \&_strings, default => sub { [] } },
+);
+
+_declare('User feedback',
+  before_send_feedback => { validator => CODE, callback => !!1 });
+
+_declare(
+  'Privacy',
+  send_default_pii =>
+    { validator => FLAG, env => !!1, env_parser => \&_env_flag },
+  denylist              => { validator => \&_patterns },
+  pii_denylist          => { validator => \&_patterns },
+  event_scrubber        => { validator => \&_event_scrubber },
+  max_request_body_size =>
+    { validator => one_of(qw(none small medium always)) },
+  record_sql_params => { validator => FLAG },
+);
+
+_declare(
+  'Limits of event data',
+  max_value_length => { validator => NON_NEGATIVE_INTEGER, default => 8192 },
+  normalize_depth  => {
+    validator => NON_NEGATIVE_INTEGER,
+    default   => 10,
+    doc       => 'normalize_depth and normalize_max_breadth'
+  },
+  normalize_max_breadth => {
+    validator => NON_NEGATIVE_INTEGER,
+    default   => 1000,
+    doc       => 'normalize_depth and normalize_max_breadth'
+  },
+);
+
+_declare(
+  'Integrations',
+  integrations          => { validator => \&_integrations },
+  default_integrations  => { validator => FLAG, default => !!1 },
+  disabled_integrations => { validator => \&_integration_classes },
+);
+
+_declare(
+  'Sending',
+  transport         => { validator => \&_transport },
+  background_sender => { validator => FLAG, transport => !!1 },
+  http_timeout      =>
+    { validator => POSITIVE_NUMBER, default => 2, transport => !!1 },
+  shutdown_timeout =>
+    { validator => NON_NEGATIVE_NUMBER, default => 2, transport => !!1 },
+  transport_queue_size =>
+    { validator => POSITIVE_INTEGER, default => 100, transport => !!1 },
+
+  # gzip's levels; 0 means no compression
+  transport_compression_level =>
+    { validator => GZIP_LEVEL, default => 6, transport => !!1 },
+  send_client_reports =>
+    { validator => FLAG, default => !!1, transport => !!1 },
+  http_proxy =>
+    { validator => STRING, transport => !!1, doc => 'http_proxy, https_proxy' },
+  https_proxy =>
+    { validator => STRING, transport => !!1, doc => 'http_proxy, https_proxy' },
+  ca_certs => { validator => \&_readable_file, transport => !!1 },
+);
+
+# The SDK's own: the sdk metadata init sets
+_declare(undef, _metadata => { validator => \&_hash });
 
 # The validated options with defaults, every known option present (undef
 # if unset). Read-only through and through: they are shared by all code of
@@ -167,14 +246,19 @@ my %DEFAULTS = (
 # misspelled name in the SDK dies instead of reading undef.
 sub new ($class, $given = {}) {
   my (%options, @invalid);
-  for my $name (sort keys %VALIDATORS) {
-    my ($value, $error) = _validated($name, $given->{$name}, $given);
-    push @invalid, join '', "Invalid option $name, ",
-      described($given->{$name}), ": $error"
-      if defined $error;
-    $options{$name} = _frozen($value // scalar _default($name));
+  for my $option (@OPTIONS) {
+    my $name  = $option->name;
+    my $value = $given->{$name};
+    if (defined $value) {
+      my $result = $option->parse($value, $given);
+      push @invalid,
+        "Invalid option $name, " . described($value) . ': ' . $result->detail
+        if !$result->is_ok;
+      $value = $result->value_or(sub (@) {undef});
+    }
+    $options{$name} = _frozen($value // $option->default_value);
   }
-  Carp::croak(join "\n", @invalid) if @invalid;
+  Carp::croak(join "\n", sort @invalid) if @invalid;
   _report_unknown($given, $options{debug});
 
   my $self = bless \%options, ref $class || $class;
@@ -183,14 +267,24 @@ sub new ($class, $given = {}) {
 }
 
 # Read accessors of the options, e.g. $options->traces_sample_rate for
-# traces_sampler or hooks: a misspelled name dies where it is called. Made
-# from the validators, so there is one for each option and no other.
-for my $name (grep { !/\A_/ } keys %VALIDATORS) {
+# traces_sampler or hooks: a misspelled name dies where it is called. One
+# for each option and no other.
+for my $name (map { $_->name } grep { !$_->is_internal } @OPTIONS) {
   die "The option $name would replace a method of Sentry::Options\n"
     if __PACKAGE__->can($name);
   no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
   *{$name}
     = set_subname(__PACKAGE__ . "::$name", sub ($self) { $self->{$name} });
+}
+
+# The declarations (Sentry::Internal::Option), in the order of the
+# reference
+sub declarations ($package) {
+  return @OPTIONS;
+}
+
+sub declaration ($package, $name) {
+  return $OPTION{$name} // Carp::croak("No option $name");
 }
 
 # A read-only copy of the lists and hashes in $value, so that the caller's
@@ -211,13 +305,8 @@ sub _frozen ($value) {
   return $value;
 }
 
-sub _default ($name) {
-  my $default = $DEFAULTS{$name};
-  return $default && $default->();
-}
-
 sub callback_names ($package) {
-  return _CALLBACKS;
+  return map { $_->name } grep { $_->callback } @OPTIONS;
 }
 
 # A library loaded in production must not die: a misspelled option is
@@ -231,7 +320,7 @@ sub callback_names ($package) {
   );
 
   sub _report_unknown ($given, $debug) {
-    my @unknown = sort grep { !exists $VALIDATORS{$_} } keys $given->%*;
+    my @unknown = sort grep { !$OPTION{$_} } keys $given->%*;
     Carp::croak("Unknown option @{[ join q{, }, @unknown ]}")
       if $debug && @unknown;
     logger->warn("Ignoring unknown option $_")
@@ -240,49 +329,33 @@ sub callback_names ($package) {
   }
 }
 
-# The normalized value (undef if unset), and the reason if it is invalid
-# $given: all options given, for validators that check a value against
-# others (_WITH_OPTIONS)
-sub _validated ($name, $value, $given = {}) {
-  return undef if !defined $value;
-  return try_catch(
-    sub {
-      scalar $VALIDATORS{$name}
-        ->($value, _WITH_OPTIONS->{$name} ? $given : ());
-    },
-    sub ($error) { (undef, $error =~ s/\n\z//r) }
-  );
+# The values of the SENTRY_* environment variables of options not given,
+# and a message for each one that is invalid
+sub _from_env ($given) {
+  my (%values, @invalid);
+  for my $option (grep { $_->env } @OPTIONS) {
+    my $name = $option->name;
+    next if defined $given->{$name};
+    my $result = $option->from_env($given) // next;
+    my $valid
+      = $result->is_ok ? $option->parse($result->value, $given) : $result;
+    push @invalid,
+        'Invalid '
+      . $option->variable . " '"
+      . Sentry::Env::get($option->variable) . "': "
+      . $valid->detail
+      if !$valid->is_ok;
+    $values{$name} = $result->value if $result->is_ok;
+  }
+  return (\%values, @invalid);
 }
-
-# Options the SDK reads from SENTRY_* environment variables if not given:
-# those of the spec (debug is read by Sentry::Internal::Logger) and what a
-# deployment sets per host or build. Invalid values die in for_init.
-# Spec: foundations/client/configuration/#environment-variables
-use constant _ENV_OPTIONS => qw(dist dsn enable_logs environment
-  max_breadcrumbs release sample_rate send_default_pii send_in_tests
-  server_name traces_sample_rate);
-
-my %ENV_PARSERS = (
-  enable_logs      => \&_env_logging_integrations,
-  send_default_pii => \&_env_flag,
-  send_in_tests    => \&_env_flag,
-);
 
 # A copy of the options with values from the environment for missing ones.
 # Invalid values are left out quietly: this also runs where nothing is
 # initialized (comparing options, before init); init reports them.
 sub with_env ($package, $options) {
-  my %options = $options->%*;
-  for my $name (_ENV_OPTIONS) {
-    next if defined $options{$name};
-    my $value = Sentry::Env::get('SENTRY_' . uc $name) // next;
-    my $parse = $ENV_PARSERS{$name};
-    $options{$name}
-      = $parse
-      ? try_catch(sub { $parse->($value, $options) }, sub ($) {undef})
-      : $value;
-  }
-  return \%options;
+  my ($from_env) = _from_env($options);
+  return { $options->%*, $from_env->%* };
 }
 
 # The options of an init: those given, those from the environment, and the
@@ -292,24 +365,14 @@ sub with_env ($package, $options) {
 # The spec says nothing of invalid values of environment variables
 # (https://develop.sentry.dev/sdk/foundations/client/configuration/#environment-variables):
 # they die like invalid options, unless an option given takes precedence.
-sub for_init ($package, $given) {
-  my @invalid;
-  for my $name (_ENV_OPTIONS) {
-    next if defined $given->{$name};
-    my $variable = 'SENTRY_' . uc $name;
-    my $value    = Sentry::Env::get($variable) // next;
-    my $parse    = $ENV_PARSERS{$name}         // sub ($value, $) {$value};
-    my (undef, $error)
-      = try_catch(sub { _validated($name, $parse->($value, $given), $given) },
-        sub ($error) { (undef, $error =~ s/\n\z//r) });
-    push @invalid, "Invalid $variable '$value': $error" if defined $error;
-  }
-  Carp::croak(join "\n", @invalid) if @invalid;
-  my $options = $package->with_env($given);
-  $options->{release}
+sub for_init ($class, $given) {
+  my ($from_env, @invalid) = _from_env($given);
+  Carp::croak(join "\n", sort @invalid) if @invalid;
+  my %options = ($given->%*, $from_env->%*);
+  $options{release}
     //= Sentry::Internal::Release->detect($given->{project_root})
-    if !$package->is_test_run($options);
-  return $options;
+    if !_is_test_run($options{send_in_tests});
+  return $class->new(\%options);
 }
 
 # Words other than the flag words are no flag: whether personal data or
@@ -326,23 +389,28 @@ sub _env_logging_integrations ($value, $given) {
 }
 
 # Spec: telemetry/traces/#sdk-configuration
-sub is_tracing_enabled ($package, $options) {
-  return defined $options->{traces_sample_rate}
-    || defined $options->{traces_sampler};
+sub is_tracing_enabled ($self) {
+  return defined $self->{traces_sample_rate} || defined $self->{traces_sampler};
 }
 
 # Under a test harness (prove and yath set HARNESS_ACTIVE) the SDK does not
 # act as deployed, unless the application asks for it with send_in_tests
-sub is_test_run ($package, $options) {
-  return
-    defined Sentry::Env::get('HARNESS_ACTIVE')
-    && !Sentry::Env::flag($options->{send_in_tests});
+sub is_test_run ($self) {
+  return _is_test_run($self->{send_in_tests});
 }
 
-# For code that runs without an initialized client
+sub _is_test_run ($send_in_tests) {
+  return
+    defined Sentry::Env::get('HARNESS_ACTIVE')
+    && !Sentry::Env::flag($send_in_tests);
+}
+
+# The default of an option, for code that runs without an initialized
+# client
 sub default ($package, $name) {
-  my $default = $DEFAULTS{$name} or die "No default for option $name";
-  return $default->();
+  my $option = $package->declaration($name);
+  Carp::croak("No default for option $name") if !defined $option->default;
+  return $option->default_value;
 }
 
 # The DSN option as Sentry::DSN, undef without one. Kept beside the
@@ -360,21 +428,28 @@ sub sdk_metadata ($self) {
   return $metadata && exists $metadata->{sdk} ? $metadata->{sdk} : undef;
 }
 
+# The class of the transport, which creates it from the options unless
+# the option is a transport already. Loaded: the HTTP transport, the
+# default, takes its options' declarations from this module.
+sub transport_class ($self) {
+  my $transport = $self->{transport};
+  return blessed $transport // $transport if defined $transport;
+  require Sentry::Transport::Http;
+  return 'Sentry::Transport::Http';
+}
+
+# What the transport takes of the options set: those declared with
+# transport, named alike (see Sentry::Transport::Http)
+sub transport_settings ($self) {
+  return
+    map  { ($_ => $self->{$_}) }
+    grep { defined $self->{$_} }
+    map  { $_->name } grep { $_->transport } @OPTIONS;
+}
+
 # hostname() dies if it finds no name, which must not break init
 sub _hostname () {
   return eval { Sys::Hostname::hostname() };
-}
-
-sub _code ($value) {
-  die "not a code reference\n" unless ref $value eq 'CODE';
-  return $value;
-}
-
-# Also JSON booleans from configuration files and flag words, as in the
-# environment
-sub _flag ($value) {
-  return Sentry::Env::flag($value)
-    // die "not a boolean or flag (${\ Sentry::Env::FLAG_WORDS })\n";
 }
 
 # The logging integrations whose messages become Sentry logs (see
@@ -415,16 +490,6 @@ sub _own_logging_integrations ($given) {
     $integrations->@*;
 }
 
-sub _rate ($value) {
-  die "not a number between 0 and 1\n" if !is_fraction($value);
-  return 0+ $value;
-}
-
-sub _positive_number ($value) {
-  die "not a positive number\n" if !(is_finite_number($value) && $value > 0);
-  return 0+ $value;
-}
-
 # https://develop.sentry.dev/sdk/foundations/processing/batch-processor/:
 # longer than 30 seconds troubles the backend's span buffer
 use constant _MAX_BATCH_FLUSH_INTERVAL => 30;
@@ -438,36 +503,9 @@ sub _batch_flush_interval ($value) {
   return 0+ $value;
 }
 
-# gzip's levels; 0 means no compression
-sub _compression_level ($value) {
-  die "not an integer from 0 to 9\n" if ref $value || $value !~ /\A[0-9]\z/;
-  return 0+ $value;
-}
-
-sub _non_negative_number ($value) {
-  die "not a non-negative number\n"
-    if !(is_finite_number($value) && $value >= 0);
-  return 0+ $value;
-}
-
-sub _positive_integer ($value) {
-  die "not a positive integer\n" if ref $value || $value !~ /\A[1-9][0-9]*\z/;
-  return 0+ $value;
-}
-
-sub _count ($value) {
-  die "not a non-negative integer\n" unless $value =~ /\A[0-9]+\z/;
-  return 0+ $value;
-}
-
-sub _string ($value) {
-  die "not a string\n" if ref $value;
-  return $value;
-}
-
 # Empty: none, and none detected either (see for_init)
 sub _release ($value) {
-  my $release = _string($value);
+  my $release = STRING->($value);
   return undef if !length $release;
   return parse_release($release)->value_or(
     sub ($reason, $) {
@@ -477,7 +515,7 @@ sub _release ($value) {
 }
 
 sub _environment ($value) {
-  return parse_environment(_string($value))->value_or(
+  return parse_environment(STRING->($value))->value_or(
     sub ($reason, $) {
       die "not an environment Sentry takes: $reason\n";
     }
@@ -524,10 +562,10 @@ sub _status_codes ($value) {
   return Sentry::Internal::StatusCodes->parse($value)->codes;
 }
 
-# An empty DSN turns the SDK off on purpose
+# An empty DSN turns the SDK off on purpose: kept, unlike none at all
 sub _dsn ($value) {
-  return undef if !ref $value && $value eq '';
-  Sentry::DSN->parse(_string($value))->value_or(
+  return $value if !ref $value && $value eq '';
+  Sentry::DSN->parse(STRING->($value))->value_or(
     sub ($reason, $) {
       die "not a DSN (https://<key>\@<host>/<project id>): $reason\n";
     }
@@ -540,12 +578,6 @@ sub _event_scrubber ($value) {
   return 0 if !$value;
   die "not an object with an event method\n"
     if !blessed $value || !$value->can('event');
-  return $value;
-}
-
-sub _body_size ($value) {
-  die 'not one of ' . join(', ', _BODY_SIZES) . "\n"
-    if ref $value || !any { $_ eq $value } _BODY_SIZES;
   return $value;
 }
 
@@ -651,9 +683,27 @@ The object is also a hash reference holding every option, C<undef> if
 unset. It is immutable, the lists and hashes in it included (copies of
 those given): changing a value dies, and so does reading an option that
 does not exist, so a misspelled name is noticed instead of reading as
-unset. A client keeps
-its options for its lifetime; L<Sentry::SDK/"init"> creates a new client
-for others.
+unset. Options that turn something on or off hold native booleans
+(C<!!1>, C<!!0>), whatever form they were given in. A client keeps its
+options for its lifetime; L<Sentry::SDK/"init"> creates a new client for
+others.
+
+=head1 METHODS
+
+=head2 is_tracing_enabled
+
+Whether L<Sentry::SDK/"traces_sample_rate"> or
+L<Sentry::SDK/"traces_sampler"> is set.
+
+=head2 is_test_run
+
+Whether the process runs under a test harness (C<HARNESS_ACTIVE>) and the
+options do not ask to send all the same (L<Sentry::SDK/"send_in_tests">).
+
+=head2 parsed_dsn
+
+The C<dsn> option as L<Sentry::DSN>, C<undef> without one. The option
+itself stays the string the application gave, an empty one too.
 
 =head1 INTERNAL METHODS
 
@@ -673,27 +723,31 @@ process and name), or dies with the option C<debug>.
 
   my $options = Sentry::Options->for_init(\%given);
 
-The options given to L<Sentry::SDK/"init"> with the C<SENTRY_*>
-environment variables applied for those not given; dies on invalid values
-of the variables it applies, e.g. C<Invalid SENTRY_TRACES_SAMPLE_RATE
-'often': not a number between 0 and 1>.
+The options of L<Sentry::SDK/"init">: those given, with the C<SENTRY_*>
+environment variables applied for those not given and the release
+detected (see L<Sentry::SDK/"release">). Dies on invalid values of the
+variables it applies, e.g. C<Invalid SENTRY_TRACES_SAMPLE_RATE 'often':
+not a number between 0 and 1>, and of the options.
 
-=head2 parsed_dsn
+=head2 declarations, declaration
 
-The C<dsn> option as L<Sentry::DSN>, C<undef> without one. The option
-itself stays the string the application gave.
+  my @declarations = Sentry::Options->declarations;
+  my $declaration  = Sentry::Options->declaration('sample_rate');
+
+What the SDK knows of each option (C<Sentry::Internal::Option>): its
+validator, default, environment variable, whether the transport takes it
+and where the reference documents it, in the order of the reference.
 
 =head2 sdk_metadata
 
 The C<sdk> of events and envelopes (name, version, packages), C<undef> if
 not set.
 
-=head2 is_test_run
+=head2 transport_class, transport_settings
 
-  my $is_test_run = Sentry::Options->is_test_run(\%options);
-
-Whether the process runs under a test harness (C<HARNESS_ACTIVE>) and the
-options do not ask to send all the same (L<Sentry::SDK/"send_in_tests">).
+The class of the transport (L<Sentry::Transport::Http> unless the option
+C<transport> names another or is one), and the options it takes, as
+pairs for its constructor.
 
 =head2 callback_names, default, with_env
 

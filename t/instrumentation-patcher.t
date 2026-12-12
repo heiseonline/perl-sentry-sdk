@@ -21,7 +21,7 @@ use Sentry::Internal::Process    ();
   package My::Counter;
   use Sentry::Internal::Base -base;
 
-  has count => 0;
+  has count => (is => 'rw', default => 0);
 
   sub increment ($self, $by = 1) {
     $self->count($self->count + $by);

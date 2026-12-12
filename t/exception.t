@@ -46,7 +46,8 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
 
   package My::Chained;
   use Sentry::Internal::Base -base;
-  has [qw(message cause)];
+  has 'message';
+  has cause => (is => 'rw');
 
   package My::Previous;
   use Sentry::Internal::Base -base;

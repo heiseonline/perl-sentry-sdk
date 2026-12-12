@@ -12,10 +12,12 @@ our @EXPORT_OK = qw(logger);
 use constant _REPEAT_INTERVAL => 60;
 use constant _PRUNE_THRESHOLD => 100;
 
-has context => 'Sentry';
-has active_contexts =>
-  sub { _contexts_from_env(Sentry::Env::get('SENTRY_DEBUG')) };
-has _last_reported => sub { {} };    # line => epoch
+has context => (default => 'Sentry');
+has active_contexts => (
+  is      => 'rw',
+  default => sub { _contexts_from_env(Sentry::Env::get('SENTRY_DEBUG')) }
+);
+has _last_reported => (is => 'lazy', default => sub { {} });    # line => epoch
 
 # SENTRY_DEBUG=1 (or another flag word, see Sentry::Env) enables all
 # contexts, SENTRY_DEBUG=Tracing,Sentry::Transport::* only matching ones.

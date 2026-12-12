@@ -17,6 +17,7 @@ use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Deadline;
 use Sentry::SDK;
 use Sentry::Test::Clock;
+use Sentry::Options;
 use Sentry::Transport::Http;
 use Sentry::Internal::Transport::Response;
 use Sentry::Internal::DataCategory;
@@ -146,46 +147,52 @@ describe 'Sentry::Transport::Http' => sub {
   };
 
   it 'takes proxies and certificates from the options' => sub {
-    my $connection = Sentry::Transport::Http->from_options({
-      dsn         => 'https://key@sentry.example.com/1',
-      http_proxy  => '',
-      https_proxy => 'http://proxy.example.com:3128',
-      ca_certs    => '/ca.pem',
-    })->delivery->connection;
+    my $connection = Sentry::Transport::Http->from_options(
+      Sentry::Options->new({
+        dsn         => 'https://key@sentry.example.com/1',
+        http_proxy  => '',
+        https_proxy => 'http://proxy.example.com:3128',
+        ca_certs    => __FILE__,
+      })
+    )->delivery->connection;
 
     is_deeply [map { $connection->$_ }
         qw(url http_proxy https_proxy ca_certs proxy)],
       [
         'https://sentry.example.com/api/1', '',
-        'http://proxy.example.com:3128',    '/ca.pem',
+        'http://proxy.example.com:3128',    __FILE__,
         'http://proxy.example.com:3128'
       ];
   };
 
   it 'limits blocking requests to http_timeout' => sub {
     is_deeply [
-      map { Sentry::Transport::Http->from_options($_)->delivery->timeout }
-        { dsn => 'https://key@sentry.example.com/1' },
+      map {
+        Sentry::Transport::Http->from_options(Sentry::Options->new($_))
+          ->delivery->timeout
+      } { dsn => 'https://key@sentry.example.com/1' },
       { dsn => 'https://key@sentry.example.com/1', http_timeout => 0.5 }
       ],
       [2, 0.5];
   };
 
   it 'takes the transport options' => sub {
-    my $transport = Sentry::Transport::Http->from_options({
-      dsn                         => 'https://key@sentry.example.com/1',
-      http_timeout                => 0.5,
-      transport_compression_level => 1,
-      send_client_reports         => 0,
-      transport_queue_size        => 3,
-    });
+    my $transport = Sentry::Transport::Http->from_options(
+      Sentry::Options->new({
+        dsn                         => 'https://key@sentry.example.com/1',
+        http_timeout                => 0.5,
+        transport_compression_level => 1,
+        send_client_reports         => 0,
+        transport_queue_size        => 3,
+      })
+    );
 
     is_deeply [
       map { $transport->$_ }
         qw(http_timeout transport_compression_level send_client_reports
         transport_queue_size)
       ],
-      [0.5, 1, 0, 3];
+      [0.5, 1, !!0, 3];
   };
 
   it 'has the defaults of the options' => sub {
@@ -200,7 +207,7 @@ describe 'Sentry::Transport::Http' => sub {
       {
         http_timeout                => 2,
         transport_compression_level => 6,
-        send_client_reports         => 1,
+        send_client_reports         => !!1,
         transport_queue_size        => 100,
         shutdown_timeout            => 2,
         batch_flush_interval        => 5,
@@ -1049,9 +1056,9 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'drops envelopes beyond transport_queue_size and counts them' => sub {
-      $transport->transport_queue_size(2);
-      my $hold   = Sentry::Internal::Transport::Queue->hold;
-      my $stderr = stderr_of { send_event($transport, {}) for 1 .. 3 };
+      my $transport = transport_with($http, transport_queue_size => 2);
+      my $hold      = Sentry::Internal::Transport::Queue->hold;
+      my $stderr    = stderr_of { send_event($transport, {}) for 1 .. 3 };
       $hold->release;
 
       is_deeply [

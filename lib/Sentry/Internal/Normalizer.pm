@@ -9,23 +9,29 @@ use Sentry::Options        ();
 use Sentry::Internal::Text qw(truncate);
 use Sentry::Internal::Try  qw(try_catch);
 
-has depth       => sub { Sentry::Options->default('normalize_depth') };
-has max_breadth => sub { Sentry::Options->default('normalize_max_breadth') };
-has max_value_length => sub { Sentry::Options->default('max_value_length') };
+has depth =>
+  (is => 'rw', default => sub { Sentry::Options->default('normalize_depth') });
+has max_breadth => (
+  is      => 'rw',
+  default => sub { Sentry::Options->default('normalize_max_breadth') }
+);
+has max_value_length =>
+  (is => 'rw', default => sub { Sentry::Options->default('max_value_length') });
 
 # For data the application did not hand over, e.g. the variables of a
 # frame, which normalizing must neither change nor spend much time on: the
 # values visited are limited to this many, and neither TO_JSON (which may
 # build big structures) nor tied containers (whose methods may do I/O) are
 # called. Unlimited if undef.
-has max_nodes => undef;
+has 'max_nodes';
 
 # The values visited by all calls of normalize, e.g. for the parts of an
 # event: shared references (a list holding the same list 1000 times, each
 # holding...) would otherwise expand exponentially within depth and
 # breadth. Beyond it, lists and hashes are left out. Unlimited if undef.
-has node_budget  => undef;
-has _budget_left => sub ($self) { \(my $left = $self->node_budget) };
+has 'node_budget';
+has _budget_left =>
+  (is => 'lazy', default => sub ($self) { \(my $left = $self->node_budget) });
 
 # Values of the data of an event: even a value per few bytes is beyond the
 # 1 MB of an event that Relay accepts

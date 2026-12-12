@@ -46,7 +46,7 @@ my $Before_request;
 # Of applications that route requests themselves: returns the route of the
 # request (e.g. '/articles/:id'), or undef. Called as the request begins:
 # before its span starts unless a server integration started it.
-has route => undef;
+has 'route';
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);

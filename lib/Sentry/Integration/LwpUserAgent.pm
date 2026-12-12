@@ -29,8 +29,11 @@ sub install ($self) {
         if $http->is_to_sentry($request->uri,
           sub ($name) { $request->header($name) });
 
+      # One the SDK does not record (e.g. without method) is left to LWP
       my $recorded
-        = $http->request($request->method, $request->uri->as_string);
+        = Sentry::Instrumentation::guarded(
+          sub { $http->request($request->method, $request->uri->as_string) })
+        or return $orig->($ua, $request, @args);
       return $http->in_span(
         sub { $recorded->span_context },
         sub ($span) {

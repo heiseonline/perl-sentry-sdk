@@ -51,11 +51,11 @@ use Sentry::Internal::Process             ();
   package Local::GivenData;
   use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
-  has method       => 'GET';
-  has url          => 'https://example.com/';
-  has headers      => sub { {} };
-  has query_params => sub { {} };
-  has env          => sub { {} };
+  has method       => (default => 'GET');
+  has url          => (default => 'https://example.com/');
+  has headers      => (is      => 'lazy', default => sub { {} });
+  has query_params => (is      => 'lazy', default => sub { {} });
+  has env          => (is      => 'lazy', default => sub { {} });
 }
 
 my $transport;

@@ -18,7 +18,7 @@ use constant _SPAN_HEADERS => {
 
 # Cookie name the scrubber must treat as credential (e.g. the session
 # cookie of a framework, whatever the application calls it)
-has session_cookie => undef;
+has session_cookie => (is => 'rw');
 
 # Of errors: collecting parses and scrubs the body. Most requests send no
 # error, so it happens on demand, once. A failure costs the request data,

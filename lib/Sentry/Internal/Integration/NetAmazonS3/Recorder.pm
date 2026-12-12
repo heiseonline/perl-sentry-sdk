@@ -4,8 +4,8 @@ use Sentry::Internal::Base -base;
 # Between Net::Amazon::S3 and its error handler, which may croak or confess
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-has handler     => undef;
-has on_response => undef;
+has 'handler';
+has 'on_response';
 
 # What Net::Amazon::S3 asks of its error handlers
 sub handle_error ($self, $response, @args) {

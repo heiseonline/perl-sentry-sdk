@@ -19,7 +19,9 @@ use Mojo::Server::Prefork;
 use Mojo::Server::PSGI;
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::Internal::Runtime;
+use Sentry::DSN;
 use Sentry::SDK;
+use Sentry::Transport::Http;
 use Sentry::Internal::Tracing::PropagationContext;
 use Sentry::Tracing::Span;
 use Sentry::Transport::Memory;
@@ -46,6 +48,7 @@ my $slow_started;
         dsn =>
           'https://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
         traces_sample_rate => 1,
+        transport          => $MyApp::TRANSPORT,
       }
     );
 
@@ -417,7 +420,7 @@ my $adds_breadcrumb = [
 package Local::RecordingLoop {
   use Sentry::Internal::Base -base;
 
-  has timers => sub { [] };
+  has timers => (is => 'lazy', default => sub { [] });
 
   sub timer ($self, $after, $cb) {
     push $self->timers->@*, [$after, $cb];
@@ -432,13 +435,16 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   before each => sub {
     $http = Mock::Sentry::Delivery->new;
 
-    # The client of the application, set up before any request records
-    # something (e.g. a client report): a transport fixes its deliveries
-    # with its first use
+    # The transport of the application's client, posting to $http
+    local $MyApp::TRANSPORT = Sentry::Transport::Http->new(
+      dsn => Sentry::DSN->parse(
+        'https://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2')
+        ->value,
+      delivery          => $http,
+      loop_delivery     => $http->loop,
+      background_sender => 0,
+    );
     $t = Test::Mojo->new('MyApp');
-    Sentry::SDK->get_client->transport->delivery($http)
-      ->loop_delivery($http->loop)
-      ->background_sender(0);
   };
 
   it 'initializes the SDK when it is registered' => sub {

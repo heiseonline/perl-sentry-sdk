@@ -7,13 +7,13 @@ use Sentry::Internal::Stacktrace ();
 use Sentry::Severity             ();
 
 # The client whose stack traces and local variables the event gets
-has client => sub { die 'client is required' };
+has client => (required => 1);
 
 # Whether an exception whose throw is unknown gets the stack of the capture.
 # Code catching whatever fails (e.g. an event loop) has the same stack for
 # every error, by which Sentry would group them all into one issue; without
 # a stack, it groups by type and value.
-has capture_site_stack => 1;
+has capture_site_stack => (default => 1);
 
 # The exception and its causes become exception values, oldest first. A
 # chain is linked by exception_id/parent_id, the most recent one has id 0.

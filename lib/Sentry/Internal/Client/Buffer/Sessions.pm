@@ -15,11 +15,15 @@ use Sentry::Internal::ReleaseHealth::Aggregates ();
 # their state as it is when sent: the update of a program's start then
 # says whether it serves requests after all.
 
-has interval => Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL;
-has sends_at_request_end => !!0;
+has interval =>
+  (default => Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL);
+has sends_at_request_end => (default => !!0);
 
-has _sessions   => sub { [] };    # application sessions
-has _aggregates => sub { Sentry::Internal::ReleaseHealth::Aggregates->new };
+has _sessions => (is => 'rw', default => sub { [] });    # application sessions
+has _aggregates => (
+  is      => 'lazy',
+  default => sub { Sentry::Internal::ReleaseHealth::Aggregates->new }
+);
 
 sub keep ($self, $session) {
   if ($session->mode eq REQUEST) {

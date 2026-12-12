@@ -91,6 +91,8 @@ my %EXEMPT = (
     '%Own_names'      => CACHE,
     '%Has_own_string' => CACHE,
   },
+  'lib/Sentry/Options.pm' =>
+    { '@OPTIONS' => DECLARATION, '%OPTION' => DECLARATION },
   'lib/Sentry/Scope.pm' => {
     '$Global_scope' =>
       'the scopes, which init and Sentry::Scope->reset_scopes replace'

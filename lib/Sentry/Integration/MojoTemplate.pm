@@ -20,7 +20,7 @@ use Sentry::Internal::Process    ();
 
 sub origin ($self) {'auto.template.mojo_template'}
 
-has fix_stacktrace => 1;
+has fix_stacktrace => (is => 'rw', default => 1);
 
 # Of templates not named by the application
 use constant _DEFAULT_NAME => 'template';

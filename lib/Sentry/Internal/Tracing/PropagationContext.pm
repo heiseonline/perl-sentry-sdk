@@ -16,26 +16,28 @@ use Sentry::Internal::Value                   qw(is_fraction);
 # The trace of a unit of work (e.g. a request): errors without span are
 # linked by it, root spans continuing it join it, outgoing requests
 # propagate it.
-has trace_id => sub { Sentry::Internal::Id::Trace->generate };
+has trace_id =>
+  (is => 'lazy', default => sub { Sentry::Internal::Id::Trace->generate });
 
 # Stands for the unit of work where no span does. Sentry copes with
 # parents it never gets.
-has span_id => sub { Sentry::Internal::Id::Span->generate };
+has span_id =>
+  (is => 'lazy', default => sub { Sentry::Internal::Id::Span->generate });
 
 # Of the incoming trace: the caller's span, its sampling decision and the
 # rate it was sampled with (of its dynamic sampling context)
-has parent_span_id     => undef;
-has parent_sampled     => undef;
-has parent_sample_rate => undef;
+has 'parent_span_id';
+has 'parent_sampled';
+has 'parent_sample_rate';
 
 # Decides the sampling of all root spans of the trace (sample_rand <
 # sample_rate), so that services with the same rate keep or drop a trace
 # together
-has sample_rand => sub { _sample_rand(0, 1) };
+has sample_rand => (is => 'rw', default => sub { _sample_rand(0, 1) });
 
 # The dynamic sampling context, frozen once it has left the SDK (or came
 # with the trace): every event of the trace must carry the same one
-has _dynamic_sampling_context => undef;
+has _dynamic_sampling_context => (is => 'rw');
 
 use constant _SAMPLE_RAND_PRECISION => 1_000_000;
 

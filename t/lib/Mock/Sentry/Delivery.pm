@@ -10,28 +10,31 @@ use Time::HiRes;
 # `loop` for its loop delivery, recording the requests of both. The loop
 # delivery is usable while `in_loop` is set.
 
-has requests      => sub { [] };
-has next_response => sub { response() };
-has in_loop       => 0;
+has requests      => (is => 'lazy', default => sub { [] });
+has next_response => (is => 'rw',   default => sub { response() });
+has in_loop       => (is => 'rw',   default => 0);
 
 # Seconds each request takes
-has delay => 0;
+has delay => (is => 'rw', default => 0);
 
 # A reference to the fake time of a test (of Sentry::Internal::Clock's
 # system_monotonic, which deadlines go by): requests then advance it by
 # `delay` instead of sleeping, so timing tests do not depend on the machine
-has clock => undef;
+has clock => (is => 'rw');
 
 # Holds back the responses until respond() is called
-has defer     => 0;
-has _deferred => sub { [] };
+has defer     => (is => 'rw', default => 0);
+has _deferred => (is => 'rw', default => sub { [] });
 
 sub response (%attributes) {
   return Sentry::Internal::Transport::Response->new(status => 200, %attributes);
 }
 
 # The loop delivery, sharing the requests and responses
-has loop => sub ($self) { Mock::Sentry::Delivery::Loop->new(mock => $self) };
+has loop => (
+  is      => 'lazy',
+  default => sub ($self) { Mock::Sentry::Delivery::Loop->new(mock => $self) }
+);
 
 sub send ($self, $request) {
   return $self->record($request, !!0);
@@ -98,8 +101,8 @@ sub parse_envelope ($body) {
 package Mock::Sentry::Delivery::Loop;
 use Sentry::Internal::Base 'Sentry::Internal::Transport::Delivery';
 
-has mock   => undef;
-has waited => !!0;
+has 'mock';
+has waited => (default => !!0);
 
 sub is_usable ($self) { !!$self->mock->in_loop }
 

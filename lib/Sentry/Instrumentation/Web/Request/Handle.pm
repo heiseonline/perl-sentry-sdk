@@ -3,10 +3,10 @@ use Sentry::Internal::Base -base;
 
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-has request  => undef;    # Sentry::Instrumentation::Web::Request
-has owner    => 0;        # began the request, rather than adopted it
-has finished => 0;
-has _hold    => undef;
+has 'request';                     # Sentry::Instrumentation::Web::Request
+has owner    => (default => 0);    # began the request, rather than adopted it
+has finished => (is      => 'rw', default => 0);
+has _hold    => (is      => 'rw');
 
 sub data   ($self) { $self->request->data }
 sub span   ($self) { $self->request->span }

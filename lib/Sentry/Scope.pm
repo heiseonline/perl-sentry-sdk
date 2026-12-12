@@ -28,7 +28,7 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 # New logic goes there, not here.
 {
   my %declarations = Sentry::Internal::Scope::Fields::declarations();
-  has $_ => $declarations{$_} for sort keys %declarations;
+  has $_ => $declarations{$_}->%* for sort keys %declarations;
 }
 
 my $Global_scope;

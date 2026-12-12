@@ -1,10 +1,11 @@
 package Apache2::ServerRec;
 use Sentry::Internal::Base -base;
 
-has handlers   => sub { {} };
-has next       => undef;
-has is_virtual => 0;
-has options    => sub { {} };    # PerlOptions, e.g. { Parent => 1 }
+has handlers   => (is      => 'lazy', default => sub { {} });
+has next       => (is      => 'rw');
+has is_virtual => (default => 0);
+# PerlOptions, e.g. { Parent => 1 }
+has options => (is => 'lazy', default => sub { {} });
 
 sub push_handlers ($self, $phase, $handler) {
   push $self->handlers->{$phase}->@*, $handler;

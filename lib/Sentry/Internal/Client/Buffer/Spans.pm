@@ -4,6 +4,7 @@ use Sentry::Internal::Base 'Sentry::Internal::Client::Buffer';
 use Sentry::Internal::Clock             ();
 use Sentry::Envelope::Item              ();
 use Sentry::Internal::Tracing::SpanSize qw(estimated_bytes fitted);
+use Sentry::Internal::Type              qw(CODE);
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#span-buffer
 # Spans waiting to be sent, by trace: an envelope carries the spans of one
@@ -25,27 +26,20 @@ use constant {
   MAX_BYTES => Sentry::Internal::Tracing::SpanSize::MAX_BYTES,
 };
 
-has sends_at_request_end => !!0;
+has sends_at_request_end => (default => !!0);
 
 # Required. Called with a root span at sending: the dynamic sampling
 # context of its trace, frozen as late as possible
-has sampling_context_of => undef;
+has sampling_context_of => (required => 1, isa => CODE);
 
 # trace id => { spans => [{ payload, root, segment_name, bytes }], bytes }
-has _traces => sub { {} };
+has _traces => (is => 'rw', default => sub { {} });
 
 # Of traces that are due, in the order they became due
-has _due => sub { [] };
+has _due => (is => 'rw', default => sub { [] });
 
 # Without the dynamic sampling context, which the spec requires in the
 # envelope header, the spans would be sent wrong: no buffer then
-sub new ($class, @args) {
-  my $self = $class->SUPER::new(@args);
-  die "Sentry::Internal::Client::Buffer::Spans needs sampling_context_of\n"
-    if ref $self->sampling_context_of ne 'CODE';
-  return $self;
-}
-
 # $item: payload (the span as sent), root (its root span) and segment_name
 # (the root's name when the span was captured)
 sub add ($self, $item, $now = Sentry::Internal::Clock::monotonic()) {

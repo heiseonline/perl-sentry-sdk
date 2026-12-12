@@ -12,7 +12,7 @@ use Sentry::Internal::Attributes qw(typed_attribute);
 # key => $value_or_pattern } }). Strings match values containing them,
 # regexes match; other values must be equal, lists too: element by
 # element, without patterns.
-has patterns => sub { [] };
+has patterns => (is => 'lazy', default => sub { [] });
 
 # Dies with the reason if $value is no such pattern or list of them
 sub parse ($class, $value) {

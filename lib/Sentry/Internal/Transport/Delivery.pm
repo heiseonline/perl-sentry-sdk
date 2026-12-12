@@ -8,7 +8,7 @@ use Sentry::Internal::Base -base;
 
 # Whether the application waits for the requests it posts: the retries
 # pause less where it does (see Sentry::Internal::Transport::Retry)
-has waited => !!1;
+has waited => (is => 'rw', default => !!1);
 
 # Whether it takes requests now. Never dies.
 sub is_usable ($self) {

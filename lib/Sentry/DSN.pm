@@ -31,18 +31,30 @@ use constant
   _IPV4_MAPPED_PREFIX => substr inet_pton(AF_INET6, '::ffff:0.0.0.0'),
   0, 12;
 
-has _url     => undef;
-has protocol => sub ($self) { $self->_url->protocol };
-has user     => sub ($self) { $self->_parse_user($self->_url->userinfo // '') };
-has pass     => sub ($self) { $self->_parse_pass($self->_url->userinfo // '') };
-has host       => sub ($self) { $self->_url->host };
-has port       => sub ($self) { $self->_url->port };
-has path       => sub ($self) { $self->_path_parts->[0] };
-has project_id => sub ($self) { $self->_path_parts->[1] };
-has host_port  => sub ($self) { $self->_url->host_port };
+has '_url';
+has protocol =>
+  (is => 'lazy', default => sub ($self) { $self->_url->protocol });
+has user => (
+  is      => 'lazy',
+  default => sub ($self) { $self->_parse_user($self->_url->userinfo // '') }
+);
+has pass => (
+  is      => 'lazy',
+  default => sub ($self) { $self->_parse_pass($self->_url->userinfo // '') }
+);
+has host => (is => 'lazy', default => sub ($self) { $self->_url->host });
+has port => (is => 'lazy', default => sub ($self) { $self->_url->port });
+has path => (is => 'lazy', default => sub ($self) { $self->_path_parts->[0] });
+has project_id =>
+  (is => 'lazy', default => sub ($self) { $self->_path_parts->[1] });
+has host_port =>
+  (is => 'lazy', default => sub ($self) { $self->_url->host_port });
 
 # Sentry's SaaS hosts name the organization: o123.ingest.sentry.io
-has org_id => sub ($self) { ($self->host // '') =~ /\Ao(\d+)\./ ? $1 : undef };
+has org_id => (
+  is      => 'lazy',
+  default => sub ($self) { ($self->host // '') =~ /\Ao(\d+)\./ ? $1 : undef }
+);
 
 sub parse ($package, $string) {
   my $dsn = $package->new(_url => Sentry::Internal::URL->parse($string // ''));
@@ -129,12 +141,15 @@ sub _parse_pass ($self, $auth) {
 
 # The project id is the last segment, all digits, the path what comes
 # before it. A trailing slash is tolerated, as it always was.
-has _path_parts => sub ($self) {
-  my $path = ($self->_url->path // '') =~ s{/\z}{}r;
-  my ($prefix, $last) = $path =~ m{\A(.*)/([^/]*)\z}s;
-  return [$prefix, $last] if defined $last && $last =~ /\A\d+\z/;
-  return [$path, undef];
-};
+has _path_parts => (
+  is      => 'lazy',
+  default => sub ($self) {
+    my $path = ($self->_url->path // '') =~ s{/\z}{}r;
+    my ($prefix, $last) = $path =~ m{\A(.*)/([^/]*)\z}s;
+    return [$prefix, $last] if defined $last && $last =~ /\A\d+\z/;
+    return [$path, undef];
+  }
+);
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 

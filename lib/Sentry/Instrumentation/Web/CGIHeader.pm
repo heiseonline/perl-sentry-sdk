@@ -7,11 +7,11 @@ use Sentry::Internal::HttpStatus qw(FOUND OK);
 # status of their response: it is in the CGI header the application prints,
 # e.g. a Status header of its own
 
-has ended       => !!0;      # its end was printed
-has http_status => undef;    # once complete
+has ended       => (is => 'rw', default => !!0);    # its end was printed
+has http_status => (is => 'rw');                    # once complete
 
-has _header   => '';
-has _complete => !!0;
+has _header   => (is => 'rw', default => '');
+has _complete => (is => 'rw', default => !!0);
 
 # Beyond that, the output is no CGI header this understands
 use constant _MAX_HEADER => 8_192;

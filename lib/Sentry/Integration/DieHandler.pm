@@ -18,7 +18,7 @@ use Sentry::Internal::Signal                 qw(signal_handler);
 use Sentry::Internal::Try                    qw(try_catch);
 use Sentry::Instrumentation::Web::Request    ();
 
-has capture_uncaught => 1;
+has capture_uncaught => (default => 1);
 
 # Spec: telemetry/errors/#mechanism-type-naming
 use constant _UNCAUGHT_MECHANISM =>

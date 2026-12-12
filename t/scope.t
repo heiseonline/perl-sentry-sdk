@@ -60,7 +60,7 @@ sub root_span (%fields) {
   package My::ScopeRecordingClient;
   use Sentry::Internal::Base 'Sentry::Client::NoOp';
 
-  has scope => undef;
+  has scope => (is => 'rw');
 
   sub is_active ($self) { !!1 }
 
@@ -152,8 +152,10 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'is the one of the span while tracing is enabled' => sub {
-      $tx->sample_rate(1)
-        ->set_name('/users', Sentry::Internal::TransactionSource::ROUTE);
+      $tx    = root_span(sample_rate => 1);
+      $span  = $tx->new_child('work');
+      $scope = Sentry::Scope->new({ span => $span });
+      $tx->set_name('/users', Sentry::Internal::TransactionSource::ROUTE);
       $scope->set_client($tracing);
 
       my $trace = $scope->apply_to_event({})->{contexts}{trace};

@@ -220,33 +220,37 @@ sub declared_name ($package, $code) {
 }
 
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames
-has caller_frames          => sub { [] };
-has origin                 => sub { Sentry::Internal::Stacktrace::Origin->new };
-has include_source_context => 1;
+has caller_frames => (is => 'lazy', default => sub { [] });
+has origin =>
+  (is => 'lazy', default => sub { Sentry::Internal::Stacktrace::Origin->new });
+has include_source_context => (default => 1);
 
 # Paths (see Sentry::Internal::Stacktrace::Origin->is_at_or_below) and regexes of
 # files whose source is not sent
-has source_context_exclude => sub { [] };
+has source_context_exclude => (is => 'lazy', default => sub { [] });
 
 # The variables of frames, see Sentry::Internal::Stacktrace::LocalVariables
-has local_variables => undef;
+has local_variables => (is => 'rw');
 
 # https://develop.sentry.dev/sdk/foundations/transport/event-payloads/stacktrace/:
 # the stack of a capture, not of an error (e.g. of a failed HTTP request)
-has snapshot => !!0;
+has snapshot => (is => 'rw', default => !!0);
 
 # Frames of the stack traces exception objects bring may name another
 # package than that of the code (e.g. the one of the called subroutine):
 # the SDK's frames are told by their file as well
-has frame_filter => sub ($self) {
-  my $sdk_files = $self->_sdk_files;
-  return sub ($frame) {
-    my $module   = $frame->module // '';
-    my $abs_path = $frame->abs_path;
-    return !(__PACKAGE__->is_sdk_package($module)
-      || (defined $abs_path && exists $sdk_files->{$abs_path}));
-  };
-};
+has frame_filter => (
+  is      => 'lazy',
+  default => sub ($self) {
+    my $sdk_files = $self->_sdk_files;
+    return sub ($frame) {
+      my $module   = $frame->module // '';
+      my $abs_path = $frame->abs_path;
+      return !(__PACKAGE__->is_sdk_package($module)
+        || (defined $abs_path && exists $sdk_files->{$abs_path}));
+    };
+  }
+);
 
 # The same for every stack trace until modules are loaded or registered:
 # built per error, it took a file test per module of the SDK when it was
@@ -276,12 +280,15 @@ has frame_filter => sub ($self) {
 # not get too big to be accepted.
 use constant _MAX_FRAMES_EACH_END => 500;
 
-has frames => sub ($self) {
-  my @frames = $self->_build_frames;
-  splice @frames, _MAX_FRAMES_EACH_END, -_MAX_FRAMES_EACH_END
-    if @frames > 2 * _MAX_FRAMES_EACH_END;
-  return \@frames;
-};
+has frames => (
+  is      => 'lazy',
+  default => sub ($self) {
+    my @frames = $self->_build_frames;
+    splice @frames, _MAX_FRAMES_EACH_END, -_MAX_FRAMES_EACH_END
+      if @frames > 2 * _MAX_FRAMES_EACH_END;
+    return \@frames;
+  }
+);
 
 # The current stack as seen by the calling subroutine: the innermost frame is
 # the place where it was called

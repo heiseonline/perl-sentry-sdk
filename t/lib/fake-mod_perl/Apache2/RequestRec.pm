@@ -4,18 +4,18 @@ use Sentry::Internal::Base -base;
 use APR::Pool  ();
 use APR::Table ();
 
-has method         => 'GET';
-has unparsed_uri   => '/';
-has status         => 200;
-has handler        => 'perl-script';
-has is_initial_req => 1;
-has next           => undef;           # the request of an internal redirect
-has pool           => sub { APR::Pool->new };
-has headers_in     => sub { APR::Table->new };
-has notes          => sub { APR::Table->new };
-has connection     => sub { Apache2::Connection->new };
-has handlers       => sub { {} };
-has _pnotes        => sub { {} };
+has method         => (default => 'GET');
+has unparsed_uri   => (default => '/');
+has status         => (is      => 'rw', default => 200);
+has handler        => (default => 'perl-script');
+has is_initial_req => (default => 1);
+has next           => (is      => 'rw');   # the request of an internal redirect
+has pool       => (is => 'lazy', default => sub { APR::Pool->new });
+has headers_in => (is => 'lazy', default => sub { APR::Table->new });
+has notes      => (is => 'lazy', default => sub { APR::Table->new });
+has connection => (is => 'lazy', default => sub { Apache2::Connection->new });
+has handlers   => (is => 'lazy', default => sub { {} });
+has _pnotes    => (is => 'lazy', default => sub { {} });
 
 sub args ($self) {
   my (undef, $query) = split /\?/, $self->unparsed_uri, 2;
@@ -42,7 +42,7 @@ sub get_server_port ($self) {80}
 package Apache2::Connection;
 use Sentry::Internal::Base -base;
 
-has aborted   => 0;
-has client_ip => '192.0.2.1';
+has aborted   => (is      => 'rw', default => 0);
+has client_ip => (default => '192.0.2.1');
 
 1;

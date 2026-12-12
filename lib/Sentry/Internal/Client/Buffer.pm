@@ -1,6 +1,7 @@
 package Sentry::Internal::Client::Buffer;
 use Sentry::Internal::Base -base;
 
+use Sentry::Internal::Type    qw(POSITIVE_INTEGER POSITIVE_NUMBER);
 use Sentry::Internal::Clock   ();
 use Sentry::Internal::Process ();
 
@@ -15,13 +16,13 @@ use Sentry::Internal::Process ();
 # envelope_items and forget.
 
 # undef: no limit
-has max_items            => undef;
-has interval             => sub { die 'interval is required' };
-has sends_at_request_end => !!1;
+has max_items            => (isa      => POSITIVE_INTEGER);
+has interval             => (required => 1, isa => POSITIVE_NUMBER);
+has sends_at_request_end => (default  => !!1);
 
-has _count  => 0;
-has _oldest => undef;                                 # when the first item came
-has _owner  => sub { Sentry::Internal::Process->id };
+has _count  => (is => 'rw', default => 0);
+has _oldest => (is => 'rw');                 # when the first item came
+has _owner  => (is => 'rw', default => sub { Sentry::Internal::Process->id });
 
 # Returns whether the buffer should be sent now
 sub add ($self, $item, $now = Sentry::Internal::Clock::monotonic()) {

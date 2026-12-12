@@ -5,7 +5,6 @@ use List::Util                 qw(all any max);
 use Sentry::Internal::Clock    ();
 use Sentry::Internal::Deadline ();
 use Sentry::Options            ();
-use Sentry::DSN                ();
 use Sentry::Envelope           ();
 use Sentry::Internal::Logger   qw(logger);
 use Sentry::Internal::Runtime  ();
@@ -15,6 +14,7 @@ use Sentry::Internal::Transport::Connection         ();
 use Sentry::Internal::Transport::Delivery::HttpTiny ();
 use Sentry::Internal::Transport::Delivery::Mojo     ();
 use Sentry::Internal::Transport::Protocol           ();
+use Sentry::Internal::Type                          qw(instance_of);
 
 # Also for subclasses the application makes of it, as for integrations
 Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
@@ -42,70 +42,86 @@ use constant _SENDER_PROCESS_BY_DEFAULT => {
   Sentry::Internal::Runtime::PSGI
 };
 
-has dsn => undef;
+has dsn => (isa => instance_of('Sentry::DSN'));
 
-# The options of the same name (see Sentry::SDK), their defaults those of
-# Sentry::Options
-has [qw(http_proxy https_proxy ca_certs)];
-for my $name (qw(http_timeout transport_compression_level send_client_reports
-  transport_queue_size shutdown_timeout batch_flush_interval)) {
-  has $name => sub { Sentry::Options->default($name) };
+# The options of the same name (see Sentry::SDK), declared, validated and
+# defaulted as in Sentry::Options. background_sender: whether a process
+# serving many requests sends in a process of its own, true under any such
+# server, false never, undef (default) under the servers of
+# _SENDER_PROCESS_BY_DEFAULT.
+for my $option (grep { $_->transport } Sentry::Options->declarations) {
+  my $default = $option->default;
+  has $option->name =>
+    (isa => $option->validator, defined $default ? (default => $default) : ());
 }
 
 sub request_timeout ($self) {
   return $self->http_timeout;
 }
 
-# Whether a process serving many requests sends in a process of its own:
-# 1 under any such server, 0 never, undef (default) under the servers of
-# _SENDER_PROCESS_BY_DEFAULT
-has background_sender => undef;
-
 # While sending_by runs: the Sentry::Internal::Deadline sending ends by
-has _send_by => undef;
+has '_send_by';
 
-has _connection => sub ($self) {
-  return Sentry::Internal::Transport::Connection->new(
-    url => $self->_sentry_url,
-    map { ($_ => $self->$_) } qw(http_proxy https_proxy ca_certs)
-  );
-};
+has _connection => (
+  is      => 'lazy',
+  default => sub ($self) {
+    return Sentry::Internal::Transport::Connection->new(
+      url => $self->_sentry_url,
+      map { ($_ => $self->$_) } qw(http_proxy https_proxy ca_certs)
+    );
+  }
+);
 
 # The deliveries (Sentry::Internal::Transport::Delivery): blocking, and in
 # the background of Mojo::IOLoop. Given to the constructor by tests.
-has delivery => sub ($self) {
-  Sentry::Internal::Transport::Delivery::HttpTiny->new(
-    connection => $self->_connection,
-    timeout    => $self->http_timeout
-  );
-};
-has loop_delivery => sub ($self) {
-  Sentry::Internal::Transport::Delivery::Mojo->new(
-    connection => $self->_connection);
-};
+has delivery => (
+  is      => 'lazy',
+  default => sub ($self) {
+    Sentry::Internal::Transport::Delivery::HttpTiny->new(
+      connection => $self->_connection,
+      timeout    => $self->http_timeout
+    );
+  }
+);
+has loop_delivery => (
+  is      => 'lazy',
+  default => sub ($self) {
+    Sentry::Internal::Transport::Delivery::Mojo->new(
+      connection => $self->_connection);
+  }
+);
 
-has _protocol => sub ($self) {
-  Sentry::Internal::Transport::Protocol->new(
-    dsn           => $self->dsn,
-    sentry_client => $self->_sentry_client,
-    (
-      map { ($_ => $self->$_) }
-        Sentry::Internal::Transport::Protocol::OPTIONS
-    ),
-    deliveries => [$self->loop_delivery, $self->delivery],
-  );
-};
+has _protocol => (
+  is      => 'lazy',
+  default => sub ($self) {
+    Sentry::Internal::Transport::Protocol->new(
+      dsn           => $self->dsn,
+      sentry_client => $self->_sentry_client,
+      (
+        map { ($_ => $self->$_) }
+          Sentry::Internal::Transport::Protocol::OPTIONS
+      ),
+      deliveries => [$self->loop_delivery, $self->delivery],
+    );
+  }
+);
 
 # Loaded here, not at compile time: the sender process gets the name from
 # the worker and must not load the whole SDK
-has _sentry_client => sub {
-  require Sentry::SDK;
-  'sentry.perl/' . Sentry::SDK->VERSION;
-};
+has _sentry_client => (
+  is      => 'lazy',
+  default => sub {
+    require Sentry::SDK;
+    'sentry.perl/' . Sentry::SDK->VERSION;
+  }
+);
 
-has _sentry_url => sub ($self) {
-  Sentry::Internal::Transport::Protocol->url_for($self->dsn);
-};
+has _sentry_url => (
+  is      => 'lazy',
+  default => sub ($self) {
+    Sentry::Internal::Transport::Protocol->url_for($self->dsn);
+  }
+);
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
@@ -118,30 +134,25 @@ sub new ($class, @args) {
 }
 
 sub from_options ($class, $options) {
-  return $class->new(
-    dsn => $options->{dsn} && Sentry::DSN->parse($options->{dsn})->value,
-    map { ($_ => $options->{$_}) }
-      grep { defined $options->{$_} }
-      qw(http_proxy https_proxy ca_certs http_timeout shutdown_timeout),
-    qw(batch_flush_interval),
-    qw(transport_compression_level send_client_reports transport_queue_size),
-    qw(background_sender)
-  );
+  return $class->new(dsn => $options->parsed_dsn, $options->transport_settings);
 }
 
 # What the sender process needs to send like this transport (see
 # Sentry::Internal::Transport::SenderProcess::Main). Made once: the attributes do not
 # change once sending started.
-has _sender_process_config => sub ($self) {
-  my $connection = $self->_connection;
-  return {
-    $self->_protocol->config->%*,
-    proxy       => $connection->proxy,
-    ssl_options => $connection->ssl_options,
-    map { ($_ => $self->$_) }
-      qw(shutdown_timeout transport_queue_size batch_flush_interval),
-  };
-};
+has _sender_process_config => (
+  is      => 'lazy',
+  default => sub ($self) {
+    my $connection = $self->_connection;
+    return {
+      $self->_protocol->config->%*,
+      proxy       => $connection->proxy,
+      ssl_options => $connection->ssl_options,
+      map { ($_ => $self->$_) }
+        qw(shutdown_timeout transport_queue_size batch_flush_interval),
+    };
+  }
+);
 
 # For tests: the sender process this transport hands envelopes to now;
 # $make: also one not made yet, as for an envelope to send (not started)
@@ -455,13 +466,17 @@ picks the way an envelope takes.
 
 C<dsn> is a L<Sentry::DSN>; C<http_proxy>, C<https_proxy>, C<ca_certs>,
 C<http_timeout>, C<shutdown_timeout>, C<transport_compression_level>,
-C<send_client_reports>, C<transport_queue_size> and C<background_sender>
-are optional, see L<Sentry::SDK/"init">. Dies
-on unknown arguments.
+C<send_client_reports>, C<transport_queue_size>, C<batch_flush_interval>
+and C<background_sender> are optional, with the defaults and validation of
+the options of the same name (see L<Sentry::SDK/"init">). Dies on unknown
+and invalid arguments. The accessors of the same names only read: a
+transport keeps its configuration.
 
 =head2 from_options
 
-Creates the transport for the options of the client.
+  my $transport = Sentry::Transport::Http->from_options($options);
+
+Creates the transport for the options of the client, a L<Sentry::Options>.
 
 =head2 send_envelope, send_envelopes
 
@@ -558,8 +573,7 @@ For the SDK's own tests; not for applications.
   );
 
 What sends the requests: blocking, and in the background of
-L<Mojo::IOLoop>. Given to the constructor, or set before the transport
-sends anything: it keeps those of its first use.
+L<Mojo::IOLoop>, given to the constructor.
 
 =head2 sender_process
 

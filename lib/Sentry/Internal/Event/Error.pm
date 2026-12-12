@@ -22,7 +22,7 @@ sub fields ($class) {
   );
 }
 
-has [qw(type message logentry stacktrace exception threads)];
+has [qw(type message logentry stacktrace exception threads)] => (is => 'rw');
 
 sub item_type ($self) {Sentry::Internal::ItemType::EVENT}
 
