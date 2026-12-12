@@ -57,6 +57,20 @@ use constant _EXEC_FAILED  => 127;
 use constant _STANDARD_FDS => 3;
 use constant _SAFE_PATH    => '/usr/bin:/bin';
 
+# Servers signal their process group (systemd, Apache) or terminal (Ctrl-C)
+# to stop: the sender ends with its socket, after sending what it got.
+# Ignored from the fork on: a fresh perl takes a moment to compile, and
+# killed meanwhile, the sender would lose what the worker handed over.
+use constant _IGNORED_SIGNALS => {
+  HUP  => POSIX::SIGHUP(),
+  INT  => POSIX::SIGINT(),
+  PIPE => POSIX::SIGPIPE(),
+  QUIT => POSIX::SIGQUIT(),
+  TERM => POSIX::SIGTERM(),
+  USR1 => POSIX::SIGUSR1(),
+  USR2 => POSIX::SIGUSR2(),
+};
+
 # What the sender needs to send (see Sentry::Transport::Http)
 has config => sub { {} };
 
@@ -269,9 +283,17 @@ sub _start ($self) {
 
   # With CHLD ignored (as daemons do), waitpid would wait for all children
   local $SIG{CHLD} = 'DEFAULT';
+
+  # Blocked until the child ignores them (see _exec)
+  my $worker_mask = POSIX::SigSet->new;
+  POSIX::sigprocmask(POSIX::SIG_BLOCK(),
+    POSIX::SigSet->new(values _IGNORED_SIGNALS->%*), $worker_mask)
+    or return $self->_fail("Cannot block signals: $!");
   my $pid = fork;
-  return $self->_fail("Cannot fork: $!")  if !defined $pid;
-  _run_detached($mine, $theirs, @command) if !$pid;
+  POSIX::sigprocmask(POSIX::SIG_SETMASK(), $worker_mask)
+    if !defined $pid || $pid;
+  return $self->_fail("Cannot fork: $!")                if !defined $pid;
+  _run_detached($mine, $theirs, $worker_mask, @command) if !$pid;
 
   waitpid $pid, 0;
   undef $theirs;
@@ -288,22 +310,26 @@ sub _start ($self) {
 
 # In the first child, which exits at once, so that its child, the sender,
 # is reparented to init. Never returns.
-sub _run_detached ($mine, $theirs, @command) {
+sub _run_detached ($mine, $theirs, $worker_mask, @command) {
   my $pid = fork;
   POSIX::_exit(defined $pid ? 0 : 1) if !defined $pid || $pid;
 
   # Whatever dies here must not return into the worker's code: this copy
   # would serve its request a second time
-  eval { _exec($mine, $theirs, @command); 1 } or POSIX::_exit(_EXEC_FAILED);
+  eval { _exec($mine, $theirs, $worker_mask, @command); 1 }
+    or POSIX::_exit(_EXEC_FAILED);
   POSIX::_exit(_EXEC_FAILED);
 }
 
-sub _exec ($mine, $theirs, @command) {
+sub _exec ($mine, $theirs, $worker_mask, @command) {
 
-  # Until exec, a signal must not run a handler of the worker
+  # Until exec, a signal must not run a handler of the worker. Ignored
+  # ones stay ignored in the program exec runs.
   ## no critic (Variables::RequireLocalizedPunctuationVars)
   $SIG{$_} = 'DEFAULT' for grep { $_ ne 'ZERO' } keys %SIG;
+  $SIG{$_} = 'IGNORE'  for keys _IGNORED_SIGNALS->%*;
   ## use critic
+  POSIX::sigprocmask(POSIX::SIG_SETMASK(), $worker_mask);
 
   # The socket becomes STDIN; the server's (e.g. FastCGI's listening
   # socket) must not stay open, nor STDOUT (CGI's response)

@@ -128,6 +128,19 @@ describe_sender_process sub {
 
       is_deeply [discarded(), sent($sentry)], [[], [qw(before after)]];
     };
+
+    # Such as a server's group gets them (systemd, Apache, Ctrl-C), also
+    # when the worker stays: the sender ends with its worker, not before
+    it 'keeps sending after the signals that stop servers' => sub {
+      my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+      my ($transport, $sender) = running_sender($sentry);
+      kill $_, started($sender) for qw(HUP INT PIPE QUIT TERM USR1 USR2);
+      $transport->send_envelope(event('after the signals'));
+      Sentry::SDK->flush(5);
+
+      is_deeply [discarded(), sent($sentry), $sender->is_running],
+        [[], ['after the signals'], !!1];
+    };
   };
 };
 

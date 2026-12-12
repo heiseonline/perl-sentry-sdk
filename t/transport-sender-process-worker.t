@@ -115,6 +115,23 @@ describe_sender_process sub {
       ['sender', 1, ['worker']];
   };
 
+  # As a server stopping its process group (systemd) right as a request
+  # handed over its event: the sender, starting meanwhile, sends it once
+  # the worker is gone
+  it 'sends what it got when its process group gets TERM as it starts' =>
+    sub {
+      my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+      $worker->([], <<~'PERL', dsn($sentry));
+        use POSIX ();
+        POSIX::setpgid(0, 0) or die "setpgid: $!";
+        Sentry::SDK->init({ dsn => $ARGV[0], send_client_reports => 0 });
+        Sentry::SDK->capture_message('worker');
+        kill TERM => 0;
+        PERL
+
+      is_deeply [$sentry->wait_for_request, sent($sentry)], [!!1, ['worker']];
+    };
+
   # Sentry answers only when the test lets it: a worker not waiting for it
   # would be gone within moments of handing over the event
   it 'is waited for at exit, which keeps the exit status' => sub {

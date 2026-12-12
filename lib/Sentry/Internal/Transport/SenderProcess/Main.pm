@@ -82,11 +82,8 @@ has _awaiting => sub { {} };
 
 sub run ($class, $worker = undef) {
 
-  # Servers signal their process group (Apache) or terminal (Ctrl-C) to
-  # stop: the sender ends with its socket, after sending what it got
-  ## no critic (Variables::RequireLocalizedPunctuationVars)
-  $SIG{$_} = 'IGNORE' for qw(HUP INT PIPE QUIT TERM USR1 USR2);
-  ## use critic
+  # Started with the signals that stop servers ignored: it ends with its
+  # socket (see Sentry::Internal::Transport::SenderProcess)
   local $0 = 'sentry sender' . (defined $worker ? " of $worker" : '');
 
   # Open as long as the process runs

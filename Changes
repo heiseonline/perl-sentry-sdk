@@ -59,6 +59,10 @@ Revision history for Sentry-SDK
     - Sentry::Test::Server->stop no longer waits forever in tests that
       catch SIGTERM, e.g. by loading Debian's FCGI.
 
+    - A sender process that got SIGTERM with its worker's process group
+      (e.g. systemd stopping the service) while it started was killed with
+      what the worker had handed over. It now sends that, too.
+
   Grouping
 
     - GraphQL::Client: a request that got no response (a timeout, a

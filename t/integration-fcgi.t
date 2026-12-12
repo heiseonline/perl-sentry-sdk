@@ -85,6 +85,12 @@ use constant {
 
 my $dir = tempdir(CLEANUP => 1);
 
+# The bodies of the logs Sentry got, per envelope
+sub log_batches ($sentry) {
+  return [map { [map { $_->{body} } $_->payload->{items}->@*] }
+    grep { $_->type eq 'log' } map { $_->items->@* } $sentry->envelopes->@*];
+}
+
 # Each envelope the worker sends, with the time it was sent
 sub sent () {
   open my $fh, '<', "$dir/sent" or return [];
@@ -1137,15 +1143,10 @@ describe 'Sentry::Integration::FCGI' => sub {
 
       close $worker_stderr;
 
-      my $batches = sub {
-        return [map { [map { $_->{body} } $_->payload->{items}->@*] }
-        grep { $_->type eq 'log' }
-        map { $_->items->@* } $sentry->envelopes->@*];
-      };
       my @responses
       = map { (fastcgi_request($port, %request))[0] =~ /(logged)\z/ } 1 .. 5;
-      $sentry->wait_until(sub { $batches->()->@* });
-      my $while_waiting = $batches->();
+      $sentry->wait_until(sub { log_batches($sentry)->@* });
+      my $while_waiting = log_batches($sentry);
       fastcgi_request($port, %request);
       waitpid $pid, 0;
       my $logged = '';
@@ -1153,12 +1154,74 @@ describe 'Sentry::Integration::FCGI' => sub {
         sysread($stderr, $logged, 4096, length $logged) or last;
       }
 
-      is_deeply [\@responses, $while_waiting, $batches->(), $logged],
+      is_deeply [\@responses, $while_waiting, log_batches($sentry), $logged],
       [
         [('logged') x 5],
         [[map {"request $_"} 1 .. 5]],
         [[map {"request $_"} 1 .. 5], ['request 6']], '',
       ];
+    };
+
+  # As systemd stops a service: SIGTERM to the whole process group, possibly
+  # while the sender process still starts. Once the worker is gone, its
+  # sender sends each log it batched once and ends.
+  it 'sends the batched logs once when its process group gets SIGTERM' =>
+    sub {
+      my $sentry = Sentry::Test::Server->start;
+      my $port   = do {
+        my $listen = IO::Socket::INET->new(
+          Listen    => 5,
+          LocalAddr => '127.0.0.1',
+          ReuseAddr => 1
+        ) or die "listen: $!";
+        $listen->sockport;
+      };
+
+      # Ends once the worker and its sender process are gone
+      pipe my $stderr, my $worker_stderr or die "pipe: $!";
+      pipe my $handed, my $worker_handed or die "pipe: $!";
+      my $pid = fork // die "fork: $!";
+      if (!$pid) {
+        close $_ for $stderr, $handed;
+        $worker_handed->autoflush(1);
+        open STDERR, '>&', $worker_stderr or POSIX::_exit(1);
+        POSIX::setpgid(0, 0) or POSIX::_exit(1);
+        Sentry::SDK->init({
+          dsn                   => $sentry->dsn,
+          batch_flush_interval  => 30,
+          send_client_reports   => 0,
+          auto_session_tracking => 0,
+          shutdown_timeout      => 10,
+        });
+        my $request = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \%ENV,
+          FCGI::OpenSocket("127.0.0.1:$port", 5));
+        my $number = 0;
+        while ($request->Accept >= 0) {
+          Sentry::SDK->logger->info('request ' . ++$number);
+          print "Content-Type: text/plain\r\n\r\nlogged";
+          $request->Finish;
+          print {$worker_handed} '.';    # Finish handed its logs over
+        }
+        POSIX::_exit(0);
+      }
+      close $_ for $worker_stderr, $worker_handed;
+
+      my @responses
+      = map { (fastcgi_request($port, %request))[0] =~ /(logged)\z/ } 1 .. 5;
+      my $handovers = '';
+      while (length $handovers < 5 && IO::Select->new($handed)->can_read(10)) {
+        sysread $handed, $handovers, 5, length $handovers or last;
+      }
+      kill TERM => -$pid;
+      waitpid $pid, 0;
+      my ($logged, $ended) = ('', !!0);
+      while (IO::Select->new($stderr)->can_read(15)) {
+        $ended = !sysread $stderr, $logged, 4096, length $logged and last;
+      }
+
+      is_deeply [\@responses, $handovers, log_batches($sentry), $ended,
+        $logged],
+      [[('logged') x 5], '.....', [[map {"request $_"} 1 .. 5]], !!1, ''];
     };
 
   # CGI::Application::Plugin::Sentry initializes the SDK in the first
