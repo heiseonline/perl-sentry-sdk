@@ -221,7 +221,10 @@ sub stop ($self) {
 
   # Not in children forked by the test, e.g. the SDK's sender process
   return if !Sentry::Internal::Process->owns($self->{owner});
-  kill 'TERM', $pid;
+
+  # Not TERM: the server inherits the test's handlers, and Debian's FCGI
+  # catches SIGTERM once loaded. It has nothing to clean up.
+  kill 'KILL', $pid;
   waitpid $pid, 0;
   $self->{pid} = undef;
   return;
