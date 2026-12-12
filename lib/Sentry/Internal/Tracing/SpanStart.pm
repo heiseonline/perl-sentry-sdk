@@ -8,7 +8,6 @@ use Sentry::Internal::Tracing::PropagationContext ();
 use Sentry::Internal::TransactionSource           ();
 use Sentry::Internal::Tracing::Sampling           qw(decide_sampling);
 use Sentry::Internal::Transport::ClientReports    ();
-use Sentry::Options                               ();
 use Sentry::Tracing::NoopSpan                     ();
 use Sentry::Tracing::Span                         ();
 
@@ -99,7 +98,7 @@ sub _root_span ($client, $name, $attributes, %internal) {
     return Sentry::Tracing::NoopSpan->new(
       propagation_context => $propagation,
       name                => $name,
-      Sentry::Options->is_tracing_enabled($options)
+      $options->is_tracing_enabled
       ? (
         reason => Sentry::Internal::Transport::ClientReports::IGNORED,
         propagated_sampled => !!0

@@ -141,10 +141,10 @@ C<Sentry::Internal::Transport::ClientReports> object (internal).
 
 =head2 from_options
 
-  my $transport = My::Transport->from_options(\%options);
+  my $transport = My::Transport->from_options($options);
 
-Creates the transport for the (normalized) options of the client when the
-option C<transport> is a class name. The default calls C<new> without
+Creates the transport for the options of the client, a L<Sentry::Options>,
+when the option C<transport> is a class name. The default calls C<new> without
 arguments.
 
 L<Sentry::SDK/"init"> calls it: if it dies, the SDK warns and stays off.

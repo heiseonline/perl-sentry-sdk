@@ -46,11 +46,11 @@ my $NO_FLAG
 
 my %DEFAULTS = (
   unset_options(),
-  default_integrations        => 1,
-  attach_stacktrace           => 0,
-  auto_session_tracking       => 1,
+  default_integrations        => !!1,
+  attach_stacktrace           => !!0,
+  auto_session_tracking       => !!1,
   batch_flush_interval        => 5,
-  capture_failed_requests     => 1,
+  capture_failed_requests     => !!1,
   context_tags                => [],
   enable_logs                 => [],
   failed_request_status_codes => [[500, 599]],
@@ -58,31 +58,31 @@ my %DEFAULTS = (
   http_timeout                => 2,
   ignore_errors               => [],
   ignore_spans                => [],
-  group_by_context_line       => 1,
-  include_local_variables     => 1,
-  include_source_context      => 1,
+  group_by_context_line       => !!1,
+  include_local_variables     => !!1,
+  include_source_context      => !!1,
   max_attachment_size         => 20 * 1024 * 1024,
   max_breadcrumbs             => 100,
   max_value_length            => 8192,
   normalize_depth             => 10,
   normalize_max_breadth       => 1000,
   project_root                => getcwd(),
-  propagate_traceparent       => 0,
+  propagate_traceparent       => !!0,
   sample_rate                 => 1,
-  send_client_reports         => 1,
+  send_client_reports         => !!1,
   shutdown_timeout            => 2,
   server_name                 => hostname(),
-  trace_health_checks         => 0,
+  trace_health_checks         => !!0,
   trace_ignore_status_codes   => [],
-  trace_options_requests      => 0,
+  trace_options_requests      => !!0,
   transport_compression_level => 6,
   transport_queue_size        => 100,
-  trust_incoming_sampling     => 1,
+  trust_incoming_sampling     => !!1,
 
   db_query_source_threshold_ms     => 100,
-  enable_backpressure_handling     => 1,
-  enable_db_query_source           => 1,
-  enable_http_request_source       => 1,
+  enable_backpressure_handling     => !!1,
+  enable_db_query_source           => !!1,
+  enable_http_request_source       => !!1,
   http_request_source_threshold_ms => 100,
   template_span_min_duration_ms    => 1,
 );
@@ -132,8 +132,10 @@ describe 'Sentry::Options' => sub {
       ];
   };
 
-  it 'treats an empty DSN as none, without warning' => sub {
-    is_deeply normalized_with_warnings({ dsn => '' }), [\%DEFAULTS, []];
+  # It turns the SDK off on purpose, see Sentry::SDK->init
+  it 'keeps an empty DSN, without warning' => sub {
+    is_deeply normalized_with_warnings({ dsn => '' }),
+      [{ %DEFAULTS, dsn => '' }, []];
   };
 
   it 'tells why a DSN is invalid' => sub {
@@ -385,7 +387,10 @@ describe 'Sentry::Options' => sub {
 
     is_deeply [map { Sentry::Options->for_init($_) } {},
       { enable_logs => [] }],
-      [{ enable_logs => ['Log4perl', 'MojoLog'] }, { enable_logs => [] }];
+      [
+        { %DEFAULTS, enable_logs => ['Log4perl', 'MojoLog'] },
+        { %DEFAULTS, enable_logs => [] }
+      ];
   };
 
   it 'reads no integration from a SENTRY_ENABLE_LOGS that turns logs off' =>

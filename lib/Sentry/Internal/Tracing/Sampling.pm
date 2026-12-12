@@ -3,7 +3,6 @@ use Sentry::Internal::Base;
 
 use Exporter                                  qw(import);
 use Sentry::Internal::Logger                  qw(logger);
-use Sentry::Options                           ();
 use Sentry::Internal::Tracing::SamplingMethod ();
 use Sentry::Internal::TransactionSource       ();
 use Sentry::Internal::Transport::ClientReports
@@ -27,7 +26,7 @@ our @EXPORT_OK = qw(decide_sampling);
 # default_sample_rate decides as if there was none.
 # Spec: telemetry/traces/#sampling
 sub decide_sampling ($options, %root) {
-  return (sampled => !!0) if !Sentry::Options->is_tracing_enabled($options);
+  return (sampled => !!0) if !$options->is_tracing_enabled;
 
   my $propagation    = $root{propagation_context};
   my $parent_sampled = $propagation->parent_sampled;

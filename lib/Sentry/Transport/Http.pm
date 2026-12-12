@@ -5,7 +5,6 @@ use List::Util                 qw(all any max);
 use Sentry::Internal::Clock    ();
 use Sentry::Internal::Deadline ();
 use Sentry::Options            ();
-use Sentry::DSN                ();
 use Sentry::Envelope           ();
 use Sentry::Internal::Logger   qw(logger);
 use Sentry::Internal::Runtime  ();
@@ -15,6 +14,7 @@ use Sentry::Internal::Transport::Connection         ();
 use Sentry::Internal::Transport::Delivery::HttpTiny ();
 use Sentry::Internal::Transport::Delivery::Mojo     ();
 use Sentry::Internal::Transport::Protocol           ();
+use Sentry::Internal::Type                          qw(instance_of);
 
 # Also for subclasses the application makes of it, as for integrations
 Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
@@ -42,25 +42,22 @@ use constant _SENDER_PROCESS_BY_DEFAULT => {
   Sentry::Internal::Runtime::PSGI
 };
 
-has 'dsn';
+has dsn => (isa => instance_of('Sentry::DSN'));
 
-# The options of the same name (see Sentry::SDK), their defaults those of
-# Sentry::Options
-has [qw(http_proxy https_proxy ca_certs)];
-for my $name (qw(http_timeout transport_compression_level send_client_reports
-  transport_queue_size shutdown_timeout batch_flush_interval)) {
-  has $name =>
-    (is => 'lazy', default => sub { Sentry::Options->default($name) });
+# The options of the same name (see Sentry::SDK), declared, validated and
+# defaulted as in Sentry::Options. background_sender: whether a process
+# serving many requests sends in a process of its own, true under any such
+# server, false never, undef (default) under the servers of
+# _SENDER_PROCESS_BY_DEFAULT.
+for my $option (grep { $_->transport } Sentry::Options->declarations) {
+  my $default = $option->default;
+  has $option->name =>
+    (isa => $option->validator, defined $default ? (default => $default) : ());
 }
 
 sub request_timeout ($self) {
   return $self->http_timeout;
 }
-
-# Whether a process serving many requests sends in a process of its own:
-# 1 under any such server, 0 never, undef (default) under the servers of
-# _SENDER_PROCESS_BY_DEFAULT
-has 'background_sender';
 
 # While sending_by runs: the Sentry::Internal::Deadline sending ends by
 has '_send_by';
@@ -137,15 +134,7 @@ sub new ($class, @args) {
 }
 
 sub from_options ($class, $options) {
-  return $class->new(
-    dsn => $options->{dsn} && Sentry::DSN->parse($options->{dsn})->value,
-    map { ($_ => $options->{$_}) }
-      grep { defined $options->{$_} }
-      qw(http_proxy https_proxy ca_certs http_timeout shutdown_timeout),
-    qw(batch_flush_interval),
-    qw(transport_compression_level send_client_reports transport_queue_size),
-    qw(background_sender)
-  );
+  return $class->new(dsn => $options->parsed_dsn, $options->transport_settings);
 }
 
 # What the sender process needs to send like this transport (see
@@ -477,13 +466,17 @@ picks the way an envelope takes.
 
 C<dsn> is a L<Sentry::DSN>; C<http_proxy>, C<https_proxy>, C<ca_certs>,
 C<http_timeout>, C<shutdown_timeout>, C<transport_compression_level>,
-C<send_client_reports>, C<transport_queue_size> and C<background_sender>
-are optional, see L<Sentry::SDK/"init">. Dies
-on unknown arguments.
+C<send_client_reports>, C<transport_queue_size>, C<batch_flush_interval>
+and C<background_sender> are optional, with the defaults and validation of
+the options of the same name (see L<Sentry::SDK/"init">). Dies on unknown
+and invalid arguments. The accessors of the same names only read: a
+transport keeps its configuration.
 
 =head2 from_options
 
-Creates the transport for the options of the client.
+  my $transport = Sentry::Transport::Http->from_options($options);
+
+Creates the transport for the options of the client, a L<Sentry::Options>.
 
 =head2 send_envelope, send_envelopes
 
@@ -580,8 +573,7 @@ For the SDK's own tests; not for applications.
   );
 
 What sends the requests: blocking, and in the background of
-L<Mojo::IOLoop>. Given to the constructor, or set before the transport
-sends anything: it keeps those of its first use.
+L<Mojo::IOLoop>, given to the constructor.
 
 =head2 sender_process
 

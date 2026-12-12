@@ -25,7 +25,6 @@ use Sentry::Internal::Stacktrace::LocalVariables     ();
 use Sentry::Internal::Stacktrace::Origin             ();
 use Sentry::Internal::Stacktrace::Registry           ();
 use Sentry::Internal::ReleaseHealth::Session         qw(APPLICATION);
-use Sentry::Transport::Http                          ();
 use Sentry::Internal::Try                            qw(try_catch);
 
 sub _dsn ($self) { $self->_options->parsed_dsn }
@@ -36,9 +35,10 @@ has '_options';
 has transport => (
   is      => 'lazy',
   default => sub ($self) {
-    my $transport = $self->_options->{transport} // Sentry::Transport::Http::;
-    return
-      ref $transport ? $transport : $transport->from_options($self->_options);
+    my $options = $self->_options;
+    return blessed $options->transport
+      ? $options->transport
+      : $options->transport_class->from_options($options);
   }
 );
 has _closed => (is => 'rw', default => !!0);
@@ -186,7 +186,7 @@ sub org_id ($self) {
 }
 
 sub is_tracing_enabled ($self) {
-  return Sentry::Options->is_tracing_enabled($self->_options);
+  return $self->_options->is_tracing_enabled;
 }
 
 # Backpressure handling, see Sentry::Internal::Client::Backpressure

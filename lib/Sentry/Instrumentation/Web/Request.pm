@@ -7,7 +7,6 @@ use Scalar::Util                                       qw(weaken);
 use Sentry::Instrumentation                            qw(guarded);
 use Sentry::Internal::Init                             ();
 use Sentry::Internal::Logger                           qw(logger);
-use Sentry::Options                                    ();
 use Sentry::Internal::Runtime                          ();
 use Sentry::Internal::Attributes                       qw(header_attributes);
 use Sentry::Scope                                      ();
@@ -225,7 +224,7 @@ sub _method ($self) {
 # request costs
 sub _start_attributes ($self, $options) {
   my $data = $self->data;
-  return {} if !$data || !Sentry::Options->is_tracing_enabled($options);
+  return {} if !$data || !$options->is_tracing_enabled;
   return try_catch(
     sub { $data->span_attributes },
     sub ($error) {
