@@ -159,7 +159,6 @@ sub _on_response ($request, $cb) {
 sub _cancel_with ($request, $guard) {
   return if $request->{done} || !ref $guard;
   my $on_cancel = Sentry::Scope::Context->bind(sub {
-    return if ${^GLOBAL_PHASE} eq 'DESTRUCT';
     guarded(sub { _record($request) });
   });
   $On_cancel{$guard} = AnyEvent::Util::guard(\&$on_cancel);

@@ -46,8 +46,11 @@ sub for_call ($self, $context) {
   return $bound;
 }
 
-# Runs SDK code on behalf of the application: an error is logged, not thrown
+# Runs SDK code on behalf of the application: an error is logged, not thrown.
+# Not in global destruction: perl may have destroyed the SDK's objects
+# already, and callbacks of the application's objects still run.
 sub guarded ($code) {
+  return undef if ${^GLOBAL_PHASE} eq 'DESTRUCT';
   return try_catch(
     $code,
     sub ($error) {

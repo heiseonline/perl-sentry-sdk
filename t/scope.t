@@ -26,7 +26,8 @@ use Sentry::Internal::Scope::TraceState  ();
 use Sentry::Internal::Scope::UnitOfWork  ();
 use Sentry::Options                      ();
 use Sentry::Severity;
-use Local::Fork qw(in_child);
+use Local::Fork                  qw(in_child);
+use Fixture::AtGlobalDestruction qw(output_at_global_destruction);
 use Sentry::Internal::Tracing::PropagationContext;
 use Sentry::Tracing::Span;
 use Sentry::Transport::Memory;
@@ -1138,6 +1139,11 @@ describe 'Sentry::Scope' => sub {
 
         is(Sentry::Scope->get_client, $global);
       };
+
+    it 'resolve a client also once perl destroyed the SDK\'s objects' => sub {
+      is output_at_global_destruction(
+        q{print "none\n" if !Sentry::Scope->get_client}), '';
+    };
   };
 
   describe 'start_span() of a root span' => sub {

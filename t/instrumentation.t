@@ -2,15 +2,16 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Errno                       ();
-use File::Spec                  ();
-use Fixture::Instrumentation    ();
-use Local::Capture              qw(debug_log_of);
-use Local::Recorded             qw(attributes_of sent_spans start_root_span);
-use Local::Scopes               qw(fresh_scopes);
-use Sentry::Client              ();
-use Sentry::Instrumentation     ();
-use Sentry::Instrumentation::Db ();
+use Errno                        ();
+use File::Spec                   ();
+use Fixture::Instrumentation     ();
+use Fixture::AtGlobalDestruction qw(output_at_global_destruction);
+use Local::Capture               qw(debug_log_of);
+use Local::Recorded              qw(attributes_of sent_spans start_root_span);
+use Local::Scopes                qw(fresh_scopes);
+use Sentry::Client               ();
+use Sentry::Instrumentation      ();
+use Sentry::Instrumentation::Db  ();
 use Sentry::Instrumentation::Patcher               ();
 use Sentry::Instrumentation::Web::Request          ();
 use Sentry::Instrumentation::Web::RequestData::Env ();
@@ -57,6 +58,15 @@ use Sentry::Internal::Process                      ();
 
 my $credentials = 'https://jane:hunter2@example.com/?token=abc';
 my $scrubbed    = 'https://example.com/?token=[Filtered]';
+
+# Callbacks of the application's objects (e.g. a MongoDB client's DEMOLISH)
+# still run then: the SDK's state they would work with may be gone
+describe 'guarded() in global destruction' => sub {
+  it 'runs nothing' => sub {
+    is output_at_global_destruction(
+      q{Sentry::Instrumentation::guarded(sub { print "ran\n" })}), '';
+  };
+};
 
 describe 'in_span()' => sub {
   it "keeps the code's \$! and \$?, whatever the SDK does afterwards" => sub {

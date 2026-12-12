@@ -109,9 +109,7 @@ sub _monitor ($class, $callback) {
   my %spans;    # of the commands sent, by request id
   return sub ($event) {
     guarded(sub {
-      # A client destroyed at exit reports its topology closing: the SDK's
-      # state may be gone by then, and there is nothing left to record
-      return if $class->is_disabled || ${^GLOBAL_PHASE} eq 'DESTRUCT';
+      return if $class->is_disabled;
       my $context     = Sentry::Internal::CallContext->current;
       my $integration = $context->integration($class) or return;
       $integration->_on_event($integration->instrumentation($context),

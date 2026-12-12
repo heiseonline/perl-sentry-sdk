@@ -50,14 +50,15 @@ sub get_current_scope ($class) {
 
 # Never undef: callers need no check, and capturing without client costs
 # nothing. The global scope has a client from the start; the fallback is
-# for an application setting none on it. No scopes are in effect in global
-# destruction, where callbacks (e.g. of objects destroyed) may still ask.
+# for an application setting none on it, made each time: in global
+# destruction, where callbacks (e.g. of objects destroyed) may still ask,
+# perl may have destroyed the scopes and a kept one already.
 sub get_client ($class) {
-  state $no_op = Sentry::Client::NoOp->new;
   my $context = Sentry::Scope::Context->active
-    // return ($Global_scope && $Global_scope->client) // $no_op;
+    // return ($Global_scope && $Global_scope->client)
+    // Sentry::Client::NoOp->new;
   return $context->current->client // $context->isolation->client
-    // $Global_scope->client // $no_op;
+    // $Global_scope->client // Sentry::Client::NoOp->new;
 }
 
 # A unit of work of its own, which clones (e.g. the scopes of Coro threads)

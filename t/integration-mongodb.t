@@ -406,7 +406,9 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
 # A client still alive at exit reports its topology closing from its
 # DEMOLISH, in global destruction: by then perl may have destroyed the
-# SDK's objects already
+# SDK's objects already. Perl destroys objects in an order that varies with
+# the hash seed: of many clients, under several seeds, some come after the
+# SDK's.
 describe 'A client destroyed at the exit of the program' => sub {
   it 'leaves stderr empty' => sub {
     my $program = <<'PERL';
@@ -416,13 +418,18 @@ use Sentry::Integration::MongoDB;
 use Sentry::Transport::Memory;
 Sentry::Integration::MongoDB->new->setup_once;
 init_db_client(transport => Sentry::Transport::Memory->new);
-our $client = MongoDB::MongoClient->new(host => 'mongodb://127.0.0.1:9');
+our @clients
+  = map { MongoDB::MongoClient->new(host => 'mongodb://127.0.0.1:9') } 1 .. 200;
 PERL
-    my (undef, $stderr) = capture {
-      system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;
-    };
+    my @stderr = map {
+      local @ENV{qw(PERL_HASH_SEED PERL_PERTURB_KEYS)} = ($_, 0);
+      my (undef, $stderr) = capture {
+        system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;
+      };
+      $stderr;
+    } 0 .. 2;
 
-    is $stderr, '';
+    is_deeply \@stderr, ['', '', ''];
   };
 };
 

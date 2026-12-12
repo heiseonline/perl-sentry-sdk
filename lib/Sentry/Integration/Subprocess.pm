@@ -212,10 +212,9 @@ sub _readpipe : prototype(_) {    ## no critic (Subroutines::RequireArgUnpacking
 }
 
 # The integration recording the call, and its context, resolved once at
-# the override's entry. Not while perl destroys everything at exit: the
-# SDK's objects may be gone.
+# the override's entry
 sub _current () {
-  return if is_sdk_io() || ${^GLOBAL_PHASE} eq 'DESTRUCT';
+  return if is_sdk_io();
   return guarded(sub {
     my $context     = Sentry::Internal::CallContext->current;
     my $integration = $context->integration(__PACKAGE__);
