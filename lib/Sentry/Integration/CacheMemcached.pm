@@ -2,7 +2,7 @@ package Sentry::Integration::CacheMemcached;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation::Cache
-  qw(byte_size cache_outcome cache_span_context network_peer ttl);
+  qw(byte_size cache_outcome cache_span_context host_and_port network_peer ttl);
 use Sentry::Instrumentation::Local qw(local_value);
 use Storable                       ();
 
@@ -110,9 +110,10 @@ sub _span_context ($scrubber, $method, $memd, $args) {
     = ref $servers eq 'ARRAY' && $servers->@* == 1 ? $servers->[0] : ();
 
   my $context = cache_span_context(
-    $scrubber, $OP{$method},
+    $scrubber,
+    $OP{$method},
     [map { ref $_ ? $_->[1] : $_ } grep {defined} @keys],
-    network_peer(ref $server ? $server->[0] : $server),
+    network_peer(host_and_port(ref $server ? $server->[0] : $server)),
   );
   $context->{description} ||= $method;
   return $context;

@@ -87,10 +87,11 @@ describe 'Sentry::Instrumentation::Cache' => sub {
 
   it 'names the server of network addresses only as network peer' => sub {
     is_deeply [
-      { network_peer('cache.example.com:11211') },
-      { network_peer('[::1]:6379') },
-      { network_peer('/var/run/redis.sock') },
-      { network_peer(undef) },
+      { network_peer(host_and_port('cache.example.com:11211')) },
+      { network_peer(host_and_port('[::1]:6379')) },
+      { network_peer(host_and_port('/var/run/redis.sock')) },
+      { network_peer(host_and_port(undef)) },
+      { network_peer('cache.example.com') },
       ],
       [
         {
@@ -99,7 +100,8 @@ describe 'Sentry::Instrumentation::Cache' => sub {
         },
         { 'network.peer.address' => '::1', 'network.peer.port' => 6379 },
         {},
-        {}
+        {},
+        { 'network.peer.address' => 'cache.example.com' }
       ];
   };
 

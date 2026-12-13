@@ -286,8 +286,7 @@ sub _describe ($self, $db, $client, $redis, $name, $args, $spans) {
   return \%command if !$spans;
   my %text = ('db.query.text' => $query);
 
-  my $server = $CLIENT{$client}{server}->($redis);
-  my ($host, $port) = host_and_port($server);
+  my ($host, $port) = host_and_port($CLIENT{$client}{server}->($redis));
   my $database = $CLIENT{$client}{database}->($redis) // 0;
   $command{db} = {
     op          => 'db.query',
@@ -311,8 +310,9 @@ sub _describe ($self, $db, $client, $redis, $name, $args, $spans) {
   my $prefixes = $self->cache_prefixes;
   $command{cache} = {
     cache_span_context(
-      $db->scrubber,       $op, \@keys,
-      $as_is ? () : %text, network_peer($server),
+      $db->scrubber, $op,
+      \@keys,        $as_is ? () : %text,
+      network_peer($host, $port),
     )->%*,
     parameterized => $as_is ? \%text : {},
     }
