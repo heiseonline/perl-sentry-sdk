@@ -172,14 +172,19 @@ sub disconnect ($self) {
   return;
 }
 
-# Held back envelopes first, then the client report, then whatever is
-# pending in the background, by $deadline. Returns whether all was sent.
+# Held back envelopes first, then the client report and the sender
+# process, then what that left, then whatever is pending in the
+# background, by $deadline. Returns whether all was sent.
 sub flush ($self, $deadline) {
   return $self->sending_by(
     $deadline,
     sub {
-      my $drained     = $self->held_queue->drain($deadline);
+      $self->held_queue->drain($deadline);
       my $handed_over = $self->_flush_sender_process($deadline);
+
+      # What the sender process left took the routes open now, which hold
+      # it back during a request: sent too, or flush did not send all
+      my $drained = $self->held_queue->drain($deadline);
 
       # Every delivery waits, also after another one gave up
       my @flushed

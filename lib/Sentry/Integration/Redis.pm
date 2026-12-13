@@ -87,7 +87,7 @@ my %CLIENT = (
   'Redis::Fast' => {
     server => sub ($redis) { $Fast_server{$redis} },
 
-    # Kept in C; __get_data is the only way to it (see incompatibility)
+    # Kept in C; __get_data is the only way to it (see compatibility)
     database => sub ($redis) { $redis->__get_data->{current_database} },
     reply    => sub ($command, $want, @result) { @result[0, 1] },
   },
@@ -163,9 +163,9 @@ sub install ($self) {
   return;
 }
 
-sub incompatibility ($self, $module) {
-  return undef if $module ne 'Redis::Fast';
-  return Sentry::Integration::Base::missing_api(
+sub compatibility ($self, $module) {
+  return Sentry::Integration::Base::COMPATIBLE if $module ne 'Redis::Fast';
+  return Sentry::Integration::Base::requires_api(
     ['Redis::Fast', qw(__connection_info __get_data)]);
 }
 
@@ -286,8 +286,7 @@ sub _describe ($self, $db, $client, $redis, $name, $args, $spans) {
   return \%command if !$spans;
   my %text = ('db.query.text' => $query);
 
-  my $server = $CLIENT{$client}{server}->($redis);
-  my ($host, $port) = host_and_port($server);
+  my ($host, $port) = host_and_port($CLIENT{$client}{server}->($redis));
   my $database = $CLIENT{$client}{database}->($redis) // 0;
   $command{db} = {
     op          => 'db.query',
@@ -311,8 +310,9 @@ sub _describe ($self, $db, $client, $redis, $name, $args, $spans) {
   my $prefixes = $self->cache_prefixes;
   $command{cache} = {
     cache_span_context(
-      $db->scrubber,       $op, \@keys,
-      $as_is ? () : %text, network_peer($server),
+      $db->scrubber, $op,
+      \@keys,        $as_is ? () : %text,
+      network_peer($host, $port),
     )->%*,
     parameterized => $as_is ? \%text : {},
     }
@@ -472,9 +472,10 @@ See L<Sentry::Integration::Base/"install">.
 
 See L<Sentry::Integration::Base/"instrumentation_class">.
 
-=head2 incompatibility
+=head2 compatibility
 
-See L<Sentry::Integration::Base/"incompatibility">.
+See L<Sentry::Integration::Base/"compatibility">: relies on
+C<__connection_info> and C<__get_data> of L<Redis::Fast>.
 
 =head1 SPAN ORIGIN
 

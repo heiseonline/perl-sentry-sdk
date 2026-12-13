@@ -525,12 +525,19 @@ PERL
     };
   };
 
+  # Also of what Carp writes through Log4perl, e.g. logcluck's stack
   it 'leaves $! and $? as they are' => sub {
     my $log = Log::Log4perl->get_logger('My::App');
-    local ($!, $?) = (2, 512);
-    $log->error('cannot open');
+    my @after;
+    local $SIG{__WARN__} = sub { };    # logcluck's own warning
+    for my $method (qw(error logcluck)) {
+      local ($!, $?) = (2, 512);
+      $log->$method('cannot open');
+      push @after, [$! +0, $?];
+    }
 
-    is_deeply [$! +0, $?, scalar $transport->events->@*], [2, 512, 1];
+    is_deeply [\@after, scalar $transport->events->@*],
+      [[[2, 512], [2, 512]], 1];
   };
 
   it 'records custom levels as the standard level below them' => sub {

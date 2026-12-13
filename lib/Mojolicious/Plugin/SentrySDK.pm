@@ -15,7 +15,7 @@ use Sentry::Internal::Runtime                   qw(MOJO PSGI);
 use Sentry::Scope                               ();
 use Sentry::SDK                                 ();
 use Sentry::Internal::Transport::Delivery::Mojo ();
-use Sentry::Instrumentation                     qw(guarded);
+use Sentry::Instrumentation                     qw(guarded guarded_callback);
 use Sentry::Instrumentation::Web::Request qw(http_method http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Mojo ();
 use Sentry::Internal::Exception                     ();
@@ -298,14 +298,17 @@ sub _start_request ($c, $isolation) {
   # connection closed, also for requests that are never rendered. The
   # closure must not hold the controller: the controller holds the request
   # via its stash and the closure via its tx, so every request would leak.
+  # A PSGI server, not Mojo::IOLoop, finishes it when it closes the body
+  # and may check $! and $? afterwards
   my $lost = _watch_client($c->tx);
   $c->tx->on(
     finish => sub ($tx, @) {
-      guarded(sub {
+      my $finish = sub {
         return                              if $request->finished;
         _note_closed_connection($isolation) if $lost->();
         $request->finish($tx->res->code);
-      });
+      };
+      Mojo::IOLoop->is_running ? guarded($finish) : guarded_callback($finish);
     }
   );
   return;

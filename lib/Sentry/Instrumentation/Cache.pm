@@ -82,11 +82,14 @@ sub host_and_port ($server) {
   return ($host, 0+ $port);
 }
 
-# The cache server as network peer, nothing if its address is no host and
-# port (see host_and_port)
-sub network_peer ($server) {
-  my ($host, $port) = host_and_port($server) or return ();
-  return ('network.peer.address' => $host, 'network.peer.port' => $port);
+# The cache server as network peer, nothing without host, e.g. for an
+# address host_and_port tells nothing of
+sub network_peer ($host = undef, $port = undef) {
+  return () if !defined $host;
+  return (
+    'network.peer.address' => $host,
+    defined $port ? ('network.peer.port' => $port) : (),
+  );
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
@@ -114,7 +117,7 @@ L<Sentry::Instrumentation/"STABILITY">.
   my $span_context = cache_span_context(
     $instrumentation->scrubber,
     'cache.get', ['user:1', 'user:2'],
-    network_peer('cache.example.com:11211')
+    network_peer(host_and_port('cache.example.com:11211'))
   );
 
 The span context of a cache operation: the keys as C<cache.key>,
@@ -155,9 +158,10 @@ The host and port of a server address, nothing for other addresses.
 
 =head2 network_peer
 
-  my %data = network_peer('cache.example.com:11211');
+  my %data = network_peer(host_and_port($server));
 
-C<network.peer.address> and C<network.peer.port> of a server address,
-nothing for other addresses (e.g. a Unix socket).
+C<network.peer.address> and C<network.peer.port> of a host and port,
+nothing without host (e.g. for a Unix socket, of which L</host_and_port>
+tells nothing).
 
 =cut
