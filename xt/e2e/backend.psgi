@@ -108,6 +108,8 @@ my $app = sub {
   my ($env) = @_;
   Sentry::SDK->set_tag(e2e_run => $env->{HTTP_X_E2E_RUN})
     if $env->{HTTP_X_E2E_RUN};
+  Sentry::SDK->set_attributes({ e2e_run => $env->{HTTP_X_E2E_RUN} })
+    if $env->{HTTP_X_E2E_RUN};
 
   my $path = $env->{PATH_INFO};
   return by_sku(stock => 'quantity', $1) if $path =~ m{\A/stock/(\d+)\z};

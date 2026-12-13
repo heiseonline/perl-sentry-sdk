@@ -18,6 +18,8 @@ sub setup {
   $self->mode_param('rm');
   $self->run_modes(report => 'report', crash => 'crash');
   Sentry::SDK->set_tag(e2e_run => $ENV{HTTP_X_E2E_RUN}) if $ENV{HTTP_X_E2E_RUN};
+  Sentry::SDK->set_attributes({ e2e_run => $ENV{HTTP_X_E2E_RUN} })
+    if $ENV{HTTP_X_E2E_RUN};
 }
 
 sub report {

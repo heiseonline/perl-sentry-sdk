@@ -43,7 +43,10 @@ use constant {
   WAIT_SENTRY => 600, # seconds until the events are searchable (ingest may lag)
   POLL_SECONDS => 5,
   CALL_OVERHEAD => 0.04, # seconds a call may take beyond its callee (a send: ~0.1)
-  SENT_WITHIN => 3, # seconds until Sentry received what a request ended with
+  # Seconds until Sentry received what a request ended with: logs and
+  # metrics wait up to batch_flush_interval (5 s) for others to share an
+  # envelope with
+  SENT_WITHIN => 8,
   IDLE_CONNECTION => 30, # seconds a connection to Sentry is kept unused
   EXTENDED => !!$ENV{E2E_EXTENDED}, # backends beyond the common stack
 };
@@ -108,7 +111,8 @@ my $dsn =
   api("projects/$org/$project/keys/")->[0]{dsn}{public} //
   BAIL_OUT("$org/$project has no client key");
 
-# Every event of this run carries the tag e2e_run
+# Every event of this run carries the tag e2e_run, every root span the
+# attribute: root spans no longer get the scope's tags
 my $run_started = time;
 my $run = sprintf 'e2e-%d-%d', $run_started, $$;
 my $dir = abs_path(dirname(__FILE__));
@@ -1502,7 +1506,7 @@ subtest 'database transactions' => sub {
 };
 
 # GraphQL errors are an event of their own (capture_failed_requests), and
-# the application's error after them has the GraphQL request
+# the application's error after them has the GraphQL request as a context
 subtest 'GraphQL client' => sub {
   my $parcel = $event{'frontend transaction /parcels/'} or
     return fail 'no transaction of the parcel';
@@ -1529,14 +1533,17 @@ subtest 'GraphQL client' => sub {
   my $error = $event{'frontend error /parcels/'} or
     return fail 'no error of the parcel';
   my $stored = api("projects/$org/$project/events/$error->{id}/json/");
-  is_deeply { $stored->{request}->%{qw(api_target method url)} },
+  # A context: the event's request is the one served
+  my $graphql = $stored->{contexts}{graphql_request} // {};
+  is_deeply { $graphql->%{qw(method url operation_type operation_name)} },
     {
-      api_target => 'graphql',
       method => 'POST',
       url => 'http://backend:5000/graphql',
+      operation_type => 'query',
+      operation_name => 'ShipmentStatus',
     },
     'error: the GraphQL request';
-  ok !exists $stored->{request}{data},
+  ok !exists $graphql->{data},
     'error: without its document and variables (no PII)';
   like $stored->{exception}{values}[-1]{value},
     qr/"message":"no shipment 7"/,
@@ -2697,7 +2704,9 @@ sub spans($event, %match) {
 sub cache_spans($event) {
   return sort map { "$_->{op} $_->{description}" }
     grep {
-      $_->{op} =~ /\A(?:cache\.|db\.redis\z)/ ||
+      $_->{op} =~ /\Acache\./ ||
+        $_->{op} eq 'db.query' &&
+          ($_->{data}{'db.system.name'} // '') eq 'redis' ||
         $_->{op} eq 'template.render' && $_->{description} =~ /\.tt\z/
     }
     (entry($event, 'spans') // [])->@*;

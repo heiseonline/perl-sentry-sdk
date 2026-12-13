@@ -7,6 +7,7 @@ use Sentry::SDK;
 
 Sentry::SDK->init({ attach_stacktrace => 1 });
 Sentry::SDK->set_tag(e2e_run => $ENV{E2E_RUN}) if $ENV{E2E_RUN};
+Sentry::SDK->set_attributes({ e2e_run => $ENV{E2E_RUN} }) if $ENV{E2E_RUN};
 Sentry::SDK->set_transaction_name('stock-alert');
 
 check_stock('BOOK-1', 2);

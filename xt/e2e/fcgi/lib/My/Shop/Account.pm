@@ -81,6 +81,7 @@ sub cgiapp_prerun {
   my ($self) = @_;
   my $run = $self->query->http('X-E2E-Run');
   Sentry::SDK->set_tag(e2e_run => $run) if $run;
+  Sentry::SDK->set_attributes({ e2e_run => $run }) if $run;
 }
 
 sub cache {
@@ -174,6 +175,7 @@ sub catalog {
   Sentry::SDK->configure_scope(sub {
     my ($scope) = @_;
     $scope->set_tag(product_kind => $kind);
+    $scope->set_attribute(product_kind => $kind);
     $scope->set_transaction_name($self->query->request_method . " $kind");
   });
   die "$kind is out of stock\n" if $kind eq 'Music';

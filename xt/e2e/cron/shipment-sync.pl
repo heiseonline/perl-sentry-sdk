@@ -13,6 +13,7 @@ Sentry::SDK->init({
   trace_propagation_targets => ['backend'],
 });
 Sentry::SDK->set_tag(e2e_run => $ENV{E2E_RUN}) if $ENV{E2E_RUN};
+Sentry::SDK->set_attributes({ e2e_run => $ENV{E2E_RUN} }) if $ENV{E2E_RUN};
 
 my $root = Sentry::SDK->start_span({
   name => 'shipment-sync',

@@ -29,6 +29,7 @@ sub wait_for($n, $run, $respond) {
   $timer = AE::timer 0.2 * (5 - $n), 0, sub {
     undef $timer;
     Sentry::SDK->set_tag(woken => $n);
+    Sentry::SDK->set_attributes({ woken => $n });
     http_get "http://backend:5000/reservations/$n",
       headers => { 'X-E2E-Run' => $run },
       sub ($body, $headers) {
@@ -47,9 +48,12 @@ sub wait_for($n, $run, $respond) {
 my $app = sub ($env) {
   Sentry::SDK->set_tag(e2e_run => $env->{HTTP_X_E2E_RUN})
     if $env->{HTTP_X_E2E_RUN};
+  Sentry::SDK->set_attributes({ e2e_run => $env->{HTTP_X_E2E_RUN} })
+    if $env->{HTTP_X_E2E_RUN};
   my ($n) = $env->{PATH_INFO} =~ m{\A/waits/([1-4])\z} or
     return [404, ['Content-Type' => 'text/plain'], ['not found']];
   Sentry::SDK->set_tag(waiter => $n);
+  Sentry::SDK->set_attributes({ waiter => $n });
   return sub ($respond) {
     wait_for($n, $env->{HTTP_X_E2E_RUN} // '', $respond);
   };

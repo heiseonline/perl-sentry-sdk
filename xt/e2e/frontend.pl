@@ -53,6 +53,7 @@ my $web = 'http://web';
 hook before_dispatch => sub ($c) {
   my $run = $c->req->headers->header('X-E2E-Run') // return;
   Sentry::SDK->set_tag(e2e_run => $run);
+  Sentry::SDK->set_attributes({ e2e_run => $run });
 };
 
 helper dbh => sub {
