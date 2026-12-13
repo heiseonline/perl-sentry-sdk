@@ -48,6 +48,38 @@ Microseconds on one machine say little about another; the differences
 between modes and between revisions of the SDK do. Compare revisions on
 the same machine, with nothing else busy.
 
+## Counting instructions
+
+Time on a quiet machine still varies by about 1.5 % from run to run, too
+much to tell whether a change costs 1 %. The instructions a process
+executes vary by less than 0.1 %. `instructions.pl` counts them with
+Valgrind's Cachegrind, per operation of every case and mode but `bare`,
+for two revisions of the SDK, and fails when one costs more than
+`BUDGET_PERCENT` (1 %) over the first. CI runs it for every pull request
+that changes `lib/` or `xt/bench/`, against the revision it branched from.
+
+```sh
+xt/bench/instructions-docker master HEAD        # in Docker, e.g. on macOS
+xt/bench/instructions-docker master . --only request
+perl xt/bench/instructions.pl master HEAD       # with Valgrind installed
+perl xt/bench/instructions.pl --help
+```
+
+A revision is anything git knows, or a directory with a `lib/` (`.`, the
+working tree). Both run the cases of the checkout, so a changed case
+measures both revisions alike. Each case runs once with `--ops`
+operations and once with twice as many: the difference leaves out loading
+the modules and the first operations. Hash seed and key order are fixed,
+and the SDK's clock is frozen and moves on by 0.1 ms per operation
+([`Sentry::Test::Clock`](https://metacpan.org/pod/Sentry::Test::Clock)):
+batches and rate limits act alike however slowly Valgrind runs the
+process. A case the base revision cannot run (a new case using a new API)
+shows `no base` and does not fail.
+
+Instructions are not time: a cache miss or a system call costs more than
+its instructions say. Counts from different machines or perls do not
+compare; the two revisions always run on the same.
+
 ## Profiling a case
 
 ```sh
