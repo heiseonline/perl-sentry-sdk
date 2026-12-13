@@ -175,7 +175,7 @@ Sentry::Internal::Process - Internal: the module state, what a forked child lets
 
   # Module state of this process
   my $Senders = Sentry::Internal::Process->per_process(sub { {} },
-    sub ($senders) { $_->close for values $senders->%* });
+    sub ($senders) { $_->detach for values $senders->%* });
   $Senders->get->{$key} //= ...;
 
   my $Server;

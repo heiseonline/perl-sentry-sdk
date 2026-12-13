@@ -12,6 +12,7 @@ use Sentry::Envelope;
 use Sentry::Instrumentation::Web::Request;
 use Sentry::Internal::JSON qw(decode_json);
 use Sentry::SDK;
+use Sentry::Internal::Transport::SenderHost;
 use Time::HiRes ();
 
 # A worker whose sender process runs the modules on disk, of another SDK
@@ -121,7 +122,7 @@ describe_sender_process sub {
           $transport->send_envelope(event('late'));
           $transport->disconnect;
           Time::HiRes::sleep(1.5);
-          Sentry::Internal::Transport::SenderProcess->pump_all;
+          Sentry::Internal::Transport::SenderHost->pump_all;
         };
 
         is_deeply sent($sentry), ['late'];

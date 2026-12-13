@@ -4,11 +4,27 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::HttpServer;
+use Mock::Sentry::Delivery;
+use Scalar::Util qw(weaken);
+use Sentry::DSN;
 use Local::SenderProcess            qw(:all);
 use Sentry::Internal::Client::Cores ();
 use Sentry::Internal::Runtime       qw(FASTCGI);
 use Sentry::SDK;
-use Sentry::Internal::Transport::SenderProcess;
+use Sentry::Transport::Http;
+use Sentry::Internal::Transport::SenderHost;
+
+# A transport like init's for $sentry, posting what it sends itself with
+# $delivery
+sub transport_with ($sentry, $delivery) {
+  return Sentry::Transport::Http->new(
+    dsn => Sentry::DSN->parse(dsn($sentry))->value,
+    sender_options($sentry)
+      ->%{qw(send_client_reports transport_compression_level)},
+    delivery      => $delivery,
+    loop_delivery => $delivery->loop,
+  );
+}
 
 # Senders that are killed or disconnected: what they got and what they did
 # not get yet
@@ -76,7 +92,7 @@ describe_sender_process sub {
 
       $transport->send_envelope(unwritable_event('unwritten'));
       kill_sender($sender);
-      stderr_of { Sentry::Internal::Transport::SenderProcess->pump_all };
+      stderr_of { Sentry::Internal::Transport::SenderHost->pump_all };
 
       is_deeply sent($sentry), ['unwritten'];
     };
@@ -94,9 +110,41 @@ describe_sender_process sub {
 
         $transport->send_envelope(unwritable_event('unwritten'));
         kill_sender($sender);
-        stderr_of { Sentry::Internal::Transport::SenderProcess->pump_all };
+        stderr_of { Sentry::Internal::Transport::SenderHost->pump_all };
 
         is_deeply [sender() == $sender, sent($sentry)], [!!1, ['unwritten']];
+      };
+
+    # The sender outlives its transport: what it leaves goes the way of the
+    # transport in effect, not of the one that started it, which must not
+    # be kept alive by it
+    it 'leaves what a killed sender did not get to the transport in effect' =>
+      sub {
+        my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+        my ($first, $second) = map { Mock::Sentry::Delivery->new } 1 .. 2;
+        my (undef, $sender)
+        = running_sender($sentry, transport => transport_with($sentry, $first));
+        my $replaced = Sentry::Internal::Client::Cores->current->transport;
+        weaken $replaced;
+        Sentry::SDK->init(sender_options(
+          $sentry, transport => transport_with($sentry, $second)
+        ));
+        my $transport = Sentry::Internal::Client::Cores->current->transport;
+        kill 'STOP', $sender->pid;
+
+        $transport->send_envelope(unwritable_event('unwritten'));
+        kill_sender($sender);
+        stderr_of { Sentry::Internal::Transport::SenderHost->pump_all };
+
+        is_deeply [
+          sender() == $sender,
+          (
+            map { [map { $_->{body}{message} } $_->requests->@*] } $first,
+            $second
+          ),
+          defined $replaced
+        ],
+        [!!1, [], ['unwritten'], !!0];
       };
 
     it 'sends itself what a disconnected sender did not get' => sub {

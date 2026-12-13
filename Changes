@@ -144,6 +144,11 @@ Revision history for Sentry-SDK
       (e.g. systemd stopping the service) while it started was killed with
       what the worker had handed over. It now sends that, too.
 
+    - After another init with the same options, what the sender process
+      could not take was sent by the transport of the first init, which
+      stayed alive with its connection to Sentry. Once the new transport
+      sends, it sends that, too.
+
     - A release or environment made of digits could be sent as a number,
       and Sentry then dropped sessions; user ids, span names and messages
       of digits could be sent as numbers.

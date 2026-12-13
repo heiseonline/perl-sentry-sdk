@@ -1,14 +1,14 @@
 package Sentry::Internal::Transport::Queue;
 use Sentry::Internal::Base;
 
-use Sentry::Internal::Deadline                 ();
-use Sentry::Internal::Logger                   qw(logger);
-use List::Util                                 qw(sum0);
-use Sentry::Internal::Process                  ();
-use Sentry::Internal::Transport::Protocol      ();
-use Sentry::Internal::Transport::Queue::Hold   ();
-use Sentry::Internal::Transport::SenderProcess ();
-use Sentry::Internal::Try                      qw(try_catch);
+use Sentry::Internal::Deadline               ();
+use Sentry::Internal::Logger                 qw(logger);
+use List::Util                               qw(sum0);
+use Sentry::Internal::Process                ();
+use Sentry::Internal::Transport::Protocol    ();
+use Sentry::Internal::Transport::Queue::Hold ();
+use Sentry::Internal::Transport::SenderHost  ();
+use Sentry::Internal::Try                    qw(try_catch);
 
 # Envelopes held back while a request runs, so that the application does not
 # wait for Sentry before it has answered. Process-wide: a framework plugin
@@ -17,7 +17,9 @@ use Sentry::Internal::Try                      qw(try_catch);
 # itself.
 
 my $Holds = 0;
-my @Queued;    # [transport, envelope, logs in it], oldest first
+# [routes, envelope, logs in it], oldest first: the
+# Sentry::Internal::Transport::Routes that held it back send it
+my @Queued;
 
 Sentry::Internal::Process->register_reset(
   Sentry::Internal::Process::RESET_TELEMETRY,
@@ -52,13 +54,13 @@ sub logs ($class) {
   return sum0 map { $_->[2] } @Queued;
 }
 
-# Returns false if the queue is full. $transport needs send_now.
-sub add ($class, $transport, $envelope, $limit) {
+# Returns false if the queue is full
+sub add ($class, $routes, $envelope, $limit) {
   Sentry::Internal::Process->detect_fork;
   return 0 if @Queued >= $limit;
   push @Queued,
     [
-      $transport, $envelope,
+      $routes, $envelope,
       Sentry::Internal::Transport::Protocol->logs_in($envelope)
     ];
   return 1;
@@ -73,19 +75,19 @@ sub release_hold ($class, $owner, %args) {
   return if !Sentry::Internal::Process->owns($owner) || $Holds == 0;
   return if --$Holds;
 
-  my $budget = _first_transport_timeout();
+  my $budget = _first_request_timeout();
   $class->drain(
     defined $budget ? Sentry::Internal::Deadline->after($budget) : undef,
     !!$args{before_response});
 
   # What the sender process's socket did not take at once
-  Sentry::Internal::Transport::SenderProcess->pump_all;
+  Sentry::Internal::Transport::SenderHost->pump_all;
   return;
 }
 
-sub _first_transport_timeout () {
-  my $transport = (($Queued[0] // [])->[0]) or return undef;
-  return $transport->request_timeout;
+sub _first_request_timeout () {
+  my $routes = (($Queued[0] // [])->[0]) or return undef;
+  return $routes->request_timeout;
 }
 
 # Sends the queued envelopes in order, those with events first (see
@@ -99,9 +101,9 @@ sub drain ($class, $until = undef, $bound = 1) {
     = ((grep { $has_event{$_} } @Queued), (grep { !$has_event{$_} } @Queued));
   while (@Queued) {
     last if $until && $until->has_passed;
-    my ($transport, $envelope) = (shift @Queued)->@*;
+    my ($routes, $envelope) = (shift @Queued)->@*;
     try_catch(
-      sub { $transport->send_now($envelope, $bound ? $until : undef) },
+      sub { $routes->send_now($envelope, $bound ? $until : undef) },
       sub ($error) { logger->error("Sending a held envelope failed: $error") }
     );
   }
