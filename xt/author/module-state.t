@@ -63,8 +63,9 @@ my %EXEMPT = (
   'lib/Sentry/Internal/Guard.pm'     => { '$Dies'     => COUNTER },
   'lib/Sentry/Internal/Id.pm'        =>
     { '$Source' => 'set by Sentry::Test::Ids, held weakly: gone with it' },
-  'lib/Sentry/Internal/Init.pm' => { '@On_client' => DECLARATION },
-  'lib/Sentry/Internal/Integration/CGI/Output.pm' => { '$Next' => TRANSIENT },
+  'lib/Sentry/Internal/Client/Hooks.pm' => { '%Every_client' => DECLARATION },
+  'lib/Sentry/Internal/Client/Scheduler.pm'       => { '%Loops' => INSTALLED },
+  'lib/Sentry/Internal/Integration/CGI/Output.pm' => { '$Next'  => TRANSIENT },
   'lib/Sentry/Internal/Integration/CGIApplication/Dispatch.pm' =>
     { '$Owner' => INSTALLED },
   'lib/Sentry/Internal/JSON.pm' =>

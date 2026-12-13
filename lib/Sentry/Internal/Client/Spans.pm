@@ -27,10 +27,10 @@ use Sentry::Internal::Value qw(deep_copy);
 # ignore_spans), unless its root span was ignored later.
 
 # The client's options (read-only), its Sentry::Internal::Client::Sender and
-# Sentry::Internal::Client::Buffers; its Sentry::Internal::Client::Integrations
-has options => (required => 1, isa => instance_of('Sentry::Options'));
-has sender  => (isa      => instance_of('Sentry::Internal::Client::Sender'));
-has buffers => (isa      => instance_of('Sentry::Internal::Client::Buffers'));
+# Sentry::Internal::Client::Scheduler; its Sentry::Internal::Client::Integrations
+has options   => (required => 1, isa => instance_of('Sentry::Options'));
+has sender    => (isa      => instance_of('Sentry::Internal::Client::Sender'));
+has scheduler => (isa => instance_of('Sentry::Internal::Client::Scheduler'));
 has integrations =>
   (required => 1, isa => instance_of('Sentry::Internal::Client::Integrations'));
 
@@ -79,7 +79,7 @@ sub capture ($self, $span, $scope, $client) {
   $payload = _before_send_span($options, $payload);
   _set_missing($payload->{attributes},
     legacy_insights_attributes($payload->{attributes}));
-  $self->buffers->add(
+  $self->scheduler->add(
     span => {
       payload      => _serialized($payload),
       root         => $root,
@@ -92,7 +92,7 @@ sub capture ($self, $span, $scope, $client) {
 # The spans of a root span dropped once started that wait in the buffer;
 # those sent already are beyond recall
 sub drop_buffered ($self, $root) {
-  my $dropped = $self->buffers->get('span')->drop_spans_of($root);
+  my $dropped = $self->scheduler->get('span')->drop_spans_of($root);
   $self->sender->record_lost_event($root->drop_reason,
     Sentry::Internal::DataCategory::SPAN, $dropped)
     if $dropped;

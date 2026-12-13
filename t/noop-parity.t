@@ -365,7 +365,7 @@ my %STATE = (
 
 # Also what waits in the buffers (logs, metrics, client reports)
 sub sent_by (@cores) {
-  return [map { $_->buffers->send_all; $_->transport->envelopes->@* } @cores];
+  return [map { $_->scheduler->send_all; $_->transport->envelopes->@* } @cores];
 }
 
 # Where the SDK is off, its parts do nothing: the client before init and

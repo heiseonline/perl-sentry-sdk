@@ -4,7 +4,7 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation qw(guarded);
 
 use Hash::Util::FieldHash            qw(fieldhash);
-use List::Util                       qw(min pairmap);
+use List::Util                       qw(pairmap);
 use Scalar::Util                     ();
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::CallContext    ();
@@ -117,9 +117,8 @@ sub _send_due_while_waiting ($self) {
 # batch_flush_interval may change: shorter batches must not wait for $max
 sub check_due_after ($max, $new_timer,
   $context = Sentry::Internal::CallContext->current) {
-  my $batches = $context->options->batch_flush_interval;
-  my $timer   = $new_timer->(
-    min($max, $batches // $max),
+  my $timer = $new_timer->(
+    $context->core->due_check_interval($max),
     0,
     sub {
       my $now = Sentry::Internal::CallContext->current;

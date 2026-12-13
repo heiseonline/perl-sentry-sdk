@@ -10,6 +10,7 @@ use Sentry::Transport::Memory;
 use Sentry::Internal::Transport::Queue;
 use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
 use Sentry::Internal::Process             ();
+use Sentry::Internal::Client::Scheduler   ();
 
 {
 
@@ -489,13 +490,16 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
   # Spec: telemetry/logs/#buffering
   it 'leaves the logs to their batch where the server sends what is due' =>
     sub {
+      Sentry::Internal::Client::Scheduler->register_loop(
+        'Local::Loop' => sub { !!1 });
       for (1 .. 2) {
         Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
-          my $request = begin(sends_due_while_waiting => !!1);
+          my $request = begin();
           Sentry::SDK->logger->info('in the request');
           $request->finish(200);
         });
       }
+      Sentry::Internal::Client::Scheduler->register_loop('Local::Loop');
       my @before_flush
       = map { [map { $_->type } $_->items->@*] } $transport->envelopes->@*;
       Sentry::SDK->flush;

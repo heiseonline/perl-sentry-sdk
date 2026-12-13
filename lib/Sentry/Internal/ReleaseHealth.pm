@@ -25,9 +25,9 @@ use constant MAX_APPLICATION_SESSION_AGE => 24 * 60 * 60;
 use constant _START_DELAY =>
   Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL;
 
-# The client's options (read-only) and Sentry::Internal::Client::Buffers
-has options => (required => 1, isa => instance_of('Sentry::Options'));
-has buffers => (isa      => instance_of('Sentry::Internal::Client::Buffers'));
+# The client's options (read-only) and Sentry::Internal::Client::Scheduler
+has options   => (required => 1, isa => instance_of('Sentry::Options'));
+has scheduler => (isa => instance_of('Sentry::Internal::Client::Scheduler'));
 
 has _application_session => (is => 'rw');
 
@@ -103,7 +103,7 @@ sub continue_application_session ($self, $scope, $previous) {
 sub _hand_over_application_session ($self) {
   my $session = $self->_application_session // return;
   $self->_application_session(undef);
-  $self->buffers->get('sessions')->drop($session) if $self->buffers;
+  $self->scheduler->get('sessions')->drop($session) if $self->scheduler;
   return;
 }
 
@@ -157,8 +157,8 @@ sub record_event ($self, $scope, $event, %how) {
 
 # The start of a program waits to be sent with others, at most a minute
 sub _send_later ($self, $session) {
-  $self->buffers->add(sessions => $session)
-    if $self->buffers && $self->_may_send($session);
+  $self->scheduler->add(sessions => $session)
+    if $self->scheduler && $self->_may_send($session);
   return;
 }
 
@@ -169,7 +169,7 @@ sub capture_session ($self, $session) {
   # After the flush at exit, e.g. a request a FastCGI loop left unfinished,
   # which an END block running after the one of Sentry::SDK ends. During
   # the exit steps, the flush follows within shutdown_timeout.
-  $self->buffers->add(
+  $self->scheduler->add(
     sessions => $session,
     ${^GLOBAL_PHASE} eq 'END' && !Sentry::Internal::AtExit::is_exiting()
   );
@@ -202,7 +202,7 @@ its event pipeline (C<record_event>) and C<renew_application_session>,
 which ends the session of a program that ran for a day and starts the
 next: the session of the
 program, one per client, and those of requests, sent through the client's
-C<sessions> buffer (see L<Sentry::Internal::Client::Buffers>). C<close> stops it
+C<sessions> buffer (see L<Sentry::Internal::Client::Scheduler>). C<close> stops it
 from starting or sending sessions once the client is closed.
 
 =cut

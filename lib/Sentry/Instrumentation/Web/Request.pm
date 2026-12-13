@@ -10,7 +10,7 @@ use Sentry::Instrumentation::Web::Request::RootSpan ();
 use Sentry::Instrumentation::Web::Request::Session  ();
 use Sentry::Internal::CallContext                   ();
 use Sentry::Internal::CallContext::Epoch            ();
-use Sentry::Internal::Init                          ();
+use Sentry::Internal::Client::Hooks                 ();
 use Sentry::Internal::Parameterize                  qw(parameterize_segment);
 use Sentry::Internal::Runtime                       ();
 use Sentry::Internal::TransactionSource             ();
@@ -46,10 +46,6 @@ has _session => (is => 'ro');    # none if none started, see ::Session
 
 has failed   => (is => 'ro', default => !!0);
 has finished => (is => 'ro', default => !!0);
-
-# Whether the server sends what is due while it waits for requests (see
-# send_due of the client core), as Mojolicious' loop does
-has sends_due_while_waiting => (default => !!0);
 
 # Of servers that read the HTTP status from the CGI header the application
 # prints (CGI, FastCGI): the status a nested adapter falls back to
@@ -95,8 +91,8 @@ sub in_scopes ($class, $cb) {
 # Starts a request in the isolation scope in effect, which belongs to it, or
 # adopts the one already started there. %args: data, name, source, route
 # (names the request instead of name and source, see set_route), origin
-# (of the span), response_header, hold (hold sending until release,
-# default 1) and sends_due_while_waiting. Returns the adapter's
+# (of the span), response_header and hold (hold sending until release,
+# default 1). Returns the adapter's
 # Sentry::Instrumentation::Web::Request::Handle.
 sub begin ($class, %args) {
   if (my $outer = $class->current) {
@@ -106,9 +102,8 @@ sub begin ($class, %args) {
   }
 
   my $self = $class->new(
-    data                    => $args{data},
-    response_header         => $args{response_header},
-    sends_due_while_waiting => !!$args{sends_due_while_waiting},
+    data            => $args{data},
+    response_header => $args{response_header},
   );
   $self->_begin(\%args);
 
@@ -197,7 +192,9 @@ sub _begin ($self, $args) {
 # Sentry::SDK->init made a client: the request in effect began without,
 # and gets what needed one, as if it had had it from its start. Its span
 # stays one that records nothing: the client came after the request began.
-Sentry::Internal::Init->on_client(sub ($) { _adopt_client() });
+Sentry::Internal::Client::Hooks->on_every_client(
+  Sentry::Internal::Client::Hooks::AFTER_INIT,
+  __PACKAGE__ . ' began without client' => sub ($) { _adopt_client() });
 
 sub _adopt_client () {
   my $self = __PACKAGE__->current or return;
@@ -325,12 +322,9 @@ sub finish ($self, $http_status = undef) {
   my $context = $self->_call_context;
   $self->{_session}->end($context) if $self->{_session};
 
-  # With the request's events, after the response, instead of whenever the
-  # next log comes: a worker may wait long for its next request. A server
-  # sending what is due while it waits lets logs and metrics fill their
-  # batches (Spec: telemetry/logs/#buffering).
-  guarded(sub { $context->core->send_buffered })
-    if !$self->sends_due_while_waiting;
+  # What must not wait for the next request goes with the request's
+  # events, see Sentry::Internal::Client::Scheduler
+  guarded(sub { $context->core->unit_of_work_ended });
   return $self->finish_span($http_status);
 }
 

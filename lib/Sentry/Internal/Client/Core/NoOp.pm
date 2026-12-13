@@ -1,6 +1,8 @@
 package Sentry::Internal::Client::Core::NoOp;
 use Sentry::Internal::Base 'Sentry::Internal::Client::NoOp';
 
+use Sentry::Internal::Client::Hooks ();
+
 # The core of a client before init and without DSN (Sentry::Client::NoOp):
 # code asking for a core never has to check for undef, and nothing is
 # recorded or sent. Holds nothing: one for all, see
@@ -17,7 +19,17 @@ sub integrations ($self) {
   return Sentry::Internal::Client::Integrations->new;
 }
 
-sub buffers ($self) {undef}
+sub scheduler ($self) {undef}
+
+# Never emitted: the hooks of every client do not run for none
+sub hooks ($self) {
+  state $hooks = Sentry::Internal::Client::Hooks->new;
+  return $hooks;
+}
+
+sub unit_of_work_ended ($self) {return}
+
+sub due_check_interval ($self, $max) {$max}
 
 sub prepare_integrations ($self) {return}
 
