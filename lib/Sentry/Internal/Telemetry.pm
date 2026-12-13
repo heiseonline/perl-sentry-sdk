@@ -167,9 +167,11 @@ sub _buffer ($self, $type, $telemetry) {
   }
   if (my $hook = $self->options->$hook_name) {
     local $in_hook->{$type} = !!1;    ## no critic (Variables::ProhibitLocalVars)
-    my ($result, $failed) = call_hook($hook_name, $hook, $telemetry, {}, 'it');
-    return $self->_discard(CALLBACK_ERROR, $type, $telemetry) if $failed;
-    return $self->_discard(BEFORE_SEND,    $type, $telemetry)
+    my $returned = call_hook($hook_name, $hook, $telemetry, {}, 'it');
+    return $self->_discard($returned->reason, $type, $telemetry)
+      if !$returned->is_ok;
+    my $result = $returned->value;
+    return $self->_discard(BEFORE_SEND, $type, $telemetry)
       if ref $result ne 'HASH';
     if (defined $result->{attributes} && ref $result->{attributes} ne 'HASH') {
       logger->error(
