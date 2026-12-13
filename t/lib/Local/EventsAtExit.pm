@@ -14,33 +14,34 @@ use Sentry::Transport::Memory;
 
 my $Transport = Sentry::Transport::Memory->new;
 
-sub import ($class, $mode = 'init') {
+sub import($class, $mode = 'init') {
   $class->init if $mode ne 'manual';
   return;
 }
 
-sub init ($class, $options = {}) {
+sub init($class, $options = {}) {
   Sentry::SDK->init({ $options->%*, transport => $Transport });
   return;
 }
 
 # The exceptions, oldest cause first, with their innermost frame
-sub _summary ($captured) {
+sub _summary($captured) {
   my $event = decode_json(encode_json($captured));
   return {
-    level      => $event->{level},
+    level => $event->{level},
     exceptions => [
       map {
         my $frames = ($_->{stacktrace} // {})->{frames} // [];
-        my $frame  = $frames->[-1];
+        my $frame = $frames->[-1];
         +{
-          type      => $_->{type},
-          value     => $_->{value},
+          type => $_->{type},
+          value => $_->{value},
           mechanism => $_->{mechanism},
-          frame     => $frame
-            && join(':', map { $_ // '' } $frame->@{qw(function lineno)}),
-        }
-      } $event->{exception}{values}->@*
+          frame =>
+            $frame &&
+            join(':', map { $_ // '' } $frame->@{qw(function lineno)}),
+        };
+      } $event->{exception}{values}->@*,
     ],
   };
 }

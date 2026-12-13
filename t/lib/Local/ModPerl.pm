@@ -8,12 +8,17 @@ our @EXPORT_OK = qw(serve);
 # Drives $r through the phases like httpd, for the main server (see t/lib/fake-mod_perl/README).
 # $handler is the response handler; when it dies, the request ends with 500
 # and the error in the notes, as mod_perl does.
-sub serve ($r, $handler) {
+sub serve($r, $handler) {
   _run($_, $r)
-    for (Apache2::ServerUtil->server->handlers->{PerlPostReadRequestHandler}
-      // [])->@*;
+    for (Apache2::ServerUtil->server->handlers->{PerlPostReadRequestHandler} //
+      [])->@*;
 
-  if (!eval { $handler->($r); 1 }) {
+  if (
+    !eval {
+      $handler->($r);
+      1;
+    }
+  ) {
     $r->status(500);
     $r->notes->set('error-notes' => $@);
   }
@@ -24,7 +29,7 @@ sub serve ($r, $handler) {
 }
 
 # Handlers given by name are packages with a handler sub, as for mod_perl
-sub _run ($handler, $r) {
+sub _run($handler, $r) {
   return $handler->($r) if ref $handler;
   return $handler->can('handler')->($r);
 }

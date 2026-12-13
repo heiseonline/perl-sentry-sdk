@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::IncomingTrace qw(TRACE_ID SPAN_ID INCOMING_BAGGAGE);
-use Local::Scopes        qw(fresh_scopes);
+use Local::Scopes qw(fresh_scopes);
 use Sentry::SDK;
 use Sentry::Instrumentation::Web::Request;
 use Sentry::Instrumentation::Web::RequestData::Env;
@@ -19,26 +19,26 @@ use Sentry::Internal::Process ();
 # request has what it would have had with a client from its start.
 
 my %Env = (
-  REQUEST_METHOD    => 'GET',
-  REQUEST_URI       => '/hello?a=1',
-  QUERY_STRING      => 'a=1',
-  SERVER_NAME       => 'example.com',
-  SERVER_PORT       => 80,
-  HTTP_HOST         => 'example.com',
+  REQUEST_METHOD => 'GET',
+  REQUEST_URI => '/hello?a=1',
+  QUERY_STRING => 'a=1',
+  SERVER_NAME => 'example.com',
+  SERVER_PORT => 80,
+  HTTP_HOST => 'example.com',
   HTTP_X_REQUEST_ID => 'abc-123',
   HTTP_SENTRY_TRACE => TRACE_ID . '-' . SPAN_ID . '-1',
-  HTTP_BAGGAGE      => INCOMING_BAGGAGE,
+  HTTP_BAGGAGE => INCOMING_BAGGAGE,
   'psgi.url_scheme' => 'http',
 );
 
 # Runs $cb in a request as a web integration serves it
-sub in_request ($cb) {
+sub in_request($cb) {
   return Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
     my $request = Sentry::Instrumentation::Web::Request->begin(
       data => Sentry::Instrumentation::Web::RequestData::Env->new(
-        environment => {%Env}
+        environment => { %Env },
       ),
-      name   => 'GET /hello',
+      name => 'GET /hello',
       source => Sentry::Internal::TransactionSource::URL,
     );
     my @result = $cb->($request);
@@ -47,12 +47,12 @@ sub in_request ($cb) {
   });
 }
 
-sub scope_data ($scope) {
+sub scope_data($scope) {
   return {
-    tags     => $scope->tags,
-    user     => $scope->user,
+    tags => $scope->tags,
+    user => $scope->user,
     contexts => $scope->contexts,
-    extra    => $scope->extra,
+    extra => $scope->extra,
   };
 }
 
@@ -68,9 +68,11 @@ describe 'A request without client' => sub {
       Sentry::SDK->set_extra(step => 'pay');
     });
 
-    is_deeply [
-      map { scope_data($_) } Sentry::SDK->get_isolation_scope,
-      Sentry::SDK->get_current_scope
+    is_deeply
+      [
+        map { scope_data($_) }
+          Sentry::SDK->get_isolation_scope,
+          Sentry::SDK->get_current_scope,
       ],
       [({ tags => {}, user => undef, contexts => {}, extra => {} }) x 2];
   };
@@ -80,13 +82,13 @@ describe 'A request without client' => sub {
       my $isolation = Sentry::SDK->get_isolation_scope;
       return (
         {
-          current => Sentry::Instrumentation::Web::Request->current
-            == $request->request,
-          name   => $isolation->transaction_name,
+          current =>
+            Sentry::Instrumentation::Web::Request->current == $request->request,
+          name => $isolation->transaction_name,
           source => $isolation->transaction_source,
           method => $isolation->request->data->method,
         },
-        $request
+        $request,
       );
     });
 
@@ -94,11 +96,11 @@ describe 'A request without client' => sub {
       [
         {
           current => !!1,
-          name    => 'GET /hello',
-          source  => 'url',
-          method  => 'GET'
+          name => 'GET /hello',
+          source => 'url',
+          method => 'GET',
         },
-        undef
+        undef,
       ];
   };
 
@@ -107,8 +109,12 @@ describe 'A request without client' => sub {
   it 'gets no client by being served, and a span not recording' => sub {
     my @during = in_request(sub ($) {
       my $span = Sentry::SDK->get_current_span;
-      return (Sentry::SDK->get_client->is_active,
-        ref $span, $span->is_recording, Sentry::SDK->get_traceparent);
+      return (
+        Sentry::SDK->get_client->is_active,
+        ref $span,
+        $span->is_recording,
+        Sentry::SDK->get_traceparent,
+      );
     });
 
     is_deeply \@during, [!!0, 'Sentry::Tracing::NoopSpan', !!0, undef];
@@ -119,21 +125,22 @@ describe 'A request without client' => sub {
 
     before each => sub {
       $transport = Sentry::Transport::Memory->new;
-      %during    = ();
+      %during = ();
       Sentry::SDK->add_breadcrumb({ message => 'of the process' });
       in_request(sub ($) {
         Sentry::SDK->set_tag(set => 'before init');
         Sentry::SDK->set_user({ id => 42 });
         Sentry::SDK->init({
-          transport => $transport, traces_sample_rate => 1 });
+          transport => $transport,
+          traces_sample_rate => 1,
+        });
         Sentry::SDK->add_breadcrumb({ message => 'of the request' });
         Sentry::SDK->capture_message('oops');
 
         my $span = Sentry::SDK->start_span({ name => 'work' });
         %during = (
-          recording   => $span->is_recording,
-          traceparent => Sentry::SDK->get_traceparent
-            =~ s/-\w{16}-/-<span>-/r,
+          recording => $span->is_recording,
+          traceparent => Sentry::SDK->get_traceparent =~ s/-\w{16}-/-<span>-/r,
           baggage => join(',', sort split /,/, Sentry::SDK->get_baggage),
         );
         $span->end;
@@ -143,25 +150,27 @@ describe 'A request without client' => sub {
 
     it 'gives its events the scope data, the request and its trace' => sub {
       my $event = $transport->events->[0];
-      is_deeply {
-        tags        => $event->{tags},
-        user        => $event->{user},
-        transaction => $event->{transaction},
-        request     => { $event->{request}->%{qw(url method query_string)} },
-        trace_id    => $event->{contexts}{trace}{trace_id},
-        breadcrumbs =>
-          [map { $_->{message} } $event->{breadcrumbs}{values}->@*],
+      is_deeply
+        {
+          tags => $event->{tags},
+          user => $event->{user},
+          transaction => $event->{transaction},
+          request => { $event->{request}->%{qw(url method query_string)} },
+          trace_id => $event->{contexts}{trace}{trace_id},
+          breadcrumbs => [
+            map { $_->{message} } $event->{breadcrumbs}{values}->@*,
+          ],
         },
         {
-          tags        => { set => 'before init', request_id => 'abc-123' },
-          user        => { id  => 42 },
+          tags => { set => 'before init', request_id => 'abc-123' },
+          user => { id => 42 },
           transaction => 'GET /hello',
-          request     => {
-            url          => 'http://example.com/hello',
-            method       => 'GET',
+          request => {
+            url => 'http://example.com/hello',
+            method => 'GET',
             query_string => { a => 1 },
           },
-          trace_id    => TRACE_ID,
+          trace_id => TRACE_ID,
           breadcrumbs => ['of the request'],
         };
     };
@@ -170,21 +179,22 @@ describe 'A request without client' => sub {
       is_deeply [\%during, $transport->spans],
         [
           {
-            recording   => !!0,
+            recording => !!0,
             traceparent => TRACE_ID . '-<span>-1',
-            baggage     =>
-            join(',', sort grep {/\Asentry-/} split /,/, INCOMING_BAGGAGE),
+            baggage => join(
+              ',',
+              sort grep { /\Asentry-/ } split /,/, INCOMING_BAGGAGE,
+            ),
           },
-          []
+          [],
         ];
     };
 
     it 'leaves tracing the next request to the client' => sub {
-      in_request(sub ($) { });
+      in_request(sub ($) {});
       Sentry::SDK->flush;
 
-      is_deeply [map { $_->{name} } $transport->root_spans->@*],
-        ['GET /hello'];
+      is_deeply [map { $_->{name} } $transport->root_spans->@*], ['GET /hello'];
     };
   };
 };
@@ -201,23 +211,24 @@ BEGIN {
 }
 
 {
-
   package My::PluginApp;
   use Sentry::Internal::Base $Has_stack ? 'CGI::Application' : -base;
 
   our $Transport;
 
-  sub cgiapp_init ($self, @) {
-    $self->param(
-      sentry_options => { transport => $Transport, traces_sample_rate => 1 });
+  sub cgiapp_init($self, @) {
+    $self->param(sentry_options => {
+      transport => $Transport,
+      traces_sample_rate => 1,
+    });
   }
 
-  sub setup ($self) {
+  sub setup($self) {
     $self->start_mode('hello');
     $self->run_modes([qw(hello)]);
   }
 
-  sub hello ($self) {
+  sub hello($self) {
     Sentry::SDK->capture_message('oops');
     return 'hello';
   }
@@ -225,56 +236,57 @@ BEGIN {
 
 # The plugin initializes the SDK at the first request, which the middleware
 # (without options of its own) began without client
-describe
-  'CGI::Application::Plugin::Sentry under Plack::Middleware::SentrySDK' =>
-  { skip => $Has_stack ? undef : 'Plack or CGI::Application missing' }  => sub {
-    my $app;
+describe 'CGI::Application::Plugin::Sentry under Plack::Middleware::SentrySDK' => {
+  skip => $Has_stack ? undef : 'Plack or CGI::Application missing',
+} => sub {
+  my $app;
 
-    before all => sub {
-      fresh_scopes();
-      $My::PluginApp::Transport = Sentry::Transport::Memory->new;
-      $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
-        local %ENV = (%ENV, %Env, CGI_APP_RETURN_ONLY => 1);
-        CGI::initialize_globals();
-        my $body = My::PluginApp->new(QUERY => CGI->new)->run;
-        return [200, ['Content-Type' => 'text/plain'], [$body]];
-      });
-    };
+  before all => sub {
+    fresh_scopes();
+    $My::PluginApp::Transport = Sentry::Transport::Memory->new;
+    $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
+      local %ENV = (%ENV, %Env, CGI_APP_RETURN_ONLY => 1);
+      CGI::initialize_globals();
+      my $body = My::PluginApp->new(QUERY => CGI->new)->run;
+      return [200, ['Content-Type' => 'text/plain'], [$body]];
+    });
+  };
 
-    after all => sub {
-      Sentry::Internal::Process->reset_for_tests;
-      Sentry::SDK->close;
-    };
+  after all => sub {
+    Sentry::Internal::Process->reset_for_tests;
+    Sentry::SDK->close;
+  };
 
-    it 'gives the events of that request its data, name and trace' => sub {
-      # Closing the body ends the request
-      Plack::Util::foreach($app->({%Env})->[2], sub ($) { });
-      Sentry::SDK->flush;
+  it 'gives the events of that request its data, name and trace' => sub {
+    # Closing the body ends the request
+    Plack::Util::foreach($app->({ %Env })->[2], sub ($) {});
+    Sentry::SDK->flush;
 
-      my $event = $My::PluginApp::Transport->events->[0];
-      is_deeply [
+    my $event = $My::PluginApp::Transport->events->[0];
+    is_deeply
+      [
         {
-          tags        => $event->{tags},
+          tags => $event->{tags},
           transaction => $event->{transaction},
-          url         => $event->{request}{url},
-          trace_id    => $event->{contexts}{trace}{trace_id},
+          url => $event->{request}{url},
+          trace_id => $event->{contexts}{trace}{trace_id},
         },
-        $My::PluginApp::Transport->root_spans
+        $My::PluginApp::Transport->root_spans,
       ],
       [
         {
           tags => {
-            request_id     => 'abc-123',
-            runmode        => 'hello',
+            request_id => 'abc-123',
+            runmode => 'hello',
             'cgiapp.class' => 'My::PluginApp',
           },
           transaction => 'GET My::PluginApp#hello',
-          url         => 'http://example.com/hello',
-          trace_id    => TRACE_ID,
+          url => 'http://example.com/hello',
+          trace_id => TRACE_ID,
         },
-        []
+        [],
       ];
-    };
   };
+};
 
 runtests;

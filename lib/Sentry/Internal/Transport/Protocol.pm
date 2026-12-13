@@ -2,31 +2,22 @@ package Sentry::Internal::Transport::Protocol;
 use Sentry::Internal::Base -base;
 
 use Sentry::Internal::Type qw(
-  ARRAY
-  FLAG
-  GZIP_LEVEL
-  instance_of
-  POSITIVE_NUMBER
-  STRING
+  ARRAY FLAG GZIP_LEVEL instance_of POSITIVE_NUMBER STRING
 );
-use List::Util                                 qw(any sum0);
-use Sentry::Internal::Clock                    ();
-use Sentry::DSN                                ();
-use Sentry::Envelope                           ();
-use Sentry::Internal::Logger                   qw(logger);
-use Sentry::Internal::ItemType                 ();
+use List::Util qw(any sum0);
+use Sentry::Internal::Clock ();
+use Sentry::DSN ();
+use Sentry::Envelope ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::ItemType ();
 use Sentry::Internal::Transport::ClientReports qw(
-  INTERNAL_SDK_ERROR
-  NETWORK_ERROR
-  QUEUE_OVERFLOW
-  RATELIMIT_BACKOFF
-  SEND_ERROR
+  INTERNAL_SDK_ERROR NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR
 );
 use Sentry::Internal::Transport::ClientReports::NoOp ();
-use Sentry::Internal::Transport::Request             ();
-use Sentry::Internal::Transport::Retry               ();
-use Sentry::Internal::Transport::State               ();
-use Sentry::Internal::Try                            qw(try_catch);
+use Sentry::Internal::Transport::Request ();
+use Sentry::Internal::Transport::Retry ();
+use Sentry::Internal::Transport::State ();
+use Sentry::Internal::Try qw(try_catch);
 
 # Sentry's envelope protocol, the same whichever way a request takes: what
 # may be sent of an envelope (rate limits, backoff), the request for it
@@ -45,8 +36,10 @@ use constant AUTH_HEADER => 'X-Sentry-Auth';
 use constant _CLIENT_REPORT_INTERVAL => 30;
 
 # The items attachments belong to
-use constant _EVENT_TYPES =>
-  (Sentry::Internal::ItemType::EVENT, Sentry::Internal::ItemType::FEEDBACK);
+use constant _EVENT_TYPES => (
+  Sentry::Internal::ItemType::EVENT,
+  Sentry::Internal::ItemType::FEEDBACK,
+);
 
 # Sentry usually runs close to the applications, so small
 # envelopes are not worth the CPU time, which in the Mojo delivery is spent
@@ -68,9 +61,9 @@ has deliveries => (required => 1, isa => ARRAY);
 # which the sender process does not load. Validated as the options are,
 # also where the sender process takes them from its worker's config.
 use constant _VALIDATORS => {
-  http_timeout                => POSITIVE_NUMBER,
+  http_timeout => POSITIVE_NUMBER,
   transport_compression_level => GZIP_LEVEL,
-  send_client_reports         => FLAG,
+  send_client_reports => FLAG,
 };
 use constant OPTIONS => sort keys _VALIDATORS->%*;
 
@@ -79,16 +72,17 @@ for my $name (OPTIONS) {
 }
 
 # The validator of an option it takes, which Sentry::Options declares alike
-sub validator ($class, $name) {
+sub validator($class, $name) {
   return _VALIDATORS->{$name};
 }
 
 # The endpoint the requests go to, e.g. https://o1.ingest.sentry.io/api/1
-has url =>
-  (is => 'lazy', default => sub ($self) { __PACKAGE__->url_for($self->dsn) });
+has url => (is => 'lazy', default => sub ($self) {
+  __PACKAGE__->url_for($self->dsn);
+});
 
 has _headers => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     my @auth = (
       'Sentry sentry_version=' . _SENTRY_API_VERSION,
@@ -101,23 +95,23 @@ has _headers => (
 
     return {
       'Content-Type' => 'application/x-sentry-envelope',
-      'User-Agent'   => $self->sentry_client,
-      AUTH_HEADER()  => join(', ', @auth),
+      'User-Agent' => $self->sentry_client,
+      AUTH_HEADER() => join(', ', @auth),
     };
-  }
+  },
 );
 
 # Records nothing, so one serves all
 my $No_client_reports = Sentry::Internal::Transport::ClientReports::NoOp->new;
 
 # Looked up for every use: a forked child gets a state of its own
-sub state ($self) {
+sub state($self) {
   return Sentry::Internal::Transport::State->for_dsn($self->dsn);
 }
 
 # The discards of all protocols of the process sending with this DSN; none
 # without client reports
-sub client_reports ($self) {
+sub client_reports($self) {
   return $self->send_client_reports
     ? $self->state->client_reports
     : $No_client_reports;
@@ -125,53 +119,59 @@ sub client_reports ($self) {
 
 # Until when (monotonic) this process drops traces for this Sentry on its
 # own, see Sentry::Internal::Transport::State
-sub throttled_until ($self) {
+sub throttled_until($self) {
   return $self->state->throttled_until;
 }
 
 # What makes this protocol but its deliveries, as data, e.g. for the sender
 # process to send alike (see from_config)
-sub config ($self) {
+sub config($self) {
   return {
-    dsn           => $self->dsn->to_string,
+    dsn => $self->dsn->to_string,
     sentry_client => $self->sentry_client,
     map { ($_ => $self->$_) } OPTIONS,
   };
 }
 
 # The protocol of a config, posting with @deliveries
-sub from_config ($class, $config, @deliveries) {
+sub from_config($class, $config, @deliveries) {
   return $class->new(
-    dsn           => Sentry::DSN->parse($config->{dsn})->value,
+    dsn => Sentry::DSN->parse($config->{dsn})->value,
     sentry_client => $config->{sentry_client},
     (map { ($_ => $config->{$_}) } grep { exists $config->{$_} } OPTIONS),
     deliveries => \@deliveries,
   );
 }
 
-sub url_for ($class, $dsn) {
+sub url_for($class, $dsn) {
   die 'DSN missing' unless $dsn;
-  return sprintf('%s://%s%s/api/%s',
-    $dsn->protocol, $dsn->host_port, $dsn->path, $dsn->project_id);
+  return sprintf(
+    '%s://%s%s/api/%s',
+    $dsn->protocol,
+    $dsn->host_port,
+    $dsn->path,
+    $dsn->project_id,
+  );
 }
 
 # For log messages, e.g. "event 0123..."
-sub describe ($class, $envelope) {
+sub describe($class, $envelope) {
   my $event_id = $envelope->headers->{event_id};
   return defined $event_id ? "event $event_id" : 'envelope';
 }
 
 # The logs in the envelope
-sub logs_in ($class, $envelope) {
+sub logs_in($class, $envelope) {
   return sum0 map { $_->headers->{item_count} // 0 }
-    grep { $_->has_type(Sentry::Internal::ItemType::LOG) } $envelope->items->@*;
+    grep { $_->has_type(Sentry::Internal::ItemType::LOG) }
+    $envelope->items->@*;
 }
 
 # Sends what may be sent of the envelope with the first usable delivery,
 # the request ending by $deadline (a Sentry::Internal::Deadline) if given
-sub send ($self, $envelope, $deadline = undef) {
+sub send($self, $envelope, $deadline = undef) {
   my $request = $self->_try_request_for($envelope, $deadline) or return;
-  my $state   = $self->state;
+  my $state = $self->state;
   for my $delivery ($self->deliveries->@*) {
     next if !$delivery->is_usable;
     _count_pending_logs($state, $request, 1);
@@ -182,7 +182,8 @@ sub send ($self, $envelope, $deadline = undef) {
     next if !$delivery->is_usable;
     logger->warn(
       'Too many envelopes pending, dropping ' . $request->description,
-      __PACKAGE__);
+      __PACKAGE__,
+    );
     $self->record_lost(QUEUE_OVERFLOW, $request->envelope);
     return;
   }
@@ -193,7 +194,7 @@ sub send ($self, $envelope, $deadline = undef) {
 
 # Logs count as pending from the delivery taking their request until its
 # response, which comes exactly once (see Sentry::Internal::Transport::Delivery)
-sub _count_pending_logs ($state, $request, $sign) {
+sub _count_pending_logs($state, $request, $sign) {
   my $logs = __PACKAGE__->logs_in($request->envelope) or return;
   $state->pending_logs($state->pending_logs + $sign * $logs);
   return;
@@ -201,13 +202,13 @@ sub _count_pending_logs ($state, $request, $sign) {
 
 # The logs in requests taken and not yet done, of all protocols of the
 # process sending with this DSN
-sub pending_logs ($self) {
+sub pending_logs($self) {
   return $self->state->pending_logs;
 }
 
 # Sends the pending client reports on their own, by $deadline (a
 # Sentry::Internal::Deadline) if given
-sub send_client_report ($self, $deadline = undef) {
+sub send_client_report($self, $deadline = undef) {
   my $envelope = Sentry::Envelope->new;
   $self->add_client_report($envelope, 1);
   $self->send($envelope, $deadline) if $envelope->items->@*;
@@ -216,16 +217,16 @@ sub send_client_report ($self, $deadline = undef) {
 
 # Adds the pending client reports to the envelope, if any and if due
 # ($now_or_never: due now)
-sub add_client_report ($self, $envelope, $now_or_never = !!0) {
+sub add_client_report($self, $envelope, $now_or_never = !!0) {
   return if !$self->send_client_reports;
 
-  my $state       = $self->state;
-  my $now         = Sentry::Internal::Clock::monotonic();
+  my $state = $self->state;
+  my $now = Sentry::Internal::Clock::monotonic();
   my $reported_at = $state->reported_at;
   return
-       if !$now_or_never
-    && defined $reported_at
-    && $reported_at > $now - _CLIENT_REPORT_INTERVAL;
+    if !$now_or_never &&
+      defined $reported_at &&
+      $reported_at > $now - _CLIENT_REPORT_INTERVAL;
 
   my $item = $self->client_reports->take_item or return;
   $state->reported_at($now);
@@ -235,28 +236,28 @@ sub add_client_report ($self, $envelope, $now_or_never = !!0) {
 
 # Records the envelope as lost. The discards a lost client report reported
 # are reported with the next one.
-sub record_lost ($self, $reason, $envelope) {
+sub record_lost($self, $reason, $envelope) {
   $self->client_reports->record_envelope($reason, $envelope);
   $self->_restore_reports($envelope);
   return;
 }
 
-sub _restore_reports ($self, $envelope) {
+sub _restore_reports($self, $envelope) {
   my $reports = $self->client_reports;
-  $reports->restore_item($_)
-    for grep { $_->has_type(Sentry::Internal::ItemType::CLIENT_REPORT) }
-    $envelope->items->@*;
+  $reports->restore_item($_) for grep {
+    $_->has_type(Sentry::Internal::ItemType::CLIENT_REPORT)
+  } $envelope->items->@*;
   return;
 }
 
-sub _is_event ($item) {
+sub _is_event($item) {
   return any { $item->has_type($_) } _EVENT_TYPES;
 }
 
 # The deliveries never die. Making the request may, e.g. serializing: the
 # envelope is lost then, by a failure of the SDK
 # Spec: telemetry/client-reports/#processing-failures
-sub _try_request_for ($self, $envelope, $deadline) {
+sub _try_request_for($self, $envelope, $deadline) {
   my $request;
   try_catch(
     sub { $request = $self->_request_for($envelope, $deadline) },
@@ -265,19 +266,19 @@ sub _try_request_for ($self, $envelope, $deadline) {
         sprintf(
           'Sending %s failed in the SDK: %s',
           __PACKAGE__->describe($envelope),
-          $error =~ s/\s+\z//r
+          $error =~ s/\s+\z//r,
         ),
-        __PACKAGE__
+        __PACKAGE__,
       );
       $self->record_lost(INTERNAL_SDK_ERROR, $envelope);
-    }
+    },
   );
   return $request;
 }
 
 # The request for what may be sent of the envelope, if anything
-sub _request_for ($self, $envelope, $deadline) {
-  my $state       = $self->state;
+sub _request_for($self, $envelope, $deadline) {
+  my $state = $self->state;
   my $description = __PACKAGE__->describe($envelope);
   my $rate_limits = $state->rate_limits;
 
@@ -287,16 +288,19 @@ sub _request_for ($self, $envelope, $deadline) {
     my $category = $item->data_category;
     return !$category->is_internal && $rate_limits->is_limited($category);
   };
-  my $event_limited
-    = any { _is_event($_) && $limited->($_) } $envelope->items->@*;
-  for my $item ($envelope->remove_items(sub ($item) {
-    $limited->($item)
-      || ( $event_limited
-        && $item->has_type(Sentry::Internal::ItemType::ATTACHMENT));
-  })) {
+  my $event_limited =
+    any { _is_event($_) && $limited->($_) } $envelope->items->@*;
+  for my $item (
+    $envelope->remove_items(sub ($item) {
+      $limited->($item) ||
+        ($event_limited &&
+          $item->has_type(Sentry::Internal::ItemType::ATTACHMENT));
+    }),
+  ) {
     logger->log(
       sprintf('Rate limited, dropping %s of %s', $item->type, $description),
-      __PACKAGE__);
+      __PACKAGE__,
+    );
     $self->client_reports->record_item(RATELIMIT_BACKOFF, $item);
   }
   return undef unless $envelope->items->@*;
@@ -311,25 +315,27 @@ sub _request_for ($self, $envelope, $deadline) {
   $self->add_client_report($envelope);
 
   my ($body, %encoding) = $self->_encode($envelope->serialize);
-  logger->log(sprintf('Sending %s (%d bytes)', $description, length $body),
-    __PACKAGE__);
+  logger->log(
+    sprintf('Sending %s (%d bytes)', $description, length $body),
+    __PACKAGE__,
+  );
 
   return Sentry::Internal::Transport::Request->new(
-    url         => $self->url . '/envelope/',
-    headers     => { $self->_headers->%*, %encoding },
-    body        => $body,
+    url => $self->url . '/envelope/',
+    headers => { $self->_headers->%*, %encoding },
+    body => $body,
     description => $description,
-    envelope    => $envelope,
-    deadline    => $deadline,
+    envelope => $envelope,
+    deadline => $deadline,
 
     # Where the application waits, all attempts within http_timeout. In
     # the background, others may learn meanwhile that Sentry is unreachable
     # or limits what the envelope holds: then it is lost as well.
     retry => Sentry::Internal::Transport::Retry->new(
       timeout => $self->http_timeout,
-      allows  => sub () {
-        !$state->backoff->is_suspended && !any { $limited->($_) }
-          $envelope->items->@*;
+      allows => sub () {
+        !$state->backoff->is_suspended &&
+          !any { $limited->($_) } $envelope->items->@*;
       },
     ),
     on_response => sub ($response, $request) {
@@ -339,7 +345,7 @@ sub _request_for ($self, $envelope, $deadline) {
   );
 }
 
-sub _encode ($self, $body) {
+sub _encode($self, $body) {
   my $level = $self->transport_compression_level;
   return $body if !$level || length $body < _COMPRESSION_THRESHOLD;
 
@@ -353,11 +359,11 @@ sub _encode ($self, $body) {
 # Compress::Raw::Zlib rather than IO::Compress::Gzip, which loads several
 # MB more of modules, also into the sender process. Loaded on the first
 # large envelope only. Returns the compressed bytes, or undef and the error.
-sub _gzip ($body, $level) {
+sub _gzip($body, $level) {
   require Compress::Raw::Zlib;
   my ($deflate, $status) = Compress::Raw::Zlib::Deflate->new(
-    -Level        => $level,
-    -WindowBits   => Compress::Raw::Zlib::WANT_GZIP(),
+    -Level => $level,
+    -WindowBits => Compress::Raw::Zlib::WANT_GZIP(),
     -AppendOutput => 1,
   );
   my $compressed = '';
@@ -369,19 +375,19 @@ sub _gzip ($body, $level) {
     : (undef, "$status");
 }
 
-sub _handle_response ($self, $state, $response, $request) {
-
+sub _handle_response($self, $state, $response, $request) {
   # A request of the parent process, whose state the child must not change
   return unless $state->is_current;
 
   my $description = $request->description;
-  my $envelope    = $request->envelope;
+  my $envelope = $request->envelope;
   logger->log(
     sprintf(
       'Sentry request for %s done: %s',
-      $description, $response->description
+      $description,
+      $response->description,
     ),
-    __PACKAGE__
+    __PACKAGE__,
   );
 
   # Says nothing about Sentry: neither backoff nor rate limits change. A
@@ -393,7 +399,8 @@ sub _handle_response ($self, $state, $response, $request) {
       if $response->misconfigured && $state->is_first_warning($error);
     logger->log(
       sprintf('Sending %s failed in the SDK: %s', $description, $error),
-      __PACKAGE__);
+      __PACKAGE__,
+    );
     $self->record_lost(INTERNAL_SDK_ERROR, $envelope);
     return;
   }
@@ -403,17 +410,17 @@ sub _handle_response ($self, $state, $response, $request) {
 
     # Neither does a failure the delivery knows to say nothing about Sentry,
     # nor a request cut short by its deadline (e.g. of flush)
-    my $delay
-      = ($response->inconclusive || $request->is_cut_short)
+    my $delay = ($response->inconclusive || $request->is_cut_short)
       ? undef
       : $state->backoff->failure;
     logger->warn(
       sprintf(
         'Sending %s failed: %s%s',
-        $description, $response->description,
-        defined $delay ? ", dropping events for ${delay}s" : ''
+        $description,
+        $response->description,
+        defined $delay ? ", dropping events for ${delay}s" : '',
       ),
-      __PACKAGE__
+      __PACKAGE__,
     );
     return;
   }
@@ -438,10 +445,11 @@ sub _handle_response ($self, $state, $response, $request) {
     logger->error(
       sprintf(
         'Sentry rejected %s: %s%s',
-        $description, $response->status,
-        $response->is_too_large ? ', larger than its size limit' : ''
+        $description,
+        $response->status,
+        $response->is_too_large ? ', larger than its size limit' : '',
       ),
-      __PACKAGE__
+      __PACKAGE__,
     );
     $self->record_lost(SEND_ERROR, $envelope);
   }

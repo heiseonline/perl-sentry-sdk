@@ -2,18 +2,18 @@ package Sentry::Instrumentation::Web::RequestData;
 use Sentry::Internal::Base -base;
 
 use Sentry::Internal::Attributes qw(request_attributes);
-use Sentry::DataScrubber         ();
-use Sentry::Internal::Logger     qw(logger);
-use Sentry::Internal::Try        qw(try_catch);
-use Sentry::Internal::Text       qw(trim);
-use Sentry::Internal::Value      qw(without_empty);
+use Sentry::DataScrubber ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Try qw(try_catch);
+use Sentry::Internal::Text qw(trim);
+use Sentry::Internal::Value qw(without_empty);
 
 # Headers root spans carry: enough to tell requests apart, nothing about
 # the user
 use constant _SPAN_HEADERS => {
-  map { ($_ => 1) }
-    qw(accept content-length content-type host referer user-agent
-    x-request-id)
+  map { ($_ => 1) } qw(
+    accept content-length content-type host referer user-agent x-request-id
+  ),
 };
 
 # Cookie name the scrubber must treat as credential (e.g. the session
@@ -24,66 +24,62 @@ has session_cookie => (is => 'rw');
 # error, so it happens on demand, once. A failure costs the request data,
 # not the event. Scrubbed by $options (a Sentry::Options), those of the
 # first call.
-sub full ($self, $options) {
-  return $self->{_full} //= $self->_collect(
-    $options,
-    sub ($scrubber) {
-      return {
-        $self->_basic($scrubber)->%*,
-        data => $self->body($scrubber),
-        # Parsed only if sent
-        cookies => $scrubber->send_default_pii
+sub full($self, $options) {
+  return $self->{_full} //= $self->_collect($options, sub ($scrubber) {
+    return {
+      $self->_basic($scrubber)->%*,
+      data => $self->body($scrubber),
+      # Parsed only if sent
+      cookies => $scrubber->send_default_pii
         ? $scrubber->cookies($self->cookies)
         : undef,
-        env => $scrubber->env($self->env),
-      };
-    }
-  );
+      env => $scrubber->env($self->env),
+    };
+  });
 }
 
 # Of root spans: what describes the request. Most requests send just their
 # spans, so most never have their body parsed.
-sub reduced ($self, $options) {
-  return $self->{_reduced} //= $self->_collect(
-    $options,
-    sub ($scrubber) {
-      my $basic   = $self->_basic($scrubber);
-      my $headers = $basic->{headers};
-      return {
-        $basic->%*,
-        headers => {
-          map  { ($_ => $headers->{$_}) }
-          grep { _SPAN_HEADERS->{ lc $_ } } keys $headers->%*
-        },
-      };
-    }
-  );
+sub reduced($self, $options) {
+  return $self->{_reduced} //= $self->_collect($options, sub ($scrubber) {
+    my $basic = $self->_basic($scrubber);
+    my $headers = $basic->{headers};
+    return {
+      $basic->%*,
+      headers => {
+        map { ($_ => $headers->{$_}) }
+          grep { _SPAN_HEADERS->{lc $_} }
+          keys $headers->%*,
+      },
+    };
+  });
 }
 
 # What its root span starts with (the reduced request as attributes), so
 # that ignore_spans and traces_sampler see it
-sub span_attributes ($self, $options) {
-  return $self->{_span_attributes}
-    //= request_attributes($self->reduced($options));
+sub span_attributes($self, $options) {
+  return $self->{_span_attributes} //= request_attributes(
+    $self->reduced($options),
+  );
 }
 
-sub _basic ($self, $scrubber) {
+sub _basic($self, $scrubber) {
   return $self->{_basic} //= {
-    url          => $scrubber->url($self->url),
-    method       => $self->method,
+    url => $scrubber->url($self->url),
+    method => $self->method,
     query_string => $scrubber->query_params($self->query_params),
-    headers      => $scrubber->headers($self->normalized_headers),
+    headers => $scrubber->headers($self->normalized_headers),
   };
 }
 
 # Header names in their usual case (User-Agent), whatever case the client
 # sent (HTTP/2: lowercase only).
 # Names differing in case only become one list, in the order of the names.
-sub normalized_headers ($self) {
+sub normalized_headers($self) {
   return $self->{_normalized_headers} //= $self->_normalize_headers;
 }
 
-sub _normalize_headers ($self) {
+sub _normalize_headers($self) {
   my $headers = $self->headers;
   my %normalized;
   for my $name (sort keys $headers->%*) {
@@ -94,53 +90,57 @@ sub _normalize_headers ($self) {
   return \%normalized;
 }
 
-sub _header_name ($name) {
+sub _header_name($name) {
   return join '-', map { ucfirst lc } split /-/, $name, -1;
 }
 
-sub _collect ($self, $options, $build) {
+sub _collect($self, $options, $build) {
   return try_catch(
     sub {
-      without_empty($build->(Sentry::DataScrubber->of_options(
-        $options, grep {defined} $self->session_cookie
-      )));
+      without_empty(
+        $build->(
+          Sentry::DataScrubber->of_options(
+            $options,
+            grep { defined } $self->session_cookie,
+          ),
+        ),
+      );
     },
     sub ($error) {
       logger->error("Sentry::SDK failed to collect the request data: $error");
       return {};
-    }
+    },
   );
 }
 
 # The id a proxy or load balancer gave the request (X-Request-ID), which
 # links the event to the logs of the request
-sub request_id ($self) {
+sub request_id($self) {
   my $id = $self->normalized_headers->{'X-Request-Id'};
   return ref $id eq 'ARRAY' ? $id->[0] : $id;
 }
 
 # HTTP_CONTENT_TYPE and HTTP_CONTENT_LENGTH would clash with the real ones
-use constant _CGI_HEADER =>
-  qr/\A(?|HTTP_(?!CONTENT_(?:TYPE|LENGTH)\z)(\w+)|(CONTENT_(?:TYPE|LENGTH)))\z/;
+use constant _CGI_HEADER => qr/\A(?|HTTP_(?!CONTENT_(?:TYPE|LENGTH)\z)(\w+)|(CONTENT_(?:TYPE|LENGTH)))\z/;
 
 # For subclasses: the headers of a CGI environment, named as in HTTP
 # (HTTP_USER_AGENT becomes User-Agent). An empty CONTENT_TYPE or
 # CONTENT_LENGTH is none (RFC 3875, 4.1.2 and 4.1.3): servers set them so
 # for requests without body.
-sub cgi_headers ($class, $environment) {
+sub cgi_headers($class, $environment) {
   my %headers;
   for my $variable (keys $environment->%*) {
     my ($name) = $variable =~ _CGI_HEADER or next;
     my $value = $environment->{$variable};
     next if !defined $value || ($variable =~ /\ACONTENT_/ && $value eq '');
-    $headers{ _header_name($name =~ tr/_/-/r) } = $value;
+    $headers{_header_name($name =~ tr/_/-/r)} = $value;
   }
   return \%headers;
 }
 
 # For subclasses: a query string or Cookie header as hash. Repeated names
 # become lists, like those of CGI and Mojolicious.
-sub parse_query ($class, $query) {
+sub parse_query($class, $query) {
   my %params;
   for my $pair (split /[&;]/, $query // '') {
     my ($name, $value) = map { _decode($_) } split /=/, $pair, 2;
@@ -151,27 +151,31 @@ sub parse_query ($class, $query) {
 
 # A cookie without "=" (or with an empty name) has a value, but no name
 # (RFC 6265bis): it comes under the empty name, which the scrubber filters
-sub parse_cookies ($class, $header) {
+sub parse_cookies($class, $header) {
   my %cookies;
   # split and trim: a split at /\s*;\s*/ is quadratic on inner spaces
   for my $cookie (map { trim($_) } split /;/, $header // '') {
     next if !length $cookie;
     my ($name, $value) = split /=/, $cookie, 2;
-    if    (!defined $value) { _add(\%cookies, '',    $name) }
-    elsif (length $name)    { _add(\%cookies, $name, $value) }
-    else                    { _add(\%cookies, '',    $value) }
+    if (!defined $value) {
+      _add(\%cookies, '', $name);
+    } elsif (length $name) {
+      _add(\%cookies, $name, $value);
+    } else {
+      _add(\%cookies, '', $value);
+    }
   }
   return \%cookies;
 }
 
 # Browsers encode UTF-8; other bytes stay as they are
-sub _decode ($string) {
+sub _decode($string) {
   my $decoded = $string =~ tr/+/ /r =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ger;
   utf8::decode($decoded);
   return $decoded;
 }
 
-sub _add ($hash, $name, $value) {
+sub _add($hash, $name, $value) {
   if (!exists $hash->{$name}) {
     $hash->{$name} = $value;
   } elsif (ref $hash->{$name} eq 'ARRAY') {
@@ -184,29 +188,47 @@ sub _add ($hash, $name, $value) {
 
 # What subclasses provide. The URL is absolute, without query string.
 
-sub method ($self) { die ref($self) . ' must implement method' }
-sub url    ($self) { die ref($self) . ' must implement url' }
+sub method($self) {
+  die ref($self) . ' must implement method';
+}
+sub url($self) {
+  die ref($self) . ' must implement url';
+}
 
 # The query string as sent, undef without one
-sub query_string ($self) { return undef }
+sub query_string($self) {
+  return undef;
+}
 
 # Hashes of name => value, or => [values] for repeated names; header names
 # in any case
-sub query_params ($self) { return {} }
-sub headers      ($self) { return {} }
-sub cookies      ($self) { return {} }
+sub query_params($self) {
+  return {};
+}
+sub headers($self) {
+  return {};
+}
+sub cookies($self) {
+  return {};
+}
 
 # Returns the scrubbed body, or undef: form parameters and JSON only,
 # never raw bodies.
-sub body ($self, $scrubber) { return undef }
+sub body($self, $scrubber) {
+  return undef;
+}
 
 # Only SERVER_NAME, SERVER_PORT and (with send_default_pii) REMOTE_ADDR are
 # sent, see Sentry::DataScrubber
-sub env ($self) { return {} }
+sub env($self) {
+  return {};
+}
 
 # Whether the request data stays valid when that of a framework adopting the
 # request does not (see Sentry::Instrumentation::Web::Request/begin)
-sub outlives_frameworks ($self) { return 0 }
+sub outlives_frameworks($self) {
+  return 0;
+}
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 

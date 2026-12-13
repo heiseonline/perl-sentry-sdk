@@ -4,15 +4,21 @@
 # have neither ss nor netstat.
 use strict;
 use warnings;
-use Socket qw(AF_INET AF_INET6 NI_NUMERICHOST SOCK_STREAM getaddrinfo getnameinfo inet_ntop);
+use Socket qw(
+  AF_INET AF_INET6 NI_NUMERICHOST SOCK_STREAM getaddrinfo getnameinfo inet_ntop
+);
 
-my ($host, $port) = $ENV{SENTRY_DSN} =~ m{\Ahttps?://[^@/]+@([^:/]+)(?::(\d+))?}
-  or die "SENTRY_DSN has no host\n";
+my ($host, $port) =
+  $ENV{SENTRY_DSN} =~ m{\Ahttps?://[^@/]+@([^:/]+)(?::(\d+))?} or
+  die "SENTRY_DSN has no host\n";
 $port //= $ENV{SENTRY_DSN} =~ /\Ahttps:/ ? 443 : 80;
 
-my ($error, @addresses) = getaddrinfo($host, $port, { socktype => SOCK_STREAM });
+my ($error, @addresses) = getaddrinfo($host, $port, {
+  socktype => SOCK_STREAM,
+});
 die "$host: $error\n" if $error;
-my %sentry = map { ((getnameinfo($_->{addr}, NI_NUMERICHOST))[1] => 1) } @addresses;
+my %sentry =
+  map { ((getnameinfo($_->{addr}, NI_NUMERICHOST))[1] => 1) } @addresses;
 
 # inode => 1 of the sockets connected to Sentry
 my %inode;
@@ -21,19 +27,26 @@ for my $file (qw(/proc/net/tcp /proc/net/tcp6)) {
   <$fh>;
   while (<$fh>) {
     my (undef, undef, $remote, $state, @rest) = split ' ';
-    next if $state ne '01' && $state ne '08';    # ESTABLISHED, CLOSE_WAIT
+    next if $state ne '01' && $state ne '08'; # ESTABLISHED, CLOSE_WAIT
     my ($address, $remote_port) = split /:/, $remote;
     next if hex $remote_port != $port;
-    $inode{ $rest[5] } = 1 if $sentry{ address($address) };
+    $inode{$rest[5]} = 1 if $sentry{address($address)};
   }
 }
 
 for my $dir (glob '/proc/[0-9]*') {
   my ($pid) = $dir =~ m{(\d+)\z};
-  my $count = grep { (readlink($_) // '') =~ /\Asocket:\[(\d+)\]\z/ && $inode{$1} } glob "$dir/fd/*";
+  my $count = grep {
+    (readlink($_) // '') =~ /\Asocket:\[(\d+)\]\z/ && $inode{$1}
+  } glob "$dir/fd/*";
   next if !$count;
   open my $fh, '<', "$dir/cmdline" or next;
-  my $command = join ' ', split /\0/, do { local $/; <$fh> } // '';
+  my $command = join ' ',
+    split /\0/,
+      do {
+        local $/;
+        <$fh>;
+      } // '';
   print "$pid $count $command\n";
 }
 

@@ -1,21 +1,23 @@
 package Sentry::Instrumentation::HttpClient;
 use Sentry::Internal::Base 'Sentry::Instrumentation';
 
-use List::Util                                          qw(any);
+use List::Util qw(any);
 use Sentry::Instrumentation::HttpClient::FailedRequests ();
-use Sentry::Instrumentation::HttpClient::Request        ();
-use Sentry::Instrumentation::Local                      qw(local_value);
-use Sentry::Internal::HttpStatus
-  qw(FIRST_CLIENT_ERROR FIRST_SERVER_ERROR FIRST_SUCCESS);
-use Sentry::Internal::JSON                qw(true);
-use Sentry::Internal::Parameterize        qw(parameterize_key);
-use Sentry::Internal::Tracing::SpanStart  ();
+use Sentry::Instrumentation::HttpClient::Request ();
+use Sentry::Instrumentation::Local qw(local_value);
+use Sentry::Internal::HttpStatus qw(
+  FIRST_CLIENT_ERROR FIRST_SERVER_ERROR FIRST_SUCCESS
+);
+use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::Parameterize qw(parameterize_key);
+use Sentry::Internal::Tracing::SpanStart ();
 use Sentry::Internal::Transport::Protocol ();
-use Sentry::Scope                         ();
-use Sentry::Severity                      ();
-use Sentry::Internal::Stacktrace          ();
-use Sentry::Internal::Tracing::PropagationContext
-  qw(BAGGAGE_HEADER SENTRY_TRACE_HEADER TRACEPARENT_HEADER);
+use Sentry::Scope ();
+use Sentry::Severity ();
+use Sentry::Internal::Stacktrace ();
+use Sentry::Internal::Tracing::PropagationContext qw(
+  BAGGAGE_HEADER SENTRY_TRACE_HEADER TRACEPARENT_HEADER
+);
 use Sentry::Internal::Tracing::Baggage qw(with_sentry_entries);
 
 # Its frames sit between the application and the code it calls: carp and
@@ -25,9 +27,9 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 # What a client library sending its requests over HTTP (e.g. GraphQL::Client)
 # knows about the request it is sending, for the HTTP client integration
 # recording it (see local_request_details)
-our $Request_details;    ## no critic (Variables::ProhibitPackageVars)
+our $Request_details; ## no critic (Variables::ProhibitPackageVars)
 
-sub local_request_details ($class, $details) {
+sub local_request_details($class, $details) {
   return local_value(\$Request_details, $details);
 }
 
@@ -37,14 +39,14 @@ sub local_request_details ($class, $details) {
 # same endpoint again. The SDK's own requests carry its auth header, also
 # those to the DSN of another client. $headers: a hash (names in any case)
 # or code returning a header by name.
-sub is_to_sentry ($self, $url, $headers = undef) {
+sub is_to_sentry($self, $url, $headers = undef) {
   return !!Sentry::Instrumentation::guarded(sub {
     return !!1 if defined $headers && _has_auth_header($headers);
     return defined $url && $self->context->core->is_sentry_url("$url");
   });
 }
 
-sub _has_auth_header ($headers) {
+sub _has_auth_header($headers) {
   my $name = Sentry::Internal::Transport::Protocol::AUTH_HEADER;
   return defined $headers->($name) if ref $headers eq 'CODE';
   return any { lc eq lc $name } keys $headers->%*;
@@ -59,30 +61,30 @@ sub _has_auth_header ($headers) {
 # requests) and for the failure an asynchronous request may become.
 # A request without method or URL is the HTTP client's to refuse (LWP
 # answers 400): nothing to record
-sub request ($self, $method, $url, %how) {
+sub request($self, $method, $url, %how) {
   return undef if !defined $method || !defined $url;
   my $details = $Request_details // {};
-  my $records_failure
-    = !exists $details->{records_failure} || !!$details->{records_failure};
-  my $records_source
-    = $self->context->options->enable_http_request_source && _records_spans();
+  my $records_failure =
+    !exists $details->{records_failure} || !!$details->{records_failure};
+  my $records_source =
+    $self->context->options->enable_http_request_source && _records_spans();
   return Sentry::Instrumentation::HttpClient::Request->new(
-    ($how{asynchronous} && $records_failure)
-      || $records_source
-    ? (caller_frames => Sentry::Internal::Stacktrace->frames_from_caller)
-    : (),
-    asynchronous    => !!$how{asynchronous},
+    ($how{asynchronous} && $records_failure) || $records_source
+      ? (caller_frames => Sentry::Internal::Stacktrace->frames_from_caller)
+      : (),
+    asynchronous => !!$how{asynchronous},
     records_failure => $records_failure,
-    records_source  => !!$records_source,
-    method          => $method,
-    url => $self->scrubber(($details->{sensitive_query_parameters} // [])->@*)
-      ->outgoing_url($url),
+    records_source => !!$records_source,
+    method => $method,
+    url => $self->scrubber(
+      ($details->{sensitive_query_parameters} // [])->@*,
+    )->outgoing_url($url),
     requested_url => "$url",
-    attributes    => $details->{attributes} // {},
+    attributes => $details->{attributes} // {},
     defined $details->{operation} ? (operation => $details->{operation}) : (),
     $details->{take_breadcrumb}
-    ? (take_breadcrumb => $details->{take_breadcrumb})
-    : (),
+      ? (take_breadcrumb => $details->{take_breadcrumb})
+      : (),
   );
 }
 
@@ -90,19 +92,19 @@ sub request ($self, $method, $url, %how) {
 # returns a header, $header->($name, $value) sets it, like the header
 # methods of HTTP::Headers and Mojo::Headers. $span is the span of the
 # request, if any.
-sub propagate_trace ($self, $span, $url, $header) {
+sub propagate_trace($self, $span, $url, $header) {
   Sentry::Instrumentation::guarded(sub {
     my $context = $self->context;
     return if !$context->core->should_propagate_trace($url);
 
-    my ($trace_parent, $sampling_context)
-      = Sentry::Scope->trace_propagation($span, $context->core);
+    my ($trace_parent, $sampling_context) = Sentry::Scope->trace_propagation(
+      $span,
+      $context->core,
+    );
     $header->(SENTRY_TRACE_HEADER, $trace_parent);
     $header->(
       BAGGAGE_HEADER,
-      with_sentry_entries(
-        scalar $header->(BAGGAGE_HEADER), $sampling_context
-      )
+      with_sentry_entries(scalar $header->(BAGGAGE_HEADER), $sampling_context),
     );
     $header->(TRACEPARENT_HEADER, _w3c_traceparent($trace_parent))
       if $context->options->propagate_traceparent;
@@ -112,9 +114,12 @@ sub propagate_trace ($self, $span, $url, $header) {
 
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/#spec-propagate-traceparent:
 # version 00, flags 01 if sampled, 00 if not or not decided
-sub _w3c_traceparent ($sentry_trace) {
+sub _w3c_traceparent($sentry_trace) {
   my ($trace_id, $span_id, $sampled) = split /-/, $sentry_trace;
-  return join '-', '00', $trace_id, $span_id,
+  return join '-',
+    '00',
+    $trace_id,
+    $span_id,
     ($sampled // '') eq '1' ? '01' : '00';
 }
 
@@ -126,10 +131,10 @@ sub _w3c_traceparent ($sentry_trace) {
 # and for_event, code returning what the error of a failed request gets:
 # request_headers, response_headers and the hint (the client's request and
 # response objects)
-sub record_response ($self, $span, $request, %response) {
+sub record_response($self, $span, $request, %response) {
   my ($status, $body_size) = @response{qw(status body_size)};
-  $body_size
-    = defined $body_size && $body_size =~ /\A[0-9]+\z/ ? 0+ $body_size : undef;
+  $body_size =
+    defined $body_size && $body_size =~ /\A[0-9]+\z/ ? 0 + $body_size : undef;
   $self->_add_request_source($span, $request) if $span && $span->is_recording;
   if ($span && $status) {
     $span->set_http_status($status);
@@ -137,15 +142,15 @@ sub record_response ($self, $span, $request, %response) {
       if defined $body_size;
   }
 
-  my $level      = $status && _level($status);
+  my $level = $status && _level($status);
   my $breadcrumb = {
-    type     => 'http',
+    type => 'http',
     category => 'http',
     $level ? (level => $level) : (),
     data => {
       $request->breadcrumb_data->%*,
-      $status            ? ('http.response.status_code' => 0+ $status) : (),
-      defined $body_size ? ('http.response.body.size'   => $body_size) : (),
+      $status ? ('http.response.status_code' => 0 + $status) : (),
+      defined $body_size ? ('http.response.body.size' => $body_size) : (),
       ($response{data} // {})->%*,
     },
   };
@@ -158,51 +163,57 @@ sub record_response ($self, $span, $request, %response) {
   # A relative URL is the application's own (e.g. Test::Mojo's requests):
   # its errors are its own events already
   $self->_capture_failed($request, $status, $body_size, $response{for_event})
-    if $status
-    && $request->records_failure
-    && defined $request->server_address
-    && Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
-      $self->context->options)->captures($status, $request->requested_url);
+    if $status &&
+      $request->records_failure &&
+      defined $request->server_address &&
+      Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
+        $self->context->options,
+      )->captures($status, $request->requested_url);
   return;
 }
 
 # Whether a span started now would be recorded: in a trace sampled out
 # the frames would be taken for nothing
-sub _records_spans () {
+sub _records_spans() {
   my $active = Sentry::Scope->get_active_span or return !!0;
-  return Sentry::Internal::Tracing::SpanStart::standing_parent($active)
-    ->is_recording;
+  return Sentry::Internal::Tracing::SpanStart::standing_parent(
+    $active,
+  )->is_recording;
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource:
 # only where the response took longer than the threshold
-sub _add_request_source ($self, $span, $request) {
+sub _add_request_source($self, $span, $request) {
   return if !$request->records_source;
   my $frames = $request->caller_frames or return;
-  return
-    if !$span->took_longer_than(
-      $self->context->options->http_request_source_threshold_ms);
+  return if !$span->took_longer_than(
+    $self->context->options->http_request_source_threshold_ms,
+  );
   $self->add_code_source($span, $frames);
   return;
 }
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#spec-http-breadcrumbs
-sub _level ($status) {
-  return Sentry::Severity::ERROR   if $status >= FIRST_SERVER_ERROR;
+sub _level($status) {
+  return Sentry::Severity::ERROR if $status >= FIRST_SERVER_ERROR;
   return Sentry::Severity::WARNING if $status >= FIRST_CLIENT_ERROR;
-  return Sentry::Severity::INFO    if $status >= FIRST_SUCCESS;
+  return Sentry::Severity::INFO if $status >= FIRST_SUCCESS;
   return undef;
 }
 
 # The trace headers are the SDK's, not the application's: some clients
 # hand over the headers as sent, others those the application gave
-use constant _TRACE_HEADERS =>
-  { map { ($_ => 1) } SENTRY_TRACE_HEADER, BAGGAGE_HEADER, TRACEPARENT_HEADER };
+use constant _TRACE_HEADERS => {
+  map { ($_ => 1) } SENTRY_TRACE_HEADER, BAGGAGE_HEADER, TRACEPARENT_HEADER,
+};
 
-sub _without_trace_headers ($headers) {
+sub _without_trace_headers($headers) {
   return $headers if !$headers;
-  return { map { ($_ => $headers->{$_}) }
-    grep { !_TRACE_HEADERS->{ lc $_ } } keys $headers->%* };
+  return {
+    map { ($_ => $headers->{$_}) }
+      grep { !_TRACE_HEADERS->{lc $_} }
+      keys $headers->%*,
+  };
 }
 
 use constant _EXCEPTION_TYPE => 'HTTPClientError';
@@ -211,60 +222,60 @@ use constant _EXCEPTION_TYPE => 'HTTPClientError';
 # a synthetic exception with the stack of the call (a snapshot), the
 # request and the response context. Unlike the spec, on by default: the
 # headers and the values of the query come only with send_default_pii.
-sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
+sub _capture_failed($self, $request, $status, $body_size, $for_event) {
   my ($grouped_by, $fingerprint) = _failure($request, $status);
   Sentry::Instrumentation::HttpClient::FailedRequests->capture_once(
     $self->context,
     $fingerprint,
     sub {
-      my %details    = $for_event ? $for_event->() : ();
-      my $scrubber   = $self->scrubber;
+      my %details = $for_event ? $for_event->() : ();
+      my $scrubber = $self->scrubber;
       my $stacktrace = _stacktrace_of($self->context->core, $request);
       $stacktrace->snapshot(!!1) if $stacktrace;
       # Headers name the user (cookies, IPs, user headers of proxies):
       # personal data, as in the request data of web frameworks
-      my ($request_headers, $response_headers)
-        = $scrubber->send_default_pii
+      my ($request_headers, $response_headers) = $scrubber->send_default_pii
         ? map { $_ && $_->%* ? $scrubber->headers($_) : undef }
-        _without_trace_headers($details{request_headers}),
-        $details{response_headers}
+          _without_trace_headers($details{request_headers}),
+          $details{response_headers}
         : ();
       my $query = $request->url->query;
 
       Sentry::Scope->get_current_scope->capture_event_by(
         $self->context->client,
         {
-          level     => Sentry::Severity::ERROR,
+          level => Sentry::Severity::ERROR,
           exception => {
-            values => [{
-              type => _EXCEPTION_TYPE,
-              # The spec's message names no server: issues of different
-              # backends would look the same. It gets what the issue groups.
-              value =>
-                "HTTP Client Error with status code: $status $grouped_by",
-              mechanism => { type => $self->origin, handled => true },
-              $stacktrace ? (stacktrace => $stacktrace) : (),
-            }]
+            values => [
+              {
+                type => _EXCEPTION_TYPE,
+                # The spec's message names no server: issues of different
+                # backends would look the same. It gets what the issue groups.
+                value => "HTTP Client Error with status code: $status $grouped_by",
+                mechanism => { type => $self->origin, handled => true },
+                $stacktrace ? (stacktrace => $stacktrace) : (),
+              },
+            ],
           },
           request => {
             method => $request->method,
-            url    => $request->bare_url,
+            url => $request->bare_url,
             defined $query && length $query ? (query_string => $query) : (),
-            $request_headers ? (headers => $request_headers)           : (),
+            $request_headers ? (headers => $request_headers) : (),
           },
           contexts => {
             response => {
-              type        => 'response',
-              status_code => 0+ $status,
-              defined $body_size ? (body_size => $body_size)        : (),
-              $response_headers  ? (headers   => $response_headers) : (),
-            }
+              type => 'response',
+              status_code => 0 + $status,
+              defined $body_size ? (body_size => $body_size) : (),
+              $response_headers ? (headers => $response_headers) : (),
+            },
           },
           fingerprint => $fingerprint,
         },
-        $details{hint} // {}
+        $details{hint} // {},
       );
-    }
+    },
   );
   return;
 }
@@ -272,12 +283,12 @@ sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
 # Where the request was sent from. The response of an asynchronous one
 # arrives in the event loop: its stack would show the loop alone, so none
 # rather than that. A blocking one's stack is the sender's, with variables.
-sub _stacktrace_of ($core, $request) {
+sub _stacktrace_of($core, $request) {
   return $core->current_stacktrace if !$request->asynchronous;
   my $frames = $request->caller_frames or return undef;
   return Sentry::Internal::Stacktrace->new(
     caller_frames => $frames,
-    $core->stacktrace_options
+    $core->stacktrace_options,
   );
 }
 
@@ -288,17 +299,23 @@ sub _stacktrace_of ($core, $request) {
 # Other statuses are mostly the caller's mistake with an endpoint: by
 # method and path, too, as up to 2.1.3. Returns what the message names
 # (what the issue groups) and the fingerprint.
-sub _failure ($request, $status) {
+sub _failure($request, $status) {
   my $server = $request->server;
   return ("from $server", [_EXCEPTION_TYPE, $server, "$status"])
     if Sentry::Instrumentation::HttpClient::FailedRequests->is_backend_failure(
-      $status);
+      $status,
+    );
 
-  my $path   = $request->url->path;
+  my $path = $request->url->path;
   my $method = uc $request->method;
   $path = parameterize_key(defined $path && length $path ? $path : '/');
-  return ("for $method $server$path",
-    [_EXCEPTION_TYPE, $method, $server, $path, "$status"]);
+  return ("for $method $server$path", [
+    _EXCEPTION_TYPE,
+    $method,
+    $server,
+    $path,
+    "$status",
+  ]);
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

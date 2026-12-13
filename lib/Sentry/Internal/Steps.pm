@@ -1,7 +1,7 @@
 package Sentry::Internal::Steps;
 use Sentry::Internal::Base -base;
 
-use Carp                  qw(croak);
+use Carp qw(croak);
 use Sentry::Internal::Try qw(try_catch);
 
 # Named steps that run by priority, the lowest first, those of the same
@@ -16,27 +16,27 @@ has kind => (default => 'step');
 has _steps => (is => 'rw', default => sub { [] });
 
 # A step of the same name replaces the one registered before
-sub register ($self, $priority, $name, $code) {
+sub register($self, $priority, $name, $code) {
   my $kind = $self->kind;
   croak "The priority of the $kind $name is no integer"
     if !defined $priority || $priority !~ /\A-?\d+\z/;
   croak "The $kind $name is no code reference" if ref $code ne 'CODE';
 
   my @kept = grep { $_->[1] ne $name } $self->_steps->@*;
-  my $at   = grep { $_->[0] <= $priority } @kept;
+  my $at = grep { $_->[0] <= $priority } @kept;
   splice @kept, $at, 0, [$priority, $name, $code];
   $self->_steps(\@kept);
   return $self;
 }
 
 # The names of the steps, in the order they run
-sub names ($self) {
+sub names($self) {
   return map { $_->[1] } $self->_steps->@*;
 }
 
 # A failing step does not keep the others from running: $on_error is
 # called with its name and error instead
-sub run ($self, $on_error) {
+sub run($self, $on_error) {
   for my $step ($self->_steps->@*) {
     my (undef, $name, $code) = $step->@*;
     try_catch($code, sub ($error) { $on_error->($name, $error) });

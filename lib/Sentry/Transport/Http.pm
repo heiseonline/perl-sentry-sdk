@@ -1,21 +1,21 @@
 package Sentry::Transport::Http;
 use Sentry::Internal::Base 'Sentry::Transport';
 
-use List::Util                                        qw(max);
-use Sentry::Internal::Clock                           ();
-use Sentry::Internal::Deadline                        ();
-use Sentry::Options                                   ();
-use Sentry::SDK::Version                              ();
-use Sentry::Internal::Transport::Connection           ();
-use Sentry::Internal::Transport::Delivery::HttpTiny   ();
-use Sentry::Internal::Transport::Delivery::Mojo       ();
-use Sentry::Internal::Transport::Protocol             ();
-use Sentry::Internal::Transport::Route::EventLoop     ();
-use Sentry::Internal::Transport::Route::HeldQueue     ();
-use Sentry::Internal::Transport::Route::Inline        ();
+use List::Util qw(max);
+use Sentry::Internal::Clock ();
+use Sentry::Internal::Deadline ();
+use Sentry::Options ();
+use Sentry::SDK::Version ();
+use Sentry::Internal::Transport::Connection ();
+use Sentry::Internal::Transport::Delivery::HttpTiny ();
+use Sentry::Internal::Transport::Delivery::Mojo ();
+use Sentry::Internal::Transport::Protocol ();
+use Sentry::Internal::Transport::Route::EventLoop ();
+use Sentry::Internal::Transport::Route::HeldQueue ();
+use Sentry::Internal::Transport::Route::Inline ();
 use Sentry::Internal::Transport::Route::SenderProcess ();
-use Sentry::Internal::Transport::Routes               ();
-use Sentry::Internal::Type                            qw(instance_of);
+use Sentry::Internal::Transport::Routes ();
+use Sentry::Internal::Type qw(instance_of);
 
 # Also for subclasses the application makes of it, as for integrations
 Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
@@ -36,69 +36,72 @@ has dsn => (isa => instance_of('Sentry::DSN'));
 # Sentry::Internal::Transport::Route::SenderProcess.
 for my $option (grep { $_->transport } Sentry::Options->declarations) {
   my $default = $option->default;
-  has $option->name =>
-    (isa => $option->validator, defined $default ? (default => $default) : ());
+  has $option->name => (
+    isa => $option->validator,
+    defined $default ? (default => $default) : (),
+  );
 }
 
-sub request_timeout ($self) {
+sub request_timeout($self) {
   return $self->http_timeout;
 }
 
 has _connection => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     return Sentry::Internal::Transport::Connection->new(
       url => $self->_sentry_url,
-      map { ($_ => $self->$_) } qw(http_proxy https_proxy ca_certs)
+      map { ($_ => $self->$_) } qw(http_proxy https_proxy ca_certs),
     );
-  }
+  },
 );
 
 # The deliveries (Sentry::Internal::Transport::Delivery): blocking, and in
 # the background of Mojo::IOLoop. Given to the constructor by tests.
 has delivery => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     Sentry::Internal::Transport::Delivery::HttpTiny->new(
       connection => $self->_connection,
-      timeout    => $self->http_timeout
+      timeout => $self->http_timeout,
     );
-  }
+  },
 );
 has loop_delivery => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     Sentry::Internal::Transport::Delivery::Mojo->new(
-      connection => $self->_connection);
-  }
+      connection => $self->_connection,
+    );
+  },
 );
 
 has _protocol => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     Sentry::Internal::Transport::Protocol->new(
-      dsn           => $self->dsn,
+      dsn => $self->dsn,
       sentry_client => $self->_sentry_client,
       (
-        map { ($_ => $self->$_) }
-          Sentry::Internal::Transport::Protocol::OPTIONS
+        map { ($_ => $self->$_) } Sentry::Internal::Transport::Protocol::OPTIONS
       ),
       deliveries => [$self->loop_delivery, $self->delivery],
     );
-  }
+  },
 );
 
-has _sentry_client =>
-  (default => sub {"sentry.perl/$Sentry::SDK::Version::VERSION"});
+has _sentry_client => (default => sub {
+  "sentry.perl/$Sentry::SDK::Version::VERSION";
+});
 
 has _sentry_url => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     Sentry::Internal::Transport::Protocol->url_for($self->dsn);
-  }
+  },
 );
 
-sub new ($class, @args) {
+sub new($class, @args) {
   my $self = $class->SUPER::new(@args);
 
   # Loaded now for an https Sentry, i.e. by init in a server's parent
@@ -108,53 +111,54 @@ sub new ($class, @args) {
   return $self;
 }
 
-sub from_options ($class, $options) {
+sub from_options($class, $options) {
   return $class->new(dsn => $options->parsed_dsn, $options->transport_settings);
 }
 
 has _routes => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     my $protocol = $self->_protocol;
     return Sentry::Internal::Transport::Routes->new(
-      protocol   => $protocol,
+      protocol => $protocol,
       event_loop => Sentry::Internal::Transport::Route::EventLoop->new(
         protocol => $protocol,
-        delivery => $self->loop_delivery
+        delivery => $self->loop_delivery,
       ),
-      sender_process =>
-        Sentry::Internal::Transport::Route::SenderProcess->new(
-          protocol   => $protocol,
-          connection => $self->_connection,
-          map { ($_ => $self->$_) }
-          qw(background_sender shutdown_timeout transport_queue_size
-          batch_flush_interval)
+      sender_process => Sentry::Internal::Transport::Route::SenderProcess->new(
+        protocol => $protocol,
+        connection => $self->_connection,
+        map { ($_ => $self->$_) } qw(
+          background_sender shutdown_timeout transport_queue_size
+          batch_flush_interval
         ),
-      held_queue => Sentry::Internal::Transport::Route::HeldQueue->new(
-        protocol   => $protocol,
-        queue_size => $self->transport_queue_size
       ),
-      inline =>
-        Sentry::Internal::Transport::Route::Inline->new(protocol => $protocol),
+      held_queue => Sentry::Internal::Transport::Route::HeldQueue->new(
+        protocol => $protocol,
+        queue_size => $self->transport_queue_size,
+      ),
+      inline => Sentry::Internal::Transport::Route::Inline->new(
+        protocol => $protocol,
+      ),
     );
-  }
+  },
 );
 
 # For tests: the sender process this transport hands envelopes to now;
 # $make: also one not made yet, as for an envelope to send (not started)
-sub sender_process ($self, $make = !!0) {
+sub sender_process($self, $make = !!0) {
   my $routes = $self->_routes;
-  my $route  = $routes->sender_process;
+  my $route = $routes->sender_process;
   return $make ? $route->adopt($routes) : $route->existing;
 }
 
-sub client_reports ($self, @) {
+sub client_reports($self, @) {
   return $self->_protocol->client_reports;
 }
 
 # Until when (monotonic) this process drops traces for this Sentry on its own:
 # rate limits of transactions or spans, or the backoff after network errors
-sub throttled_until ($self) {
+sub throttled_until($self) {
   return $self->_protocol->throttled_until;
 }
 
@@ -163,23 +167,23 @@ sub throttled_until ($self) {
 # full queue of the sender process or of Mojo::IOLoop). Envelopes held back
 # during a request do not count: how many a request captures says nothing
 # about Sentry.
-sub is_healthy ($self) {
+sub is_healthy($self) {
   return !!1 if !$self->dsn;
   return !!0 if $self->throttled_until > Sentry::Internal::Clock::monotonic();
   return $self->_routes->is_healthy;
 }
 
-sub aggregates_sessions ($self) {
+sub aggregates_sessions($self) {
   return !!0 if !$self->dsn;
   return $self->_routes->aggregates_sessions;
 }
 
-sub send_envelope ($self, $envelope) {
+sub send_envelope($self, $envelope) {
   $self->send_envelopes($envelope);
   return;
 }
 
-sub send_envelopes ($self, @envelopes) {
+sub send_envelopes($self, @envelopes) {
   return unless $self->dsn;
   $self->_routes->send(@envelopes);
   return;
@@ -188,16 +192,18 @@ sub send_envelopes ($self, @envelopes) {
 # For Sentry::Client's flush: what is sent while $code runs ends within
 # $timeout seconds. What it leaves no time for is held back like during a
 # request.
-sub sending_by ($self, $timeout, $code) {
+sub sending_by($self, $timeout, $code) {
   return $code->() if !$self->dsn;
-  return $self->_routes->sending_by(Sentry::Internal::Deadline->after($timeout),
-    $code);
+  return $self->_routes->sending_by(
+    Sentry::Internal::Deadline->after($timeout),
+    $code,
+  );
 }
 
 # Closes the connection kept open for the next envelope, e.g. before a
 # server forks its workers. Envelopes sent in the background are pending on
 # connections of the running event loop, which the parent does not run.
-sub disconnect ($self) {
+sub disconnect($self) {
   $self->delivery->disconnect;
   $self->_routes->disconnect if $self->dsn;
   return;
@@ -205,10 +211,11 @@ sub disconnect ($self) {
 
 # Held back envelopes first, then the client report, then whatever is
 # pending in the background, all within $timeout
-sub flush ($self, $timeout = undef) {
+sub flush($self, $timeout = undef) {
   # A timeout computed by the application may come out below 0: no waiting
-  my $deadline = Sentry::Internal::Deadline->after(max 0,
-    $timeout // $self->shutdown_timeout);
+  my $deadline = Sentry::Internal::Deadline->after(
+    max 0, $timeout // $self->shutdown_timeout,
+  );
   # Held back envelopes are those of any transport
   if (!$self->dsn) {
     require Sentry::Internal::Transport::Queue;

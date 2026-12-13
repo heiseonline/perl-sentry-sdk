@@ -1,7 +1,7 @@
 package Sentry::Internal::Tracing::SamplingDecision;
 use Sentry::Internal::Base -base;
 
-use Sentry::Internal::Tracing::SamplingCause  ();
+use Sentry::Internal::Tracing::SamplingCause ();
 use Sentry::Internal::Tracing::SamplingMethod ();
 
 # Whether the trace of a root span is recorded, and why (a
@@ -27,31 +27,33 @@ my %Shared;
 use constant _SAMPLER => Sentry::Internal::Tracing::SamplingMethod->Sampler;
 
 # Positional: made for every root span
-sub of ($class, $sampled, $cause, $sample_rate = undef, $method = undef) {
+sub of($class, $sampled, $cause, $sample_rate = undef, $method = undef) {
   my @decision = (!!$sampled, $cause, $sample_rate, $method);
   return $class->_made(@decision) if ($method // q{}) eq _SAMPLER;
   my $key = join $;, map { $_ // q{} } @decision;
   return $Shared{$key} //= $class->_made(@decision);
 }
 
-sub _made ($class, $sampled, $cause, $sample_rate, $method) {
+sub _made($class, $sampled, $cause, $sample_rate, $method) {
   return $class->new(
-    sampled         => $sampled,
-    cause           => $cause,
-    sample_rate     => $sample_rate,
+    sampled => $sampled,
+    cause => $cause,
+    sample_rate => $sample_rate,
     sampling_method => $method,
-    discard_reason  => $sampled ? undef : $cause->discard_reason,
+    discard_reason => $sampled ? undef : $cause->discard_reason,
   );
 }
 
-sub UNTRACED () {
-  state $untraced = __PACKAGE__->of(!!0,
-    Sentry::Internal::Tracing::SamplingCause::TRACING_DISABLED);
+sub UNTRACED() {
+  state $untraced = __PACKAGE__->of(
+    !!0,
+    Sentry::Internal::Tracing::SamplingCause::TRACING_DISABLED,
+  );
   return $untraced;
 }
 
 # For the debug log, e.g. "traces_sample_rate (rate 0.25)"
-sub explanation ($self) {
+sub explanation($self) {
   my $rate = $self->sample_rate;
   return $self->cause->value . (defined $rate ? " (rate $rate)" : q{});
 }

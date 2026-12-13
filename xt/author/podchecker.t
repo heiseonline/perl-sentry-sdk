@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Sentry::Internal::Base;
 
-use File::Find   ();
+use File::Find ();
 use Pod::Checker ();
 use Test::More;
 
@@ -10,11 +10,12 @@ use Test::More;
 # to one name of a heading naming several)
 
 # The files below the directories whose name matches $pattern, sorted
-sub files_below ($pattern, @dirs) {
+sub files_below($pattern, @dirs) {
   my @files;
   File::Find::find(
     { no_chdir => 1, wanted => sub { push @files, $_ if -f && /$pattern/ } },
-    @dirs);
+    @dirs,
+  );
   return sort @files;
 }
 

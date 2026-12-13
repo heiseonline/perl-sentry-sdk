@@ -1,12 +1,12 @@
 package Sentry::Internal::Integration::CGIApplication::Dispatch;
 use Sentry::Internal::Base;
 
-use Sentry::Instrumentation          qw(guarded);
-use Sentry::Instrumentation::Local   qw(local_elements);
+use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation::Local qw(local_elements);
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Internal::Phases         ();
-use Sentry::Internal::Route          qw(route_of_pattern);
-use Sentry::Internal::Process        ();
+use Sentry::Internal::Phases ();
+use Sentry::Internal::Route qw(route_of_pattern);
+use Sentry::Internal::Process ();
 
 # CGI::Application::Dispatch does not tell which rule of its table matched.
 # _parse_path, which subclasses override with a syntax of their own (as
@@ -25,55 +25,70 @@ my %Route = (matched_by => {});
 my $Owner;
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_RUNTIME,
-  __PACKAGE__, sub { %Route = (matched_by => {}) });
+  __PACKAGE__,
+  sub { %Route = (matched_by => {}) },
+);
 
-sub route ($class) { return $Route{running} }
+sub route($class) {
+  return $Route{running};
+}
 
 # Whether the run at that depth is one a dispatcher runs
-sub dispatched ($class, $run) { return ($Route{dispatching} // 0) == $run }
+sub dispatched($class, $run) {
+  return ($Route{dispatching} // 0) == $run;
+}
 
 # Only the methods a package defines itself: wrapping inherited ones would
 # wrap the parent's code twice. Each makes the wrapper of its package, once
 # installed.
 my $path_rule = sub ($) { _parse_path_by_rule(\&_route_of_path_rule) };
-my %Wrappers  = (
-  'CGI::Application::Dispatch' =>
-    { _parse_path => $path_rule, _run_app => \&_running_app },
-  'CGI::Application::Dispatch::PSGI' =>
-    { _parse_path => $path_rule, _run_app => \&_running_app },
-  'CGI::Application::Dispatch::Regexp' =>
-    { _parse_path => sub ($) { _parse_path_by_rule(\&route_of_pattern) } },
+my %Wrappers = (
+  'CGI::Application::Dispatch' => {
+    _parse_path => $path_rule,
+    _run_app => \&_running_app,
+  },
+  'CGI::Application::Dispatch::PSGI' => {
+    _parse_path => $path_rule,
+    _run_app => \&_running_app,
+  },
+  'CGI::Application::Dispatch::Regexp' => {
+    _parse_path => sub ($) { _parse_path_by_rule(\&route_of_pattern) },
+  },
 );
 
-sub install ($class, $owner) {
+sub install($class, $owner) {
   $Owner = $owner;
   for my $package (sort keys %Wrappers) {
     my $wrappers = $Wrappers{$package};
-    Sentry::Instrumentation::Patcher::when_loaded(
-      $package => sub {
-        Sentry::Instrumentation::Patcher::around($package, $_,
-          $wrappers->{$_}->($package), $owner)
-          for sort keys $wrappers->%*;
-      }
-    );
+    Sentry::Instrumentation::Patcher::when_loaded($package => sub {
+      Sentry::Instrumentation::Patcher::around(
+        $package,
+        $_,
+        $wrappers->{$_}->($package),
+        $owner,
+      ) for sort keys $wrappers->%*;
+    });
   }
   return;
 }
 
-sub _dispatcher ($self) { return ref $self || $self }
+sub _dispatcher($self) {
+  return ref $self || $self;
+}
 
 # Not phased: it calls the original once per rule. The SDK's own code
 # there, naming the rule, is guarded.
-sub _parse_path_by_rule ($route_of_rule) {
+sub _parse_path_by_rule($route_of_rule) {
   return sub ($orig, $self, $path, $table, @rest) {
-    delete $Route{matched_by}{ _dispatcher($self) };
+    delete $Route{matched_by}{_dispatcher($self)};
     return $orig->($self, $path, $table, @rest) if ref $table ne 'ARRAY';
     for my $i (grep { $_ % 2 == 0 } keys $table->@*) {
-      my $rule  = $table->[$i];
-      my $match = $orig->($self, $path, [$rule, $table->[$i + 1]], @rest)
-        or next;
-      $Route{matched_by}{ _dispatcher($self) }
-        = guarded(sub { $route_of_rule->($rule) });
+      my $rule = $table->[$i];
+      my $match = $orig->($self, $path, [$rule, $table->[$i + 1]], @rest) or
+        next;
+      $Route{matched_by}{_dispatcher($self)} = guarded(sub {
+        $route_of_rule->($rule);
+      });
       return $match;
     }
     return;
@@ -83,7 +98,7 @@ sub _parse_path_by_rule ($route_of_rule) {
 # Whatever the client: the route belongs to the application's run, which
 # CGI::Application's integration records as soon as there is one. The
 # phases run without integration and context.
-sub _running_app ($package) {
+sub _running_app($package) {
   my $phases = Sentry::Internal::Phases->new(
     $Owner,
     "$Owner ${package}::_run_app",
@@ -91,18 +106,18 @@ sub _running_app ($package) {
       before => sub ($, $, $self, @) {
         return local_elements(
           \%Route,
-          running     => delete $Route{matched_by}{ _dispatcher($self) },
+          running => delete $Route{matched_by}{_dispatcher($self)},
           dispatching => $Owner->run_depth + 1,
         );
       },
-    }
+    },
   );
   return $phases->wrapper;
 }
 
 # Without the HTTP method a rule may be restricted to ("[post]"), with the
 # leading slash dispatch adds
-sub _route_of_path_rule ($rule) {
+sub _route_of_path_rule($rule) {
   $rule =~ s/\[[^\]]+\]\z//;
   return $rule =~ m{\A/} ? $rule : "/$rule";
 }

@@ -6,7 +6,9 @@ use parent 'CGI::Application';
 use CGI::Application::Plugin::Sentry;
 use Sentry::SDK;
 
-sub cgiapp_init { $_[0]->param(sentry_options => { traces_sample_rate => 1 }) }
+sub cgiapp_init {
+  $_[0]->param(sentry_options => { traces_sample_rate => 1 });
+}
 
 sub setup {
   my ($self) = @_;

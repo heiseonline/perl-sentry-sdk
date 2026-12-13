@@ -1,10 +1,10 @@
 package Sentry::Internal::Transport::Retry;
 use Sentry::Internal::Base -base;
 
-use Sentry::Internal::Type     qw(POSITIVE_NUMBER);
-use Errno                      ();
+use Sentry::Internal::Type qw(POSITIVE_NUMBER);
+use Errno ();
 use Sentry::Internal::Deadline ();
-use Sentry::Internal::Random   ();
+use Sentry::Internal::Random ();
 
 # Whether and when a request that failed without response is sent again. A
 # refused or reset connection, e.g. while Sentry or a proxy restarts or when
@@ -20,8 +20,8 @@ use Sentry::Internal::Random   ();
 # within the timeout the first one alone may take: during an outage every
 # event of a CGI process would cost more, as no backoff outlives it.
 
-use constant _FIRST_PAUSE       => 0.2;
-use constant _WAITED_RETRIES    => 1;
+use constant _FIRST_PAUSE => 0.2;
+use constant _WAITED_RETRIES => 1;
 use constant _BACKGROUND_BUDGET => 30;
 
 # Varied by up to a quarter, so that the workers of a server do not come
@@ -39,40 +39,41 @@ has timeout => (required => 1, isa => POSITIVE_NUMBER);
 # have become unreachable or rate limited the envelope meanwhile, as other
 # requests learned (see Sentry::Internal::Transport::Protocol)
 has allows => (
-  is      => 'lazy',
-  default => sub {
-    sub () { !!1 }
-  }
+  is => 'lazy',
+  default => sub { sub () { !!1 } },
 );
 
 # A Sentry::Internal::Deadline: the first attempt
 has _started => (is => 'rw');
 has _retries => (is => 'rw', default => 0);
 
-sub new ($class, @args) {
-  return $class->SUPER::new(@args)
-    ->_started(Sentry::Internal::Deadline->after(0));
+sub new($class, @args) {
+  return $class->SUPER::new(@args)->_started(
+    Sentry::Internal::Deadline->after(0),
+  );
 }
 
 # The Sentry::Internal::Deadline all attempts end by. $waited: whether the
 # application waits for the request, which the delivery posting it knows.
-sub deadline ($self, $waited) {
+sub deadline($self, $waited) {
   return $self->_started->extended_by(
-    $waited ? $self->timeout : _BACKGROUND_BUDGET);
+    $waited ? $self->timeout : _BACKGROUND_BUDGET,
+  );
 }
 
 # Seconds to pause before sending again after $response, undef if it is
 # the last. $deadline: the request's (flush, shutdown_timeout), if any.
-sub pause_after ($self, $response, $waited, $deadline = undef) {
+sub pause_after($self, $response, $waited, $deadline = undef) {
   return undef if !$response->is_transient;
   my $retries = $self->_retries;
   return undef if $waited && $retries >= _WAITED_RETRIES;
 
-  my $pause = _FIRST_PAUSE * 2**$retries;
+  my $pause = _FIRST_PAUSE *2 ** $retries;
   $pause *= 1 + _JITTER * (2 * Sentry::Internal::Random::random() - 1);
-  my $remaining
-    = Sentry::Internal::Deadline->earliest($self->deadline($waited), $deadline)
-    ->remaining;
+  my $remaining = Sentry::Internal::Deadline->earliest(
+    $self->deadline($waited),
+    $deadline,
+  )->remaining;
   return undef if $pause + MIN_ATTEMPT > $remaining || !$self->allows->();
   $self->_retries($retries + 1);
   return $pause;
@@ -81,20 +82,19 @@ sub pause_after ($self, $response, $waited, $deadline = undef) {
 # The texts of $! that a socket fails with for a while. Not those of name
 # resolution: unbounded by any timeout, a lookup that failed slowly could
 # fail slowly again.
-my %Socket_errors
-  = map { (_errno_text($_->()) => 1) }
-  grep  {defined}
-  map   { Errno->can($_) }
+my %Socket_errors = map { (_errno_text($_->()) => 1) }
+  grep { defined }
+  map { Errno->can($_) }
   qw(ECONNREFUSED ECONNRESET ECONNABORTED EHOSTUNREACH ENETUNREACH),
   qw(ENETDOWN ETIMEDOUT EPIPE);
 
-sub _errno_text ($number) {
+sub _errno_text($number) {
   local $! = $number;
   return "$!";
 }
 
 # For the deliveries, which get the errors of connecting as text
-sub is_socket_error ($class, $error) {
+sub is_socket_error($class, $error) {
   return !!(defined $error && $Socket_errors{$error});
 }
 

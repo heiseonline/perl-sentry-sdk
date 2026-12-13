@@ -1,8 +1,8 @@
 package Local::LinearWork;
 use Sentry::Internal::Base;
 
-use Carp       qw(croak);
-use Exporter   qw(import);
+use Carp qw(croak);
+use Exporter qw(import);
 use File::Spec ();
 use File::Temp ();
 use Test::More ();
@@ -30,23 +30,26 @@ our @EXPORT_OK = qw(linear_ok load_sdk regex_work);
 use constant { _GROWTH => 4, _MAX_RATIO => 8 };
 
 # Runs code with STDERR, which the debugging engine writes to, in a file
-sub _stderr_to ($path, $code) {
+sub _stderr_to($path, $code) {
   open my $saved, '>&', \*STDERR or croak "Cannot dup STDERR: $!";
-  open STDERR,    '>',  $path    or croak "Cannot redirect STDERR: $!";
-  my $ok    = eval { $code->(); 1 };
+  open STDERR, '>', $path or croak "Cannot redirect STDERR: $!";
+  my $ok = eval {
+    $code->();
+    1;
+  };
   my $error = $@;
   open STDERR, '>&', $saved or croak "Cannot restore STDERR: $!";
   die $error if !$ok;
   return;
 }
 
-sub _mute ($code) {
+sub _mute($code) {
   return _stderr_to(File::Spec->devnull, $code);
 }
 
 BEGIN {
   croak 'Load Local::LinearWork before the SDK'
-    if grep {m{\ASentry/(?!Internal/Base\.pm)}} keys %INC;
+    if grep { m{\ASentry/(?!Internal/Base\.pm)} } keys %INC;
 
   unshift @INC, sub ($hook, $file) {
     return if $file !~ m{\ASentry/};
@@ -62,13 +65,13 @@ BEGIN {
 }
 
 # Loads modules of the SDK, without what their own matches report
-sub load_sdk (@modules) {
-  _mute(sub { require(s{::}{/}gr . '.pm') for @modules });
+sub load_sdk(@modules) {
+  _mute(sub { require (s{::}{/}gr . '.pm') for @modules });
   return;
 }
 
 # The steps the regex engine takes for code
-sub regex_work ($code) {
+sub regex_work($code) {
   my $log = File::Temp->new;
   _stderr_to($log->filename, $code);
 
@@ -84,10 +87,10 @@ sub regex_work ($code) {
 # which the test makes beforehand: its making is not counted. Each code runs
 # once uncounted, so that what runs only the first time (loading modules,
 # filling caches) does not count either.
-sub linear_ok ($code_for, $size, $name = 'does linear work') {
+sub linear_ok($code_for, $size, $name = 'does linear work') {
   my ($small, $large);
   _mute(sub {
-    ($small, $large) = map { $code_for->($_) } $size, _GROWTH * $size;
+    ($small, $large) = map { $code_for->($_) } $size, _GROWTH *$size;
     $small->();
     $large->();
   });
@@ -98,7 +101,10 @@ sub linear_ok ($code_for, $size, $name = 'does linear work') {
   local $Test::Builder::Level = $Test::Builder::Level + 1;
   return Test::More::ok($ratio < _MAX_RATIO, $name) || Test::More::diag(
     sprintf '%d times the input took %.1f times the work (%d steps, then %d)',
-    _GROWTH, $ratio, $small_work, $large_work
+      _GROWTH,
+      $ratio,
+      $small_work,
+      $large_work,
   );
 }
 

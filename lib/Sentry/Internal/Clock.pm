@@ -1,11 +1,11 @@
 package Sentry::Internal::Clock;
 use Sentry::Internal::Base;
 
-use POSIX                   ();
-use Scalar::Util            qw(blessed weaken);
-use Sentry::Internal::Try   qw(try_catch);
+use POSIX ();
+use Scalar::Util qw(blessed weaken);
+use Sentry::Internal::Try qw(try_catch);
 use Sentry::Internal::Value qw(is_finite_number);
-use Time::HiRes             ();
+use Time::HiRes ();
 
 # The clocks of the SDK: the wall clock for the timestamps Sentry shows, a
 # monotonic one for durations, intervals and deadlines (see
@@ -21,43 +21,48 @@ my $Source;
 
 # A system without a monotonic clock (CLOCK_MONOTONIC) has only the wall
 # clock
-use constant _MONOTONIC =>
-  eval { Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()); 1 }
+use constant _MONOTONIC => eval {
+  Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC());
+  1;
+}
   ? Time::HiRes::CLOCK_MONOTONIC()
   : undef;
 
 # The prototypes let `Sentry::Internal::Clock::now - $start` parse as a subtraction
-sub now : prototype() () {
+sub now :prototype() () {
   return $Source ? $Source->now : Time::HiRes::time();
 }
 
-sub monotonic : prototype() () {
+sub monotonic :prototype() () {
   return $Source ? $Source->monotonic : system_monotonic();
 }
 
 # Not replaced by a test's clock: deadlines bound how long the application
 # really waits, which a frozen clock must not stretch for good
-sub system_monotonic : prototype() () {
-  return
-    defined _MONOTONIC
+sub system_monotonic :prototype() () {
+  return defined _MONOTONIC
     ? Time::HiRes::clock_gettime(_MONOTONIC)
     : Time::HiRes::time();
 }
 
 use constant _MILLISECONDS_PER_SECOND => 1000;
 
-sub milliseconds ($seconds) { $seconds * _MILLISECONDS_PER_SECOND }
+sub milliseconds($seconds) {
+  $seconds * _MILLISECONDS_PER_SECOND;
+}
 
-sub seconds_of_milliseconds ($milliseconds) {
+sub seconds_of_milliseconds($milliseconds) {
   return $milliseconds / _MILLISECONDS_PER_SECOND;
 }
 
 # The time of an epoch as Sentry's timestamps write it, in UTC with
 # milliseconds
-sub rfc3339 ($epoch) {
+sub rfc3339($epoch) {
   my $milliseconds = int(($epoch - int $epoch) * _MILLISECONDS_PER_SECOND);
-  return POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $epoch)
-    . sprintf('.%03dZ', $milliseconds);
+  return (
+    POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $epoch) .
+    sprintf('.%03dZ', $milliseconds)
+  );
 }
 
 # https://develop.sentry.dev/sdk/telemetry/metrics/#metrics-module: the
@@ -65,26 +70,28 @@ sub rfc3339 ($epoch) {
 # of its own; DateTime has hires_epoch, Time::Piece and Time::Moment have
 # epoch. Numbers as text (e.g. of a database) become numbers: Relay takes
 # text only as RFC 3339, which the SDK cannot compute durations with.
-sub epoch_of ($timestamp) {
-  my $method
-    = !blessed $timestamp            ? undef
-    : $timestamp->can('hires_epoch') ? 'hires_epoch'
-    : $timestamp->can('epoch')       ? 'epoch'
-    :                                  return undef;
+sub epoch_of($timestamp) {
+  my $method =
+    !blessed $timestamp
+      ? undef
+      : $timestamp->can('hires_epoch')
+        ? 'hires_epoch'
+        : $timestamp->can('epoch')
+          ? 'epoch'
+          : return undef;
 
   # A class of its own may die, recording telemetry must not
-  my $epoch
-    = defined $method
-    ? try_catch(sub { scalar $timestamp->$method }, sub (@) {undef})
+  my $epoch = defined $method
+    ? try_catch(sub { scalar $timestamp->$method }, sub (@) { undef })
     : $timestamp;
-  return is_finite_number($epoch) && $epoch >= 0 ? 0+ $epoch : undef;
+  return is_finite_number($epoch) && $epoch >= 0 ? 0 + $epoch : undef;
 }
 
-sub source () {
+sub source() {
   return $Source;
 }
 
-sub use_source ($source) {
+sub use_source($source) {
   my $previous = $Source;
   $Source = $source;
   weaken $Source if ref $Source;

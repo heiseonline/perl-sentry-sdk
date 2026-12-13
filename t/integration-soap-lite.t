@@ -5,53 +5,63 @@ use Local::Spec;
 use Fixture::SoapLite ();
 use Local::HttpServer;
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
-use Local::Scopes   qw(fresh_scopes);
+use Local::Scopes qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::LwpUserAgent;
 use Sentry::Integration::SoapLite;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
 
-plan skip_all => 'SOAP::Lite not installed' if !eval { require SOAP::Lite; 1 };
-
-# The proxy of the developer's machine must not get in the way
-delete @ENV{
-  qw(http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY),
-  qw(no_proxy NO_PROXY)
+plan skip_all => 'SOAP::Lite not installed' if !eval {
+  require SOAP::Lite;
+  1;
 };
 
-sub soap_response ($status, $body) {
-  my $xml
-    = '<?xml version="1.0" encoding="UTF-8"?>'
-    . '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
-    . "<soap:Body>$body</soap:Body></soap:Envelope>";
-  return
-      "HTTP/1.1 $status\r\nContent-Type: text/xml; charset=utf-8\r\n"
-    . 'Content-Length: '
-    . length($xml)
-    . "\r\nConnection: close\r\n\r\n$xml";
+# The proxy of the developer's machine must not get in the way
+delete @ENV{qw(
+  http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
+), qw(no_proxy NO_PROXY)};
+
+sub soap_response($status, $body) {
+  my $xml =
+    '<?xml version="1.0" encoding="UTF-8"?>' .
+    '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">' .
+    "<soap:Body>$body</soap:Body></soap:Envelope>";
+  return (
+    "HTTP/1.1 $status\r\nContent-Type: text/xml; charset=utf-8\r\n" .
+    'Content-Length: ' .
+    length($xml) .
+    "\r\nConnection: close\r\n\r\n$xml"
+  );
 }
 
 use constant RESULT => soap_response(
   '200 OK',
-  '<getQuoteResponse xmlns="urn:Quotes"><result>42</result></getQuoteResponse>'
+  '<getQuoteResponse xmlns="urn:Quotes"><result>42</result></getQuoteResponse>',
 );
 use constant FAULT => soap_response(
   '500 Internal Server Error',
-  '<soap:Fault><faultcode>soap:Server</faultcode>'
-    . '<faultstring>no such symbol</faultstring></soap:Fault>'
+  '<soap:Fault><faultcode>soap:Server</faultcode>' .
+    '<faultstring>no such symbol</faultstring></soap:Fault>',
 );
 
 # Spans as [op, name, attributes, status, origin, [children]], in the
 # order they ended
-sub tree ($span, $spans = sent_spans()) {
+sub tree($span, $spans = sent_spans()) {
   my $id = "@{[ ref $span ? $span->span_id : $span ]}";
   return [
-    map { [
-      $_->{attributes}{'sentry.op'},     $_->{name},
-      attributes_of($_),                 $_->{status},
-      $_->{attributes}{'sentry.origin'}, tree($_->{span_id}, $spans)
-    ] } grep { ($_->{parent_span_id} // '') eq $id } $spans->@*
+    map {
+      [
+        $_->{attributes}{'sentry.op'},
+        $_->{name},
+        attributes_of($_),
+        $_->{status},
+        $_->{attributes}{'sentry.origin'},
+        tree($_->{span_id}, $spans),
+      ]
+    }
+      grep { ($_->{parent_span_id} // '') eq $id }
+      $spans->@*,
   ];
 }
 
@@ -60,15 +70,16 @@ describe 'Sentry::Integration::SoapLite' => sub {
 
   before each => sub {
     fresh_scopes();
-    my @integrations = map { $_->new } qw(Sentry::Integration::SoapLite
-      Sentry::Integration::LwpUserAgent);
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      options => {
-        integrations       => \@integrations,
+    my @integrations = map { $_->new } qw(
+      Sentry::Integration::SoapLite Sentry::Integration::LwpUserAgent
+    );
+    Sentry::Scope->get_global_scope->set_client(
+      Sentry::Client->new(options => {
+        integrations => \@integrations,
         traces_sample_rate => 1,
-        transport          => Sentry::Transport::Memory->new,
-      }
-    ));
+        transport => Sentry::Transport::Memory->new,
+      }),
+    );
     $_->setup_once for @integrations;
 
     $span = start_root_span();
@@ -90,34 +101,40 @@ describe 'Sentry::Integration::SoapLite' => sub {
     is_deeply [$result, tree($span)],
       [
         42,
-        [[
-          'rpc',
-          'getQuote',
-          {
-            'rpc.system.name' => 'soap',
-            'rpc.method'      => 'getQuote',
-            'url.full'        => "$url?token=[Filtered]"
-          },
-          'ok',
-          'auto.rpc.soap_lite',
-          [[
-            'http.client',
-            "POST $url",
+        [
+          [
+            'rpc',
+            'getQuote',
             {
-              'url.full'                  => "$url?token=[Filtered]",
-              'server.address'            => '127.0.0.1',
-              'server.port'               => $server->port,
-              'http.query'                => '?token=[Filtered]',
-              'http.request.method'       => 'POST',
-              'http.response.status_code' => 200,
-              'sentry.status_code'        => '200',
-              'http.response.body.size'   => length(RESULT =~ s/.*\r\n\r\n//sr),
+              'rpc.system.name' => 'soap',
+              'rpc.method' => 'getQuote',
+              'url.full' => "$url?token=[Filtered]",
             },
             'ok',
-            'auto.http.lwp_useragent',
-            []
-          ]]
-        ]]
+            'auto.rpc.soap_lite',
+            [
+              [
+                'http.client',
+                "POST $url",
+                {
+                  'url.full' => "$url?token=[Filtered]",
+                  'server.address' => '127.0.0.1',
+                  'server.port' => $server->port,
+                  'http.query' => '?token=[Filtered]',
+                  'http.request.method' => 'POST',
+                  'http.response.status_code' => 200,
+                  'sentry.status_code' => '200',
+                  'http.response.body.size' => length(
+                    RESULT =~ s/.*\r\n\r\n//sr
+                  ),
+                },
+                'ok',
+                'auto.http.lwp_useragent',
+                [],
+              ],
+            ],
+          ],
+        ],
       ];
   };
 
@@ -133,10 +150,15 @@ describe 'Sentry::Integration::SoapLite' => sub {
 
   it 'croaks on transport errors at the caller, as without the SDK' => sub {
     my $server = Local::HttpServer->start(
-      "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n");
+      "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n",
+    );
 
-    my $error
-      = eval { Fixture::SoapLite::get_quote($soap->($server)); 1 } ? undef : $@;
+    my $error = eval {
+      Fixture::SoapLite::get_quote($soap->($server));
+      1;
+    }
+      ? undef
+      : $@;
     $server->requests;
 
     is_deeply [$error, map { $_->[3] } tree($span)->@*],

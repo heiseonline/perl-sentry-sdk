@@ -1,7 +1,7 @@
 package Sentry::Internal::Scope::Trace;
 use Sentry::Internal::Base;
 
-use Sentry::Internal::Logger                      qw(logger);
+use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Tracing::PropagationContext ();
 
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
@@ -11,36 +11,34 @@ use Sentry::Internal::Tracing::PropagationContext ();
 
 # The trace of incoming headers, or a new one if there is none (or none to
 # continue)
-sub continued ($headers, $core) {
+sub continued($headers, $core) {
   my $options = $core->get_options;
-  my $class   = 'Sentry::Internal::Tracing::PropagationContext';
+  my $class = 'Sentry::Internal::Tracing::PropagationContext';
   return $class->from_headers(
     $headers,
-    org_id         => $core->org_id,
-    strict         => $options->strict_trace_continuation,
+    org_id => $core->org_id,
+    strict => $options->strict_trace_continuation,
     trust_sampling => $options->trust_incoming_sampling,
-  )->value_or(
-    sub ($reason, $detail) {
-      logger->log(
-        "Not continuing the incoming trace: $reason"
-          . (defined $detail ? ": $detail" : ''), $class
-        )
-        if $reason ne Sentry::Internal::Tracing::PropagationContext::NO_HEADER;
-      return $class->new;
-    }
-  );
+  )->value_or(sub ($reason, $detail) {
+    logger->log(
+      "Not continuing the incoming trace: $reason" .
+        (defined $detail ? ": $detail" : ''),
+      $class,
+    ) if $reason ne Sentry::Internal::Tracing::PropagationContext::NO_HEADER;
+    return $class->new;
+  });
 }
 
 # What events and outgoing requests carry of the trace: the span while
 # tracing is enabled, else the propagation context. The spans of disabled
 # tracing would pass on a sampling decision nobody made.
-sub of ($options, $span, $propagation_context) {
+sub of($options, $span, $propagation_context) {
   return $span && $options->is_tracing_enabled ? $span : $propagation_context;
 }
 
 # The trace the events of a scope are linked by, under the options of
 # the client
-sub of_events ($scope, $options) {
+sub of_events($scope, $options) {
   return of($options, $scope->span, $scope->propagation_context);
 }
 
@@ -48,7 +46,7 @@ sub of_events ($scope, $options) {
 # $trace_id, for the envelope header of an event linked by it. Compared by
 # the trace, not by the context: an incoming one may spell the trace id in
 # upper case.
-sub dynamic_sampling_context_of ($scope, $core, $trace_id) {
+sub dynamic_sampling_context_of($scope, $core, $trace_id) {
   my $trace = of_events($scope, $core->get_options);
   return undef
     if !defined $trace_id || $trace->get_trace_context->{trace_id} ne $trace_id;
@@ -57,11 +55,13 @@ sub dynamic_sampling_context_of ($scope, $core, $trace_id) {
 
 # The ids logs and metrics are linked by: the trace, and the span if one
 # is active
-sub ids ($scope, $options) {
-  my $span  = $options->is_tracing_enabled ? $scope->span : undef;
+sub ids($scope, $options) {
+  my $span = $options->is_tracing_enabled ? $scope->span : undef;
   my $trace = $span // $scope->propagation_context;
-  return ("@{[ $trace->trace_id ]}",
-    $span && $span->is_recording ? "@{[ $span->span_id ]}" : undef);
+  return (
+    "@{[ $trace->trace_id ]}",
+    $span && $span->is_recording ? "@{[ $span->span_id ]}" : undef,
+  );
 }
 
 1;

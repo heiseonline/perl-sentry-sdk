@@ -10,9 +10,10 @@ use Test::More;
 # make -C schema shows here
 require_pinned(qw(Perlier));
 
-my $output
-  = qx{$^X $FindBin::RealBin/../../schema/generate-perl.pl --check 2>&1};
-is_deeply [$? >> 8, $output], [0, ''],
+my $output =
+  qx{$^X $FindBin::RealBin/../../schema/generate-perl.pl --check 2>&1};
+is_deeply [$? >> 8, $output],
+  [0, ''],
   'Local::PayloadFields is what schema/ generates';
 
 done_testing;

@@ -1,31 +1,35 @@
 package Sentry::Integration::Future;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use overload               ();
-use Scalar::Util           qw(blessed reftype);
+use overload ();
+use Scalar::Util qw(blessed reftype);
 use Sentry::Scope::Context ();
 
-sub origin ($self) {'auto.function.future'}
+sub origin($self) {
+  'auto.function.future';
+}
 
 # Future's own hook for this (see Future/"wrap_cb"): Future::PP and
 # Future::XS call it for every callback they save on a pending future,
 # await of Future::AsyncAwait included. Callbacks of futures already done
 # run right away, in the scopes in effect.
-sub install ($self) {
+sub install($self) {
   $self->patch(Future => 'Future', 'wrap_cb', { result => \&_bound_callback });
   return;
 }
 
 # The hook is experimental: what else it may get one day goes along
-sub _bound_callback ($integration, $context, $state, $outcome) {
-  return
-    map { _callable($_) ? Sentry::Scope::Context->bind($_) : $_ }
-    $outcome->result;
+sub _bound_callback($integration, $context, $state, $outcome) {
+  return map {
+    _callable($_) ? Sentry::Scope::Context->bind($_) : $_
+  } $outcome->result;
 }
 
-sub _callable ($value) {
-  return (reftype $value // '') eq 'CODE'
-    || !!(blessed $value && overload::Method($value, '&{}'));
+sub _callable($value) {
+  return (
+    (reftype $value // '') eq 'CODE' ||
+    !!(blessed $value && overload::Method($value, '&{}'))
+  );
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

@@ -20,8 +20,8 @@ describe 'Sentry::Internal::SourceFileRegistry::ContextLine' => sub {
 
   before each => sub {
     $context = Sentry::Internal::SourceFileRegistry::ContextLine->new(
-      content    => $Source_code,
-      line_count => 2
+      content => $Source_code,
+      line_count => 2,
     );
   };
 
@@ -43,14 +43,11 @@ describe 'Sentry::Internal::SourceFileRegistry::ContextLine' => sub {
   };
 
   it 'get' => sub {
-    is_deeply(
-      $context->get(5),
-      {
-        pre_context  => [qw(line3 line4)],
-        context_line => 'line5',
-        post_context => [qw(line6 line7)],
-      }
-    );
+    is_deeply($context->get(5), {
+      pre_context => [qw(line3 line4)],
+      context_line => 'line5',
+      post_context => [qw(line6 line7)],
+    });
   };
 
   # A line past the end (a stale frame, a file that does not exist) must not
@@ -61,15 +58,15 @@ describe 'Sentry::Internal::SourceFileRegistry::ContextLine' => sub {
     is_deeply [$context->get(8), $context->get(1)],
       [
         {
-          pre_context  => [qw(line6 line7)],
+          pre_context => [qw(line6 line7)],
           context_line => 'line8',
           post_context => [qw(line9)],
         },
         {
-          pre_context  => [],
+          pre_context => [],
           context_line => 'line1',
           post_context => [qw(line2 line3)],
-        }
+        },
       ];
   };
 };

@@ -1,9 +1,9 @@
 package Sentry::Internal::Client::Buffer::Sessions;
 use Sentry::Internal::Base 'Sentry::Internal::Client::Buffer';
 
-use List::Util                                  qw(none);
-use Sentry::Envelope::Item                      ();
-use Sentry::Internal::ReleaseHealth::Session    qw(REQUEST);
+use List::Util qw(none);
+use Sentry::Envelope::Item ();
+use Sentry::Internal::ReleaseHealth::Session qw(REQUEST);
 use Sentry::Internal::ReleaseHealth::Aggregates ();
 
 # Spec: telemetry/sessions/#pre-aggregation. Ended sessions wait here until
@@ -15,17 +15,18 @@ use Sentry::Internal::ReleaseHealth::Aggregates ();
 # their state as it is when sent: the update of a program's start then
 # says whether it serves requests after all.
 
-has interval =>
-  (default => Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL);
+has interval => (
+  default => Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL,
+);
 has sends_at_request_end => (default => !!0);
 
-has _sessions => (is => 'rw', default => sub { [] });    # application sessions
+has _sessions => (is => 'rw', default => sub { [] }); # application sessions
 has _aggregates => (
-  is      => 'lazy',
-  default => sub { Sentry::Internal::ReleaseHealth::Aggregates->new }
+  is => 'lazy',
+  default => sub { Sentry::Internal::ReleaseHealth::Aggregates->new },
 );
 
-sub keep ($self, $session) {
+sub keep($self, $session) {
   if ($session->mode eq REQUEST) {
     $self->_aggregates->add_session($session);
   } else {
@@ -39,7 +40,7 @@ sub keep ($self, $session) {
 # forget_parent: a session of this process is never among those inherited,
 # which every reader forgets first. The count and age stay those of all
 # kept: without max_items they can only send the rest early.
-sub drop ($self, $session) {
+sub drop($self, $session) {
   my @kept = grep { $_ != $session } $self->_sessions->@*;
   $self->_sessions(\@kept);
   $self->clear if !@kept && $self->_aggregates->is_empty;
@@ -49,25 +50,27 @@ sub drop ($self, $session) {
 # The sender process counts them on and sends them every minute, also while
 # this process waits for its next request without thread or event loop.
 # The start of a program waits all the same.
-sub hands_over_at_once ($self, $sender, $session) {
+sub hands_over_at_once($self, $sender, $session) {
   return $session->is_ended && $sender->aggregates_sessions;
 }
 
 # A session item per application session, a sessions item per release and
 # environment
-sub envelope_items ($self) {
+sub envelope_items($self) {
   return (
     (
-      map  { Sentry::Envelope::Item->new(type => 'session', payload => $_) }
-      grep {defined}
-      map  { $_->may_be_sent ? $_->take_update : undef } $self->_sessions->@*
+      map { Sentry::Envelope::Item->new(type => 'session', payload => $_) }
+        grep { defined }
+        map { $_->may_be_sent ? $_->take_update : undef }
+        $self->_sessions->@*
     ),
-    map { Sentry::Envelope::Item->new(type => 'sessions', payload => $_) }
-      $self->_aggregates->payloads
+    map {
+      Sentry::Envelope::Item->new(type => 'sessions', payload => $_)
+    } $self->_aggregates->payloads,
   );
 }
 
-sub forget ($self) {
+sub forget($self) {
   $self->_sessions([]);
   $self->_aggregates->clear;
   return;

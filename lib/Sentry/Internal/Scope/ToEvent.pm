@@ -8,7 +8,7 @@ use Sentry::Internal::Scope::Trace ();
 # The data of the scope; the step "scope" of the client's
 # Sentry::Internal::Client::EventPipeline. In place: the pipeline passes a
 # copy. $client: the one the trace of the scope's events depends on.
-sub apply ($scope, $event, $client) {
+sub apply($scope, $event, $client) {
   for my $key (qw(extra tags user contexts)) {
     my $values = $scope->$key or next;
     $event->{$key} = { ($event->{$key} // {})->%*, $values->%* };
@@ -29,18 +29,21 @@ sub apply ($scope, $event, $client) {
   # Errors are linked by the trace of the scope: of the active span, or the
   # propagation context. A copy, which hooks may change.
   my $contexts = $event->{contexts} // {};
-  my $trace
-    = Sentry::Internal::Scope::Trace::of_events($scope, $client->get_options);
-  $event->{contexts}
-    = { trace => { $trace->get_trace_context->%* }, $contexts->%* }
-    if !$contexts->{trace};
+  my $trace = Sentry::Internal::Scope::Trace::of_events(
+    $scope,
+    $client->get_options,
+  );
+  $event->{contexts} = {
+    trace => { $trace->get_trace_context->%* },
+    $contexts->%*,
+  } if !$contexts->{trace};
 
   _apply_fingerprint($scope, $event);
 
   # Copies, so that before_send can't change the breadcrumbs of the scope
   $event->{breadcrumbs} = [
     ($event->{breadcrumbs} // [])->@*,
-    map { +{ $_->%* } } $scope->breadcrumbs->@*
+    map { +{ $_->%* } } $scope->breadcrumbs->@*,
   ];
 
   return $event;
@@ -50,7 +53,7 @@ sub apply ($scope, $event, $client) {
 # set_transaction_name, or the one set without span, else the one a root
 # span not recorded started with. The name of the scope may be stale: set
 # on another scope than the one renaming the root span later.
-sub _apply_transaction_name ($scope, $event) {
+sub _apply_transaction_name($scope, $event) {
   my $root = $scope->span && $scope->span->root_span;
   if ($root && $root->is_recording && length $root->get_name) {
     $event->{transaction} //= $root->get_name;
@@ -62,12 +65,12 @@ sub _apply_transaction_name ($scope, $event) {
   return;
 }
 
-sub _root_request ($span) {
+sub _root_request($span) {
   my $root = $span->root_span;
   return $root && $root->request;
 }
 
-sub _apply_fingerprint ($scope, $event) {
+sub _apply_fingerprint($scope, $event) {
   my $fingerprint = $event->{fingerprint} // [];
   $fingerprint = [$fingerprint] if ref $fingerprint ne 'ARRAY';
 
@@ -82,7 +85,7 @@ sub _apply_fingerprint ($scope, $event) {
 }
 
 # The scope's values replace those of the event
-sub _apply_feature_flags ($scope, $event) {
+sub _apply_feature_flags($scope, $event) {
   return if $scope->feature_flags->is_empty;
   $event->{contexts}{flags} = {
     ($event->{contexts}{flags} // {})->%*,

@@ -9,7 +9,7 @@ use Sentry::Internal::Process ();
 has owner => (is => 'lazy', default => sub { Sentry::Internal::Process->id });
 has _released => (is => 'rw', default => 0);
 
-sub new ($class, @args) {
+sub new($class, @args) {
   my $self = $class->SUPER::new(@args);
   $self->owner;
   return $self;
@@ -17,7 +17,7 @@ sub new ($class, @args) {
 
 # Sends what was held back once no other hold is left. Idempotent. %args:
 # before_response (see Sentry::Internal::Transport::Queue/release_hold).
-sub release ($self, %args) {
+sub release($self, %args) {
   return if $self->_released;
   $self->_released(1);
   Sentry::Internal::Transport::Queue->release_hold($self->owner, %args);
@@ -26,11 +26,11 @@ sub release ($self, %args) {
 
 # A request ending by an exception still releases its hold. At global
 # destruction the END block has sent what could be sent.
-sub DESTROY ($self) {
+sub DESTROY($self) {
   return if ${^GLOBAL_PHASE} eq 'DESTRUCT';
   local $@ = q{};
   local $! = 0;
-  local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
+  local $?; ## no critic (Variables::RequireInitializationForLocalVars)
   $self->release;
   return;
 }

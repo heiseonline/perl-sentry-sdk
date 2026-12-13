@@ -8,10 +8,7 @@ use lib '/app/cgi/lib';
 use CGI::Application::Dispatch;
 use My::Shop::Storefront;
 
-CGI::Application::Dispatch->dispatch(
-  prefix => 'My::Shop',
-  table  => [
-    'storefront/front' => { app => 'storefront', rm => 'front' },
-    ':app/:rm'         => {},
-  ],
-);
+CGI::Application::Dispatch->dispatch(prefix => 'My::Shop', table => [
+  'storefront/front' => { app => 'storefront', rm => 'front' },
+  ':app/:rm' => {},
+]);

@@ -2,25 +2,31 @@ package Sentry::Integration::Coro;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation ();
-use Sentry::Scope::Context  ();
+use Sentry::Scope::Context ();
 
-sub origin ($self) {'auto.function.coro'}
+sub origin($self) {
+  'auto.function.coro';
+}
 
 # The ways to create a coro running Perl code. Exported functions: imported
 # copies are redirected to the wrapper.
 use constant _CREATORS => qw(async async_pool);
 
-sub install ($self) {
+sub install($self) {
   my %options = (imported => 1);
   $self->patch(
     Coro => 'Coro',
-    $_, { arguments => \&_with_own_scopes }, %options
+    $_,
+    { arguments => \&_with_own_scopes },
+    %options,
   ) for _CREATORS;
   # Not phased: the callback it gets and the one it returns belong
   # together, a failure between them would leave the application one of them
   $self->patch(
     Coro => 'Coro',
-    'unblock_sub', { around => \&_unblocked_in_own_scopes }, %options
+    'unblock_sub',
+    { around => \&_unblocked_in_own_scopes },
+    %options,
   );
   $self->patch(Coro => 'Coro', 'new', { arguments => \&_new_with_own_scopes });
   return;
@@ -28,23 +34,24 @@ sub install ($self) {
 
 # Coro checks its arguments itself: Coro->new without code is a valid
 # target of transfer
-sub _with_own_scopes ($integration, $context, $state, @args) {
+sub _with_own_scopes($integration, $context, $state, @args) {
   return @args ? (_in_own_scopes($args[0]), @args[1 .. $#args]) : ();
 }
 
-sub _new_with_own_scopes ($integration, $context, $state, $class, @args) {
+sub _new_with_own_scopes($integration, $context, $state, $class, @args) {
   return ($class, _with_own_scopes($integration, $context, $state, @args));
 }
 
 # The callback runs later in a pooled coro started by a scheduler coro of
 # Coro's own: it gets the scopes of each call of the returned callback
-sub _unblocked_in_own_scopes ($integration, $context, $orig, @args) {
+sub _unblocked_in_own_scopes($integration, $context, $orig, @args) {
   my ($cb) = @args;
   return $orig->(@args) if ref $cb ne 'CODE';
   my $unblocked = $orig->(sub ($job, @job_args) { $job->(@job_args) });
   return sub {
     $unblocked->(
-      Sentry::Instrumentation::guarded(sub { _in_own_scopes($cb) }) // $cb, @_
+      Sentry::Instrumentation::guarded(sub { _in_own_scopes($cb) }) // $cb,
+      @_,
     );
   };
 }
@@ -56,13 +63,13 @@ sub _unblocked_in_own_scopes ($integration, $context, $orig, @args) {
 # is left, with the blocks and tokens each is in. Its winders go with the
 # coro's code, also in a pooled coro.
 # Spec: foundations/state-management/scopes/#isolation-scope
-sub _in_own_scopes ($code) {
+sub _in_own_scopes($code) {
   return $code if ref $code ne 'CODE';
   my $own = Sentry::Scope::Context->active->clone;
   return sub {
     my $others;
     Coro::on_enter(sub { $others = Sentry::Scope::Context->swap($own) });
-    Coro::on_leave(sub { $own    = Sentry::Scope::Context->swap($others) });
+    Coro::on_leave(sub { $own = Sentry::Scope::Context->swap($others) });
     return $code->(@_);
   };
 }

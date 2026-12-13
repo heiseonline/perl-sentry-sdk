@@ -1,7 +1,7 @@
 package Sentry::Internal::Tracing::Baggage;
 use Sentry::Internal::Base;
 
-use Exporter               qw(import);
+use Exporter qw(import);
 use Sentry::Internal::Text qw(trim);
 
 our @EXPORT_OK = qw(sentry_entries with_sentry_entries);
@@ -11,16 +11,16 @@ our @EXPORT_OK = qw(sentry_entries with_sentry_entries);
 use constant _PREFIX => 'sentry-';
 
 # https://www.w3.org/TR/baggage/#limits: members beyond them are dropped
-use constant _MAX_BYTES   => 8192;
+use constant _MAX_BYTES => 8192;
 use constant _MAX_MEMBERS => 180;
 
 # The sentry- entries of a baggage header, decoded and without prefix
-sub sentry_entries ($header) {
+sub sentry_entries($header) {
   my %entries;
   for my $member (_members($header)) {
     my ($key, $value) = _key_value($member) or next;
     next if index($key, _PREFIX) != 0;
-    $entries{ substr $key, length _PREFIX } = _decode($value);
+    $entries{substr $key, length _PREFIX} = _decode($value);
   }
   return \%entries;
 }
@@ -30,11 +30,11 @@ sub sentry_entries ($header) {
 # Within the limits the next service reads: others are kept up to the
 # first that leaves no room for Sentry's, as the next service would read
 # them up to the limits.
-sub with_sentry_entries ($header, $context) {
-  my @sentry
-    = map { _PREFIX . "$_=" . _encode($context->{$_}) } sort keys $context->%*;
+sub with_sentry_entries($header, $context) {
+  my @sentry =
+    map { _PREFIX . "$_=" . _encode($context->{$_}) } sort keys $context->%*;
   my $members = @sentry;
-  my $bytes   = length join ',', @sentry;
+  my $bytes = length join ',', @sentry;
   my @others;
   for my $member (_members($header)) {
     my ($key) = _key_value($member);
@@ -46,27 +46,27 @@ sub with_sentry_entries ($header, $context) {
   return join ',', @others, @sentry;
 }
 
-sub _members ($header) {
+sub _members($header) {
   $header //= '';
   if (length $header > _MAX_BYTES) {
     my $last_comma = rindex substr($header, 0, _MAX_BYTES + 1), ',';
     $header = $last_comma < 0 ? '' : substr $header, 0, $last_comma;
   }
-  my @members = grep {length} map { trim($_) } split /,/, $header;
+  my @members = grep { length } map { trim($_) } split /,/, $header;
   return @members > _MAX_MEMBERS ? @members[0 .. _MAX_MEMBERS - 1] : @members;
 }
 
 # Properties (";prop") belong to the value of other vendors only. split,
 # not a regex: a lazy value followed by optional spaces backtracks
 # quadratically on inner spaces.
-sub _key_value ($member) {
+sub _key_value($member) {
   my ($pair) = split /;/, $member, 2;
   my ($key, $value) = map { trim($_) } split /=/, $pair // '', 2;
   return if !defined $value || !length $key || $key =~ /\s/;
   return ($key, $value);
 }
 
-sub _decode ($value) {
+sub _decode($value) {
   my $string = $value =~ s/%([0-9a-fA-F]{2})/chr hex $1/ger;
   utf8::decode($string);
   return $string;
@@ -74,7 +74,7 @@ sub _decode ($value) {
 
 # Everything but unreserved characters: values may contain commas,
 # semicolons and spaces, which delimit baggage members
-sub _encode ($value) {
+sub _encode($value) {
   my $bytes = "$value";
   utf8::encode($bytes);
   return $bytes =~ s/([^A-Za-z0-9\-._~])/sprintf '%%%02X', ord $1/ger;

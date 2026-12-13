@@ -7,30 +7,29 @@ use Local::Spec;
 # count the regex engine's steps; they are in a file of their own because
 # the SDK's modules are compiled for counting here (see Local::LinearWork).
 use Local::LinearWork qw(linear_ok load_sdk regex_work);
-use Test2::API        qw(intercept);
+use Test2::API qw(intercept);
 
 BEGIN {
   load_sdk(qw(
-    Sentry::DataScrubber
-    Sentry::Internal::Exception
-    Sentry::Instrumentation::Db::Sql
-    Sentry::Instrumentation::Web::RequestData
-    Sentry::Integration::DBI
-    Sentry::Internal::Tracing::Baggage
+    Sentry::DataScrubber Sentry::Internal::Exception
+    Sentry::Instrumentation::Db::Sql Sentry::Instrumentation::Web::RequestData
+    Sentry::Integration::DBI Sentry::Internal::Tracing::Baggage
     Sentry::Internal::Transport::RateLimits
-    Sentry::Internal::Transport::Response
-    Sentry::Internal::Text
+    Sentry::Internal::Transport::Response Sentry::Internal::Text
   ));
 }
 
 describe 'Local::LinearWork' => sub {
-  use re qw(Debug EXECUTE);    # for the regexes of this group
+  use re qw(Debug EXECUTE); # for the regexes of this group
 
   # The results of the assertions linear_ok makes, without reporting them
   my $results = sub ($code_for, $size) {
     my $events = intercept { linear_ok($code_for, $size, 'linear') };
-    return [map { $_->causes_fail ? 'fails' : 'passes' }
-      grep { $_->isa('Test2::Event::Ok') } $events->@*];
+    return [
+      map { $_->causes_fail ? 'fails' : 'passes' }
+        grep { $_->isa('Test2::Event::Ok') }
+        $events->@*,
+    ];
   };
 
   # Splitting at ";" with the spaces around it, as the cookie parser once
@@ -38,9 +37,7 @@ describe 'Local::LinearWork' => sub {
   my $split_cookies = sub ($separator) {
     return sub ($size) {
       my $header = 'a' . (' ' x $size) . 'b=1;c=2';
-      sub {
-        my @cookies = split $separator, $header;
-      }
+      sub { my @cookies = split $separator, $header };
     };
   };
 
@@ -74,20 +71,18 @@ describe 'Sentry::DataScrubber' => sub {
       sub ($size) { 'dbi:Pg:' . ('a=b;' x $size) },
       sub ($size) { 'Bearer ' . ('a' x $size) },
       sub ($size) { '-----BEGIN PRIVATE KEY-----' x $size },
-      sub ($size) {
-        "-----BEGIN PRIVATE KEY-----\n" . ('-----END A' x $size);
-      },
+      sub ($size) { "-----BEGIN PRIVATE KEY-----\n" . ('-----END A' x $size) },
       sub ($size) { 'https://' . ('@' x $size) },
       sub ($size) { 'Basic ' . ('A' x $size) },
     ) {
       linear_ok(
         sub ($size) {
           my $scrubber = Sentry::DataScrubber->new;
-          my $text     = $text_of->($size);
-          sub { $scrubber->text($text) }
+          my $text = $text_of->($size);
+          sub { $scrubber->text($text) };
         },
         128,
-        substr($text_of->(3), 0, 40)
+        substr($text_of->(3), 0, 40),
       );
     }
   };
@@ -103,11 +98,11 @@ describe 'Sentry::DataScrubber' => sub {
       linear_ok(
         sub ($size) {
           my $scrubber = Sentry::DataScrubber->new;
-          my $code     = $code_of->($size);
-          sub { $scrubber->source_code($code) }
+          my $code = $code_of->($size);
+          sub { $scrubber->source_code($code) };
         },
         128,
-        substr($code_of->(3), 0, 40)
+        substr($code_of->(3), 0, 40),
       );
     }
   };
@@ -126,10 +121,10 @@ describe 'Sentry::Internal::Exception' => sub {
       linear_ok(
         sub ($size) {
           my $message = $message_of->($size);
-          sub { Sentry::Internal::Exception->new(thrown => $message)->value }
+          sub { Sentry::Internal::Exception->new(thrown => $message)->value };
         },
         128,
-        substr($message_of->(3), 0, 40)
+        substr($message_of->(3), 0, 40),
       );
     }
   };
@@ -139,36 +134,40 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
   it 'parameterizes SQL in linear time' => sub {
     linear_ok(
       sub ($size) {
-        my $sql
-          = 'SELECT '
-          . join(', ', map {qq{'a\\'$_', 1.5, "x" /* c */}} 1 .. $size)
-          . q{ 'unterminated \\};
+        my $sql =
+          'SELECT ' .
+          join(', ', map { qq{'a\\'$_', 1.5, "x" /* c */} } 1 .. $size) .
+          q{ 'unterminated \\};
 
         # Statements parsed once are not parsed again
         my $run = 0;
         return sub {
-          Sentry::Instrumentation::Db::Sql::parameterize_sql($sql . $run++,
-            'mysql');
+          Sentry::Instrumentation::Db::Sql::parameterize_sql(
+            $sql . $run++,
+            'mysql',
+          );
         };
       },
-      128
+      128,
     );
   };
 
   it 'parameterizes SQLite in linear time' => sub {
     linear_ok(
       sub ($size) {
-        my $sql
-          = 'UPDATE "t" SET '
-          . join(', ', map {qq{"c$_" = "v$_", "t"."d" = 'x'}} 1 .. $size)
-          . ' WHERE "id" = "unterminated';
+        my $sql =
+          'UPDATE "t" SET ' .
+          join(', ', map { qq{"c$_" = "v$_", "t"."d" = 'x'} } 1 .. $size) .
+          ' WHERE "id" = "unterminated';
         my $run = 0;
         return sub {
-          Sentry::Instrumentation::Db::Sql::parameterize_sql($sql . $run++,
-            'sqlite');
+          Sentry::Instrumentation::Db::Sql::parameterize_sql(
+            $sql . $run++,
+            'sqlite',
+          );
         };
       },
-      128
+      128,
     );
   };
 };
@@ -177,14 +176,14 @@ describe 'Sentry::Instrumentation::Db::Sql tables' => sub {
   it 'finds tables in linear time' => sub {
     linear_ok(
       sub ($size) {
-        my $sql
-          = 'SELECT * FROM '
-          . join(', ', map {"t$_ x$_"} 1 .. $size)
-          . ' WHERE '
-          . join(' AND ', map {"a$_ IN (SELECT b FROM u$_)"} 1 .. $size);
+        my $sql =
+          'SELECT * FROM ' .
+          join(', ', map { "t$_ x$_" } 1 .. $size) .
+          ' WHERE ' .
+          join(' AND ', map { "a$_ IN (SELECT b FROM u$_)" } 1 .. $size);
         return sub { Sentry::Instrumentation::Db::Sql::sql_tables($sql) };
       },
-      20
+      20,
     );
   };
 };
@@ -196,9 +195,9 @@ describe 'Sentry::Instrumentation::Web::RequestData' => sub {
         my $header = 'a' . (' ' x $size) . 'b=1;c=2';
         sub {
           Sentry::Instrumentation::Web::RequestData->parse_cookies($header);
-        }
+        };
       },
-      128
+      128,
     );
   };
 };
@@ -207,11 +206,11 @@ describe 'Sentry::Integration::DBI' => sub {
   it 'reads the data source in linear time' => sub {
     linear_ok(
       sub ($size) {
-        my $source
-          = 'dbname=x' . (' ' x $size) . 'y host=db' . (' ' x $size) . 'z';
-        sub { Sentry::Integration::DBI->handle_data({ Name => $source }) }
+        my $source =
+          'dbname=x' . (' ' x $size) . 'y host=db' . (' ' x $size) . 'z';
+        sub { Sentry::Integration::DBI->handle_data({ Name => $source }) };
       },
-      128
+      128,
     );
   };
 };
@@ -221,9 +220,9 @@ describe 'Sentry::Internal::Tracing::Baggage' => sub {
     linear_ok(
       sub ($size) {
         my $member = 'sentry-a=x' . (' ' x $size) . 'y';
-        sub { Sentry::Internal::Tracing::Baggage::sentry_entries($member) }
+        sub { Sentry::Internal::Tracing::Baggage::sentry_entries($member) };
       },
-      128
+      128,
     );
   };
 };
@@ -232,14 +231,14 @@ describe 'Sentry::Internal::Transport::RateLimits' => sub {
   it 'reads entries in linear time' => sub {
     linear_ok(
       sub ($size) {
-        my $limits   = Sentry::Internal::Transport::RateLimits->new;
+        my $limits = Sentry::Internal::Transport::RateLimits->new;
         my $response = Sentry::Internal::Transport::Response->new(
-          status      => 200,
+          status => 200,
           rate_limits => '10:error:' . (' ' x $size) . 'x',
         );
-        sub { $limits->update($response) }
+        sub { $limits->update($response) };
       },
-      128
+      128,
     );
   };
 };
@@ -249,9 +248,9 @@ describe 'Sentry::Internal::Text' => sub {
     linear_ok(
       sub ($size) {
         my $string = ' x' . (' ' x $size) . 'y ';
-        sub { Sentry::Internal::Text::trim($string) }
+        sub { Sentry::Internal::Text::trim($string) };
       },
-      128
+      128,
     );
   };
 };

@@ -1,29 +1,32 @@
 package Sentry::Uwe;
 use Sentry::Internal::Base;
 
-use List::Util              qw(any);
+use List::Util qw(any);
 use Sentry::Internal::Clock ();
-use Sentry::Scope           ();
-use Sentry::Severity        ();
+use Sentry::Scope ();
+use Sentry::Severity ();
 
 use constant {
   MESSAGE => 'Ich bin der Uwe, und ich bin auch dabei.',
-  APRIL   => 3,    # localtime counts months from 0
+  APRIL => 3, # localtime counts months from 0
 };
 
 # On the first of April, with debug on, Uwe joins every event: a breadcrumb
 # of the global scope, which all events carry. Once per process, also if
 # init runs again.
-sub join_in ($class, $options) {
+sub join_in($class, $options) {
   return if !$options->debug;
-  my (undef, undef, undef, $day, $month)
-    = localtime Sentry::Internal::Clock::now();
+  my (undef, undef, undef, $day, $month) =
+    localtime Sentry::Internal::Clock::now();
   return if $month != APRIL || $day != 1;
 
   my $global = Sentry::Scope->get_global_scope;
   return if any { ($_->{category} // '') eq 'uwe' } $global->breadcrumbs->@*;
   $global->add_breadcrumb({
-    category => 'uwe', level => Sentry::Severity::INFO, message => MESSAGE });
+    category => 'uwe',
+    level => Sentry::Severity::INFO,
+    message => MESSAGE,
+  });
   return;
 }
 

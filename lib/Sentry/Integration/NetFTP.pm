@@ -3,12 +3,18 @@ use Sentry::Internal::Base 'Sentry::Internal::Integration::NetCmd';
 
 use File::Basename qw(basename);
 
-sub origin   ($self) {'auto.file.net_ftp'}
-sub protocol ($self) {'ftp'}
+sub origin($self) {
+  'auto.file.net_ftp';
+}
+sub protocol($self) {
+  'ftp';
+}
 
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/: the
 # category of operations on file systems, internal or external
-sub op ($self) {'file.ftp'}
+sub op($self) {
+  'file.ftp';
+}
 
 # Methods taking a remote path first
 use constant _PATH_METHODS => qw(
@@ -18,34 +24,36 @@ use constant _PATH_METHODS => qw(
 # Methods storing a local file under a remote name, by default its own
 use constant _STORE_METHODS => qw(append put put_unique);
 
-sub install ($self) {
-  $self->record_client(
-    'Net::FTP',
-    {
-      (
-        map { ($_ => { describe => \&_describe_path, breadcrumb => !!1 }) }
-          _PATH_METHODS
-      ),
-      (
-        map { ($_ => { describe => \&_describe_store, breadcrumb => !!1 }) }
-          _STORE_METHODS
-      ),
+sub install($self) {
+  $self->record_client('Net::FTP', {
+    (
+      map {
+        ($_ => { describe => \&_describe_path, breadcrumb => !!1 })
+      } _PATH_METHODS
+    ),
+    (
+      map {
+        ($_ => { describe => \&_describe_store, breadcrumb => !!1 })
+      } _STORE_METHODS
+    ),
 
-      # Never the credentials, nor the user
-      (map { ($_ => { breadcrumb => !!1 }) } qw(cdup login quit)),
-    }
-  );
+    # Never the credentials, nor the user
+    (map { ($_ => { breadcrumb => !!1 }) } qw(cdup login quit)),
+  });
   return;
 }
 
-sub _describe_path ($instrumentation, $name, $ftp, $path = undef, @) {
+sub _describe_path($instrumentation, $name, $ftp, $path = undef, @) {
   return _described($instrumentation, $name, $path);
 }
 
-sub _describe_store (
-  $instrumentation, $name, $ftp,
-  $local  = undef,
-  $remote = undef, @
+sub _describe_store(
+  $instrumentation,
+  $name,
+  $ftp,
+  $local = undef,
+  $remote = undef,
+  @,
 ) {
   $remote //= basename($local) if defined $local && !ref $local;
   return _described($instrumentation, $name, $remote);
@@ -53,8 +61,9 @@ sub _describe_store (
 
 # Paths may hold ids and tokens, which become "*" without send_default_pii,
 # as in cache keys
-sub _described ($instrumentation, $name, $path) {
-  return join ' ', $name,
+sub _described($instrumentation, $name, $path) {
+  return join ' ',
+    $name,
     defined $path ? $instrumentation->scrubber->key($path) : ();
 }
 

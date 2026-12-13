@@ -3,8 +3,9 @@ use Sentry::Internal::Base;
 
 use List::Util qw(first);
 
-use constant _OPERATION_TYPES =>
-  { map { ($_ => 1) } qw(query mutation subscription) };
+use constant _OPERATION_TYPES => {
+  map { ($_ => 1) } qw(query mutation subscription),
+};
 
 # The tokens of GraphQL's lexical grammar, as far as finding the operations
 # needs them: names, brackets and other punctuators. Whitespace, comments and
@@ -19,18 +20,26 @@ use constant _TOKEN => qr/
     )
 /xs;
 
-use constant _DEPTH =>
-  { '{' => 1, '(' => 1, '[' => 1, '}' => -1, ')' => -1, ']' => -1 };
+use constant _DEPTH => {
+  '{' => 1,
+  '(' => 1,
+  '[' => 1,
+  '}' => -1,
+  ')' => -1,
+  ']' => -1,
+};
 
 # The type and name of the operation a request of $document executes, as
 # a GraphQL server picks it: the one named $operation_name, else the only
 # one. Known parts only: a document with several operations and no name
 # given has none. Without a full parser.
-sub operation ($package, $document, $operation_name = undef) {
+sub operation($package, $document, $operation_name = undef) {
   my @operations = defined $document ? _operations($document) : ();
-  my $operation
-    = defined $operation_name ? first { ($_->{name} // '') eq $operation_name }
-    @operations : @operations == 1 ? $operations[0] : undef;
+  my $operation = defined $operation_name
+    ? first { ($_->{name} // '') eq $operation_name } @operations
+    : @operations == 1
+      ? $operations[0]
+      : undef;
 
   my %operation = ($operation // {})->%*;
   $operation{name} = $operation_name if defined $operation_name;
@@ -40,7 +49,7 @@ sub operation ($package, $document, $operation_name = undef) {
 # The operation definitions on the top level of the document: a keyword,
 # right after it its name if any, up to the selection set; or a selection
 # set alone (a query). Fragments are skipped like anything else.
-sub _operations ($document) {
+sub _operations($document) {
   my (@operations, $definition, $previous);
   my $depth = 0;
   my $token = _TOKEN;
@@ -54,15 +63,17 @@ sub _operations ($document) {
         $definition = undef;
       } elsif (!defined $definition) {
         $definition = _OPERATION_TYPES->{$current} ? { type => $current } : '';
-      } elsif (ref $definition
-        && !exists $definition->{name}
-        && $previous eq $definition->{type}
-        && $current =~ /\A[_A-Za-z]/) {
+      } elsif (
+        ref $definition &&
+        !exists $definition->{name} &&
+        $previous eq $definition->{type} &&
+        $current =~ /\A[_A-Za-z]/
+      ) {
         $definition->{name} = $current;
       }
     }
     $depth += _DEPTH->{$current} // 0;
-    $depth    = 0 if $depth < 0;
+    $depth = 0 if $depth < 0;
     $previous = $current;
   }
   return @operations;

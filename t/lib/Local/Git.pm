@@ -11,7 +11,7 @@ our @EXPORT_OK = qw(environment_without_git);
 # instead of the one the test made.
 #
 #   local %ENV = environment_without_git();
-sub environment_without_git () {
+sub environment_without_git() {
   return map { /\AGIT_/ ? () : ($_ => $ENV{$_}) } keys %ENV;
 }
 

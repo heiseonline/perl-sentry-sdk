@@ -2,11 +2,11 @@ package Sentry::Internal::Base;
 use strict;
 use warnings;
 use feature 'signatures';
-no warnings 'experimental::signatures';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+no warnings 'experimental::signatures'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
 
-use B         ();
-use Carp      qw(croak);
-use mro       ();
+use B ();
+use Carp qw(croak);
+use mro ();
 use Sub::Util qw(set_subname);
 
 # Only what the SDK uses; a bundle like ':5.16' would bring `switch`, which
@@ -19,12 +19,11 @@ use constant _FEATURES => qw(signatures state unicode_strings);
 # Attributes are hash entries, so moving to perl's `class` feature later
 # only changes the declarations.
 
-my %Declared;          # classes made by import, i.e. of the SDK
+my %Declared; # classes made by import, i.e. of the SDK
 my %Unknown_arguments; # package => die, warn or code, for it and its subclasses
-my %Check;             # class => { policy, known arguments }; new is hot
+my %Check; # class => { policy, known arguments }; new is hot
 
-sub import ($class, $base = undef) {
-
+sub import($class, $base = undef) {
   # Not for `use` of the classes inheriting it
   return if $class ne __PACKAGE__;
 
@@ -32,19 +31,16 @@ sub import ($class, $base = undef) {
 
   if (defined $base) {
     $base = __PACKAGE__ if $base eq '-base';
-    require(($base =~ s{::}{/}gr) . '.pm') unless $base->can('new');
+    require (($base =~ s{::}{/}gr) . '.pm') unless $base->can('new');
 
     $Declared{$caller} = !!1;
     %Check = ();
-    no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+    no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
     push @{"${caller}::ISA"}, $base;
-    *{"${caller}::has"} = set_subname(
-      "${caller}::has",
-      sub ($names, @spec) {
-        croak "has $names: key => value pairs after the name" if @spec % 2;
-        _attr($caller, $names, {@spec});
-      }
-    );
+    *{"${caller}::has"} = set_subname("${caller}::has", sub ($names, @spec) {
+      croak "has $names: key => value pairs after the name" if @spec % 2;
+      _attr($caller, $names, { @spec });
+    });
   }
 
   strict->import;
@@ -58,12 +54,12 @@ sub import ($class, $base = undef) {
 # that imported them, e.g. Sentry::Scope->try_catch. Public packages remove
 # them once compiled; the calls compiled until then hold the functions
 # themselves and keep working.
-sub clean_namespace ($package) {
-  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+sub clean_namespace($package) {
+  no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
   my $stash = \%{"${package}::"};
   for my $name (keys $stash->%*) {
     next if $name eq 'import' || ref \$stash->{$name} ne 'GLOB';
-    my $code = *{ $stash->{$name} }{CODE} or next;
+    my $code = *{$stash->{$name}}{CODE} or next;
     next if !_is_import($package, $name, $code);
 
     # Only the subroutine: a variable of the same name stays
@@ -78,7 +74,7 @@ sub clean_namespace ($package) {
 }
 
 # A named subroutine of another package, or the declarator `has`
-sub _is_import ($package, $name, $code) {
+sub _is_import($package, $name, $code) {
   return !!1 if $name eq 'has';
   my $gv = B::svref_2object($code)->GV;
   return $gv->NAME eq $name && $gv->STASH->NAME ne $package;
@@ -87,7 +83,7 @@ sub _is_import ($package, $name, $code) {
 # For packages whose subroutines wrap the application's calls: Carp skips
 # their frames, so carp and croak report the application's code as without
 # the SDK. Full stack traces (confess) still show them.
-sub hide_from_carp ($package) {
+sub hide_from_carp($package) {
   ## no critic (Variables::ProhibitPackageVars)
   $Carp::Internal{$package}++;
   return;
@@ -97,20 +93,20 @@ sub hide_from_carp ($package) {
 # only interface for it: those of the SDK, from the package's frames on.
 # A sub of the package's own (a closure: a new one for each), which
 # clean_namespace keeps.
-sub hide_from_dbix_class_carp ($package) {
-  my $name    = "${package}::_skip_namespace_frames";
+sub hide_from_dbix_class_carp($package) {
+  my $name = "${package}::_skip_namespace_frames";
   my $pattern = '^Sentry::';
-  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
-  *{$name} = set_subname($name, sub ($) {$pattern});
+  no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  *{$name} = set_subname($name, sub ($) { $pattern });
   return;
 }
 
 # Unknown arguments are mistakes, e.g. a misspelt name that would silently
 # do nothing: see unknown_arguments. Required and isa are checked here
 # only, so that accessors cost no more than a hash lookup.
-sub new ($class, @args) {
-  my $self  = bless { @args == 1 ? $args[0]->%* : @args }, ref $class || $class;
-  my $check = $Check{ ref $self } // _check(ref $self);
+sub new($class, @args) {
+  my $self = bless { @args == 1 ? $args[0]->%* : @args }, ref $class || $class;
+  my $check = $Check{ref $self} // _check(ref $self);
 
   if ($check->{policy}) {
     my @unknown = grep { !$check->{known}{$_} } keys $self->%*;
@@ -120,7 +116,7 @@ sub new ($class, @args) {
   return $self;
 }
 
-sub _construct ($self, $check) {
+sub _construct($self, $check) {
   my @missing = grep { !defined $self->{$_} } $check->{required}->@*;
   croak ref($self) . ": missing required arguments @missing" if @missing;
 
@@ -129,12 +125,16 @@ sub _construct ($self, $check) {
   for my $isa ($check->{isa}->@*) {
     my ($name, $validator) = $isa->@*;
     my $value = $self->{$name} // next;
-    next if eval { $self->{$name} = $validator->($value); 1 };
+    next if eval {
+      $self->{$name} = $validator->($value);
+      1;
+    };
     require Sentry::Internal::Value;
-    croak ref($self)
-      . ": invalid argument $name, "
-      . Sentry::Internal::Value::described($value) . ': '
-      . ($@ =~ s/\n\z//r);
+    croak ref($self) .
+      ": invalid argument $name, " .
+      Sentry::Internal::Value::described($value) .
+      ': ' .
+      ($@ =~ s/\n\z//r);
   }
 
   for my $default ($check->{defaults}->@*) {
@@ -147,7 +147,7 @@ sub _construct ($self, $check) {
 
 # The names the constructor takes: the attributes, not the methods (e.g.
 # setup of an integration is no option). Classes taking others override it.
-sub arguments ($class) {
+sub arguments($class) {
   return attributes($class);
 }
 
@@ -156,16 +156,15 @@ sub arguments ($class) {
 # or call a code ref with the class and the names, which dies its own way.
 # Classes of the SDK die by default; subclasses the application makes (e.g.
 # of Sentry::Transport, with `use parent`) take what they like.
-sub unknown_arguments ($package, $policy) {
-  croak
-    "Unknown arguments either die or warn (or a code ref decides), not $policy"
+sub unknown_arguments($package, $policy) {
+  croak "Unknown arguments either die or warn (or a code ref decides), not $policy"
     if ref $policy ne 'CODE' && $policy ne 'die' && $policy ne 'warn';
   $Unknown_arguments{$package} = $policy;
   %Check = ();
   return;
 }
 
-sub _check ($class) {
+sub _check($class) {
   return $Check{$class} //= do {
     my $policy = $Declared{$class} ? 'die' : undef;
     for my $ancestor (mro::get_linear_isa($class)->@*) {
@@ -176,23 +175,25 @@ sub _check ($class) {
     # Not asked of classes taking anything: theirs may mean another thing
     my %known = $policy ? map { ($_ => !!1) } $class->arguments : ();
 
-    my %spec  = _specs($class);
+    my %spec = _specs($class);
     my @names = sort keys %spec;
     my %check = (
-      policy   => $policy,
-      known    => \%known,
+      policy => $policy,
+      known => \%known,
       required => [grep { $spec{$_}{required} } @names],
-      isa      => [map { [$_, $spec{$_}{isa}] } grep { $spec{$_}{isa} } @names],
+      isa => [map { [$_, $spec{$_}{isa}] } grep { $spec{$_}{isa} } @names],
       defaults => [
-        map { [$_, $spec{$_}{default}] } grep {
-               exists $spec{$_}{default}
-            && $spec{$_}{is} ne 'lazy'
-            && !($spec{$_}{is} eq 'rw' && ref $spec{$_}{default})
-        } @names
+        map { [$_, $spec{$_}{default}] }
+          grep {
+            exists $spec{$_}{default} &&
+              $spec{$_}{is} ne 'lazy' &&
+              !($spec{$_}{is} eq 'rw' && ref $spec{$_}{default})
+          }
+          @names,
       ],
     );
-    $check{construct}
-      = !!($check{required}->@* || $check{isa}->@* || $check{defaults}->@*);
+    $check{construct} =
+      !!($check{required}->@* || $check{isa}->@* || $check{defaults}->@*);
     \%check;
   };
 }
@@ -202,18 +203,19 @@ sub _check ($class) {
   my %warned;
   use constant _MAX_WARNINGS => 100;
 
-  sub _reject_unknown ($self, $policy, @unknown) {
+  sub _reject_unknown($self, $policy, @unknown) {
     my $class = ref $self;
-    $policy->($class, @unknown)                if ref $policy eq 'CODE';
+    $policy->($class, @unknown) if ref $policy eq 'CODE';
     croak "$class: unknown arguments @unknown" if $policy ne 'warn';
 
     delete $self->@{@unknown};
     my $key = "$class @unknown";
     return if $warned{$key} || keys %warned >= _MAX_WARNINGS;
     $warned{$key} = !!1;
-    require Sentry::Internal::Logger;    # a class itself
-    Sentry::Internal::Logger::logger()
-      ->warn("$class: ignoring unknown arguments @unknown");
+    require Sentry::Internal::Logger; # a class itself
+    Sentry::Internal::Logger::logger()->warn(
+      "$class: ignoring unknown arguments @unknown",
+    );
     return;
   }
 }
@@ -223,14 +225,14 @@ my %Attributes;
 
 # The attributes a class and its ancestors declared with `has`: what its
 # constructor may be given (methods are no attributes)
-sub attributes ($class) {
-  my %names  = _specs($class);
+sub attributes($class) {
+  my %names = _specs($class);
   my @sorted = sort keys %names;
   return @sorted;
 }
 
 # name => declaration, the nearest class's winning
-sub _specs ($class) {
+sub _specs($class) {
   my %specs;
   for my $ancestor (reverse mro::get_linear_isa($class)->@*) {
     %specs = (%specs, ($Attributes{$ancestor} // {})->%*);
@@ -238,12 +240,12 @@ sub _specs ($class) {
   return %specs;
 }
 
-sub _defines ($class, $name) {
-  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+sub _defines($class, $name) {
+  no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
   return defined &{"${class}::$name"};
 }
 
-use constant _IS        => { map { ($_ => !!1) } qw(ro rw lazy) };
+use constant _IS => { map { ($_ => !!1) } qw(ro rw lazy) };
 use constant _SPEC_KEYS => { map { ($_ => !!1) } qw(is required isa default) };
 
 # is: ro (default), rw, or lazy: read-only, the default built when first
@@ -252,12 +254,11 @@ use constant _SPEC_KEYS => { map { ($_ => !!1) } qw(is required isa default) };
 # setter may come first). required: the constructor dies without a
 # defined value. isa: a validator (see Sentry::Internal::Type), applied
 # by the constructor to defined values, which keeps what it returns.
-sub _attr ($class, $names, $spec) {
+sub _attr($class, $names, $spec) {
   my @unknown = grep { !_SPEC_KEYS->{$_} } sort keys $spec->%*;
   croak "has: unknown keys @unknown" if @unknown;
   my %spec = (is => 'ro', $spec->%*);
-  croak qq{has: is takes ro, rw or lazy, not "$spec{is}"}
-    if !_IS->{ $spec{is} };
+  croak qq{has: is takes ro, rw or lazy, not "$spec{is}"} if !_IS->{$spec{is}};
   croak 'Default has to be a code reference or constant value'
     if ref $spec{default} && ref $spec{default} ne 'CODE';
   croak 'A lazy attribute needs a code reference as default'
@@ -273,10 +274,10 @@ sub _attr ($class, $names, $spec) {
     # A method of that name the class wrote itself is the accessor: `has`
     # only declares the attribute then
     my $declared = $Attributes{$class}{$name};
-    if ( ($declared && $declared->{own})
-      || (!$declared && _defines($class, $name))) {
-      croak
-        qq{Attribute "$name" has an accessor of its own, it takes no default}
+    if (
+      ($declared && $declared->{own}) || (!$declared && _defines($class, $name))
+    ) {
+      croak qq{Attribute "$name" has an accessor of its own, it takes no default}
         if exists $spec{default};
       %Check = ();
       $Attributes{$class}{$name} = { %spec, own => !!1 };
@@ -285,15 +286,17 @@ sub _attr ($class, $names, $spec) {
 
     %Check = ();
     $Attributes{$class}{$name} = \%spec;
-    no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
-    *{"${class}::$name"}
-      = set_subname("${class}::$name", _accessor($class, $name, \%spec));
+    no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
+    *{"${class}::$name"} = set_subname(
+      "${class}::$name",
+      _accessor($class, $name, \%spec),
+    );
   }
   return;
 }
 
 # The accessors go without signatures, which would cost on every hot path
-sub _accessor ($class, $name, $spec) {
+sub _accessor($class, $name, $spec) {
   my $default = $spec->{default};
   if ($spec->{is} eq 'rw') {
     return sub {
@@ -311,10 +314,10 @@ sub _accessor ($class, $name, $spec) {
   my $read_only = "$class->$name is read-only";
   return sub {
     croak $read_only if @_ > 1;
-    return
-      exists $_[0]{$name} ? $_[0]{$name} : ($_[0]{$name} = $default->($_[0]));
-    }
-    if ref $default;
+    return exists $_[0]{$name}
+      ? $_[0]{$name}
+      : ($_[0]{$name} = $default->($_[0]));
+  } if ref $default;
 
   return sub {
     croak $read_only if @_ > 1;

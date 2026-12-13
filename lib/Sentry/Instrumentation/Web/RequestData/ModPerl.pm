@@ -5,69 +5,70 @@ use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 # its memory belongs to the request's pool, so it is let go (see detach).
 has r => (is => 'rw');
 
-sub method ($self) {
+sub method($self) {
   return $self->_r->method;
 }
 
 # The path as the client sent it, without query string
-sub url ($self) {
-  my $r      = $self->_r;
+sub url($self) {
+  my $r = $self->_r;
   my ($path) = split /\?/, $r->unparsed_uri // '/', 2;
   return $r->construct_url($path);
 }
 
-sub query_string ($self) {
+sub query_string($self) {
   my $query = $self->_r->args;
   return defined $query && length $query ? $query : undef;
 }
 
-sub query_params ($self) {
+sub query_params($self) {
   return $self->parse_query($self->query_string);
 }
 
-sub headers ($self) {
+sub headers($self) {
   my %headers;
-  $self->_r->headers_in->do(
-    sub ($name, $value) {
-      my $old = $headers{$name};
-      $headers{$name}
-        = !defined $old       ? $value
-        : ref $old eq 'ARRAY' ? [$old->@*, $value]
-        :                       [$old, $value];
-      return 1;
-    }
-  );
+  $self->_r->headers_in->do(sub ($name, $value) {
+    my $old = $headers{$name};
+    $headers{$name} = !defined $old
+      ? $value
+      : ref $old eq 'ARRAY'
+        ? [$old->@*, $value]
+        : [$old, $value];
+    return 1;
+  });
   return \%headers;
 }
 
-sub cookies ($self) {
+sub cookies($self) {
   return $self->parse_cookies(scalar $self->_r->headers_in->get('Cookie'));
 }
 
-sub env ($self) {
-  my $r          = $self->_r;
+sub env($self) {
+  my $r = $self->_r;
   my $connection = $r->connection;
   return {
     SERVER_NAME => $r->get_server_name,
     SERVER_PORT => $r->get_server_port,
     REMOTE_ADDR => $connection->can('client_ip')
-    ? $connection->client_ip
-    : $connection->remote_ip,
+      ? $connection->client_ip
+      : $connection->remote_ip,
   };
 }
 
 # CGI reads %ENV, which mod_perl sets for the response phase only: the
 # request's root span ends in the cleanup phase
-sub outlives_frameworks ($self) { return 1 }
+sub outlives_frameworks($self) {
+  return 1;
+}
 
 # Called once the request's root span has ended. Events captured afterwards get no
 # request data rather than touching freed memory.
-sub detach ($self) {
+sub detach($self) {
   $self->r(undef);
   return $self;
 }
 
-sub _r ($self) {
+sub _r($self) {
   return $self->r // die "the request has ended\n";
 }
 

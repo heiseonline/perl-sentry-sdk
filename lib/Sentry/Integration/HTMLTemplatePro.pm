@@ -1,33 +1,35 @@
 package Sentry::Integration::HTMLTemplatePro;
 use Sentry::Internal::Base 'Sentry::Internal::Integration::Template';
 
-use Scalar::Util                                  qw(reftype);
+use Scalar::Util qw(reftype);
 use Sentry::Internal::Integration::TemplateFrames qw(RENDER_OP);
 
-sub origin ($self) {'auto.template.html_template_pro'}
+sub origin($self) {
+  'auto.template.html_template_pro';
+}
 
 # Unlike HTML::Template, new() only takes the options: output() reads,
 # parses and renders the template in C, and renders loops itself
-sub install ($self) {
+sub install($self) {
   $self->patch(
     'HTML::Template::Pro',
     'HTML::Template::Pro',
     'output',
-    $self->template_phases(
-      sub ($integration, $template, @) {
-        $integration->described_span(RENDER_OP,
-          sub { _name_of_template($template) });
-      }
-    )
+    $self->template_phases(sub ($integration, $template, @) {
+      $integration->described_span(RENDER_OP, sub {
+        _name_of_template($template);
+      });
+    }),
   );
 
   return;
 }
 
 # The object is the hash of options
-sub _name_of_template ($template) {
+sub _name_of_template($template) {
   return __PACKAGE__->template_name(
-    (reftype $template // '') eq 'HASH' ? $template->{filename} : undef);
+    (reftype $template // '') eq 'HASH' ? $template->{filename} : undef,
+  );
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

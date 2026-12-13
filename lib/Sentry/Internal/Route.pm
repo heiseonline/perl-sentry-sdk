@@ -2,7 +2,7 @@ package Sentry::Internal::Route;
 use Sentry::Internal::Base;
 
 use Exporter qw(import);
-use re       qw(regexp_pattern);
+use re qw(regexp_pattern);
 
 our @EXPORT_OK = qw(route_of_pattern);
 
@@ -16,7 +16,7 @@ my $Balanced = qr/(?<balanced>(?:[^()\\]++|\\.|\((?&balanced)\))*+)/s;
 # interpolated. Without anchors, which only say the pattern is whole, and
 # without the flags perl writes around qr// ("(?^u:...)"): they only
 # clutter the name. A route that is no regex (e.g. /users/:id) stays.
-sub route_of_pattern ($route) {
+sub route_of_pattern($route) {
   my $pattern = (regexp_pattern($route))[0] // "$route";
   $pattern =~ s/\A\(\?\^[a-z]*:$Balanced\)\z/$+{balanced}/;
   $pattern =~ s/$Unescaped\(\?\^[a-z]*:/$1(?:/g;

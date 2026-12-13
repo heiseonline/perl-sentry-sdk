@@ -3,67 +3,66 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Internal::SpanStatus ();
 
-sub origin ($self) {'auto.http.lwp_useragent'}
+sub origin($self) {
+  'auto.http.lwp_useragent';
+}
 
-sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
+sub instrumentation_class($class) {
+  'Sentry::Instrumentation::HttpClient';
+}
 
 # LWP::UserAgent's response to a request that failed without one
 # (connection, TLS, timeout: a 500; an unsupported scheme: 501), marked by
 # a header
 use constant {
   _INTERNAL_HEADER => 'Client-Warning',
-  _INTERNAL_VALUE  => 'Internal response',
+  _INTERNAL_VALUE => 'Internal response',
 };
 
 # simple_request sends exactly one HTTP request; request() calls it for
 # every redirect and authentication round trip
-sub install ($self) {
-  $self->patch(
-    'LWP::UserAgent',
-    'LWP::UserAgent',
-    'simple_request',
-    {
-      before    => \&_start,
-      arguments => \&_with_trace_headers,
-      after     => \&_record,
-      finally   => sub ($integration, $context, $state, $outcome) {
-        $state->{http}->end_span($state->{span}, $outcome);
-      },
-    }
-  );
+sub install($self) {
+  $self->patch('LWP::UserAgent', 'LWP::UserAgent', 'simple_request', {
+    before => \&_start,
+    arguments => \&_with_trace_headers,
+    after => \&_record,
+    finally => sub ($integration, $context, $state, $outcome) {
+      $state->{http}->end_span($state->{span}, $outcome);
+    },
+  });
 
   return;
 }
 
-sub _start ($integration, $context, $ua, $request, @) {
+sub _start($integration, $context, $ua, $request, @) {
   my $http = $integration->instrumentation($context);
-  return
-    if $http->is_to_sentry($request->uri,
-      sub ($name) { $request->header($name) });
+  return if $http->is_to_sentry($request->uri, sub ($name) {
+    $request->header($name);
+  });
 
   # One the SDK does not record (e.g. without method) is left to LWP
-  my $recorded = $http->request($request->method, $request->uri->as_string)
-    or return;
+  my $recorded = $http->request($request->method, $request->uri->as_string) or
+    return;
   return {
-    http     => $http,
-    request  => $request,
+    http => $http,
+    request => $request,
     recorded => $recorded,
-    span     => $http->start_span(sub { $recorded->span_context }),
+    span => $http->start_span(sub { $recorded->span_context }),
   };
 }
 
 # The request goes as given, with the trace headers
-sub _with_trace_headers ($integration, $context, $state, @args) {
+sub _with_trace_headers($integration, $context, $state, @args) {
   my $request = $state->{request};
   $state->{http}->propagate_trace(
     $state->{span},
     $request->uri->as_string,
-    sub (@header) { $request->header(@header) }
+    sub (@header) { $request->header(@header) },
   );
   return @args;
 }
 
-sub _record ($integration, $context, $state, $outcome) {
+sub _record($integration, $context, $state, $outcome) {
   my ($http, $span, $request) = $state->@{qw(http span request)};
   my $response = $outcome->value;
   my $status = $response && !_is_internal($response) ? $response->code : undef;
@@ -71,30 +70,31 @@ sub _record ($integration, $context, $state, $outcome) {
   $http->record_response(
     $span,
     $state->{recorded},
-    status    => $status,
+    status => $status,
     body_size => $status && scalar $response->header('Content-Length'),
     for_event => sub {
       return (
-        request_headers  => _headers($request->headers),
+        request_headers => _headers($request->headers),
         response_headers => _headers($response->headers),
-        hint             => { request => $request, response => $response },
+        hint => { request => $request, response => $response },
       );
     },
   );
   return;
 }
 
-sub _is_internal ($response) {
+sub _is_internal($response) {
   return ($response->header(_INTERNAL_HEADER) // '') eq _INTERNAL_VALUE;
 }
 
 # Repeated headers as list
-sub _headers ($headers) {
-  return { map { ($_ => _value($headers->header($_))) }
-      $headers->header_field_names };
+sub _headers($headers) {
+  return {
+    map { ($_ => _value($headers->header($_))) } $headers->header_field_names,
+  };
 }
 
-sub _value (@values) {
+sub _value(@values) {
   return @values > 1 ? \@values : $values[0];
 }
 

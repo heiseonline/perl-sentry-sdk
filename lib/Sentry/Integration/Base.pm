@@ -1,16 +1,16 @@
 package Sentry::Integration::Base;
 use Sentry::Internal::Base -base;
 
-use Carp                             qw(croak);
-use Scalar::Util                     qw(blessed);
-use Sentry::Instrumentation          ();
+use Carp qw(croak);
+use Scalar::Util qw(blessed);
+use Sentry::Instrumentation ();
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Internal::CallContext    ();
-use Sentry::Internal::Logger         qw(logger);
-use Sentry::Internal::Phases         ();
-use Sentry::Internal::Process        ();
-use Sentry::Internal::SdkIo          qw(is_sdk_io);
-use Sentry::Result                   ();
+use Sentry::Internal::CallContext ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Phases ();
+use Sentry::Internal::Process ();
+use Sentry::Internal::SdkIo qw(is_sdk_io);
+use Sentry::Result ();
 
 # Its wrappers sit between the application and the code it calls: carp,
 # croak and DBIx::Class report the application's frames, as without the SDK
@@ -21,8 +21,8 @@ Sentry::Internal::Base::hide_from_dbix_class_carp(__PACKAGE__);
 # checks (see compatibility). The SDK disables an integration for others
 # as well, e.g. a setup that died (see Sentry::Internal::Integration).
 use constant {
-  INCOMPATIBLE        => 'incompatible',
-  MISSING_API         => 'missing methods',
+  INCOMPATIBLE => 'incompatible',
+  MISSING_API => 'missing methods',
   UNSUPPORTED_VERSION => 'unsupported version',
 };
 
@@ -30,9 +30,11 @@ use constant {
 use constant COMPATIBLE => Sentry::Result->ok(!!1);
 
 has breadcrumbs => (default => !!1);
-has tracing     => (default => !!1);
+has tracing => (default => !!1);
 
-sub name ($self) { ref $self || $self }
+sub name($self) {
+  ref $self || $self;
+}
 
 # A misspelt argument would silently do nothing. Integrations are created
 # by the application's call of init, so this dies there, not in production
@@ -41,31 +43,31 @@ Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
 
 # The origin of the integration's spans, auto.<category>.<name> (e.g.
 # auto.db.dbi). Spec: telemetry/traces/trace-origin/
-sub origin ($self) {
+sub origin($self) {
   return 'auto';
 }
 
 # All of them, for integrations with an origin per API or module
-sub origins ($self) {
+sub origins($self) {
   return ($self->origin);
 }
 
 # Called at every init for the client that uses the integration, after
 # setup_once: for what belongs to a client rather than to the process
-sub setup ($self, $client) {
+sub setup($self, $client) {
   return;
 }
 
 # Why the SDK has no DSN, if this integration knows (e.g. that the server
 # hides the environment): init then warns with it
-sub missing_dsn_hint ($self) {
+sub missing_dsn_hint($self) {
   return undef;
 }
 
 # Integrations patch process-wide code once. Whether and how a patched call
 # is recorded is decided per call by the integration instance of the current
 # client (see `patch`), so later inits with other options take effect.
-sub setup_once ($self) {
+sub setup_once($self) {
   $self->install;
   return;
 }
@@ -73,35 +75,38 @@ sub setup_once ($self) {
 # Called by the client using the integration, unlike a global event
 # processor, which every client runs
 # Spec: foundations/client/integrations/#integration-interface
-sub process_event ($self, $event, $hint, $client) {
+sub process_event($self, $event, $hint, $client) {
   return $event;
 }
 
-sub process_span ($self, $span, $client) {
+sub process_span($self, $span, $client) {
   return;
 }
 
-sub install ($self) {
+sub install($self) {
   die ref($self) . ' must implement install() or setup_once()';
 }
 
 # The building block recording the integration's calls, see
 # Sentry::Instrumentation: the family's (e.g. HTTP clients') or the generic
 # one
-sub instrumentation_class ($class) {'Sentry::Instrumentation'}
+sub instrumentation_class($class) {
+  'Sentry::Instrumentation';
+}
 
 # For the call of $context: the options of the client making it apply,
 # also to an integration two clients share. Without, for the call in effect.
-sub instrumentation ($self, $context = Sentry::Internal::CallContext->current) {
-  my $configured = $self->{_instrumentation} //= do {
-    my $class = $self->instrumentation_class;
-    require(($class =~ s{::}{/}gr) . '.pm');
-    $class->new(
-      origin      => $self->origin,
-      tracing     => !!$self->tracing,
-      breadcrumbs => !!$self->breadcrumbs,
-    );
-  };
+sub instrumentation($self, $context = Sentry::Internal::CallContext->current) {
+  my $configured =
+    $self->{_instrumentation} //= do {
+      my $class = $self->instrumentation_class;
+      require (($class =~ s{::}{/}gr) . '.pm');
+      $class->new(
+        origin => $self->origin,
+        tracing => !!$self->tracing,
+        breadcrumbs => !!$self->breadcrumbs,
+      );
+    };
   return $context->instrumentation($configured);
 }
 
@@ -118,8 +123,8 @@ Sentry::Internal::Process->register_test_reset(
   __PACKAGE__,
   sub {
     %Disabled = ();
-    %Active   = ();
-  }
+    %Active = ();
+  },
 );
 
 # Wraps $package::$method as soon as $module is loaded, if the module
@@ -129,7 +134,7 @@ Sentry::Internal::Process->register_test_reset(
 # (see Sentry::Internal::CallContext), resolved once. { around => $wrapper }
 # instead of phases is for what cannot be phased, see the POD.
 # %options go to Sentry::Instrumentation::Patcher::around.
-sub patch ($self, $module, $package, $method, $phases, %options) {
+sub patch($self, $module, $package, $method, $phases, %options) {
   my $class = ref $self;
 
   # The wrapper is code of the integration: carp and croak of the wrapped
@@ -138,62 +143,68 @@ sub patch ($self, $module, $package, $method, $phases, %options) {
 
   # Checked at once: a mistake disables the integration at init, with a
   # warning
-  my $wrapper
-    = ref $phases eq 'HASH' && exists $phases->{around}
-    ? _around($class, "${package}::$method", $phases)
-    : _phased(
+  my $wrapper =
+    ref $phases eq 'HASH' && exists $phases->{around}
+      ? _around($class, "${package}::$method", $phases)
+      : _phased(
+        $class,
+        Sentry::Internal::Phases->new(
+          $class,
+          "$class ${package}::$method",
+          $phases,
+        ),
+      );
+
+  Sentry::Instrumentation::Patcher::when_loaded($module => sub {
+    return if exists $Disabled{$class};
+
+    my $check = $self->compatibility($module);
+    $check = requires_api([$package, $method]) if $check->is_ok;
+    return $self->disable($check) if !$check->is_ok;
+
+    Sentry::Instrumentation::Patcher::around(
+      $package,
+      $method,
+      $wrapper,
       $class,
-      Sentry::Internal::Phases->new(
-        $class, "$class ${package}::$method", $phases
-      )
+      %options,
     );
-
-  Sentry::Instrumentation::Patcher::when_loaded(
-    $module => sub {
-      return if exists $Disabled{$class};
-
-      my $check = $self->compatibility($module);
-      $check = requires_api([$package, $method]) if $check->is_ok;
-      return $self->disable($check) if !$check->is_ok;
-
-      Sentry::Instrumentation::Patcher::around($package, $method, $wrapper,
-        $class, %options);
-      $self->activate;
-    }
-  );
+    $self->activate;
+  });
 
   return;
 }
 
 # The context of a call the integration $class records, if it does
-sub _recording ($class) {
-  return
-       !exists $Disabled{$class}
-    && !is_sdk_io()
-    && ${^GLOBAL_PHASE} ne 'DESTRUCT'
-    && Sentry::Internal::CallContext->current;
+sub _recording($class) {
+  return (
+    !exists $Disabled{$class} &&
+    !is_sdk_io() &&
+    ${^GLOBAL_PHASE} ne 'DESTRUCT' &&
+    Sentry::Internal::CallContext->current
+  );
 }
 
 # Without signature: the arguments stay aliased to the caller's variables,
 # which some functions assign to (e.g. IPC::Open3's handles). By goto: no
 # frame of its own.
-sub _phased ($class, $phases) {
+sub _phased($class, $phases) {
   return sub {
     my $orig = shift;
-    my $context
-      = !exists $Disabled{$class}
-      && !is_sdk_io()
-      && ${^GLOBAL_PHASE} ne 'DESTRUCT'
-      && Sentry::Internal::CallContext->current;
-    my $integration = $context && $context->integration($class)
-      or return $orig->(@_);
+    my $context =
+      !exists $Disabled{$class} &&
+      !is_sdk_io() &&
+      ${^GLOBAL_PHASE} ne 'DESTRUCT' &&
+      Sentry::Internal::CallContext->current;
+    my $integration = $context && $context->integration($class) or
+      return $orig->(@_);
     unshift @_, $phases, $integration, $context, $orig;
     goto &Sentry::Internal::Phases::call;
   };
 }
 
 # The escape hatch: the wrapper calls the original itself
-sub _around ($class, $name, $phases) {
+sub _around($class, $name, $phases) {
   my @others = sort grep { $_ ne 'around' } keys %$phases;
   croak "$name: around takes the place of all phases, not with @others"
     if @others;
@@ -201,16 +212,16 @@ sub _around ($class, $name, $phases) {
   croak "$name: around is no code" if ref $wrapper ne 'CODE';
 
   return sub {
-    my $orig        = shift;
-    my $context     = _recording($class);
-    my $integration = $context && $context->integration($class)
-      or return $orig->(@_);
+    my $orig = shift;
+    my $context = _recording($class);
+    my $integration = $context && $context->integration($class) or
+      return $orig->(@_);
 
     # What the wrapper does first must not change the $! and $? the
     # original sees
-    my ($errno, $child_error) = (0+ $!, $?);
+    my ($errno, $child_error) = (0 + $!, $?);
     my $call_orig = sub {
-      ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
+      ($!, $?) = ($errno, $child_error); ## no critic (Variables::RequireLocalizedPunctuationVars)
       goto &$orig;
     };
     return $wrapper->($integration, $context, $call_orig, @_);
@@ -222,17 +233,16 @@ sub _around ($class, $name, $phases) {
 # than the patched method (private methods, internals of other classes)
 # check it here. Asks incompatibility, which integrations written before
 # overrode.
-sub compatibility ($self, $module) {
+sub compatibility($self, $module) {
   my $problem = $self->incompatibility($module);
-  return
-    defined $problem
+  return defined $problem
     ? Sentry::Result->fail(INCOMPATIBLE, $problem)
     : COMPATIBLE;
 }
 
 # Deprecated: override compatibility. Callers of the integrations that
 # overrode it before still get their answer.
-sub incompatibility ($self, $module) {
+sub incompatibility($self, $module) {
   return undef if $self->can('compatibility') == \&compatibility;
   my $check = $self->compatibility($module);
   return $check->is_ok ? undef : $check->message;
@@ -241,54 +251,55 @@ sub incompatibility ($self, $module) {
 # Turns the integration off for the process, the application keeps
 # running. $why: a failed Sentry::Result (e.g. of compatibility), or a
 # description.
-sub disable ($self, $why) {
+sub disable($self, $why) {
   my $class = ref $self || $self;
   croak "$class->disable takes a failed Sentry::Result or a description"
-    if !defined $why
-    || (blessed $why && $why->isa('Sentry::Result') && $why->is_ok);
+    if !defined $why ||
+      (blessed $why && $why->isa('Sentry::Result') && $why->is_ok);
   return if exists $Disabled{$class};
 
   $Disabled{$class} = $why;
   logger->warn(
-    "$class disabled: "
-      . (
-        blessed $why
-        && $why->isa('Sentry::Result') ? $why->message : $why =~ s/\n\z//r
-      )
+    "$class disabled: " .
+      (
+        blessed $why && $why->isa('Sentry::Result')
+          ? $why->message
+          : $why =~ s/\n\z//r
+      ),
   );
   return;
 }
 
-sub is_disabled ($self) {
-  return exists $Disabled{ ref $self || $self };
+sub is_disabled($self) {
+  return exists $Disabled{ref $self || $self};
 }
 
 # For integrations instrumenting without `patch`: call it once they have
 # instrumented something
-sub activate ($self) {
-  $Active{ ref $self || $self } = 1;
+sub activate($self) {
+  $Active{ref $self || $self} = 1;
   return;
 }
 
 # Whether the integration instruments anything in this process, as sent
 # in sdk.integrations
-sub is_active ($self) {
-  return !!$Active{ ref $self || $self } && !$self->is_disabled;
+sub is_active($self) {
+  return !!$Active{ref $self || $self} && !$self->is_disabled;
 }
 
 # Whether the classes have the methods of [$class, @methods]: COMPATIBLE,
 # or the failure MISSING_API naming those missing
-sub requires_api (@api) {
+sub requires_api(@api) {
   my @missing;
   for my $class_methods (@api) {
     my ($class, @methods) = $class_methods->@*;
-    push @missing, map {"${class}::$_"} grep { !$class->can($_) } @methods;
+    push @missing, map { "${class}::$_" } grep { !$class->can($_) } @methods;
   }
   return @missing ? Sentry::Result->fail(MISSING_API, "@missing") : COMPATIBLE;
 }
 
 # Deprecated: a description of the methods missing, for incompatibility
-sub missing_api (@api) {
+sub missing_api(@api) {
   my $check = requires_api(@api);
   return $check->is_ok ? undef : 'missing ' . $check->detail;
 }

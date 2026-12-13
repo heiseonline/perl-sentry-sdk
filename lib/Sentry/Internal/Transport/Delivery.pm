@@ -11,7 +11,7 @@ use Sentry::Internal::Base -base;
 has waited => (is => 'rw', default => !!1);
 
 # Whether it takes requests now. Never dies.
-sub is_usable ($self) {
+sub is_usable($self) {
   return !!1;
 }
 
@@ -19,33 +19,33 @@ sub is_usable ($self) {
 # exactly once, with a Sentry::Internal::Transport::Response, maybe before it returns.
 # False if not: a usable delivery is full, one that failed meanwhile is no
 # longer usable. Never dies; what fails becomes the response.
-sub send ($self, $request) {
+sub send($self, $request) {
   die ref($self) . " does not implement send\n";
 }
 
 # Waits until the requests taken have their responses, until $deadline (a
 # Sentry::Internal::Deadline). Returns whether they have.
-sub flush ($self, $deadline) {
+sub flush($self, $deadline) {
   return !!1;
 }
 
 # Whether as many requests are pending as it takes
-sub is_full ($self) {
+sub is_full($self) {
   return !!0;
 }
 
 # Closes the connections it keeps for the next request
-sub disconnect ($self) {
+sub disconnect($self) {
   return;
 }
 
 # When (monotonic) the connection kept for the next request is due to be
 # closed, if one is kept and closed by close_idle
-sub closes_at ($self) {
+sub closes_at($self) {
   return undef;
 }
 
-sub close_idle ($self) {
+sub close_idle($self) {
   return;
 }
 

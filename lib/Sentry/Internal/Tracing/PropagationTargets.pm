@@ -9,7 +9,7 @@ use List::Util qw(any);
 # a regex.
 has 'targets';
 
-sub matches ($self, $url) {
+sub matches($self, $url) {
   my $targets = $self->targets // return !!1;
   return !!any { ref $_ ? $url =~ $_ : index($url, $_) >= 0 } $targets->@*;
 }

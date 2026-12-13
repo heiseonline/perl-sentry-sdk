@@ -1,9 +1,9 @@
 package Sentry::Integration::NetAmazonS3;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use List::Util                                           qw(any);
-use Scalar::Util                                         qw(blessed);
-use Sentry::Instrumentation                              qw(guarded);
+use List::Util qw(any);
+use Scalar::Util qw(blessed);
+use Sentry::Instrumentation qw(guarded);
 use Sentry::Internal::Integration::NetAmazonS3::Recorder ();
 
 # Its wrappers sit between the application and Net::Amazon::S3: croak and
@@ -11,89 +11,85 @@ use Sentry::Internal::Integration::NetAmazonS3::Recorder ();
 # without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-sub origin ($self) {'auto.object.net_amazon_s3'}
+sub origin($self) {
+  'auto.object.net_amazon_s3';
+}
 
 use constant {
   _OPERATION_PREFIX => 'Net::Amazon::S3::Operation::',
-  _COPY_SOURCE      => 'x-amz-copy-source',
+  _COPY_SOURCE => 'x-amz-copy-source',
 };
 
 # The names of the S3 API of Net::Amazon::S3's operations
 use constant _OPERATIONS => {
-  'Buckets::List'            => 'ListBuckets',
-  'Bucket::Create'           => 'CreateBucket',
-  'Bucket::Delete'           => 'DeleteBucket',
-  'Bucket::Location'         => 'GetBucketLocation',
-  'Bucket::Acl::Fetch'       => 'GetBucketAcl',
-  'Bucket::Acl::Set'         => 'PutBucketAcl',
-  'Bucket::Tags::Add'        => 'PutBucketTagging',
-  'Bucket::Tags::Delete'     => 'DeleteBucketTagging',
-  'Objects::List'            => 'ListObjects',
-  'Objects::Delete'          => 'DeleteObjects',
-  'Object::Fetch'            => 'GetObject',
-  'Object::Head'             => 'HeadObject',
-  'Object::Add'              => 'PutObject',
-  'Object::Delete'           => 'DeleteObject',
-  'Object::Acl::Fetch'       => 'GetObjectAcl',
-  'Object::Acl::Set'         => 'PutObjectAcl',
-  'Object::Tags::Add'        => 'PutObjectTagging',
-  'Object::Tags::Delete'     => 'DeleteObjectTagging',
-  'Object::Restore'          => 'RestoreObject',
-  'Object::Upload::Create'   => 'CreateMultipartUpload',
-  'Object::Upload::Part'     => 'UploadPart',
-  'Object::Upload::Parts'    => 'ListParts',
+  'Buckets::List' => 'ListBuckets',
+  'Bucket::Create' => 'CreateBucket',
+  'Bucket::Delete' => 'DeleteBucket',
+  'Bucket::Location' => 'GetBucketLocation',
+  'Bucket::Acl::Fetch' => 'GetBucketAcl',
+  'Bucket::Acl::Set' => 'PutBucketAcl',
+  'Bucket::Tags::Add' => 'PutBucketTagging',
+  'Bucket::Tags::Delete' => 'DeleteBucketTagging',
+  'Objects::List' => 'ListObjects',
+  'Objects::Delete' => 'DeleteObjects',
+  'Object::Fetch' => 'GetObject',
+  'Object::Head' => 'HeadObject',
+  'Object::Add' => 'PutObject',
+  'Object::Delete' => 'DeleteObject',
+  'Object::Acl::Fetch' => 'GetObjectAcl',
+  'Object::Acl::Set' => 'PutObjectAcl',
+  'Object::Tags::Add' => 'PutObjectTagging',
+  'Object::Tags::Delete' => 'DeleteObjectTagging',
+  'Object::Restore' => 'RestoreObject',
+  'Object::Upload::Create' => 'CreateMultipartUpload',
+  'Object::Upload::Part' => 'UploadPart',
+  'Object::Upload::Parts' => 'ListParts',
   'Object::Upload::Complete' => 'CompleteMultipartUpload',
-  'Object::Upload::Abort'    => 'AbortMultipartUpload',
+  'Object::Upload::Abort' => 'AbortMultipartUpload',
 };
 
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/: the ops
 # of object storage. Operations it names no op for (on buckets, ACLs,
 # tags) have the category alone.
 use constant _OPS => {
-  GetObject               => 'object.get',
-  HeadObject              => 'object.head',
-  PutObject               => 'object.put',
-  CopyObject              => 'object.copy',
-  DeleteObject            => 'object.delete',
-  DeleteObjects           => 'object.delete',
-  ListObjects             => 'object.list',
-  ListBuckets             => 'object.list',
-  RestoreObject           => 'object.restore',
-  ListParts               => 'object.list_parts',
-  UploadPart              => 'object.upload_part',
-  CreateMultipartUpload   => 'object.multipart_upload.create',
+  GetObject => 'object.get',
+  HeadObject => 'object.head',
+  PutObject => 'object.put',
+  CopyObject => 'object.copy',
+  DeleteObject => 'object.delete',
+  DeleteObjects => 'object.delete',
+  ListObjects => 'object.list',
+  ListBuckets => 'object.list',
+  RestoreObject => 'object.restore',
+  ListParts => 'object.list_parts',
+  UploadPart => 'object.upload_part',
+  CreateMultipartUpload => 'object.multipart_upload.create',
   CompleteMultipartUpload => 'object.multipart_upload.complete',
-  AbortMultipartUpload    => 'object.multipart_upload.abort',
+  AbortMultipartUpload => 'object.multipart_upload.abort',
 };
 
-sub install ($self) {
-
+sub install($self) {
   # Every request of both APIs, Net::Amazon::S3 with its buckets and
   # Net::Amazon::S3::Client, is an operation performed here. The HTTP
   # request (LWP::UserAgent's span) is a child.
-  $self->patch(
-    'Net::Amazon::S3',
-    'Net::Amazon::S3',
-    '_perform_operation',
-    {
-      before =>
-        sub ($integration, $context, $s3, $operation = undef, @params) {
-          return if @params % 2;
-          my $instrumentation = $integration->instrumentation($context);
-          my $parent          = $instrumentation->parent_span or return;
-          return {
-            instrumentation => $instrumentation,
-            span            => $instrumentation->start_active_child_span(
-              $parent, _span_context($instrumentation, $operation, {@params})
-            ),
-          };
-        },
-      arguments => \&_with_recorder,
-      finally   => sub ($integration, $context, $state, $outcome) {
-        $state->{instrumentation}->end_span($state->{span}, $outcome);
-      },
-    }
-  );
+  $self->patch('Net::Amazon::S3', 'Net::Amazon::S3', '_perform_operation', {
+    before => sub ($integration, $context, $s3, $operation = undef, @params) {
+      return if @params % 2;
+      my $instrumentation = $integration->instrumentation($context);
+      my $parent = $instrumentation->parent_span or return;
+      return {
+        instrumentation => $instrumentation,
+        span => $instrumentation->start_active_child_span(
+          $parent,
+          _span_context($instrumentation, $operation, { @params }),
+        ),
+      };
+    },
+    arguments => \&_with_recorder,
+    finally => sub ($integration, $context, $state, $outcome) {
+      $state->{instrumentation}->end_span($state->{span}, $outcome);
+    },
+  });
 
   return;
 }
@@ -101,11 +97,11 @@ sub install ($self) {
 # The error handler decides whether a failed request dies or returns
 # false: the response is recorded before it does, by code Net::Amazon::S3
 # calls, outside of the phases
-sub _with_recorder ($integration, $context, $state, $s3, $operation, %params) {
+sub _with_recorder($integration, $context, $state, $s3, $operation, %params) {
   my ($instrumentation, $span) = $state->@{qw(instrumentation span)};
-  $params{error_handler}
-    = Sentry::Internal::Integration::NetAmazonS3::Recorder->new(
-      handler     => $params{error_handler} // $s3->error_handler,
+  $params{error_handler} =
+    Sentry::Internal::Integration::NetAmazonS3::Recorder->new(
+      handler => $params{error_handler} // $s3->error_handler,
       on_response => sub ($response) {
         guarded(sub { _record($instrumentation, $span, $response) });
       },
@@ -113,65 +109,63 @@ sub _with_recorder ($integration, $context, $state, $s3, $operation, %params) {
   return ($s3, $operation, %params);
 }
 
-sub compatibility ($self, $module) {
-  return Sentry::Integration::Base::requires_api(
-    ['Net::Amazon::S3', qw(error_handler)]);
+sub compatibility($self, $module) {
+  return Sentry::Integration::Base::requires_api([
+    'Net::Amazon::S3',
+    qw(error_handler),
+  ]);
 }
 
-sub _span_context ($instrumentation, $operation, $params) {
+sub _span_context($instrumentation, $operation, $params) {
   my $name = _operation_name($operation, $params);
-  my $bucket
-    = blessed $params->{bucket} && $params->{bucket}->can('bucket')
+  my $bucket = blessed $params->{bucket} && $params->{bucket}->can('bucket')
     ? $params->{bucket}->bucket
     : $params->{bucket};
   my $key = $params->{key};
 
   return {
-    op          => _OPS->{$name} // 'object',
+    op => _OPS->{$name} // 'object',
     description => "S3 $name",
-    data        => {
+    data => {
       'rpc.system.name' => 'aws-api',
-      'rpc.service'     => 'S3',
-      'rpc.method'      => $name,
+      'rpc.service' => 'S3',
+      'rpc.method' => $name,
       defined $bucket && !ref $bucket ? ('aws.s3.bucket' => $bucket) : (),
-      defined $key    && !ref $key
-      ? ('aws.s3.key' => $instrumentation->scrubber->key($key))
-      : (),
+      defined $key && !ref $key
+        ? ('aws.s3.key' => $instrumentation->scrubber->key($key))
+        : (),
     },
   };
 }
 
-sub _operation_name ($operation, $params) {
-  my $short  = $operation =~ s/\A\Q${\ _OPERATION_PREFIX}\E//r;
+sub _operation_name($operation, $params) {
+  my $short = $operation =~ s/\A\Q${\ _OPERATION_PREFIX}\E//r;
   my $method = uc($params->{method} // '');
 
   return 'HeadObject' if $short eq 'Object::Fetch' && $method eq 'HEAD';
   return 'CopyObject'
-    if $short eq 'Object::Add' && any { lc($_) eq _COPY_SOURCE }
-    keys(($params->{headers} // {})->%*);
+    if $short eq 'Object::Add' &&
+      any { lc($_) eq _COPY_SOURCE } keys(($params->{headers} // {})->%*);
   return _OPERATIONS->{$short} // $short =~ s/:://gr;
 }
 
 # The request as sent, its URL scrubbed like those of HTTP clients, the
 # key in its path masked like in aws.s3.key, and the status of the response
-sub _record ($instrumentation, $span, $response) {
+sub _record($instrumentation, $span, $response) {
   return if !$span;
 
   my $http_response = $response->http_response or return;
-  my $request       = $http_response->request;
+  my $request = $http_response->request;
   if ($request) {
     my $scrubber = $instrumentation->scrubber;
-    my $url      = $scrubber->outgoing_url($request->uri->as_string);
-    my $query    = $url->query;
+    my $url = $scrubber->outgoing_url($request->uri->as_string);
+    my $query = $url->query;
     $url = $url->clone(path => $scrubber->key($url->path));
-    $instrumentation->set_attributes(
-      $span,
-      {
-        'http.request.method' => $request->method,
-        'url.full'            => $url->to_string,
-        defined $query && length $query ? ('http.query' => "?$query") : (),
-      }
-    );
+    $instrumentation->set_attributes($span, {
+      'http.request.method' => $request->method,
+      'url.full' => $url->to_string,
+      defined $query && length $query ? ('http.query' => "?$query") : (),
+    });
   }
 
   my $status = $http_response->code;

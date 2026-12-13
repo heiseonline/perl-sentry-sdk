@@ -10,38 +10,38 @@ has [qw(log_level _rank)];
 use constant {
   DEBUG => __PACKAGE__->instance(
     Sentry::Severity::DEBUG,
-    _rank     => 1,
-    log_level => 'debug'
+    _rank => 1,
+    log_level => 'debug',
   ),
   INFO => __PACKAGE__->instance(
     Sentry::Severity::INFO,
-    _rank     => 2,
-    log_level => 'info'
+    _rank => 2,
+    log_level => 'info',
   ),
   WARNING => __PACKAGE__->instance(
     Sentry::Severity::WARNING,
-    _rank     => 3,
-    log_level => 'warn'
+    _rank => 3,
+    log_level => 'warn',
   ),
   ERROR => __PACKAGE__->instance(
     Sentry::Severity::ERROR,
-    _rank     => 4,
-    log_level => 'error'
+    _rank => 4,
+    log_level => 'error',
   ),
   FATAL => __PACKAGE__->instance(
     Sentry::Severity::FATAL,
-    _rank     => 5,
-    log_level => 'fatal'
+    _rank => 5,
+    log_level => 'fatal',
   ),
 };
 
-sub reaches ($self, $threshold) {
+sub reaches($self, $threshold) {
   return $self->_rank >= $threshold->_rank;
 }
 
 # Counted as an error of the session, see
 # https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting
-sub is_error ($self) {
+sub is_error($self) {
   return $self->reaches(ERROR);
 }
 

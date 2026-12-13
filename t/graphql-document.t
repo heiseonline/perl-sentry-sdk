@@ -11,13 +11,15 @@ describe 'Sentry::Internal::GraphQL::Document' => sub {
     };
 
     it 'is the only operation of the document' => sub {
-      is_deeply [
-        map { $operation->($_) } 'query GetUser($id: ID!) { user(id: $id) }',
-        'mutation{a}',
-        "subscription OnEvent\n{ event }",
-        '{ a }',
-        'query { a }',
-        'query query { a }',
+      is_deeply
+        [
+          map { $operation->($_) }
+            'query GetUser($id: ID!) { user(id: $id) }',
+            'mutation{a}',
+            "subscription OnEvent\n{ event }",
+            '{ a }',
+            'query { a }',
+            'query query { a }',
         ],
         [
           { type => 'query', name => 'GetUser' },
@@ -30,33 +32,35 @@ describe 'Sentry::Internal::GraphQL::Document' => sub {
     };
 
     it 'skips fragments, comments, strings, variables and directives' => sub {
-      is_deeply $operation->(<<'GRAPHQL'),
+      is_deeply $operation->(<<'GRAPHQL'), { type => 'query', name => 'Q' };
 # query Commented { a }
 fragment Fields on User { name }
 query Q($filter: Filter = {name: "query X {"}) @cached(ttl: 1) {
   users(note: """mutation M { b }""") { ...Fields }
 }
 GRAPHQL
-        { type => 'query', name => 'Q' };
     };
 
     it 'is the one named by the operation name' => sub {
       my $document = 'query A { a } mutation B { b }';
-      is_deeply [
-        $operation->($document, 'B'),
-        $operation->($document, 'C'),
-        $operation->($document),
+      is_deeply
+        [
+          $operation->($document, 'B'),
+          $operation->($document, 'C'),
+          $operation->($document),
         ],
         [{ type => 'mutation', name => 'B' }, { name => 'C' }, {}];
     };
 
     it 'is unknown in documents it cannot read' => sub {
-      is_deeply [
-        map { $operation->($_) } undef,
-        '',
-        'query',
-        'query "unterminated {',
-        'type User { name: String }',
+      is_deeply
+        [
+          map { $operation->($_) }
+            undef,
+            '',
+            'query',
+            'query "unterminated {',
+            'type User { name: String }',
         ],
         [{}, {}, {}, {}, {}];
     };

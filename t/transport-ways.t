@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture                  qw(stderr_of);
+use Local::Capture qw(stderr_of);
 use Sentry::Internal::Client::Cores ();
 use Sentry::Internal::Deadline;
 use Sentry::Internal::Runtime;
@@ -19,11 +19,15 @@ use Sentry::Internal::Process ();
 # alike. Each way gets the same story; only how the envelopes leave
 # differs.
 
-my $Has_mojolicious = eval { require Mojolicious; require Mojo::IOLoop; 1 };
+my $Has_mojolicious = eval {
+  require Mojolicious;
+  require Mojo::IOLoop;
+  1;
+};
 
 # Runs $cb inside a running loop, on a tick after the delivery has seen it
 # iterating
-sub in_loop ($cb) {
+sub in_loop($cb) {
   my @result;
   Mojo::IOLoop->next_tick(sub {
     Sentry::Internal::Transport::Delivery::Mojo->loop_iterates;
@@ -41,12 +45,13 @@ my (%In_background, %Sender_process);
 # How each way captures: in the test's process, a worker's sender process,
 # the loop
 my %capture = (
-  'the application' =>
-    sub ($message) { Sentry::SDK->capture_message($message) },
+  'the application' => sub ($message) {
+    Sentry::SDK->capture_message($message);
+  },
   'a sender process' => sub ($message) {
     Sentry::SDK->capture_message($message);
-    my $process
-      = Sentry::Internal::Client::Cores->current->transport->sender_process;
+    my $process =
+      Sentry::Internal::Client::Cores->current->transport->sender_process;
     $Sender_process{$message} = !!($process && $process->is_running);
   },
   'Mojo::IOLoop' => sub ($message) {
@@ -57,7 +62,8 @@ my %capture = (
 
     # The rate limit applies once its response came
     Sentry::Internal::Transport::Delivery::Mojo->flush(
-      Sentry::Internal::Deadline->after(5));
+      Sentry::Internal::Deadline->after(5),
+    );
   },
 );
 
@@ -70,8 +76,8 @@ for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
       %In_background = %Sender_process = ();
       Sentry::Internal::Process->reset_for_tests;
       Sentry::Internal::Runtime->serves_requests(
-        Sentry::Internal::Runtime::FASTCGI)
-        if $way eq 'a sender process';
+        Sentry::Internal::Runtime::FASTCGI,
+      ) if $way eq 'a sender process';
       $server = Sentry::Test::Server->start;
       Sentry::SDK->init({ dsn => $server->dsn, http_timeout => 10 });
     };
@@ -83,10 +89,9 @@ for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
     };
 
     it 'drops what Sentry rate-limits and reports it' => sub {
-      $server->respond_with(
-        status  => 429,
-        headers => { 'X-Sentry-Rate-Limits' => '60:error:key' }
-      );
+      $server->respond_with(status => 429, headers => {
+        'X-Sentry-Rate-Limits' => '60:error:key',
+      });
       stderr_of {
         $capture{$way}->('limited');
         $capture{$way}->('dropped');
@@ -94,26 +99,30 @@ for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
       };
       $server->wait_until(sub {
         grep { $_->type eq 'client_report' }
-        map { $_->items->@* } $server->envelopes->@*;
+          map { $_->items->@* }
+          $server->envelopes->@*;
       });
 
-      my ($report)
-        = grep { $_->type eq 'client_report' }
-        map { $_->items->@* } $server->envelopes->@*;
-      is_deeply [
-        [map { $_->{message} } $server->events->@*],
-        $report && $report->payload->{discarded_events},
-        \%In_background,
-        \%Sender_process
+      my ($report) = grep { $_->type eq 'client_report' }
+        map { $_->items->@* }
+        $server->envelopes->@*;
+      is_deeply
+        [
+          [map { $_->{message} } $server->events->@*],
+          $report && $report->payload->{discarded_events},
+          \%In_background,
+          \%Sender_process,
         ],
         [
           ['limited'],
-          [{
-            reason   => 'ratelimit_backoff',
-            category => 'error',
-            quantity => 1
-          }],
-          $way eq 'Mojo::IOLoop'     ? { limited => !!1, dropped => !!0 } : {},
+          [
+            {
+              reason => 'ratelimit_backoff',
+              category => 'error',
+              quantity => 1,
+            },
+          ],
+          $way eq 'Mojo::IOLoop' ? { limited => !!1, dropped => !!0 } : {},
           $way eq 'a sender process' ? { limited => !!1, dropped => !!1 } : {},
         ];
     };
@@ -127,15 +136,18 @@ for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
         $capture{$way}->('failed');
         Sentry::SDK->flush(5);
       };
-      Sentry::SDK->init;    # the sender process ends, what it held is sent
+      Sentry::SDK->init; # the sender process ends, what it held is sent
 
       # The client reports count the failed event
-      is_deeply [
+      is_deeply
         [
-          grep { $_ ne 'client_report' }
-          map { $_->type } map { $_->items->@* } $server->envelopes->@*
-        ],
-        scalar(() = $stderr =~ /Sentry rejected event/g),
+          [
+            grep { $_ ne 'client_report' }
+              map { $_->type }
+              map { $_->items->@* }
+              $server->envelopes->@*,
+          ],
+          scalar(() = $stderr =~ /Sentry rejected event/g),
         ],
         [['event'], 1];
     };

@@ -6,25 +6,42 @@ use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 has 'server';
 has 'framework';
 
-sub new ($class, %args) {
+sub new($class, %args) {
   my $self = $class->SUPER::new(%args);
-  $self->session_cookie($self->framework->session_cookie
-      // $self->server->session_cookie);
+  $self->session_cookie(
+    $self->framework->session_cookie // $self->server->session_cookie,
+  );
   return $self;
 }
 
 # The server knows the request as the client sent it, also once the
 # framework's view is gone
-sub method       ($self) { $self->server->method }
-sub url          ($self) { $self->server->url }
-sub query_string ($self) { $self->server->query_string }
-sub query_params ($self) { $self->server->query_params }
-sub headers      ($self) { $self->server->headers }
-sub cookies      ($self) { $self->server->cookies }
-sub env          ($self) { $self->server->env }
+sub method($self) {
+  $self->server->method;
+}
+sub url($self) {
+  $self->server->url;
+}
+sub query_string($self) {
+  $self->server->query_string;
+}
+sub query_params($self) {
+  $self->server->query_params;
+}
+sub headers($self) {
+  $self->server->headers;
+}
+sub cookies($self) {
+  $self->server->cookies;
+}
+sub env($self) {
+  $self->server->env;
+}
 
 # Servers leave the body to the application
-sub body ($self, $scrubber) { $self->framework->body($scrubber) }
+sub body($self, $scrubber) {
+  $self->framework->body($scrubber);
+}
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 

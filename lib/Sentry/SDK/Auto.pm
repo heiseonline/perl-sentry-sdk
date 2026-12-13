@@ -2,7 +2,7 @@ package Sentry::SDK::Auto;
 use Sentry::Internal::Base;
 
 use Sentry::Integration::DieHandler ();
-use Sentry::SDK                     ();
+use Sentry::SDK ();
 
 # When loaded, not in import: `use Sentry::SDK::Auto ()` initializes, too.
 # Loaded with -M, before the program is compiled, so that compile errors of
@@ -13,8 +13,10 @@ Sentry::SDK->init;
 # fatalsToBrowser, Carp::Always), which would replace the SDK's. Loaded at
 # run time (require, mod_perl), nothing follows to put it in front of.
 {
-  no warnings 'void';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
-  INIT { Sentry::Integration::DieHandler->to_front }
+  no warnings 'void'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  INIT {
+    Sentry::Integration::DieHandler->to_front;
+  }
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

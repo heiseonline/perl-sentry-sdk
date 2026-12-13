@@ -1,15 +1,15 @@
 package Sentry::Internal::Tracing::SpanStart;
 use Sentry::Internal::Base;
 
-use Sentry::Internal::Client::Cores               ();
-use Sentry::Internal::Logger                      qw(logger);
-use Sentry::Internal::Tracing::IgnoreSpans        ();
+use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Tracing::IgnoreSpans ();
 use Sentry::Internal::Tracing::PropagationContext ();
-use Sentry::Internal::TransactionSource           ();
+use Sentry::Internal::TransactionSource ();
 use Sentry::Internal::Tracing::Sampling qw(decide_sampling root_ignore_cause);
 use Sentry::Internal::Transport::ClientReports ();
-use Sentry::Tracing::NoopSpan                  ();
-use Sentry::Tracing::Span                      ();
+use Sentry::Tracing::NoopSpan ();
+use Sentry::Tracing::Span ();
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans
 # A child of parent_span if given, of the active span if not, a root span
@@ -26,33 +26,35 @@ use Sentry::Tracing::Span                      ();
 # Sentry::Internal::CallContext), whose options decide (e.g. ignore_spans)
 # and which sends it, even if it ends after the application changed
 # clients
-sub start ($scope, $options, $client = Sentry::Scope->get_client) {
+sub start($scope, $options, $client = Sentry::Scope->get_client) {
   my %options = $options->%*;
-  my $parent
-    = exists $options{parent_span}
+  my $parent = exists $options{parent_span}
     ? delete $options{parent_span}
     : $scope->span // Sentry::Scope->get_active_span;
-  my $active     = delete $options{active} // !!1;
-  my $links      = delete $options{links}  // [];
-  my $name       = delete $options{name}   // '';
+  my $active = delete $options{active} // !!1;
+  my $links = delete $options{links} // [];
+  my $name = delete $options{name} // '';
   my $attributes = { (delete $options{attributes} // {})->%* };
-  my %internal = map { exists $options{$_} ? ($_ => delete $options{$_}) : () }
-    qw(propagation_context sampling_context);
+  my %internal = map {
+    exists $options{$_} ? ($_ => delete $options{$_}) : ()
+  } qw(propagation_context sampling_context);
   logger->warn("start_span ignores unknown options: @{[ sort keys %options ]}")
     if %options;
 
   $parent = standing_parent($parent) if $parent;
-  my $span
-    = $parent
+  my $span = $parent
     ? _child_span($client, $parent, $name, $attributes)
     : _root_span($client, $name, $attributes, %internal);
   $span->set_attributes($attributes)->add_links($links) if $span->is_recording;
-  return $span->started_by($client)
-    ->start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
+  return $span->started_by($client)->start_in(
+    Sentry::Scope->get_isolation_scope,
+    $scope,
+    $active,
+  );
 }
 
 # A span ignored stands in for its parent
-sub standing_parent ($parent) {
+sub standing_parent($parent) {
   $parent = $parent->parent while $parent->can('parent') && $parent->parent;
   return $parent;
 }
@@ -61,67 +63,75 @@ sub standing_parent ($parent) {
 # $parent (whose standing_parent does not record), started without
 # describing it. It records nothing, counts as discarded when it ends and
 # passes the trace on, as any span of the tree.
-sub start_unrecorded ($scope, $parent, $active,
-  $client = Sentry::Scope->get_client) {
-  return _unrecorded_child($parent)
-    ->started_by($client)
-    ->start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
+sub start_unrecorded(
+  $scope,
+  $parent,
+  $active,
+  $client = Sentry::Scope->get_client,
+) {
+  return _unrecorded_child($parent)->started_by($client)->start_in(
+    Sentry::Scope->get_isolation_scope,
+    $scope,
+    $active,
+  );
 }
 
-sub _unrecorded_child ($parent) {
+sub _unrecorded_child($parent) {
   my $root = $parent->root_span;
   return Sentry::Tracing::NoopSpan->in_tree_of($root);
 }
 
-sub _child_span ($client, $parent, $name, $attributes) {
+sub _child_span($client, $parent, $name, $attributes) {
   return _unrecorded_child($parent) if !$parent->is_recording;
   my $root = $parent->root_span;
   return Sentry::Tracing::NoopSpan->new(
     parent => $parent,
-    reason => Sentry::Internal::Transport::ClientReports::IGNORED
-    )
-    if $root->is_ignored
-    || Sentry::Internal::Tracing::IgnoreSpans->in_options($client->get_options,
-      $name, $attributes);
+    reason => Sentry::Internal::Transport::ClientReports::IGNORED,
+  ) if $root->is_ignored ||
+    Sentry::Internal::Tracing::IgnoreSpans->in_options(
+      $client->get_options,
+      $name,
+      $attributes,
+    );
   return $parent->new_child($name);
 }
 
 # %internal: propagation_context (the trace of an integration's unit of
 # work) and sampling_context (for traces_sampler)
-sub _root_span ($client, $name, $attributes, %internal) {
+sub _root_span($client, $name, $attributes, %internal) {
   my $core = Sentry::Internal::Client::Cores->of($client);
   $core->before_start_root_span;
   my $propagation = $internal{propagation_context};
-  my $isolation   = Sentry::Scope->get_isolation_scope;
+  my $isolation = Sentry::Scope->get_isolation_scope;
   $propagation //= $isolation->propagation_context
     if $isolation->propagation_context->is_continued;
   $propagation //= Sentry::Internal::Tracing::PropagationContext->new;
-  $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE }
-    = Sentry::Internal::TransactionSource->of(
-      $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE })->value;
+  $attributes->{+Sentry::Internal::TransactionSource::ATTRIBUTE} =
+    Sentry::Internal::TransactionSource->of(
+      $attributes->{+Sentry::Internal::TransactionSource::ATTRIBUTE},
+    )->value;
 
   my $decision = decide_sampling(
     $client->get_options,
-    name                => $name,
-    attributes          => $attributes,
+    name => $name,
+    attributes => $attributes,
     propagation_context => $propagation,
-    sampling_context    => $internal{sampling_context},
-    downsample_factor   => $core->downsample_factor,
+    sampling_context => $internal{sampling_context},
+    downsample_factor => $core->downsample_factor,
   );
   $propagation->adopt_sampling_decision($decision);
 
   my %root = (
     propagation_context => $propagation,
-    trace_id            => $propagation->trace_id,
-    parent_span_id      => $propagation->parent_span_id,
-    sample_rate         => $decision->sample_rate,
-    sampling_method     => $decision->sampling_method,
+    trace_id => $propagation->trace_id,
+    parent_span_id => $propagation->parent_span_id,
+    sample_rate => $decision->sample_rate,
+    sampling_method => $decision->sampling_method,
   );
   return Sentry::Tracing::Span->new(
     %root,
-    name        => $name,
-    name_source =>
-      $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE }
+    name => $name,
+    name_source => $attributes->{+Sentry::Internal::TransactionSource::ATTRIBUTE},
   ) if $decision->sampled;
 
   # A trace sampled out or ignored here is not recorded by callees either
@@ -130,8 +140,8 @@ sub _root_span ($client, $name, $attributes, %internal) {
     if defined $reason && logger->is_logging('Tracing');
   return Sentry::Tracing::NoopSpan->new(
     %root,
-    name               => $name,
-    reason             => $reason,
+    name => $name,
+    reason => $reason,
     propagated_sampled => defined $reason ? !!0 : undef,
   );
 }
@@ -140,7 +150,7 @@ sub _root_span ($client, $name, $attributes, %internal) {
 # A request is matched by its path as it starts, so that the services it
 # calls get the negative decision; one a route names otherwise (GET
 # /users/up for GET /users/:name) is dropped as well.
-sub ignores_root_span ($options, $name, $attributes) {
+sub ignores_root_span($options, $name, $attributes) {
   return defined root_ignore_cause($options, $name, $attributes);
 }
 

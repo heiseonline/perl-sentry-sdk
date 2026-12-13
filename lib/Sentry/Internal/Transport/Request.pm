@@ -4,9 +4,9 @@ use Sentry::Internal::Base -base;
 use Sentry::Internal::Deadline ();
 
 # An envelope ready to be posted, for the HTTP client sending it
-has url     => (required => 1);
-has headers => (is       => 'lazy', default => sub { {} });
-has body    => (required => 1);
+has url => (required => 1);
+has headers => (is => 'lazy', default => sub { {} });
+has body => (required => 1);
 
 # Sentry::Envelope; what is lost if the request fails
 has envelope => (required => 1);
@@ -27,22 +27,24 @@ has 'retry';
 # For the deliveries: seconds to pause before sending again after
 # $response, undef if it is the last. $waited: whether the application
 # waits for the request.
-sub retry_pause ($self, $response, $waited) {
+sub retry_pause($self, $response, $waited) {
   my $retry = $self->retry // return undef;
   return $retry->pause_after($response, $waited, $self->deadline);
 }
 
 # For the deliveries: the Sentry::Internal::Deadline an attempt must be done
 # by, given the seconds the delivery allows a request
-sub attempt_deadline ($self, $timeout, $waited) {
+sub attempt_deadline($self, $timeout, $waited) {
   return Sentry::Internal::Deadline->earliest(
     Sentry::Internal::Deadline->after($timeout),
-    $self->deadline, $self->retry ? $self->retry->deadline($waited) : ());
+    $self->deadline,
+    $self->retry ? $self->retry->deadline($waited) : (),
+  );
 }
 
 # For the deliveries, once the pause before a retry is over: whether it may
 # still be sent (see Sentry::Internal::Transport::Retry's allows)
-sub may_retry ($self) {
+sub may_retry($self) {
   my $retry = $self->retry // return !!0;
   return !!$retry->allows->();
 }
@@ -50,20 +52,21 @@ sub may_retry ($self) {
 # For the deliveries: the request is to be done by $deadline (a
 # Sentry::Internal::Deadline or undef) as well, e.g. as the process exits
 # meanwhile
-sub shorten_to ($self, $deadline) {
+sub shorten_to($self, $deadline) {
   $self->deadline(
-    Sentry::Internal::Deadline->earliest($self->deadline, $deadline));
+    Sentry::Internal::Deadline->earliest($self->deadline, $deadline),
+  );
   return $self;
 }
 
 # Whether its deadline passed: a failure then says nothing about Sentry
-sub is_cut_short ($self) {
+sub is_cut_short($self) {
   my $deadline = $self->deadline;
   return !!($deadline && $deadline->has_passed);
 }
 
 # For the deliveries: called once per request
-sub respond ($self, $response) {
+sub respond($self, $response) {
   $self->on_response->($response, $self);
   return;
 }

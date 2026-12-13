@@ -1,7 +1,7 @@
 package Sentry::Internal::Scope::TraceState;
 use Sentry::Internal::Base -base;
 
-use Sentry::Internal::Process                     ();
+use Sentry::Internal::Process ();
 use Sentry::Internal::Tracing::PropagationContext ();
 
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
@@ -22,46 +22,46 @@ has _context => (is => 'ro');
 has owner => (is => 'ro');
 
 # The one of the process's isolation scope
-sub of_process ($class) {
+sub of_process($class) {
   return $class->new(owner => Sentry::Internal::Process->id);
 }
 
-sub propagation_context ($self) {
+sub propagation_context($self) {
   my $context = $self->{_context};
-  my $owner   = $self->{owner};
+  my $owner = $self->{owner};
   if (defined $owner && !Sentry::Internal::Process->owns($owner)) {
     $self->{owner} = Sentry::Internal::Process->id;
     undef $context if $context && !$context->is_continued;
   }
-  return $self->{_context} = $context
-    // Sentry::Internal::Tracing::PropagationContext->new;
+  return $self->{_context} =
+    $context // Sentry::Internal::Tracing::PropagationContext->new;
 }
 
 # Blessed, not checked by new: every request continuing a trace sets one
-sub with_propagation_context ($self, $context) {
+sub with_propagation_context($self, $context) {
   return bless {
     _context => $context,
     defined $self->{owner} ? (owner => Sentry::Internal::Process->id) : (),
-    },
-    ref $self;
+  }, ref $self;
 }
 
 # Without the trace, but the owner: the next one read is new
-sub cleared ($self) {
+sub cleared($self) {
   return ref($self)->new(owner => $self->{owner});
 }
 
 # Shares the trace, not the owner: itself, unless it has one. Blessed, not
 # checked by new: every request clones the process's.
-sub clone ($self) {
+sub clone($self) {
   return $self if defined $self->{_context} && !defined $self->{owner};
   my $context = $self->propagation_context;
-  return
-    defined $self->{owner} ? bless({ _context => $context }, ref $self) : $self;
+  return defined $self->{owner}
+    ? bless({ _context => $context }, ref $self)
+    : $self;
 }
 
 # Of the scope events are captured with: the isolation scope's
-sub merged ($class, $isolation) {
+sub merged($class, $isolation) {
   return $isolation->trace_state;
 }
 

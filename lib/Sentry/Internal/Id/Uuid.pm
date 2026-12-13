@@ -7,7 +7,7 @@ use constant BYTES => 16;
 # (RFC 4122)
 use constant _VERSION_4_BITS => ([6, 0x0f, 0x40], [8, 0x3f, 0x80]);
 
-sub from_bytes ($class, $bytes) {
+sub from_bytes($class, $bytes) {
   my @bytes = unpack 'C*', $bytes;
   for my $bits (_VERSION_4_BITS) {
     my ($index, $mask, $set) = $bits->@*;
@@ -17,21 +17,21 @@ sub from_bytes ($class, $bytes) {
 }
 
 # 8-4-4-4-12, as UUIDs are usually written
-sub to_uuid ($self) {
+sub to_uuid($self) {
   return join '-', unpack 'A8 A4 A4 A4 A12', $self->to_string;
 }
 
 # With or without dashes
-sub parse ($class, $string) {
+sub parse($class, $string) {
   return $class->SUPER::parse(_without_dashes($string));
 }
 
-sub _without_dashes ($string) {
+sub _without_dashes($string) {
   return $string
-    if !defined $string
-    || ref $string
-    || $string
-    !~ /\A[[:xdigit:]]{8}(?:-?[[:xdigit:]]{4}){3}-?[[:xdigit:]]{12}\z/;
+    if !defined $string ||
+      ref $string ||
+      $string !~
+        /\A[[:xdigit:]]{8}(?:-?[[:xdigit:]]{4}){3}-?[[:xdigit:]]{12}\z/;
   return $string =~ tr/-//dr;
 }
 

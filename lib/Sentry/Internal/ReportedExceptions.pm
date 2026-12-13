@@ -1,11 +1,11 @@
 package Sentry::Internal::ReportedExceptions;
 use Sentry::Internal::Base;
 
-use Hash::Util::FieldHash                  qw(fieldhash);
-use List::Util                             qw(any);
-use Scalar::Util                           qw(refaddr weaken);
-use Sentry::Internal::Exception            ();
-use Sentry::Internal::Process              ();
+use Hash::Util::FieldHash qw(fieldhash);
+use List::Util qw(any);
+use Scalar::Util qw(refaddr weaken);
+use Sentry::Internal::Exception ();
+use Sentry::Internal::Process ();
 use Sentry::Internal::Stacktrace::Registry ();
 
 # The one record of which exceptions were captured: an exception rethrown
@@ -18,17 +18,20 @@ fieldhash my %Captured_in;
 
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_TELEMETRY,
-  __PACKAGE__, sub { %Captured_in = () });
+  __PACKAGE__,
+  sub { %Captured_in = () },
+);
 
 # The exception was captured: rethrowing it must not report it again. One
 # captured before it is thrown (`capture_exception($e); die $e`) has no
 # throw yet; its first throw is this one. What it wraps was reported with
 # it. $unit is what it was reported in (e.g. the isolation scope of a
 # request), held weakly.
-sub mark ($class, $exception, $unit = undef) {
+sub mark($class, $exception, $unit = undef) {
   Sentry::Internal::Stacktrace::Registry->record_throw($exception);
-  for my $throw (Sentry::Internal::Stacktrace::Registry->throws_of($exception))
-  {
+  for my $throw (
+    Sentry::Internal::Stacktrace::Registry->throws_of($exception),
+  ) {
     $Captured_in{$throw} = { unit => $unit };
     weaken $Captured_in{$throw}{unit} if ref $unit;
   }
@@ -36,9 +39,9 @@ sub mark ($class, $exception, $unit = undef) {
 }
 
 # Whether this throw of the exception was marked; with $unit, in that unit
-sub was_captured ($class, $exception, $unit = undef) {
-  my $throw = Sentry::Internal::Stacktrace::Registry->throw_of($exception)
-    // return !!0;
+sub was_captured($class, $exception, $unit = undef) {
+  my $throw =
+    Sentry::Internal::Stacktrace::Registry->throw_of($exception) // return !!0;
   my $captured = $Captured_in{$throw} or return !!0;
   return !!1 if !defined $unit;
   my $in = $captured->{unit};
@@ -49,11 +52,11 @@ sub was_captured ($class, $exception, $unit = undef) {
 # exception a wrapper was made of. Strings have no identity: only the die
 # handler, recording every throw, tells one from an equal message reported
 # before; without it, a recurring error would count as reported.
-sub is_reported ($class, $exception, $unit = undef) {
+sub is_reported($class, $exception, $unit = undef) {
   my $parsed = Sentry::Internal::Exception->new(thrown => $exception);
   return any {
-    $class->was_captured($_, $unit)
-      && (ref $_ || Sentry::Internal::Stacktrace::Registry->frames_for($_))
+    $class->was_captured($_, $unit) &&
+      (ref $_ || Sentry::Internal::Stacktrace::Registry->frames_for($_))
   } $parsed->thrown, $parsed->reported;
 }
 

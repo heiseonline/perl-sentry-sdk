@@ -9,7 +9,10 @@ use Test::More;
 # without network (see Local::Hermetic)
 for my $test (sort glob "$FindBin::RealBin/*.t") {
   open my $fh, '<', $test or die "$test: $!";
-  my $code = do { local $/; <$fh> };
+  my $code = do {
+    local $/;
+    <$fh>;
+  };
   ok $code =~ /^use Local::(?:Spec|Hermetic);/m, $test =~ s{.*/}{}r;
 }
 

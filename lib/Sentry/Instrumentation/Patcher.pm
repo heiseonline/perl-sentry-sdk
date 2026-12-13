@@ -1,16 +1,16 @@
 package Sentry::Instrumentation::Patcher;
 use Sentry::Internal::Base;
 
-use B                         ();
-use Exporter                  qw(import);
-use Hash::Util::FieldHash     qw(fieldhash);
-use List::Util                qw(any);
-use mro                       ();
-use Sentry::Internal::Logger  qw(logger);
+use B ();
+use Exporter qw(import);
+use Hash::Util::FieldHash qw(fieldhash);
+use List::Util qw(any);
+use mro ();
+use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Process ();
-use Scalar::Util              qw(set_prototype);
-use Sub::Util                 qw(set_subname);
-use Sentry::Internal::Try     qw(try_catch);
+use Scalar::Util qw(set_prototype);
+use Sub::Util qw(set_subname);
+use Sentry::Internal::Try qw(try_catch);
 
 # Its wrappers sit between the application and the code it calls: carp,
 # croak and DBIx::Class report the application's frames, as without the SDK
@@ -19,17 +19,19 @@ Sentry::Internal::Base::hide_from_dbix_class_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(around when_loaded);
 
-my %Pending;      # module file => [callbacks]
-my %Loading;      # module file => 1 while the hook loads it itself
-my %Original;     # "Package::method" => original code ref
-my %Inherited;    # "Package::method" => 1, wrapped where it was inherited
-my %Wrapped;      # "Package::method owner" => 1
-my %Imported;     # "Package::function" => original, copies of wrapped ones
+my %Pending; # module file => [callbacks]
+my %Loading; # module file => 1 while the hook loads it itself
+my %Original; # "Package::method" => original code ref
+my %Inherited; # "Package::method" => 1, wrapped where it was inherited
+my %Wrapped; # "Package::method owner" => 1
+my %Imported; # "Package::function" => original, copies of wrapped ones
 my $Hook_installed;
 
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_INSTALLED,
-  __PACKAGE__, \&_restore_all);
+  __PACKAGE__,
+  \&_restore_all,
+);
 
 # Wrapper => the method it wraps, see _install
 fieldhash my %Wrapped_method;
@@ -43,7 +45,7 @@ our @CARP_NOT;
 # the application does not use nor depend on the order of `use` and init.
 # A module the hook is loading is in %INC while it compiles, e.g. when an
 # integration is loaded with a module the other one uses.
-sub when_loaded ($module, $cb) {
+sub when_loaded($module, $cb) {
   my $file = _module_file($module);
 
   if ($INC{$file} && !$Loading{$file}) {
@@ -58,7 +60,7 @@ sub when_loaded ($module, $cb) {
 
 # Modules found through a directory put in front of the hook (`use lib`
 # after init) never pass the hook; catch up with them here
-sub run_pending () {
+sub run_pending() {
   for my $file (grep { $INC{$_} && !$Loading{$_} } keys %Pending) {
     _run_callbacks($file);
   }
@@ -72,12 +74,12 @@ sub run_pending () {
 # matter; records, a predicate called with the arguments: if false, the
 # original runs in place of the wrapper, as without it (see _in_package);
 # imported, for exported functions (see _redirect_imports).
-sub around ($package, $method, $wrapper, $owner = '', %options) {
+sub around($package, $method, $wrapper, $owner = '', %options) {
   my $name = "${package}::$method";
   return if $Wrapped{"$name $owner"};
 
-  my $found = $package->can($method)
-    or die "Cannot patch $name: no such method\n";
+  my $found = $package->can($method) or
+    die "Cannot patch $name: no such method\n";
   my $inherited = !_own_code($package, $method);
   $Inherited{$name} = 1 if $inherited && !$Original{$name};
   $Original{$name} //= $found;
@@ -94,9 +96,9 @@ sub around ($package, $method, $wrapper, $owner = '', %options) {
   my $code = _in_package(
     $package,
     B::svref_2object($found)->XSUB && ($options{relocate_messages} // 1)
-    ? _from_statement($wrapper, $orig)
-    : sub { $wrapper->($orig, @_) },
-    $options{records} && ($orig, $options{records})
+      ? _from_statement($wrapper, $orig)
+      : sub { $wrapper->($orig, @_) },
+    $options{records} && ($orig, $options{records}),
   );
   set_prototype(\&$code, prototype $found) if defined prototype $found;
   _install($package, $method, $code);
@@ -107,12 +109,12 @@ sub around ($package, $method, $wrapper, $owner = '', %options) {
 # Exporter copies a function into the packages importing it: those that
 # imported it before it was wrapped would keep calling the original. Walks
 # all packages, once per wrapped function.
-sub _redirect_imports ($orig, $code) {
+sub _redirect_imports($orig, $code) {
   my @packages = ('main');
   my %seen;
   while (defined(my $package = shift @packages)) {
     my $stash = do {
-      no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+      no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
       \%{"${package}::"};
     };
     next if $seen{$stash}++;
@@ -135,7 +137,7 @@ sub _redirect_imports ($orig, $code) {
 # Calls the method $package inherits, as found at the time of the call. By
 # goto, which leaves no frame: Carp and C code (see _in_package) see the
 # caller as with the method itself.
-sub _inherited ($package, $method) {
+sub _inherited($package, $method) {
   return sub {
     my $isa = mro::get_linear_isa($package);
     for my $class ($isa->@[1 .. $#$isa], 'UNIVERSAL') {
@@ -147,20 +149,21 @@ sub _inherited ($package, $method) {
 }
 
 # The sub $package defines itself, without creating a glob
-sub _own_code ($package, $name) {
+sub _own_code($package, $name) {
   my $stash = do {
-    no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+    no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
     \%{"${package}::"};
   };
   return _code_of($stash->{$name});
 }
 
 # Since perl 5.22 a stash may hold a sub without glob
-sub _code_of ($entry) {
-  return
-      ref \$entry eq 'GLOB' ? *{$entry}{CODE}
-    : ref $entry eq 'CODE'  ? $entry
-    :                         undef;
+sub _code_of($entry) {
+  return ref \$entry eq 'GLOB'
+    ? *{$entry}{CODE}
+    : ref $entry eq 'CODE'
+      ? $entry
+      : undef;
 }
 
 # Carp reports croak in a wrapped method where the method was called from a
@@ -175,13 +178,12 @@ sub _code_of ($entry) {
 # statement without a relay, which costs more than many methods called per
 # row (DBI's fetch). The goto must be the last statement: older perls
 # (5.34) give an XSUB the context of the goto op, void anywhere else.
-sub _in_package ($package, $code, $orig = undef, $records = undef) {
+sub _in_package($package, $code, $orig = undef, $records = undef) {
   my $line = __LINE__;
-  my $body
-    = $records
+  my $body = $records
     ? 'return $code->(@_) if $records->(@_); goto &$orig'
     : '$code->(@_)';
-  my $in_package = eval <<~"PERL";    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+  my $in_package = eval <<~"PERL"; ## no critic (BuiltinFunctions::ProhibitStringyEval)
     package $package;
     #line $line "${\ __FILE__}"
     sub { $body };
@@ -191,7 +193,7 @@ sub _in_package ($package, $code, $orig = undef, $records = undef) {
 
 # For integrations looking for the application's frame in caller(): the
 # frames of wrappers in the wrapped package are in this file
-sub is_wrapper_file ($file) {
+sub is_wrapper_file($file) {
   return $file eq __FILE__;
 }
 
@@ -203,8 +205,8 @@ use constant _RELAY => __PACKAGE__ . '::__RELAY__';
 
 # caller(): $^H, ${^WARNING_BITS} and %^H of the place
 use constant {
-  _CALLER_HINTS     => 8,
-  _CALLER_WARNINGS  => 9,
+  _CALLER_HINTS => 8,
+  _CALLER_WARNINGS => 9,
   _CALLER_HINT_HASH => 10,
 };
 
@@ -217,19 +219,19 @@ use constant {
 # Statements of one line may differ in their pragmas only, which caller()
 # tells in its list anyway; %^H only matters to code of pragmas that read
 # it, which the relay does not run.
-sub _from_statement ($wrapper, $orig) {
-  my %relays;    # place and pragmas of a statement => its relay
+sub _from_statement($wrapper, $orig) {
+  my %relays; # place and pragmas of a statement => its relay
 
   # Called by the sub of _in_package
   return sub {
-    my ($package, $file, $line, $hints, $warnings)
-      = (caller 1)[0 .. 2, _CALLER_HINTS, _CALLER_WARNINGS];
-    my $statement = join "\0", $package, $file, $line, $hints,
-      $warnings // '';
-    my $relay = $relays{$statement} //= do {
-      %relays = () if keys %relays >= _MAX_RELAYS;
-      _relay($orig, 2);
-    };
+    my ($package, $file, $line, $hints, $warnings) =
+      (caller 1)[0 .. 2, _CALLER_HINTS, _CALLER_WARNINGS];
+    my $statement = join "\0", $package, $file, $line, $hints, $warnings // '';
+    my $relay =
+      $relays{$statement} //= do {
+        %relays = () if keys %relays >= _MAX_RELAYS;
+        _relay($orig, 2);
+      };
     return $wrapper->($relay, @_);
   };
 }
@@ -238,19 +240,19 @@ sub _from_statement ($wrapper, $orig) {
 # itself where none can be compiled: #line takes a file name with a quote
 # unquoted, if it has no space. With $^W off, caller() tells warnings
 # that follow $^W (perl -w) as such, not as those $^W turns on now.
-sub _relay ($orig, $level) {
+sub _relay($orig, $level) {
   my ($package, $file, $line, $hints, $warnings, $hint_hash) = do {
     local $^W = 0;
     (caller $level)[0 .. 2, _CALLER_HINTS .. _CALLER_HINT_HASH];
   };
-  my $name
-    = $file !~ /["\n]/ ? qq{"$file"} : $file !~ /\s/ ? $file : return $orig;
+  my $name =
+    $file !~ /["\n]/ ? qq{"$file"} : $file !~ /\s/ ? $file : return $orig;
 
   # $@ as it was, for the application
   my ($relay, $error);
   {
-    local $@;                   ## no critic (Variables::RequireInitializationForLocalVars)
-    $relay = eval <<~"PERL";    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+    local $@; ## no critic (Variables::RequireInitializationForLocalVars)
+    $relay = eval <<~"PERL"; ## no critic (BuiltinFunctions::ProhibitStringyEval)
       package $package;
       BEGIN {
         (\$^H, \${^WARNING_BITS}, %^H)
@@ -263,18 +265,20 @@ sub _relay ($orig, $level) {
   }
   return set_subname(_RELAY, $relay) if $relay;
 
-  logger->log(__PACKAGE__
-      . ": no relay for $file line $line, messages of C code name the"
-      . " SDK's: $error");
+  logger->log(
+    __PACKAGE__ .
+      ": no relay for $file line $line, messages of C code name the" .
+      " SDK's: $error",
+  );
   return $orig;
 }
 
-sub is_relay ($subroutine) {
+sub is_relay($subroutine) {
   return $subroutine eq _RELAY;
 }
 
 # Takes all wrappers off, for tests: the integrations are installed again
-sub _restore_all () {
+sub _restore_all() {
   for my $name (keys %Original) {
     my ($package, $method) = $name =~ /^(.+)::(\w+)$/;
     my $orig = delete $Original{$name};
@@ -290,9 +294,9 @@ sub _restore_all () {
   return;
 }
 
-sub _redefine ($name, $code) {
-  no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
-  no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+sub _redefine($name, $code) {
+  no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  no warnings 'redefine'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   *{$name} = $code;
   return;
 }
@@ -303,7 +307,7 @@ sub _redefine ($name, $code) {
 # frame of its own if it is XS. In the wrapped package, as the method was:
 # Class::MOP and namespace::autoclean tell methods from imported functions
 # by the package of their name.
-sub _install ($package, $method, $code) {
+sub _install($package, $method, $code) {
   my $name = "${package}::$method";
   _redefine($name, set_subname("${package}::__ANON__", $code));
   $Wrapped_method{$code} = $name;
@@ -312,31 +316,31 @@ sub _install ($package, $method, $code) {
 
 # Code that names anonymous subroutines (e.g. the routes the application
 # passes) must neither take a wrapper for one nor rename it for everyone
-sub wrapped_method ($code) {
+sub wrapped_method($code) {
   return ref $code eq 'CODE' ? $Wrapped_method{$code} : undef;
 }
 
 # Lets $package inherit the method again. Takes the whole glob, which
 # holds nothing else for a method name.
-sub _uninstall ($package, $method) {
-  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+sub _uninstall($package, $method) {
+  no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
   delete ${"${package}::"}{$method};
   return;
 }
 
-sub _install_hook () {
+sub _install_hook() {
   return if $Hook_installed++;
   unshift @INC, \&_inc_hook;
   return;
 }
 
-sub _inc_hook ($hook, $file) {
+sub _inc_hook($hook, $file) {
   return if !$Pending{$file} || $Loading{$file};
 
   # Load the module through the rest of @INC, then patch it. Errors of the
   # module itself propagate to the application's require.
   {
-    local $Loading{$file} = 1;    ## no critic (Variables::ProhibitLocalVars)
+    local $Loading{$file} = 1; ## no critic (Variables::ProhibitLocalVars)
     require $file;
   }
   _run_callbacks($file);
@@ -346,19 +350,20 @@ sub _inc_hook ($hook, $file) {
   return $fh;
 }
 
-sub _run_callbacks ($file) {
+sub _run_callbacks($file) {
   my $callbacks = delete $Pending{$file} or return;
   _run($file, $_) for $callbacks->@*;
   return;
 }
 
-sub _run ($module, $cb) {
-  try_catch($cb,
-    sub ($error) { logger->error("Instrumenting $module failed: $error") });
+sub _run($module, $cb) {
+  try_catch($cb, sub ($error) {
+    logger->error("Instrumenting $module failed: $error");
+  });
   return;
 }
 
-sub _module_file ($module) {
+sub _module_file($module) {
   return $module =~ s{::}{/}gr . '.pm';
 }
 

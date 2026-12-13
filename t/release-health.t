@@ -3,12 +3,12 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(capture);
-use Local::Fork    qw(in_child);
+use Local::Fork qw(in_child);
 use Local::HttpServer;
-use Local::Mock                     qw(stub);
-use Local::Scopes                   qw(fresh_scopes);
+use Local::Mock qw(stub);
+use Local::Scopes qw(fresh_scopes);
 use Sentry::Internal::Client::Cores ();
-use Sentry::Internal::JSON          qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json false true);
 use Sentry::Internal::Runtime;
 use Sentry::Internal::TransactionSource;
 use Sentry::Internal::ReleaseHealth::Session qw(CRASHED);
@@ -23,91 +23,100 @@ use Sentry::Internal::Transport::Queue;
 use Sentry::Instrumentation::Web::Request;
 use Sentry::Internal::Process ();
 
-use constant EPOCH => 1_767_225_630;    # 2026-01-01T00:00:30Z
+use constant EPOCH => 1_767_225_630; # 2026-01-01T00:00:30Z
 
 my ($transport, $clock, $ids);
 
-sub init (%options) {
+sub init(%options) {
   Sentry::SDK->init({
-    transport => $transport, release => 'app@1.0', %options });
+    transport => $transport,
+    release => 'app@1.0',
+    %options,
+  });
 }
 
 # The session items
-sub sessions () {
-  return [map { [$_->type, decode_json(encode_json($_->payload))] }
-    grep { $_->type eq 'session' || $_->type eq 'sessions' }
-    map { $_->items->@* } $transport->envelopes->@*];
+sub sessions() {
+  return [
+    map { [$_->type, decode_json(encode_json($_->payload))] }
+      grep { $_->type eq 'session' || $_->type eq 'sessions' }
+      map { $_->items->@* }
+      $transport->envelopes->@*,
+  ];
 }
 
-sub capture_unhandled ($exception, $level = Sentry::Severity::ERROR) {
-  Sentry::Scope->get_current_scope->capture_exception($exception,
-    { mechanism => { type => 'test', handled => 0 }, level => $level });
+sub capture_unhandled($exception, $level = Sentry::Severity::ERROR) {
+  Sentry::Scope->get_current_scope->capture_exception($exception, {
+    mechanism => { type => 'test', handled => 0 },
+    level => $level,
+  });
   return;
 }
 
 # An unhandled exception the process dies of, as the die handler sees it
-sub capture_crash ($exception) {
+sub capture_crash($exception) {
   stub('Sentry::Internal::Process', 'is_dying', sub ($) { !!1 });
   capture_unhandled($exception);
   return;
 }
 
 # The types of the items of each envelope
-sub envelopes () {
+sub envelopes() {
   return [map { [map { $_->type } $_->items->@*] } $transport->envelopes->@*];
 }
 
 # The session of the program; ($n) the nth the test started, which
 # lasted as long as the clock was advanced. Keys given undef are left out.
-sub application_session ($n = 1, %payload) {
+sub application_session($n = 1, %payload) {
   my %session = (
-    sid       => Sentry::Test::Ids->session_id($n),
-    init      => true,
-    started   => '2026-01-01T00:00:30.000Z',
+    sid => Sentry::Test::Ids->session_id($n),
+    init => true,
+    started => '2026-01-01T00:00:30.000Z',
     timestamp => '2026-01-01T00:00:30.000Z',
-    duration  => 0,
-    status    => 'exited',
-    attrs     => { release => 'app@1.0', environment => 'production' },
+    duration => 0,
+    status => 'exited',
+    attrs => { release => 'app@1.0', environment => 'production' },
     %payload,
   );
   return [
     session => {
-      map { defined $session{$_} ? ($_ => $session{$_}) : () } keys %session
-    }
+      map { defined $session{$_} ? ($_ => $session{$_}) : () } keys %session,
+    },
   ];
 }
 
 # The first update of one still running
-sub running_session ($n = 1, %payload) {
+sub running_session($n = 1, %payload) {
   return application_session($n, status => 'ok', duration => undef, %payload);
 }
 
 # A later update, $seconds after EPOCH
-sub later_update ($n, $seconds, %payload) {
+sub later_update($n, $seconds, %payload) {
   return application_session(
     $n,
     init => undef,
-    seq  => (EPOCH + $seconds) * 1000,
-    %payload
+    seq => (EPOCH + $seconds) * 1000,
+    %payload,
   );
 }
 
 # The counts of requests, of those started in the minute of EPOCH
-sub request_sessions (@aggregates) {
+sub request_sessions(@aggregates) {
   return [
     sessions => {
-      attrs      => { release => 'app@1.0', environment => 'production' },
-      aggregates =>
-        [map { { started => '2026-01-01T00:00:00.000Z', $_->%* } } @aggregates],
-    }
+      attrs => { release => 'app@1.0', environment => 'production' },
+      aggregates => [
+        map { { started => '2026-01-01T00:00:00.000Z', $_->%* } } @aggregates,
+      ],
+    },
   ];
 }
 
-sub request ($cb = sub ($request) { }) {
+sub request($cb = sub ($request) {}) {
   Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
     my $request = Sentry::Instrumentation::Web::Request->begin(
-      name   => 'GET /',
-      source => Sentry::Internal::TransactionSource::URL
+      name => 'GET /',
+      source => Sentry::Internal::TransactionSource::URL,
     );
     $cb->($request);
     $request->finish(200);
@@ -121,13 +130,13 @@ describe 'Release health' => sub {
     Sentry::Internal::Process->reset_for_tests;
     fresh_scopes();
     $transport = Sentry::Transport::Memory->new;
-    $clock     = Sentry::Test::Clock->freeze(EPOCH);
-    $ids       = Sentry::Test::Ids->sequential;
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
+    $ids = Sentry::Test::Ids->sequential;
   };
 
   after each => sub {
     Sentry::Internal::Process->reset_for_tests;
-    $_->restore for grep {defined} $ids;
+    $_->restore for grep { defined } $ids;
     $clock->unfreeze if $clock;
     undef $_ for $ids, $clock;
   };
@@ -148,56 +157,57 @@ describe 'Release health' => sub {
           [
             application_session(
               1,
-              errors    => 1,
-              did       => '42',
+              errors => 1,
+              did => '42',
               timestamp => '2026-01-01T00:00:32.500Z',
-              duration  => 2.5
-            )
-          ]
+              duration => 2.5,
+            ),
+          ],
         ];
     };
 
     # Sentry takes no update of a session started five days before: a
     # long-running program must not keep it back until it exits
     # Spec: telemetry/sessions/#session-updates-and-sending
-    it 'sends its state with each event that changes it after a minute' =>
-      sub {
-        init();
-        $clock->advance(60);
-        Sentry::SDK->capture_exception("handled\n");
-        my $first = envelopes;
-        Sentry::SDK->capture_message('a message', Sentry::Severity::ERROR);
-        $clock->advance(1);
-        Sentry::SDK->capture_exception("again\n");
-        $clock->advance(1.5);
-        Sentry::SDK->close;
+    it 'sends its state with each event that changes it after a minute' => sub {
+      init();
+      $clock->advance(60);
+      Sentry::SDK->capture_exception("handled\n");
+      my $first = envelopes;
+      Sentry::SDK->capture_message('a message', Sentry::Severity::ERROR);
+      $clock->advance(1);
+      Sentry::SDK->capture_exception("again\n");
+      $clock->advance(1.5);
+      Sentry::SDK->close;
 
-        is_deeply [$first, envelopes, sessions],
+      is_deeply [$first, envelopes, sessions],
         [
           [['event', 'session']],
           [['event', 'session'], ['event'], ['event', 'session'], ['session']],
           [
             running_session(
               1,
-              errors    => 1,
-              timestamp => '2026-01-01T00:01:30.000Z'
+              errors => 1,
+              timestamp => '2026-01-01T00:01:30.000Z',
             ),
             later_update(
-              1, 61,
-              errors    => 2,
-              status    => 'ok',
+              1,
+              61,
+              errors => 2,
+              status => 'ok',
               timestamp => '2026-01-01T00:01:31.000Z',
-              duration  => undef
+              duration => undef,
             ),
             later_update(
-              1, 62.5,
-              errors    => 2,
+              1,
+              62.5,
+              errors => 2,
               timestamp => '2026-01-01T00:01:32.500Z',
-              duration  => 62.5
+              duration => 62.5,
             ),
-          ]
+          ],
         ];
-      };
+    };
 
     # By then a program serving requests has told so
     it 'waits a minute with its start, also with an event' => sub {
@@ -207,9 +217,12 @@ describe 'Release health' => sub {
       my $not_yet = Sentry::Internal::Client::Cores->current->send_due;
       $clock->advance(1);
 
-      is_deeply [
-        $not_yet,  Sentry::Internal::Client::Cores->current->send_due,
-        envelopes, sessions
+      is_deeply
+        [
+          $not_yet,
+          Sentry::Internal::Client::Cores->current->send_due,
+          envelopes,
+          sessions,
         ],
         [
           !!0,
@@ -218,25 +231,24 @@ describe 'Release health' => sub {
           [
             running_session(
               1,
-              errors    => 1,
-              timestamp => '2026-01-01T00:01:30.000Z'
-            )
-          ]
+              errors => 1,
+              timestamp => '2026-01-01T00:01:30.000Z',
+            ),
+          ],
         ];
     };
 
     # Spec: telemetry/sessions/#session-modes
-    it 'is not sent for a program found to serve requests in its first minute'
-      => sub {
-        init();
-        Sentry::SDK->capture_exception("at start\n");
-        Sentry::Internal::Runtime->runs_web_application;
-        $clock->advance(60);
-        Sentry::Internal::Client::Cores->current->send_due;
-        Sentry::SDK->close;
+    it 'is not sent for a program found to serve requests in its first minute' => sub {
+      init();
+      Sentry::SDK->capture_exception("at start\n");
+      Sentry::Internal::Runtime->runs_web_application;
+      $clock->advance(60);
+      Sentry::Internal::Client::Cores->current->send_due;
+      Sentry::SDK->close;
 
-        is_deeply envelopes, [['event']];
-      };
+      is_deeply envelopes, [['event']];
+    };
 
     # Spec: telemetry/sessions/#attribute-immutability
     it 'starts anew with a user set after its first update' => sub {
@@ -247,20 +259,20 @@ describe 'Release health' => sub {
       Sentry::SDK->capture_exception("for the user\n");
       Sentry::SDK->close;
       my %later = (
-        started   => '2026-01-01T00:01:30.000Z',
-        timestamp => '2026-01-01T00:01:30.000Z'
+        started => '2026-01-01T00:01:30.000Z',
+        timestamp => '2026-01-01T00:01:30.000Z',
       );
 
-      is_deeply sessions,
-        [
-          running_session(1, timestamp => '2026-01-01T00:01:30.000Z'),
-          later_update(
-            1, 60,
-            timestamp => '2026-01-01T00:01:30.000Z',
-            duration  => 60
-          ),
-          application_session(2, %later, did => '42', errors => 1),
-        ];
+      is_deeply sessions, [
+        running_session(1, timestamp => '2026-01-01T00:01:30.000Z'),
+        later_update(
+          1,
+          60,
+          timestamp => '2026-01-01T00:01:30.000Z',
+          duration => 60,
+        ),
+        application_session(2, %later, did => '42', errors => 1),
+      ];
     };
 
     # The renewal sends what the buffer holds, the start of the new one
@@ -271,8 +283,8 @@ describe 'Release health' => sub {
       Sentry::SDK->capture_exception("a day later\n");
       Sentry::SDK->close;
       my %next_day = (
-        started   => '2026-01-02T00:00:30.000Z',
-        timestamp => '2026-01-02T00:00:30.000Z'
+        started => '2026-01-02T00:00:30.000Z',
+        timestamp => '2026-01-02T00:00:30.000Z',
       );
 
       is_deeply [envelopes, sessions],
@@ -283,20 +295,24 @@ describe 'Release health' => sub {
             application_session(
               1,
               timestamp => '2026-01-02T00:00:30.000Z',
-              duration  => 86_400
+              duration => 86_400,
             ),
             later_update(
-              2, 86_400, %next_day,
-              errors   => 1,
-              status   => 'ok',
-              duration => undef
-            ),
-            later_update(
-              2, 86_400, %next_day,
+              2,
+              86_400,
+              %next_day,
               errors => 1,
-              seq    => (EPOCH + 86_400) * 1000 + 1
+              status => 'ok',
+              duration => undef,
             ),
-          ]
+            later_update(
+              2,
+              86_400,
+              %next_day,
+              errors => 1,
+              seq => (EPOCH + 86_400) * 1000 + 1,
+            ),
+          ],
         ];
     };
 
@@ -316,16 +332,17 @@ describe 'Release health' => sub {
           [],
           [
             later_update(
-              1, 86_460,
+              1,
+              86_460,
               timestamp => '2026-01-02T00:00:30.000Z',
-              duration  => 86_400
+              duration => 86_400,
             ),
             running_session(
               2,
-              started   => '2026-01-02T00:00:30.000Z',
-              timestamp => '2026-01-02T00:01:30.000Z'
+              started => '2026-01-02T00:00:30.000Z',
+              timestamp => '2026-01-02T00:01:30.000Z',
             ),
-          ]
+          ],
         ];
     };
 
@@ -343,8 +360,7 @@ describe 'Release health' => sub {
     # The sender process counts the requests' sessions; a program's start
     # waits all the same, its end goes at once
     it 'waits with its start for a transport that counts sessions' => sub {
-      stub('Sentry::Transport::Memory', 'aggregates_sessions',
-        sub ($) { !!1 });
+      stub('Sentry::Transport::Memory', 'aggregates_sessions', sub ($) { !!1 });
       init();
       my $at_start = envelopes;
       Sentry::SDK->end_session;
@@ -354,18 +370,21 @@ describe 'Release health' => sub {
 
     it 'is counted as lost if sending it fails' => sub {
       init();
-      stub('Sentry::Transport::Memory', 'send_envelope',
-        sub (@) { die "unreachable\n" });
+      stub('Sentry::Transport::Memory', 'send_envelope', sub (@) {
+        die "unreachable\n";
+      });
       my ($stdout, $stderr) = capture { Sentry::SDK->close };
 
       is_deeply [$stderr, $transport->discarded_events],
         [
           "[Sentry] ERROR: Sending buffered session failed: unreachable\n",
-          [{
-            reason   => 'internal_sdk_error',
-            category => 'session',
-            quantity => 1
-          }]
+          [
+            {
+              reason => 'internal_sdk_error',
+              category => 'session',
+              quantity => 1,
+            },
+          ],
         ];
     };
 
@@ -376,8 +395,9 @@ describe 'Release health' => sub {
       Sentry::SDK->capture_exception("handled\n");
       Sentry::SDK->close;
 
-      is_deeply sessions,
-        [application_session(1, errors => 2, status => 'unhandled')];
+      is_deeply sessions, [
+        application_session(1, errors => 2, status => 'unhandled'),
+      ];
     };
 
     # Both must arrive, also if the network fails while the process ends
@@ -392,7 +412,7 @@ describe 'Release health' => sub {
         [
           [['event', 'session']],
           [['event', 'session'], ['event']],
-          [application_session(1, errors => 1, status => 'crashed')]
+          [application_session(1, errors => 1, status => 'crashed')],
         ];
     };
 
@@ -405,13 +425,13 @@ describe 'Release health' => sub {
       is_deeply [$at_crash, sessions],
         [
           [['session']],
-          [application_session(1, errors => 1, status => 'crashed')]
+          [application_session(1, errors => 1, status => 'crashed')],
         ];
     };
 
     # The die handler crashes it all the same, see 'at exit'
     it 'is not crashed by an event before_send drops' => sub {
-      init(before_send => sub ($event, $hint) {undef});
+      init(before_send => sub ($event, $hint) { undef });
       capture_crash("crash\n");
       my $at_crash = envelopes;
       Sentry::SDK->close;
@@ -440,20 +460,23 @@ describe 'Release health' => sub {
 
     it 'leaves a crash after close out' => sub {
       init();
-      my $client  = Sentry::SDK->get_client;
+      my $client = Sentry::SDK->get_client;
       my $session = Sentry::Scope->get_isolation_scope->session;
       $client->close;
       $transport->clear;
-      Sentry::Internal::Client::Cores->of($client)
-        ->end_session($session, CRASHED);
+      Sentry::Internal::Client::Cores->of($client)->end_session(
+        $session,
+        CRASHED,
+      );
 
       is_deeply envelopes, [];
     };
 
     it 'does not count errors below level error' => sub {
       init();
-      Sentry::SDK->capture_exception("a warning\n",
-        { level => Sentry::Severity::WARNING });
+      Sentry::SDK->capture_exception("a warning\n", {
+        level => Sentry::Severity::WARNING,
+      });
       capture_unhandled("unhandled warning\n", Sentry::Severity::WARNING);
       Sentry::SDK->close;
 
@@ -468,7 +491,7 @@ describe 'Release health' => sub {
       my $sampled = sessions;
 
       $transport->clear;
-      init(before_send => sub ($event, $hint) {undef});
+      init(before_send => sub ($event, $hint) { undef });
       Sentry::SDK->capture_exception("filtered\n");
       Sentry::SDK->close;
 
@@ -479,10 +502,10 @@ describe 'Release health' => sub {
     # Sampling comes after the developer's filters: what they drop never
     # counts, whatever sampling would have decided
     it 'does not count sampled out errors that a filter drops' => sub {
-      init(sample_rate => 0, before_send => sub ($event, $hint) {undef});
+      init(sample_rate => 0, before_send => sub ($event, $hint) { undef });
       Sentry::SDK->capture_exception("filtered\n");
       Sentry::SDK->configure_scope(sub ($scope) {
-        $scope->add_event_processor(sub {undef});
+        $scope->add_event_processor(sub { undef });
       });
       Sentry::SDK->capture_exception("processed\n");
       Sentry::SDK->close;
@@ -508,15 +531,13 @@ describe 'Release health' => sub {
       Sentry::SDK->capture_exception("after\n");
       Sentry::SDK->close;
 
-      is_deeply sessions,
-        [
-          application_session(1, errors => 1),
-          application_session(
-            2,
-            errors => 1,
-            attrs  => { release => 'app@1.1', environment => 'production' }
-          )
-        ];
+      is_deeply sessions, [
+        application_session(1, errors => 1),
+        application_session(2, errors => 1, attrs => {
+          release => 'app@1.1',
+          environment => 'production',
+        }),
+      ];
     };
 
     it 'ends when initialized again without release' => sub {
@@ -532,8 +553,10 @@ describe 'Release health' => sub {
     # https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting
     it 'counts events at level error, also log records' => sub {
       init();
-      Sentry::SDK->capture_event(
-        { level => 'error', logentry => { message => 'logged' } });
+      Sentry::SDK->capture_event({
+        level => 'error',
+        logentry => { message => 'logged' },
+      });
       Sentry::SDK->capture_event({ level => 'error', message => 'an event' });
       Sentry::SDK->capture_message('a message', Sentry::Severity::ERROR);
       Sentry::SDK->close;
@@ -548,8 +571,10 @@ describe 'Release health' => sub {
       Sentry::SDK->capture_exception("in the second\n");
       Sentry::SDK->close;
 
-      is_deeply sessions,
-        [application_session(1), application_session(2, errors => 1)];
+      is_deeply sessions, [
+        application_session(1),
+        application_session(2, errors => 1),
+      ];
     };
 
     it 'is not started by a closed client' => sub {
@@ -557,9 +582,10 @@ describe 'Release health' => sub {
       my $core = Sentry::Internal::Client::Cores->current;
       $core->close;
 
-      is_deeply [
-        $core->start_session(Sentry::Scope->new),
-        $core->continue_application_session(Sentry::Scope->new, $core)
+      is_deeply
+        [
+          $core->start_session(Sentry::Scope->new),
+          $core->continue_application_session(Sentry::Scope->new, $core),
         ],
         [undef, undef];
     };
@@ -591,9 +617,7 @@ describe 'Release health' => sub {
         capture_unhandled("unhandled\n");
         $request->fail;
       });
-      request(sub ($request) {
-        $request->fail;
-      });    # error ignored
+      request(sub ($request) { $request->fail }); # error ignored
       request(sub ($) { Sentry::SDK->capture_message('only a message') });
       my $before = sessions;
       Sentry::SDK->flush;
@@ -605,14 +629,15 @@ describe 'Release health' => sub {
     # Its sender process counts them on and sends them every minute, also
     # while the worker waits for its next request
     it 'hands them over at once to a transport that counts them' => sub {
-      stub('Sentry::Transport::Memory', 'aggregates_sessions',
-        sub ($) { !!1 });
+      stub('Sentry::Transport::Memory', 'aggregates_sessions', sub ($) { !!1 });
       init();
       request();
       request(sub ($) { Sentry::SDK->capture_exception("handled\n") });
 
-      is_deeply sessions,
-        [request_sessions({ exited => 1 }), request_sessions({ errored => 1 })];
+      is_deeply sessions, [
+        request_sessions({ exited => 1 }),
+        request_sessions({ errored => 1 }),
+      ];
     };
 
     # E.g. a CGI script dying, which ends its process
@@ -637,13 +662,12 @@ describe 'Release health' => sub {
       request();
       Sentry::SDK->flush;
 
-      is_deeply sessions,
-        [
-          request_sessions(
-            { exited => 1 },
-            { did    => '7', exited => 1, errored => 1 }
-          )
-        ];
+      is_deeply sessions, [
+        request_sessions(
+          { exited => 1 },
+          { did => '7', exited => 1, errored => 1 },
+        ),
+      ];
     };
 
     it 'sends them at the end of a request at most every minute' => sub {
@@ -658,15 +682,17 @@ describe 'Release health' => sub {
       is_deeply [$within_a_minute, sessions],
         [
           [],
-          [[
-            sessions => {
-              attrs => { release => 'app@1.0', environment => 'production' },
-              aggregates => [
-                { started => '2026-01-01T00:00:00.000Z', exited => 1 },
-                { started => '2026-01-01T00:01:00.000Z', exited => 2 },
-              ],
-            }
-          ]]
+          [
+            [
+              sessions => {
+                attrs => { release => 'app@1.0', environment => 'production' },
+                aggregates => [
+                  { started => '2026-01-01T00:00:00.000Z', exited => 1 },
+                  { started => '2026-01-01T00:01:00.000Z', exited => 2 },
+                ],
+              },
+            ],
+          ],
         ];
     };
 
@@ -723,7 +749,7 @@ describe 'Release health' => sub {
         $code
         PERL
       my ($stdout, undef, $exit_code) = capture {
-        system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;
+        system $^X, (map { "-I$_" } grep { !ref } @INC), '-e', $program;
         $? >> 8;
       };
       return [$exit_code, [map { decode_json($_) } split /\n/, $stdout]];
@@ -738,23 +764,22 @@ describe 'Release health' => sub {
     };
 
     # Reported before: no event tells of the crash
-    it 'ends it as crashed with an uncaught exception reported before' =>
-      sub {
-        is_deeply $run->(
-          'my $e = "reported\n"; Sentry::SDK->capture_exception($e); die $e'),
+    it 'ends it as crashed with an uncaught exception reported before' => sub {
+      is_deeply
+        $run->(
+          'my $e = "reported\n"; Sentry::SDK->capture_exception($e); die $e',
+        ),
         [255, [['session', 'crashed']]];
-      };
+    };
 
     # The process died: no event needed
-    it 'ends it as crashed with an uncaught exception before_send drops' =>
-      sub {
-        is_deeply $run->(<<~'PERL'),
-        Sentry::SDK->init({ transport => $transport, release => 'app@1.0',
-          before_send => sub { undef } });
-        die "uncaught\n";
-        PERL
-        [255, [['session', 'crashed']]];
-      };
+    it 'ends it as crashed with an uncaught exception before_send drops' => sub {
+      is_deeply $run->(<<~'PERL'), [255, [['session', 'crashed']]];
+      Sentry::SDK->init({ transport => $transport, release => 'app@1.0',
+        before_send => sub { undef } });
+      die "uncaught\n";
+      PERL
+    };
 
     # The first client, closed by the init after it, leaves the session to
     # the second one, which goes on with it
@@ -769,7 +794,7 @@ describe 'Release health' => sub {
 
     # E.g. CGI::Application under CGI, whose integration captures it
     it 'ends it as crashed with one an integration captures' => sub {
-      is_deeply $run->(<<~'PERL'),
+      is_deeply $run->(<<~'PERL'), [255, [['session', 'crashed']]];
         require Sentry::Internal::Guard;
         Sentry::Internal::Guard->capturing(
           sub { die "uncaught\n" },
@@ -778,7 +803,6 @@ describe 'Release health' => sub {
               { mechanism => { type => 'test', handled => 0 } });
           });
         PERL
-        [255, [['session', 'crashed']]];
     };
 
     it 'sends the crash with the event of the exception' => sub {
@@ -795,7 +819,7 @@ describe 'Release health' => sub {
         die "uncaught\n";
         PERL
       my ($stdout) = capture {
-        system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;
+        system $^X, (map { "-I$_" } grep { !ref } @INC), '-e', $program;
       };
 
       is $stdout, "event session\n";
@@ -819,7 +843,7 @@ describe 'Release health' => sub {
         $request = Sentry::Instrumentation::Web::Request->begin(name => 'GET /');
         PERL
       my ($stdout) = capture {
-        system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;
+        system $^X, (map { "-I$_" } grep { !ref } @INC), '-e', $program;
       };
 
       is $stdout, "1\n";
@@ -828,7 +852,7 @@ describe 'Release health' => sub {
     # client.mdx, client lifecycle: shutdown_timeout bounds the exit, also
     # for the session of the program, which the flush at exit sends
     it 'sends the session of the program within shutdown_timeout' => sub {
-      my $sentry  = Local::HttpServer->start(undef);
+      my $sentry = Local::HttpServer->start(undef);
       my $program = <<~'PERL';
         use Sentry::SDK;
         Sentry::SDK->init({
@@ -839,7 +863,7 @@ describe 'Release health' => sub {
       local $ENV{TEST_DSN} = 'http://key@127.0.0.1:' . $sentry->port . '/1';
       my $started = time;
       capture {
-        system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;
+        system $^X, (map { "-I$_" } grep { !ref } @INC), '-e', $program;
       };
       my $exiting = time - $started;
       $sentry->stop;
@@ -848,8 +872,8 @@ describe 'Release health' => sub {
     };
 
     it 'leaves the session to the process that started it' => sub {
-      is_deeply $run->(
-        'my $pid = fork // die; exit 0 if !$pid; waitpid $pid, 0'),
+      is_deeply
+        $run->('my $pid = fork // die; exit 0 if !$pid; waitpid $pid, 0'),
         [0, [['session', 'exited']]];
     };
   };

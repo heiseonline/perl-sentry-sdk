@@ -14,19 +14,18 @@ has next_response => sub { Mock::Mojo::Response->new };
 has responses => sub { [] };
 
 # Holds back the responses of non-blocking requests until respond() is called
-has defer     => 0;
+has defer => 0;
 has _deferred => sub { [] };
 
-sub post ($self, $url, $headers, $body, $cb = undef) {
+sub post($self, $url, $headers, $body, $cb = undef) {
   my $envelope = Mock::Sentry::Delivery::parse_envelope($body);
-  push $self->requests->@*,
-    {
-      url        => $url,
-      headers    => $headers,
-      envelope   => $envelope,
-      body       => $envelope->{items}[0]{payload},
-      background => !!$cb,
-    };
+  push $self->requests->@*, {
+    url => $url,
+    headers => $headers,
+    envelope => $envelope,
+    body => $envelope->{items}[0]{payload},
+    background => !!$cb,
+  };
 
   my $tx = Mock::Mojo::Transaction->new(
     req => Mock::Mojo::Request->new,
@@ -34,12 +33,11 @@ sub post ($self, $url, $headers, $body, $cb = undef) {
   );
 
   return $tx unless $cb;
-  return push $self->_deferred->@*, sub { $cb->($self, $tx) }
-    if $self->defer;
+  return push $self->_deferred->@*, sub { $cb->($self, $tx) } if $self->defer;
   return $cb->($self, $tx);
 }
 
-sub respond ($self) {
+sub respond($self) {
   my @callbacks = $self->_deferred->@*;
   $self->_deferred([]);
   $_->() for @callbacks;

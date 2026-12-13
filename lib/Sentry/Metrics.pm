@@ -1,34 +1,34 @@
 package Sentry::Metrics;
 use Sentry::Internal::Base -base;
 
-use Scalar::Util             qw(blessed);
-use Sentry::Internal::Clock  ();
+use Scalar::Util qw(blessed);
+use Sentry::Internal::Clock ();
 use Sentry::Internal::Logger qw(logger);
-use Sentry::Scope            ();
-use Sentry::Internal::Value  qw(described);
+use Sentry::Scope ();
+use Sentry::Internal::Value qw(described);
 
 # https://develop.sentry.dev/sdk/telemetry/metrics/
 # The trace-connected metrics, not the statsd metrics Sentry has dropped
 
 use constant _OPTIONS => qw(attributes scope timestamp unit);
 
-sub count ($self, $name = undef, $value = 1, @args) {
+sub count($self, $name = undef, $value = 1, @args) {
   return _capture(counter => $name, $value, @args);
 }
 
-sub gauge ($self, @args) {
+sub gauge($self, @args) {
   return _capture(gauge => @args);
 }
 
-sub distribution ($self, @args) {
+sub distribution($self, @args) {
   return _capture(distribution => @args);
 }
 
 # Wrong arguments are reported (see capture_metric of the client core),
 # recording a metric must not die
-sub _capture ($type, $name = undef, $value = undef, $options = {}, @extra) {
+sub _capture($type, $name = undef, $value = undef, $options = {}, @extra) {
   # Sending a full batch must not change them
-  local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
+  local ($!, $?); ## no critic (Variables::RequireInitializationForLocalVars)
   logger->warn("Sentry::Metrics: ignoring @{[ scalar @extra ]} extra arguments")
     if @extra;
   if (ref $options ne 'HASH') {
@@ -36,7 +36,7 @@ sub _capture ($type, $name = undef, $value = undef, $options = {}, @extra) {
     $options = {};
   }
   my %options = $options->%*;
-  my %known   = map { ($_ => 1) } _OPTIONS;
+  my %known = map { ($_ => 1) } _OPTIONS;
   if (my @unknown = sort grep { !$known{$_} } keys %options) {
     logger->warn("Sentry::Metrics: ignoring unknown options @unknown");
     delete @options{@unknown};
@@ -50,20 +50,25 @@ sub _capture ($type, $name = undef, $value = undef, $options = {}, @extra) {
 
   if (exists $options{timestamp}) {
     my $timestamp = delete $options{timestamp};
-    my $epoch     = Sentry::Internal::Clock::epoch_of($timestamp);
+    my $epoch = Sentry::Internal::Clock::epoch_of($timestamp);
     if (defined $epoch) {
       $options{timestamp} = $epoch;
     } elsif (defined $timestamp) {
-      logger->warn('Sentry::Metrics: ignoring timestamp '
-          . described($timestamp)
-          . ', neither epoch seconds nor a date and time object');
+      logger->warn(
+        'Sentry::Metrics: ignoring timestamp ' .
+          described($timestamp) .
+          ', neither epoch seconds nor a date and time object',
+      );
     }
   }
 
   logger->log("[$type] @{[ $name // '' ]}: @{[ $value // '' ]}", __PACKAGE__);
-  ($scope // Sentry::Scope->get_current_scope)
-    ->capture_metric(
-      { %options, type => $type, name => $name, value => $value });
+  ($scope // Sentry::Scope->get_current_scope)->capture_metric({
+    %options,
+    type => $type,
+    name => $name,
+    value => $value,
+  });
   return;
 }
 

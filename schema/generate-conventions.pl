@@ -9,30 +9,32 @@ no warnings 'experimental::signatures';
 
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
-use File::Find           qw(find);
-use File::Temp           qw(tempdir);
-use JSON::PP             ();
+use File::Find qw(find);
+use File::Temp qw(tempdir);
+use JSON::PP ();
 use Local::PayloadSchema ();
 
-my $version
-  = Local::PayloadSchema->read_json('versions.json')->{sentry_conventions};
+my $version =
+  Local::PayloadSchema->read_json('versions.json')->{sentry_conventions};
 my $clone = tempdir(CLEANUP => 1);
-system(qw(git -c advice.detachedHead=false clone --quiet --depth 1 --branch),
-  $version, 'https://github.com/getsentry/sentry-conventions.git', $clone)
-  == 0
-  or die "Cannot clone sentry-conventions $version\n";
+system(
+  qw(git -c advice.detachedHead=false clone --quiet --depth 1 --branch),
+  $version,
+  'https://github.com/getsentry/sentry-conventions.git',
+  $clone,
+) == 0 or die "Cannot clone sentry-conventions $version\n";
 
 my %types;
 find(
   sub {
     return if !/\.json\z/;
     my $attribute = Local::PayloadSchema->decode_file($File::Find::name);
-    $types{ $attribute->{key} } = $attribute->{type};
+    $types{$attribute->{key}} = $attribute->{type};
   },
-  "$clone/model/attributes"
+  "$clone/model/attributes",
 );
 
-Local::PayloadSchema->write_json(
-  'conventions/attribute-types.json',
-  { version => $version, types => \%types }
-);
+Local::PayloadSchema->write_json('conventions/attribute-types.json', {
+  version => $version,
+  types => \%types,
+});

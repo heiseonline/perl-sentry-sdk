@@ -11,77 +11,95 @@ no warnings 'experimental::signatures';
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::PayloadSchema ();
-use Perlier              ();
-use Scalar::Util         qw(refaddr);
+use Perlier ();
+use Scalar::Util qw(refaddr);
 
-use constant MODULE =>
-  "$FindBin::RealBin/../xt/conformance/lib/Local/PayloadFields.pm";
+use constant MODULE => "$FindBin::RealBin/../xt/conformance/lib/Local/PayloadFields.pm";
 
 my $schema = Local::PayloadSchema->new;
-my $table  = $schema->field_table;
+my $table = $schema->field_table;
 
 # Nodes the table holds more than once (the frames of exceptions and of
 # threads) become constants, named after their definition
 my (%uses, @shared, %name_of, %named);
 
-sub count ($node) {
+sub count($node) {
   return if ref $node ne 'ARRAY';
-  return if $uses{ refaddr $node }++;
+  return if $uses{refaddr $node}++;
   my ($kind, @rest) = @$node;
   count($_)
-    for $kind eq 'object' ? (values($rest[0]->%*), $rest[1] // ())
-    : $kind eq 'array'    ? $rest[0]
-    :                       values $rest[1]->%*;
+    for $kind eq 'object'
+      ? (values($rest[0]->%*), $rest[1] // ())
+      : $kind eq 'array'
+        ? $rest[0]
+        : values $rest[1]->%*;
   return;
 }
 
 count($_) for values $table->{envelope_headers}->%*;
-count($_) for map {@$_} values $table->{items}->%*;
+count($_) for map { @$_ } values $table->{items}->%*;
 
-sub perl ($node) {
-  return 'undef'  if !defined $node;
+sub perl($node) {
+  return 'undef' if !defined $node;
   return uc $node if !ref $node;
-  my $name = $name_of{ refaddr $node };
+  my $name = $name_of{refaddr $node};
   return $name if defined $name;
 
   my ($kind, @rest) = @$node;
-  my $perl
-    = $kind eq 'object' ? 'OBJECT, ' . hash($rest[0]) . ', ' . perl($rest[1])
-    : $kind eq 'array'  ? 'ARRAY, ' . perl($rest[0])
-    :                     "UNION, " . quoted($rest[0]) . ', ' . hash($rest[1]);
+  my $perl =
+    $kind eq 'object'
+      ? 'OBJECT, ' . hash($rest[0]) . ', ' . perl($rest[1])
+      : $kind eq 'array'
+        ? 'ARRAY, ' . perl($rest[0])
+        : 'UNION, ' . quoted($rest[0]) . ', ' . hash($rest[1]);
   my $definition = $schema->definition_of($node);
-  return "[$perl]" if $uses{ refaddr $node } < 2 || !defined $definition;
+  return "[$perl]" if $uses{refaddr $node} < 2 || !defined $definition;
 
   $name = '_' . uc($definition =~ s/\W//gr =~ s/(?<=[a-z])(?=[A-Z])/_/gr);
   die "Two definitions are named $name\n" if $named{$name}++;
-  $name_of{ refaddr $node } = $name;
+  $name_of{refaddr $node} = $name;
   push @shared, "use constant $name => [$perl];";
   return $name;
 }
 
-sub quoted ($text) {
+sub quoted($text) {
   return q(') . ($text =~ s/([\\'])/\\$1/gr) . q(');
 }
 
-sub hash ($hash) {
-  return '{'
-    . join(', ',
-      map { quoted($_) . ' => ' . perl($hash->{$_}) } sort keys %$hash) . '}';
+sub hash($hash) {
+  return (
+    '{' .
+    join(
+      ', ',
+      map { quoted($_) . ' => ' . perl($hash->{$_}) } sort keys %$hash,
+    ) .
+    '}'
+  );
 }
 
-my %versions  = $schema->versions->%*;
-my $item_perl = '{' . join(
-  ', ',
-  map {
-        "$_ => ["
-      . perl($table->{items}{$_}[0]) . ', '
-      . perl($table->{items}{$_}[1]) . ']'
-  } sort keys $table->{items}->%*
-) . '}';
-my $envelope_perl = '{'
-  . join(', ',
-  map { "$_ => " . perl($table->{envelope_headers}{$_}) }
-  sort keys $table->{envelope_headers}->%*) . '}';
+my %versions = $schema->versions->%*;
+my $item_perl =
+  '{' .
+  join(
+    ', ',
+    map {
+      "$_ => [" .
+        perl($table->{items}{$_}[0]) .
+        ', ' .
+        perl($table->{items}{$_}[1]) .
+        ']'
+    } sort keys $table->{items}->%*,
+  ) .
+  '}';
+my $envelope_perl =
+  '{' .
+  join(
+    ', ',
+    map {
+      "$_ => " . perl($table->{envelope_headers}{$_})
+    } sort keys $table->{envelope_headers}->%*,
+  ) .
+  '}';
 
 my $code = <<"PERL";
 package Local::PayloadFields;
@@ -124,10 +142,12 @@ my $formatted = $result->output;
 
 if (grep { $_ eq '--check' } @ARGV) {
   open my $fh, '<:raw', MODULE or die MODULE . ": $!\n";
-  my $current = do { local $/; <$fh> };
+  my $current = do {
+    local $/;
+    <$fh>;
+  };
   exit 0 if $current eq $formatted;
-  say STDERR
-    'xt/conformance/lib/Local/PayloadFields.pm is out of date: run make -C schema';
+  say STDERR 'xt/conformance/lib/Local/PayloadFields.pm is out of date: run make -C schema';
   exit 1;
 }
 

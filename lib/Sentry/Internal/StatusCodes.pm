@@ -2,7 +2,7 @@ package Sentry::Internal::StatusCodes;
 use Sentry::Internal::Base -base;
 
 use Hash::Util::FieldHash qw(fieldhash);
-use List::Util            qw(any);
+use List::Util qw(any);
 
 # HTTP status codes and inclusive ranges of them as [from, to], as the
 # options failed_request_status_codes and trace_ignore_status_codes take
@@ -10,22 +10,21 @@ use List::Util            qw(any);
 has codes => (is => 'lazy', default => sub { [] });
 
 use constant _STATUS_CODE => qr/\A[1-5][0-9]{2}\z/;
-use constant _INVALID =>
-  "not a list of HTTP status codes and ranges [from, to]\n";
+use constant _INVALID => "not a list of HTTP status codes and ranges [from, to]\n";
 
 # Dies with the reason if $value is no such list
-sub parse ($class, $value) {
+sub parse($class, $value) {
   die _INVALID if ref $value ne 'ARRAY';
   return $class->new(codes => [map { _parsed_code($_) } $value->@*]);
 }
 
-sub _parsed_code ($code) {
+sub _parsed_code($code) {
   my @range = ref $code eq 'ARRAY' ? $code->@* : ($code);
   die _INVALID
-    if (ref $code && @range != 2)
-    || any { !defined || ref || $_ !~ _STATUS_CODE } @range;
+    if (ref $code && @range != 2) ||
+      any { !defined || ref || $_ !~ _STATUS_CODE } @range;
   die _INVALID if @range == 2 && $range[0] > $range[1];
-  return ref $code ? [map { 0+ $_ } @range] : 0+ $code;
+  return ref $code ? [map { 0 + $_ } @range] : 0 + $code;
 }
 
 # Asked for per response: one per list, as validated in the options, which
@@ -33,14 +32,14 @@ sub _parsed_code ($code) {
 # its entry, alive forever.
 fieldhash my %Of_codes;
 
-sub of ($class, $codes) {
+sub of($class, $codes) {
   return $Of_codes{$codes} //= $class->new(codes => [$codes->@*]);
 }
 
-sub contains ($self, $status) {
-  return !!
-    any { ref $_ ? $status >= $_->[0] && $status <= $_->[1] : $status == $_ }
-    $self->codes->@*;
+sub contains($self, $status) {
+  return !!any {
+    ref $_ ? $status >= $_->[0] && $status <= $_->[1] : $status == $_
+  } $self->codes->@*;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

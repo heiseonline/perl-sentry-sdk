@@ -1,14 +1,18 @@
 package Sentry::Integration::NetApnsSimple;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Hash::Util::FieldHash        qw(fieldhash);
-use Sentry::Instrumentation      qw(guarded);
-use Sentry::Internal::JSON       qw(decode_json);
+use Hash::Util::FieldHash qw(fieldhash);
+use Sentry::Instrumentation qw(guarded);
+use Sentry::Internal::JSON qw(decode_json);
 use Sentry::Internal::SpanStatus ();
 
-sub origin ($self) {'auto.http.net_apns_simple'}
+sub origin($self) {
+  'auto.http.net_apns_simple';
+}
 
-sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
+sub instrumentation_class($class) {
+  'Sentry::Instrumentation::HttpClient';
+}
 
 # The notifications prepared on a Net::APNS::Simple object, in the order
 # notify sends them: one by one, each after the response to the previous
@@ -17,19 +21,17 @@ fieldhash my %Prepared;
 
 # Neither adds trace headers: APNs is no service of the application, and
 # its trace would end there
-sub install ($self) {
-  $self->patch(
-    'Net::APNS::Simple',
-    'Net::APNS::Simple',
-    prepare => {
-      before         => \&_new_notification,
-      arguments      => \&_with_response_callback,
-      after          => \&_prepared,
-      scalar_in_void => 1,
-    }
-  );
-  $self->patch('Net::APNS::Simple', 'Net::APNS::Simple',
-    notify => { before => \&_sending, after => \&_sent });
+sub install($self) {
+  $self->patch('Net::APNS::Simple', 'Net::APNS::Simple', prepare => {
+    before => \&_new_notification,
+    arguments => \&_with_response_callback,
+    after => \&_prepared,
+    scalar_in_void => 1,
+  });
+  $self->patch('Net::APNS::Simple', 'Net::APNS::Simple', notify => {
+    before => \&_sending,
+    after => \&_sent,
+  });
   return;
 }
 
@@ -39,18 +41,20 @@ use constant _CALLBACK => 3;
 # prepare($device_token, $payload, $cb), which dies on a payload it cannot
 # encode: the notification counts once prepared. Its response arrives in
 # notify: it keeps the instrumentation of this call.
-sub _new_notification ($integration, $context, $apns, $token = undef, @) {
+sub _new_notification($integration, $context, $apns, $token = undef, @) {
   my $http = $integration->instrumentation($context);
   return {
-    apns         => $apns,
-    notification =>
-      { http => $http, request => _request($http, $apns, $token) },
+    apns => $apns,
+    notification => {
+      http => $http,
+      request => _request($http, $apns, $token),
+    },
   };
 }
 
-sub _with_response_callback ($integration, $context, $state, @args) {
+sub _with_response_callback($integration, $context, $state, @args) {
   my $notification = $state->{notification};
-  my $cb           = $args[_CALLBACK];
+  my $cb = $args[_CALLBACK];
   $args[_CALLBACK] = sub (@response) {
     _finish($notification, @response);
     $cb->(@response) if ref $cb eq 'CODE';
@@ -60,19 +64,20 @@ sub _with_response_callback ($integration, $context, $state, @args) {
   return @args;
 }
 
-sub _prepared ($integration, $context, $state, $outcome) {
-  push $Prepared{ $state->{apns} }->@*, $state->{notification}
+sub _prepared($integration, $context, $state, $outcome) {
+  push $Prepared{$state->{apns}}->@*, $state->{notification}
     if $outcome->has_returned;
   return;
 }
 
-sub _sending ($integration, $context, $apns, @) {
+sub _sending($integration, $context, $apns, @) {
   my $notifications = delete $Prepared{$apns} or return;
-  my $parent        = $integration->instrumentation($context)
-    ->parent_span(scalar $notifications->@*);
+  my $parent = $integration->instrumentation($context)->parent_span(
+    scalar $notifications->@*,
+  );
   for my $i (0 .. $notifications->$#*) {
     $notifications->[$i]{parent} = $parent;
-    $notifications->[$i]{next}   = $notifications->[$i + 1];
+    $notifications->[$i]{next} = $notifications->[$i + 1];
   }
   _start($notifications->[0]);
   return $notifications;
@@ -82,7 +87,7 @@ sub _sending ($integration, $context, $apns, @) {
 # connection failed. Net::APNS::Simple sends those left over with the next
 # notify: their responses then get breadcrumbs, no spans in this one's
 # trace.
-sub _sent ($integration, $context, $notifications, $outcome) {
+sub _sent($integration, $context, $notifications, $outcome) {
   for my $notification ($notifications->@*) {
     delete $notification->@{qw(parent next)};
     my $span = delete $notification->{span} or next;
@@ -93,25 +98,27 @@ sub _sent ($integration, $context, $notifications, $outcome) {
   return;
 }
 
-sub _start ($notification) {
+sub _start($notification) {
   guarded(sub {
     my $parent = $notification && $notification->{parent} or return;
-    $notification->{span} = $notification->{http}->start_child_span($parent,
-      sub { $notification->{request}->span_context });
+    $notification->{span} = $notification->{http}->start_child_span(
+      $parent,
+      sub { $notification->{request}->span_context },
+    );
   });
   return;
 }
 
 # The response: headers as a list of pairs (:status first), and the body,
 # which names the reason of a rejection
-sub _finish ($notification, $headers = [], $body = undef, @) {
+sub _finish($notification, $headers = [], $body = undef, @) {
   guarded(sub {
     my %header = ref $headers eq 'ARRAY' ? $headers->@* : ();
     my $status = $header{':status'};
-    my $reason
-      = defined $body && length $body
-      ? eval { decode_json($body)->{reason} }
-      : undef;
+    my $reason =
+      defined $body && length $body
+        ? eval { decode_json($body)->{reason} }
+        : undef;
 
     my $http = $notification->{http};
     my $span = delete $notification->{span};
@@ -121,9 +128,10 @@ sub _finish ($notification, $headers = [], $body = undef, @) {
     $http->set_attributes($span, { 'error.type' => $reason })
       if defined $reason;
     $http->record_response(
-      $span, $notification->{request},
+      $span,
+      $notification->{request},
       status => $status,
-      data   => { defined $reason ? ('apns.reason' => $reason) : () },
+      data => { defined $reason ? ('apns.reason' => $reason) : () },
     );
     $span->end if $span;
   });
@@ -131,11 +139,12 @@ sub _finish ($notification, $headers = [], $body = undef, @) {
 }
 
 # Device tokens identify a user's device: only with send_default_pii
-sub _request ($http, $apns, $token) {
+sub _request($http, $apns, $token) {
   my $host = 'api.' . ($apns->development ? 'sandbox.' : '') . 'push.apple.com';
-  my $pii  = $http->scrubber->send_default_pii;
-  return $http->request(POST => "https://$host/3/device/"
-      . ($pii && defined $token ? $token : '*'));
+  my $pii = $http->scrubber->send_default_pii;
+  return $http->request(
+    POST => "https://$host/3/device/" . ($pii && defined $token ? $token : '*'),
+  );
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

@@ -1,8 +1,8 @@
 package Sentry::Internal::Transport::SenderHost;
 use Sentry::Internal::Base;
 
-use Sentry::Internal::JSON                     qw(encode_json);
-use Sentry::Internal::Process                  ();
+use Sentry::Internal::JSON qw(encode_json);
+use Sentry::Internal::Process ();
 use Sentry::Internal::Transport::SenderProcess ();
 
 # The sender processes of this process, one per configuration, and the
@@ -14,28 +14,32 @@ use Sentry::Internal::Transport::SenderProcess ();
 #
 # Per process: a forked child starts senders of its own. The parent's
 # sender ends with the parent, not with its children.
-my $Hosted = Sentry::Internal::Process->per_process(sub { {} },
-  sub ($inherited) { $_->{process}->detach for values $inherited->%* });
+my $Hosted = Sentry::Internal::Process->per_process(
+  sub { {} },
+  sub ($inherited) { $_->{process}->detach for values $inherited->%* },
+);
 
-sub is_supported ($class) {
+sub is_supported($class) {
   return Sentry::Internal::Transport::SenderProcess->is_supported;
 }
 
 # Of a sender's configuration: the same for those that send alike
-sub key_of ($class, $config) {
+sub key_of($class, $config) {
   return encode_json($config);
 }
 
-sub existing ($class, $key) {
+sub existing($class, $key) {
   my $hosted = $Hosted->get->{$key} or return undef;
   return $hosted->{process};
 }
 
 # The sender of $key, made (not started) with %args if missing. $routes,
 # which hand it an envelope, settle what it leaves from now on.
-sub adopt ($class, $key, $routes, %args) {
-  my $hosted = $Hosted->get->{$key}
-    //= { process => Sentry::Internal::Transport::SenderProcess->new(%args) };
+sub adopt($class, $key, $routes, %args) {
+  my $hosted =
+    $Hosted->get->{$key} //= {
+      process => Sentry::Internal::Transport::SenderProcess->new(%args),
+    };
   $hosted->{routes} = $routes;
   return $hosted->{process};
 }
@@ -43,7 +47,7 @@ sub adopt ($class, $key, $routes, %args) {
 # When a request ends: writes what the sockets did not take at once. What
 # a sender found ended leaves is settled now: there may be no next event
 # for long.
-sub pump_all ($class) {
+sub pump_all($class) {
   for my $hosted (values $Hosted->get->%*) {
     $hosted->{routes}->settle($hosted->{process}) if $hosted->{process}->pump;
   }

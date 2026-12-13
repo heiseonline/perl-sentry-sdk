@@ -13,8 +13,9 @@ describe 'Sentry::Instrumentation::Web::RequestData' => sub {
     it 'decodes UTF-8 and keeps other bytes' => sub {
       is_deeply(
         Sentry::Instrumentation::Web::RequestData->parse_query(
-          'q=%C3%A4+b&q=x&latin=%E4&empty&=nameless'),
-        { q => ["\x{e4} b", 'x'], latin => "\xe4", empty => '' }
+          'q=%C3%A4+b&q=x&latin=%E4&empty&=nameless',
+        ),
+        { q => ["\x{e4} b", 'x'], latin => "\xe4", empty => '' },
       );
     };
   };
@@ -25,14 +26,14 @@ describe 'Sentry::Instrumentation::Web::RequestData' => sub {
     it 'leaves out an empty CONTENT_TYPE and CONTENT_LENGTH' => sub {
       is_deeply(
         Sentry::Instrumentation::Web::RequestData->cgi_headers({
-          CONTENT_TYPE     => '',
-          CONTENT_LENGTH   => '',
-          HTTP_ACCEPT      => 'text/html',
-          HTTP_X_EMPTY     => '',
+          CONTENT_TYPE => '',
+          CONTENT_LENGTH => '',
+          HTTP_ACCEPT => 'text/html',
+          HTTP_X_EMPTY => '',
           HTTP_CONTENT_MD5 => '',
-          HTTP_X_UNSET     => undef,
+          HTTP_X_UNSET => undef,
         }),
-        { Accept => 'text/html', 'X-Empty' => '', 'Content-Md5' => '' }
+        { Accept => 'text/html', 'X-Empty' => '', 'Content-Md5' => '' },
       );
     };
   };
@@ -41,8 +42,9 @@ describe 'Sentry::Instrumentation::Web::RequestData' => sub {
     it 'splits at semicolons' => sub {
       is_deeply(
         Sentry::Instrumentation::Web::RequestData->parse_cookies(
-          ' a=1 ;b=x=y;  a=2; ;flag; e='),
-        { a => [1, 2], b => 'x=y', e => '', '' => 'flag' }
+          ' a=1 ;b=x=y;  a=2; ;flag; e=',
+        ),
+        { a => [1, 2], b => 'x=y', e => '', '' => 'flag' },
       );
     };
 
@@ -50,9 +52,9 @@ describe 'Sentry::Instrumentation::Web::RequestData' => sub {
     it 'keeps inner spaces' => sub {
       is_deeply(
         Sentry::Instrumentation::Web::RequestData->parse_cookies(
-          'a' . (' ' x 65536) . 'b=1;c=2'
+          'a' . (' ' x 65536) . 'b=1;c=2',
         ),
-        { 'a' . (' ' x 65536) . 'b' => 1, c => 2 }
+        { 'a' . (' ' x 65536) . 'b' => 1, c => 2 },
       );
     };
   };
@@ -61,45 +63,53 @@ describe 'Sentry::Instrumentation::Web::RequestData' => sub {
 # Mojolicious takes the token for a name
 describe 'Sentry::Instrumentation::Web::RequestData::Mojo' => sub {
   it 'keeps a cookie without name under the empty name',
-    { skip => eval { require Mojo::Message::Request; 1 } ? undef : 'no Mojo' },
+    {
+      skip => eval {
+        require Mojo::Message::Request;
+        1;
+      }
+        ? undef
+        : 'no Mojo',
+    },
     sub {
       require Sentry::Instrumentation::Web::RequestData::Mojo;
       my $req = Mojo::Message::Request->new;
       $req->headers->cookie('flag; a=1; e=; opaque');
 
       is_deeply(
-        Sentry::Instrumentation::Web::RequestData::Mojo->new(req => $req)
-        ->cookies,
-        { a => 1, e => '', '' => ['flag', 'opaque'] }
+        Sentry::Instrumentation::Web::RequestData::Mojo->new(
+          req => $req,
+        )->cookies,
+        { a => 1, e => '', '' => ['flag', 'opaque'] },
       );
     };
 };
 
 describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
-  my $body        = 'user=jane&password=secret';
+  my $body = 'user=jane&password=secret';
   my %request_env = (
-    REQUEST_METHOD  => 'POST',
-    SERVER_NAME     => 'example.com',
-    SERVER_PORT     => 80,
-    SCRIPT_NAME     => '/app.cgi',
-    QUERY_STRING    => 'page=2',
-    HTTP_HOST       => 'example.com',
+    REQUEST_METHOD => 'POST',
+    SERVER_NAME => 'example.com',
+    SERVER_PORT => 80,
+    SCRIPT_NAME => '/app.cgi',
+    QUERY_STRING => 'page=2',
+    HTTP_HOST => 'example.com',
     HTTP_USER_AGENT => 'test/1.0',
-    CONTENT_TYPE    => 'application/x-www-form-urlencoded',
-    CONTENT_LENGTH  => length $body,
+    CONTENT_TYPE => 'application/x-www-form-urlencoded',
+    CONTENT_LENGTH => length $body,
   );
   my $described = {
-    method       => 'POST',
-    url          => 'http://example.com/app.cgi',
+    method => 'POST',
+    url => 'http://example.com/app.cgi',
     query_string => { page => 2 },
-    headers      => {
-      Host             => 'example.com',
-      'User-Agent'     => 'test/1.0',
-      'Content-Type'   => 'application/x-www-form-urlencoded',
+    headers => {
+      Host => 'example.com',
+      'User-Agent' => 'test/1.0',
+      'Content-Type' => 'application/x-www-form-urlencoded',
       'Content-Length' => length $body,
     },
-    data => { user        => 'jane',        password    => '[Filtered]' },
-    env  => { SERVER_NAME => 'example.com', SERVER_PORT => 80 },
+    data => { user => 'jane', password => '[Filtered]' },
+    env => { SERVER_NAME => 'example.com', SERVER_PORT => 80 },
   };
 
   # Runs $cb in the environment of the request, with its body on STDIN
@@ -109,7 +119,8 @@ describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
     local *STDIN = $stdin;
     require CGI;
     return $cb->(
-      Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => CGI->new));
+      Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => CGI->new),
+    );
   };
 
   # As in FastCGI loops that reset %ENV after each request, before the
@@ -117,7 +128,7 @@ describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
   it 'describes the request as it was when the data was created' => sub {
     Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
     on_finish(sub { Sentry::SDK->close });
-    my $data = $in_request->(sub ($data) {$data});
+    my $data = $in_request->(sub ($data) { $data });
     local %ENV = (PATH => '/bin');
 
     is_deeply $data->full(Sentry::SDK->get_client->get_options), $described;
@@ -129,28 +140,34 @@ describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
     local %ENV = (
       %request_env,
       REQUEST_METHOD => 'GET',
-      CONTENT_TYPE   => '',
+      CONTENT_TYPE => '',
       CONTENT_LENGTH => '',
     );
     require CGI;
-    my $data
-      = Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => CGI->new);
+    my $data = Sentry::Instrumentation::Web::RequestData::CGI->new(
+      cgi => CGI->new,
+    );
 
-    is_deeply $data->headers,
-      { Host => 'example.com', 'User-Agent' => 'test/1.0' };
+    is_deeply $data->headers, {
+      Host => 'example.com',
+      'User-Agent' => 'test/1.0',
+    };
   };
 
   # Counts the calls of each method; url dies if asked to
   {
-
     package Local::CountingCGI;
 
-    sub new   ($class, %args) { bless { calls => {}, %args }, $class }
-    sub calls ($self)         { $self->{calls} }
+    sub new($class, %args) {
+      bless { calls => {}, %args }, $class;
+    }
+    sub calls($self) {
+      $self->{calls};
+    }
 
-    for
-      my $method (qw(request_method url url_param http content_type raw_cookie))
-    {
+    for my $method (qw(
+      request_method url url_param http content_type raw_cookie
+    )) {
       no strict 'refs';
       *$method = sub ($self, @) {
         $self->{calls}{$method}++;
@@ -162,8 +179,7 @@ describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
 
   it 'asks the CGI object only for the method without client' => sub {
     my $cgi = Local::CountingCGI->new;
-    my $data
-      = Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => $cgi);
+    my $data = Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => $cgi);
     my $method = $data->method;
 
     is_deeply [$method, $cgi->calls], ['GET', { request_method => 1 }];
@@ -173,11 +189,15 @@ describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
     Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
     on_finish(sub { Sentry::SDK->close });
     my $cgi = Local::CountingCGI->new(url_dies => 1);
-    my $data
-      = Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => $cgi);
+    my $data = Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => $cgi);
     my @errors = map {
       my $method = $_;
-      eval { $data->$method; 1 } ? undef : $@
+      eval {
+        $data->$method;
+        1;
+      }
+        ? undef
+        : $@;
     } qw(url headers method);
 
     is_deeply [\@errors, $cgi->calls],
@@ -186,9 +206,7 @@ describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
 
   # Nothing is sent after the request: it is read when asked
   it 'describes the request during it without client' => sub {
-    is_deeply $in_request->(sub ($data) {
-      $data->full(Sentry::Options->new);
-      }),
+    is_deeply $in_request->(sub ($data) { $data->full(Sentry::Options->new) }),
       $described;
   };
 };

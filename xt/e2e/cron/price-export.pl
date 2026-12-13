@@ -11,7 +11,7 @@ Sentry::SDK->set_transaction_name('price-export');
 
 export_prices('/srv/missing/prices.csv', [qw(BOOK-1 CD-2)]);
 
-sub export_prices ($file, $skus) {
+sub export_prices($file, $skus) {
   open my $fh, '>', $file or die "price export: cannot write $file: $!\n";
   say {$fh} $_ for @$skus;
 }

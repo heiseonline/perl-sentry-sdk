@@ -3,17 +3,19 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 BEGIN {
-  eval { require HTML::Template::Pro; 1 }
-    or Test::More::plan(skip_all => 'HTML::Template::Pro is not installed');
+  eval {
+    require HTML::Template::Pro;
+    1;
+  } or Test::More::plan(skip_all => 'HTML::Template::Pro is not installed');
 }
 
-use File::Temp      qw(tempdir);
+use File::Temp qw(tempdir);
 use Local::Recorded qw(recorded_spans);
 use Sentry::Integration::HTMLTemplatePro;
 use Sentry::SDK;
 use Sentry::Test;
 
-my $path      = tempdir(CLEANUP => 1);
+my $path = tempdir(CLEANUP => 1);
 my %templates = (
   'page.tmpl' => '<TMPL_INCLUDE NAME="head.tmpl"><p><TMPL_VAR text></p>',
   'head.tmpl' => '<h1>Hi</h1>',
@@ -28,13 +30,18 @@ for my $name (keys %templates) {
 
 my $sentry;
 
-sub template (@options) {
+sub template(@options) {
   return HTML::Template::Pro->new(path => [$path], @options);
 }
 
-sub span_of ($name) {
-  return ['template.render', $name, 'ok', 'auto.template.html_template_pro',
-    'root'];
+sub span_of($name) {
+  return [
+    'template.render',
+    $name,
+    'ok',
+    'auto.template.html_template_pro',
+    'root',
+  ];
 }
 
 describe 'Sentry::Integration::HTMLTemplatePro' => sub {
@@ -43,19 +50,21 @@ describe 'Sentry::Integration::HTMLTemplatePro' => sub {
   };
 
   it 'records rendering, which includes reading and parsing' => sub {
-    is_deeply recorded_spans(sub {
-      my $template = template(filename => 'page.tmpl');
-      $template->param(text => 'body');
-      return $template->output;
+    is_deeply
+      recorded_spans(sub {
+        my $template = template(filename => 'page.tmpl');
+        $template->param(text => 'body');
+        return $template->output;
       }),
       [[span_of('page.tmpl')], '<h1>Hi</h1><p>body</p>'];
   };
 
   it 'names templates from text inline, and records loops once' => sub {
-    is_deeply recorded_spans(sub {
-      my $loop = template(filename => 'loop.tmpl');
-      $loop->param(rows => [map { { n => $_ } } 1 .. 3]);
-      return $loop->output, template(scalarref => \'<TMPL_VAR x>')->output;
+    is_deeply
+      recorded_spans(sub {
+        my $loop = template(filename => 'loop.tmpl');
+        $loop->param(rows => [map { { n => $_ } } 1 .. 3]);
+        return $loop->output, template(scalarref => \'<TMPL_VAR x>')->output;
       }),
       [[span_of('loop.tmpl'), span_of('<inline>')], '123', ''];
   };
@@ -63,8 +72,9 @@ describe 'Sentry::Integration::HTMLTemplatePro' => sub {
   it 'prints to a file handle as without the SDK' => sub {
     my $output = '';
     open my $fh, '>', \$output or die $!;
-    recorded_spans(
-      sub { template(filename => 'head.tmpl')->output(print_to => $fh) });
+    recorded_spans(sub {
+      template(filename => 'head.tmpl')->output(print_to => $fh);
+    });
     close $fh or die $!;
 
     is $output, '<h1>Hi</h1>';

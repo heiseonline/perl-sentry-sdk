@@ -1,7 +1,7 @@
 package Sentry::Internal::HttpTiny;
 use Sentry::Internal::Base;
 
-use Exporter                     qw(import);
+use Exporter qw(import);
 use Sentry::Internal::HttpStatus qw(CLIENT_FAILED);
 
 our @EXPORT_OK = qw(is_internal_error);
@@ -10,9 +10,11 @@ our @EXPORT_OK = qw(is_internal_error);
 # (connection, TLS, timeout): the error is the content
 use constant _INTERNAL_ERROR_REASON => 'Internal Exception';
 
-sub is_internal_error ($response) {
-  return ($response->{status} // 0) == CLIENT_FAILED
-    && ($response->{reason} // '') eq _INTERNAL_ERROR_REASON;
+sub is_internal_error($response) {
+  return (
+    ($response->{status} // 0) == CLIENT_FAILED &&
+    ($response->{reason} // '') eq _INTERNAL_ERROR_REASON
+  );
 }
 
 1;

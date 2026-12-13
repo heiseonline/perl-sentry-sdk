@@ -12,7 +12,7 @@ use Sentry::SDK;
 use Sentry::Transport::Memory;
 
 my $template_dir = tempdir(CLEANUP => 1);
-my %templates    = (
+my %templates = (
   'object.html.ep' => "object\n<%= fail_with_object() %>\n",
   'string.html.ep' => "string\n<%= fail_with_string() %>\n",
 );
@@ -27,7 +27,7 @@ my $transport;
 
 # The in-app frames of the events of failed renders by the same app (which
 # caches the compiled template), from the template on
-sub frames_of_renders ($template, $renders = 1) {
+sub frames_of_renders($template, $renders = 1) {
   my $app = Mojolicious->new;
   $app->log->level('fatal');
   $app->renderer->paths([$template_dir]);
@@ -35,14 +35,19 @@ sub frames_of_renders ($template, $renders = 1) {
 
   $transport->clear;
   for (1 .. $renders) {
-    eval { $app->build_controller->render_to_string($template); 1 }
-      or Sentry::SDK->capture_exception($@);
+    eval {
+      $app->build_controller->render_to_string($template);
+      1;
+    } or Sentry::SDK->capture_exception($@);
   }
-  return [map { _from_template($template, thrown_exception($_)) }
-      $transport->events->@*];
+  return [
+    map {
+      _from_template($template, thrown_exception($_))
+    } $transport->events->@*,
+  ];
 }
 
-sub _from_template ($template, $exception) {
+sub _from_template($template, $exception) {
   my @frames = grep { $_->{in_app} } $exception->{stacktrace}{frames}->@*;
   shift @frames
     while @frames && ($frames[0]{module} // '') ne "$template.html.ep";
@@ -52,7 +57,7 @@ sub _from_template ($template, $exception) {
 # The lines of Fixture::MojoTemplateFrames: the helper's call, the throw
 my %Fixture_lines = (object => [11, 27], string => [16, 28]);
 
-sub frames_from_template ($kind) {
+sub frames_from_template($kind) {
   my ($helper_line, $throw_line) = $Fixture_lines{$kind}->@*;
   my $shop = 'Fixture::MojoTemplateFrames::Shop';
   return [
@@ -60,7 +65,7 @@ sub frames_from_template ($kind) {
     [
       'Fixture::MojoTemplateFrames',
       'Fixture::MojoTemplateFrames::__ANON__',
-      $helper_line
+      $helper_line,
     ],
     [$shop, "${shop}::fail_with_$kind", $throw_line],
   ];
@@ -70,18 +75,18 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   before each => sub {
     $transport = Sentry::Transport::Memory->new;
     Sentry::SDK->init({
-      dsn => 'https://key@sentry.example.com/1', transport => $transport, });
+      dsn => 'https://key@sentry.example.com/1',
+      transport => $transport,
+    });
   };
 
   describe 'stack traces of template errors' => sub {
-
     # Mojo::Template's die handler hides the SDK's while a template runs:
     # an object it lets through was only seen rethrown by the renderer
-    it 'name the place an object was thrown in code a template called' =>
-      sub {
-        my $frames = frames_of_renders('object');
-        is_deeply $frames, [frames_from_template('object')];
-      };
+    it 'name the place an object was thrown in code a template called' => sub {
+      my $frames = frames_of_renders('object');
+      is_deeply $frames, [frames_from_template('object')];
+    };
 
     it 'name it also for templates the renderer cached' => sub {
       my $frames = frames_of_renders('object', 2);
@@ -97,8 +102,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
 
     it "leave the template's prepend as it was" => sub {
       my $mt = Mojo::Template->new(prepend => 'my $x = 1;');
-      is_deeply [$mt->render('<%= $x %>'), $mt->prepend],
-        ["1\n", 'my $x = 1;'];
+      is_deeply [$mt->render('<%= $x %>'), $mt->prepend], ["1\n", 'my $x = 1;'];
     };
   };
 };

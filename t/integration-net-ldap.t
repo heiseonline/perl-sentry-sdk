@@ -3,16 +3,19 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 BEGIN {
-  plan skip_all => 'Net::LDAP not installed' if !eval { require Net::LDAP; 1 };
+  plan skip_all => 'Net::LDAP not installed' if !eval {
+    require Net::LDAP;
+    1;
+  };
 }
 
 use File::Spec ();
 use Fixture::NetLDAP;
 use Local::FakeServer;
-use Local::Mock     qw(stub);
-use Local::Client   qw(init_db_client);
+use Local::Mock qw(stub);
+use Local::Client qw(init_db_client);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
-use Local::Scopes   qw(fresh_scopes);
+use Local::Scopes qw(fresh_scopes);
 use Sentry::Integration::NetLDAP;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
@@ -22,19 +25,20 @@ Sentry::Integration::NetLDAP->new->setup_once;
 my $server = Local::FakeServer->ldap;
 
 # Spans are sent to memory, as with Sentry::Test
-sub client (%options) {
+sub client(%options) {
   init_db_client(
     traces_sample_rate => 1,
-    transport          => Sentry::Transport::Memory->new,
-    %options
+    transport => Sentry::Transport::Memory->new,
+    %options,
   );
   return;
 }
 
 # The spans of the root, in the order they ended
-sub children ($root) {
-  return
-    grep { ($_->{parent_span_id} // '') eq $root->span_id } sent_spans()->@*;
+sub children($root) {
+  return grep {
+    ($_->{parent_span_id} // '') eq $root->span_id
+  } sent_spans()->@*;
 }
 
 describe 'Sentry::Integration::NetLDAP' => sub {
@@ -44,8 +48,8 @@ describe 'Sentry::Integration::NetLDAP' => sub {
     fresh_scopes();
     client();
     $span = start_root_span();
-    $ldap = Net::LDAP->new('127.0.0.1', port => $server->port, timeout => 5)
-      or die "Cannot connect: $@";
+    $ldap = Net::LDAP->new('127.0.0.1', port => $server->port, timeout => 5) or
+      die "Cannot connect: $@";
   };
 
   my $recorded = sub {
@@ -55,19 +59,19 @@ describe 'Sentry::Integration::NetLDAP' => sub {
   it 'records operations, without values or passwords by default' => sub {
     $ldap->bind('cn=admin,dc=example,dc=com', password => 'secret');
     my $search = $ldap->search(
-      base   => 'ou=people,dc=example,dc=com',
-      scope  => 'one',
+      base => 'ou=people,dc=example,dc=com',
+      scope => 'one',
       filter => '(&(uid=jane)(mail=*)(cn=Ja\29ne*))',
-      attrs  => ['cn'],
+      attrs => ['cn'],
     );
-    $ldap->add('uid=john,ou=people,dc=example,dc=com',
-      attrs => [cn => 'John']);
-    $ldap->modify('uid=john,ou=people,dc=example,dc=com',
-      replace => { cn => 'Johnny' });
+    $ldap->add('uid=john,ou=people,dc=example,dc=com', attrs => [cn => 'John']);
+    $ldap->modify('uid=john,ou=people,dc=example,dc=com', replace => {
+      cn => 'Johnny',
+    });
     $ldap->compare(
       'uid=john,ou=people,dc=example,dc=com',
-      attr  => 'cn',
-      value => 'Johnny'
+      attr => 'cn',
+      value => 'Johnny',
     );
     $ldap->moddn('uid=john,ou=people,dc=example,dc=com', newrdn => 'uid=jo');
     $ldap->delete('uid=jo+cn=Jo\,hn,ou=people,dc=example,dc=com');
@@ -78,16 +82,16 @@ describe 'Sentry::Integration::NetLDAP' => sub {
         [
           ['bind cn=*,dc=example,dc=com', 'ok'],
           [
-              'search ou=people,dc=example,dc=com scope=one'
-            . ' (&(uid=?)(mail=*)(cn=?))',
-            'ok'
+            'search ou=people,dc=example,dc=com scope=one' .
+              ' (&(uid=?)(mail=*)(cn=?))',
+            'ok',
           ],
-          ['add uid=*,ou=people,dc=example,dc=com',         'ok'],
-          ['modify uid=*,ou=people,dc=example,dc=com',      'ok'],
-          ['compare uid=*,ou=people,dc=example,dc=com',     'ok'],
-          ['moddn uid=*,ou=people,dc=example,dc=com',       'ok'],
+          ['add uid=*,ou=people,dc=example,dc=com', 'ok'],
+          ['modify uid=*,ou=people,dc=example,dc=com', 'ok'],
+          ['compare uid=*,ou=people,dc=example,dc=com', 'ok'],
+          ['moddn uid=*,ou=people,dc=example,dc=com', 'ok'],
           ['delete uid=*+cn=*,ou=people,dc=example,dc=com', 'ok'],
-        ]
+        ],
       ];
   };
 
@@ -107,16 +111,15 @@ describe 'Sentry::Integration::NetLDAP' => sub {
   it 'records the server and the result' => sub {
     $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
 
-    is_deeply attributes_of((children($span))[0]),
-      {
-        'db.system.name'            => 'ldap',
-        'db.operation.name'         => 'search',
-        'db.query.text'             => 'search dc=example,dc=com (uid=?)',
-        'server.address'            => '127.0.0.1',
-        'server.port'               => $server->port,
-        'db.response.status_code'   => '0',
-        'db.response.returned_rows' => 1,
-      };
+    is_deeply attributes_of((children($span))[0]), {
+      'db.system.name' => 'ldap',
+      'db.operation.name' => 'search',
+      'db.query.text' => 'search dc=example,dc=com (uid=?)',
+      'server.address' => '127.0.0.1',
+      'server.port' => $server->port,
+      'db.response.status_code' => '0',
+      'db.response.returned_rows' => 1,
+    };
   };
 
   # Span names are not scrubbed on the server
@@ -127,21 +130,24 @@ describe 'Sentry::Integration::NetLDAP' => sub {
 
     my @texts = (
       'bind cn=admin,dc=example,dc=com',
-      'search dc=example,dc=com (uid=jane)'
+      'search dc=example,dc=com (uid=jane)',
     );
-    is_deeply [
+    is_deeply
       [
-        map { [$_->{name}, $_->{attributes}{'db.query.text'}] }
-          children($span)
-      ],
-      [
-        map { $_->{message} }
-          Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-      ],
+        [
+          map { [$_->{name}, $_->{attributes}{'db.query.text'}] } children(
+            $span,
+          ),
+        ],
+        [
+          map {
+            $_->{message}
+          } Sentry::Scope->get_isolation_scope->breadcrumbs->@*,
+        ],
       ],
       [
         [
-          ['bind cn=*,dc=example,dc=com',      $texts[0]],
+          ['bind cn=*,dc=example,dc=com', $texts[0]],
           ['search dc=example,dc=com (uid=?)', $texts[1]],
         ],
         \@texts,
@@ -151,13 +157,14 @@ describe 'Sentry::Integration::NetLDAP' => sub {
   # Spec: foundations/data-scrubbing/#parameterization-in-the-sdk
   it 'leaves the masked operation as it is' => sub {
     $ldap->search(
-      base   => 'ou=Basic dXNlcjpwYXNz,dc=example,dc=com',
-      filter => '(uid=jane)'
+      base => 'ou=Basic dXNlcjpwYXNz,dc=example,dc=com',
+      filter => '(uid=jane)',
     );
 
     my $text = 'search ou=Basic dXNlcjpwYXNz,dc=example,dc=com (uid=?)';
-    is_deeply [map { [$_->{name}, $_->{attributes}{'db.query.text'}] }
-        children($span)], [[$text, $text]];
+    is_deeply
+      [map { [$_->{name}, $_->{attributes}{'db.query.text'}] } children($span)],
+      [[$text, $text]];
   };
 
   it 'names the code of slow operations' => sub {
@@ -165,47 +172,53 @@ describe 'Sentry::Integration::NetLDAP' => sub {
     Fixture::NetLDAP::find_user($ldap, 'jane');
 
     my %data = attributes_of((children($span))[0])->%*;
-    my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
-    is_deeply \%code,
-      {
-        'code.file.path'     => File::Spec->abs2rel($INC{'Fixture/NetLDAP.pm'}),
-        'code.line.number'   => 9,
-        'code.function.name' => 'Fixture::NetLDAP::find_user',
-      };
+    my %code = map { ($_ => $data{$_}) } grep { /^code\./ } keys %data;
+    is_deeply \%code, {
+      'code.file.path' => File::Spec->abs2rel($INC{'Fixture/NetLDAP.pm'}),
+      'code.line.number' => 9,
+      'code.function.name' => 'Fixture::NetLDAP::find_user',
+    };
   };
 
   it 'marks failed operations' => sub {
-    my $result
-      = $ldap->bind('cn=admin,dc=example,dc=com', password => 'wrong');
+    my $result = $ldap->bind('cn=admin,dc=example,dc=com', password => 'wrong');
 
     is_deeply [$result->code, $recorded->()],
       [49, [['bind cn=*,dc=example,dc=com', 'error']]];
   };
 
   it 'ends without the result of a message that has no code' => sub {
-    stub('Net::LDAP::Message', 'code', sub ($) {undef});
+    stub('Net::LDAP::Message', 'code', sub ($) { undef });
     $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
 
-    is_deeply [map { [$_->{status}, sort keys attributes_of($_)->%*] }
-        children($span)],
-      [[
-        'ok',             'db.operation.name',
-        'db.query.text',  'db.system.name',
-        'server.address', 'server.port'
-      ]];
+    is_deeply
+      [map { [$_->{status}, sort keys attributes_of($_)->%*] } children($span)],
+      [
+        [
+          'ok',
+          'db.operation.name',
+          'db.query.text',
+          'db.system.name',
+          'server.address',
+          'server.port',
+        ],
+      ];
   };
 
   it 'adds breadcrumbs' => sub {
     $ldap->bind;
 
-    is_deeply [map { [$_->{category}, $_->{message}] }
-        Sentry::Scope->get_isolation_scope->breadcrumbs->@*],
+    is_deeply
+      [
+        map {
+          [$_->{category}, $_->{message}]
+        } Sentry::Scope->get_isolation_scope->breadcrumbs->@*,
+      ],
       [['ldap', 'bind']];
   };
 
   it 'leaves asynchronous connections alone' => sub {
-    my $async
-      = Net::LDAP->new('127.0.0.1', port => $server->port, async => 1);
+    my $async = Net::LDAP->new('127.0.0.1', port => $server->port, async => 1);
     $async->bind->sync;
 
     is_deeply $recorded->(), [];

@@ -1,18 +1,17 @@
 package Sentry::Internal::DataScrubber::Text;
 use Sentry::Internal::Base;
 
-use MIME::Base64                             qw(decode_base64);
+use MIME::Base64 qw(decode_base64);
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
-use Sentry::Internal::DataScrubber::Url      ();
-use Sentry::Internal::URL                    ();
+use Sentry::Internal::DataScrubber::Url ();
+use Sentry::Internal::URL ();
 
 # Credentials recognized by their form in any text: URLs (for their user
 # info, query and fragment), DBI data sources, the values of authorization
 # headers and private keys. Each starts at a fixed string or after a word
 # boundary, possessively matched: a match is tried at few places, each
 # regex takes linear time.
-use constant _URL_IN_TEXT =>
-  qr{(?<![\w+.-])[[:alpha:]][\w+.-]*+://[^\s"'<>`]++};
+use constant _URL_IN_TEXT => qr{(?<![\w+.-])[[:alpha:]][\w+.-]*+://[^\s"'<>`]++};
 use constant _DBI_DSN => qr{(?<![\w:])dbi:\w++:[^\s"'<>`]*+}i;
 
 # A token, not a word of prose ("bearer token"): with a digit or another
@@ -39,10 +38,10 @@ use constant _PRIVATE_KEY => qr{
 # it lose user info and the values of sensitive parameters, so do DBI data
 # sources; bearer tokens and basic credentials become "[Filtered]", and so
 # does each line of a private key (the lines stay, for source context)
-sub scrubbed ($scrubber, $text) {
+sub scrubbed($scrubber, $text) {
   # Cheap tests first: most values hold none of these
-  my $has_url  = index($text, '://') >= 0 && $text =~ /[@?#]/;
-  my $has_key  = index($text, '-----BEGIN') >= 0;
+  my $has_url = index($text, '://') >= 0 && $text =~ /[@?#]/;
+  my $has_key = index($text, '-----BEGIN') >= 0;
   my $has_word = $text =~ /b(?:earer|asic)|dbi:/i;
   return $text if !$has_url && !$has_key && !$has_word;
 
@@ -52,41 +51,42 @@ sub scrubbed ($scrubber, $text) {
   if ($has_word) {
     $text =~ s{${\_DBI_DSN}}{_data_source($scrubber, ${^MATCH})}gep;
     $text =~ s{${\_BEARER}}{$1${\FILTERED}}g;
-    $text
-      =~ s{${\_BASIC}}{_is_basic_credential($2) ? $1 . FILTERED : ${^MATCH}}gep;
+    $text =~
+      s{${\_BASIC}}{_is_basic_credential($2) ? $1 . FILTERED : ${^MATCH}}gep;
   }
   return $text;
 }
 
-sub _with_filtered_lines ($begin, $lines, $end) {
+sub _with_filtered_lines($begin, $lines, $end) {
   return $begin . ($lines =~ s/[^\r\n]+/${\FILTERED}/gr) . $end;
 }
 
 # Like url(), but text keeps what it can: a fragment that holds no
 # parameters (a route of a single-page application) and the punctuation
 # after the URL. Most URLs have nothing to scrub: not parsed.
-sub _url_in_text ($scrubber, $url) {
+sub _url_in_text($scrubber, $url) {
   return $url if $url !~ /[@?#]/;
   ($url, my $punctuation) = _split_punctuation($url);
   my $parsed = Sentry::Internal::URL->parse($url);
-  return $parsed->clone(
-    userinfo => undef,
-    query    => Sentry::Internal::DataScrubber::Url::query($scrubber, $parsed),
-    fragment => Sentry::Internal::DataScrubber::Url::fragment(
-      $scrubber, $parsed->fragment
-    ),
-    )->to_string
-    . $punctuation;
+  return (
+    $parsed->clone(
+      userinfo => undef,
+      query => Sentry::Internal::DataScrubber::Url::query($scrubber, $parsed),
+      fragment => Sentry::Internal::DataScrubber::Url::fragment(
+        $scrubber,
+        $parsed->fragment,
+      ),
+    )->to_string .
+    $punctuation
+  );
 }
 
 # dbi:Pg:dbname=app;password=...: the attributes are pairs
-sub _data_source ($scrubber, $dsn) {
+sub _data_source($scrubber, $dsn) {
   ($dsn, my $punctuation) = _split_punctuation($dsn);
-  return (
-    $dsn =~ s{(?<=[:;])([\w.-]++)=([^;]*+)}{
+  return ($dsn =~ s{(?<=[:;])([\w.-]++)=([^;]*+)}{
     $scrubber->is_sensitive($1) ? "$1=${\FILTERED}" : ${^MATCH}
-  }gepr
-  ) . $punctuation;
+  }gepr) . $punctuation;
 }
 
 # The punctuation ending a sentence or parenthesis after a URL, apart. A
@@ -94,9 +94,9 @@ sub _data_source ($scrubber, $dsn) {
 # Wikipedia's A_(b).
 use constant _OPENING => { ')' => '(', ']' => '[', '}' => '{' };
 
-sub _split_punctuation ($string) {
-  my ($text, $punctuation)
-    = $string =~ /\A(.*?)((?<![).,;:!?\]}])[).,;:!?\]}]*+)\z/s;
+sub _split_punctuation($string) {
+  my ($text, $punctuation) =
+    $string =~ /\A(.*?)((?<![).,;:!?\]}])[).,;:!?\]}]*+)\z/s;
   while ($punctuation =~ /\A([)\]}])/) {
     my ($close, $open) = ($1, _OPENING->{$1});
     last if _count($text, $open) <= _count($text, $close);
@@ -106,7 +106,7 @@ sub _split_punctuation ($string) {
   return ($text, $punctuation);
 }
 
-sub _count ($text, $char) {
+sub _count($text, $char) {
   return scalar(() = $text =~ /\Q$char\E/g);
 }
 
@@ -117,12 +117,12 @@ sub _count ($text, $char) {
 # that literals in literals are as deep as there are kinds.
 use constant _LITERAL => do {
   my %closing = ('(' => ')', '{' => '}', '[' => ']', '<' => '>');
-  my $quoted  = sub ($prefix, $open) {
-    my ($o, $c) = map {quotemeta} $open, $closing{$open} // $open;
+  my $quoted = sub ($prefix, $open) {
+    my ($o, $c) = map { quotemeta } $open, $closing{$open} // $open;
     return "($prefix$o)((?:[^$o$c\\\\\\n]++|\\\\.)*+)($c?)";
   };
   my @literals = (
-    (map { $quoted->('',        $_) } q{'}, q{"}),
+    (map { $quoted->('', $_) } q{'}, q{"}),
     (map { $quoted->('qq?\s*+', $_) } '(', '{', '[', '<', '/', '|', '!'),
   );
   qr{(?|${\ join '|', @literals})};
@@ -139,7 +139,7 @@ use constant _ASSIGNED_LITERAL => qr{
 # Hard-coded credentials in source code, as sent in the source lines of
 # stack traces: literals assigned to sensitive names, and what text()
 # finds. The lines stay as many as they are.
-sub masked_literals ($scrubber, $code) {
+sub masked_literals($scrubber, $code) {
   return $code =~ s{${\_ASSIGNED_LITERAL}}{
     my ($name, $separator, $literal, $open, $content, $close)
       = ($1, $2, $3, $4, $5, $6);
@@ -151,10 +151,12 @@ sub masked_literals ($scrubber, $code) {
 }
 
 # Base64 of "user:password", not a word that happens to be Base64
-sub _is_basic_credential ($base64) {
+sub _is_basic_credential($base64) {
   my $decoded = decode_base64($base64);
-  return utf8::decode($decoded)
-    && $decoded =~ /\A[^\x00-\x1f\x7f]*:[^\x00-\x1f\x7f]*\z/;
+  return (
+    utf8::decode($decoded) &&
+    $decoded =~ /\A[^\x00-\x1f\x7f]*:[^\x00-\x1f\x7f]*\z/
+  );
 }
 
 1;

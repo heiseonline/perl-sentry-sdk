@@ -4,28 +4,28 @@ use Sentry::Internal::Base -base;
 use Sentry::Internal::Type qw(CODE);
 # Made by Sentry::Internal::Process->per_process, which loads this module
 
-has build  => (required => 1, isa => CODE);
-has let_go => (isa      => CODE);
+has build => (required => 1, isa => CODE);
+has let_go => (isa => CODE);
 
-sub get ($self) {
+sub get($self) {
   Sentry::Internal::Process->detect_fork;
   return $self->{value} if exists $self->{value};
   return $self->{value} = $self->build->();
 }
 
 # Drops the value without letting go of it: the next get builds it anew
-sub clear ($self) {
+sub clear($self) {
   delete $self->{value};
   return $self;
 }
 
 # Called by Sentry::Internal::Process when the value is dropped (in a forked
 # child, the parent's): the value, if any
-sub take ($self) {
+sub take($self) {
   return exists $self->{value} ? delete $self->{value} : ();
 }
 
-sub release ($self, $value) {
+sub release($self, $value) {
   $self->let_go->($value) if $self->let_go;
   return;
 }

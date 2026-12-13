@@ -12,35 +12,35 @@ has flushes => (is => 'lazy', default => sub { [] });
 has on_flush => (is => 'rw');
 
 # Errors and messages, in the order sent
-sub events_sent ($self) {
+sub events_sent($self) {
   return $self->events;
 }
 
 # The trace headers of the envelopes
-sub trace_headers ($self) {
+sub trace_headers($self) {
   return [map { $_->headers->{trace} } $self->envelopes->@*];
 }
 
-sub flush ($self, $timeout = undef) {
+sub flush($self, $timeout = undef) {
   push $self->flushes->@*,
     defined $timeout ? POSIX::ceil($timeout * 10) / 10 : undef;
   $self->on_flush->($self->events_sent) if $self->on_flush;
   return 1;
 }
 
-sub expect_to_have_sent ($self) {
+sub expect_to_have_sent($self) {
   ok $self->events_sent->@* > 0;
 }
 
-sub expect_not_to_have_sent ($self) {
+sub expect_not_to_have_sent($self) {
   is $self->events_sent->@*, 0;
 }
 
-sub expect_to_have_sent_once ($self) {
+sub expect_to_have_sent_once($self) {
   is $self->events_sent->@*, 1;
 }
 
-sub expect_to_have_sent_data ($self, %data) {
+sub expect_to_have_sent_data($self, %data) {
   my $event = $self->events_sent->[0];
 
   is $event->{$_} => $data{$_} for keys %data;

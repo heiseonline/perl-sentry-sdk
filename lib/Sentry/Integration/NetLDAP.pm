@@ -9,19 +9,23 @@ use Scalar::Util qw(blessed);
 # Net::LDAP reports the application's line, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-sub origin ($self) {'auto.db.ldap'}
+sub origin($self) {
+  'auto.db.ldap';
+}
 
-sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
+sub instrumentation_class($class) {
+  'Sentry::Instrumentation::Db';
+}
 
 # The operations, with whether their first argument may be the DN
 my %OPERATIONS = (
-  add       => 1,
-  bind      => 1,
-  compare   => 1,
-  delete    => 1,
-  moddn     => 1,
-  modify    => 1,
-  search    => 0,
+  add => 1,
+  bind => 1,
+  compare => 1,
+  delete => 1,
+  moddn => 1,
+  modify => 1,
+  search => 0,
   start_tls => 0,
 );
 
@@ -29,32 +33,31 @@ my %OPERATIONS = (
 # shown also without send_default_pii
 my %STRUCTURAL = map { ($_ => 1) } qw(c dc l o ou st);
 
-sub install ($self) {
+sub install($self) {
   for my $operation (sort keys %OPERATIONS) {
-    $self->patch(
-      'Net::LDAP',
-      'Net::LDAP',
-      $operation,
-      {
-        before => sub ($integration, $context, $ldap, @args) {
-          return $integration->_start($integration->instrumentation($context),
-            $operation, $ldap, \@args);
-        },
-        after   => \&_record,
-        finally => sub ($integration, $context, $state, $outcome) {
-          $state->{db}->end_span($state->{span}, $outcome);
-        },
+    $self->patch('Net::LDAP', 'Net::LDAP', $operation, {
+      before => sub ($integration, $context, $ldap, @args) {
+        return $integration->_start(
+          $integration->instrumentation($context),
+          $operation,
+          $ldap,
+          \@args,
+        );
+      },
+      after => \&_record,
+      finally => sub ($integration, $context, $state, $outcome) {
+        $state->{db}->end_span($state->{span}, $outcome);
+      },
 
-        # The returned message tells the outcome, also when the application
-        # ignores it
-        scalar_in_void => 1,
-      }
-    );
+      # The returned message tells the outcome, also when the application
+      # ignores it
+      scalar_in_void => 1,
+    });
   }
   return;
 }
 
-sub _start ($self, $db, $operation, $ldap, $args) {
+sub _start($self, $db, $operation, $ldap, $args) {
   my $request = _describe($db, $operation, $ldap, $args);
 
   # Asynchronous operations return before the server answered
@@ -62,20 +65,21 @@ sub _start ($self, $db, $operation, $ldap, $args) {
   return { db => $db, request => $request, span => $db->start_span($request) };
 }
 
-sub _record ($self, $context, $state, $outcome) {
+sub _record($self, $context, $state, $outcome) {
   my ($db, $span, $request) = $state->@{qw(db span request)};
   _set_result($span, $outcome->value) if $span && $outcome->has_returned;
   $db->add_query_source($span);
   my %as_is = $request->{parameterized}->%*;
   $db->add_breadcrumb({
-    type     => 'query',
+    type => 'query',
     category => 'ldap',
-    message  => $request->{data}{'db.query.text'} // $as_is{'db.query.text'},
-    data     => { $request->{data}->%* },
-    parameterized =>
-      { %as_is ? (message => $as_is{'db.query.text'}) : (), data => \%as_is, },
-  })
-    if $self->breadcrumbs;
+    message => $request->{data}{'db.query.text'} // $as_is{'db.query.text'},
+    data => { $request->{data}->%* },
+    parameterized => {
+      %as_is ? (message => $as_is{'db.query.text'}) : (),
+      data => \%as_is,
+    },
+  }) if $self->breadcrumbs;
   return;
 }
 
@@ -84,17 +88,17 @@ sub _record ($self, $context, $state, $outcome) {
 # compareTrue (6), which are no failure.
 use constant { _COMPARE_FALSE => 5, _COMPARE_TRUE => 6 };
 
-sub _set_result ($span, $message) {
+sub _set_result($span, $message) {
   my $code = blessed $message && $message->can('code') ? $message->code : undef;
   return if !defined $code;
   $span->set_status(Sentry::Internal::SpanStatus->from_failed(_failed($code)));
-  $span->set_attribute('db.response.status_code'   => "$code");
+  $span->set_attribute('db.response.status_code' => "$code");
   $span->set_attribute('db.response.returned_rows' => $message->count)
     if $message->can('count') && $message->isa('Net::LDAP::Search');
   return;
 }
 
-sub _failed ($code) {
+sub _failed($code) {
   return $code && $code != _COMPARE_FALSE && $code != _COMPARE_TRUE;
 }
 
@@ -103,35 +107,37 @@ sub _failed ($code) {
 # uid=jane) are masked in the name, and in db.query.text without
 # send_default_pii. Passwords and the values of entries are never
 # recorded.
-sub _describe ($db, $operation, $ldap, $args) {
+sub _describe($db, $operation, $ldap, $args) {
   my %request = _request($operation, $args->@*);
-  my $masked  = _text(\%request, 1);
-  my ($query, $parameterized)
-    = $db->query_text($masked, sub { _text(\%request, 0) });
+  my $masked = _text(\%request, 1);
+  my ($query, $parameterized) = $db->query_text($masked, sub {
+    _text(\%request, 0);
+  });
   my %query = ('db.query.text' => $query);
 
   my ($host, $port) = map { $ldap->can($_) ? $ldap->$_ : undef } qw(host port);
   return {
-    op          => 'db.ldap',
+    op => 'db.ldap',
     description => $masked,
-    data        => {
-      'db.system.name'    => 'ldap',
+    data => {
+      'db.system.name' => 'ldap',
       'db.operation.name' => $operation,
-      $parameterized ? ()                          : %query,
-      defined $host  ? ('server.address' => $host) : (),
-      defined $port
-        && $port =~ /\A[0-9]+\z/ ? ('server.port' => 0+ $port) : (),
+      $parameterized ? () : %query,
+      defined $host ? ('server.address' => $host) : (),
+      defined $port && $port =~ /\A[0-9]+\z/
+        ? ('server.port' => 0 + $port)
+        : (),
     },
     parameterized => $parameterized ? \%query : {},
   };
 }
 
 # The operation, the DN it works on and, of searches, scope and filter
-sub _request ($operation, @args) {
+sub _request($operation, @args) {
   my $dn = $OPERATIONS{$operation} && @args % 2 ? shift @args : undef;
   my %options;
   while (my ($name, $value) = splice @args, 0, 2) {
-    $options{ $name =~ s/\A-//r } = $value;
+    $options{$name =~ s/\A-//r} = $value;
   }
   $dn //= $options{dn} // $options{base};
   $dn = $dn->dn if blessed $dn && $dn->can('dn');
@@ -140,42 +146,42 @@ sub _request ($operation, @args) {
   $filter = $filter->as_string if blessed $filter && $filter->can('as_string');
   return (
     operation => $operation,
-    dn        => $dn,
-    scope     => $search ? $options{scope} : undef,
-    filter    => $filter,
+    dn => $dn,
+    scope => $search ? $options{scope} : undef,
+    filter => $filter,
   );
 }
 
-sub _text ($request, $masked) {
-  my ($operation, $dn, $scope, $filter)
-    = $request->@{qw(operation dn scope filter)};
+sub _text($request, $masked) {
+  my ($operation, $dn, $scope, $filter) =
+    $request->@{qw(operation dn scope filter)};
   my @parts = ($operation);
   push @parts, $masked ? _masked_dn("$dn") : "$dn" if defined $dn && length $dn;
-  push @parts, "scope=$scope"                      if defined $scope;
+  push @parts, "scope=$scope" if defined $scope;
   push @parts, $masked ? _masked_filter("$filter") : "$filter"
     if defined $filter;
   return join ' ', @parts;
 }
 
 # RDNs are separated by unescaped commas, their attributes by plus signs
-sub _masked_dn ($dn) {
+sub _masked_dn($dn) {
   return join ',', map { _masked_rdn($_) } split /(?<!\\),/, $dn;
 }
 
-sub _masked_rdn ($rdn) {
+sub _masked_rdn($rdn) {
   return join '+', map { _masked_attribute($_) } split /(?<!\\)\+/, $rdn;
 }
 
-sub _masked_attribute ($attribute) {
+sub _masked_attribute($attribute) {
   my ($type) = $attribute =~ /\A\s*([^=]+?)\s*=/;
-  return defined $type && !$STRUCTURAL{ lc $type } ? "$type=*" : $attribute;
+  return defined $type && !$STRUCTURAL{lc $type} ? "$type=*" : $attribute;
 }
 
 # Values are escaped (\29 or \) for a parenthesis): what is between an
 # operator and the closing parenthesis is the value. Presence (=*) stays.
 # Net::LDAP takes filters without the outer parentheses as well. What does
 # not parse that way is masked as a whole.
-sub _masked_filter ($filter) {
+sub _masked_filter($filter) {
   $filter = "($filter)" if $filter !~ /\A\s*\(/;
   my $masked = $filter =~ s{
     \( ([^()=~<>]+?) (~=|>=|<=|=) ((?:\\.|[^()\\])*) \)

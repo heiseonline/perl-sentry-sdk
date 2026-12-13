@@ -11,7 +11,7 @@ my $script = '.github/ci/release-notes';
 plan skip_all => 'release tooling is checked in a git checkout only'
   unless -e $script;
 
-sub notes (@args) {
+sub notes(@args) {
   my ($fh, $changes) = tempfile;
   print {$fh} <<'CHANGES';
 Revision history for Perl extension Sentry-SDK
@@ -37,8 +37,11 @@ Revision history for Perl extension Sentry-SDK
   - Improved test stability (#29)
 CHANGES
   close $fh;
-  open my $notes, "-|", $^X, $script, @args, $changes or die $!;
-  my $output = do { local $/; <$notes> };
+  open my $notes, '-|', $^X, $script, @args, $changes or die $!;
+  my $output = do {
+    local $/;
+    <$notes>;
+  };
   close $notes;
   return ($output, $? >> 8);
 }
@@ -60,9 +63,10 @@ Upgrading: read https://example.com/MIGRATION.md
   Wrappers get ($integration, $orig, `@args`), not `system { $p } @args`.
 MARKDOWN
 
-is_deeply [notes('1.3.9')], ["- Improved test stability (#29)\n", 0],
+is_deeply [notes('1.3.9')],
+  ["- Improved test stability (#29)\n", 0],
   'keeps references to issues';
-is_deeply [notes('2.0.0')],            ['', 1], 'fails for a missing version';
+is_deeply [notes('2.0.0')], ['', 1], 'fails for a missing version';
 is_deeply [notes('--trial', '1.3.9')], ['', 1], 'tells a release is no trial';
 
 done_testing;

@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Internal::Base;
 
-use B            ();
+use B ();
 use Scalar::Util qw(dualvar);
 use Test::More;
 use Sentry::Internal::JSON qw(decode_json encode_json false true);
@@ -45,7 +45,7 @@ my $payload = {
 };
 PERL
 
-sub encode_in_child ($hide) {
+sub encode_in_child($hide) {
   my $code = <<"PERL";
 unshift \@INC, sub { die "hidden\\n" if \$_[1] eq 'Cpanel/JSON/XS.pm' } if $hide;
 require Sentry::Internal::JSON;
@@ -53,35 +53,34 @@ $Payload
 binmode STDOUT;
 print Sentry::Internal::JSON::encode_json(\$payload);
 PERL
-  open my $child, '-|', $^X, (map {"-I$_"} @INC), '-e', $code
-    or die "Cannot run perl: $!";
+  open my $child, '-|', $^X, (map { "-I$_" } @INC), '-e', $code or
+    die "Cannot run perl: $!";
   local $/;
   return scalar <$child>;
 }
 
 subtest 'encoding does not depend on Cpanel::JSON::XS' => sub {
-  my $expected
-    = '{"booleans":[true,false,true,false,true,false],"cycle":[null],'
-    . '"glob":"*main::STDERR","infinite":["Inf","-Inf"],'
-    . qq{"invalid":{"\xef\xbf\xbd":["a\xef\xbf\xbdb","\xef\xbf\xbd","\xef\xbf\xbd"]},}
-    . '"nested":{"a":{},"b":[{}]},'
-    . '"numbers":[1,-2,0.5,1700000000.12346,42],"object":"abc",'
-    . '"objects":["named","failing","1.2.3"],'
-    . qq{"strings":["42","caf\xc3\xa9","\xf0\x9f\x98\x80","a\\n\\"b\\"/","12"],}
-    . '"undefined":null}';
+  my $expected =
+    '{"booleans":[true,false,true,false,true,false],"cycle":[null],' .
+    '"glob":"*main::STDERR","infinite":["Inf","-Inf"],' .
+    qq{"invalid":{"\xef\xbf\xbd":["a\xef\xbf\xbdb","\xef\xbf\xbd","\xef\xbf\xbd"]},} .
+    '"nested":{"a":{},"b":[{}]},' .
+    '"numbers":[1,-2,0.5,1700000000.12346,42],"object":"abc",' .
+    '"objects":["named","failing","1.2.3"],' .
+    qq{"strings":["42","caf\xc3\xa9","\xf0\x9f\x98\x80","a\\n\\"b\\"/","12"],} .
+    '"undefined":null}';
 
   is encode_in_child(1), $expected, 'JSON::PP';
   is encode_in_child(0), $expected, 'with Cpanel::JSON::XS if installed';
 };
 
 subtest 'other references become strings' => sub {
-  like encode_json([sub { }, \*STDOUT, \\1]),
+  like encode_json([sub {}, \*STDOUT, \\1]),
     qr/\A\["CODE\(0x\w+\)","GLOB\(0x\w+\)","REF\(0x\w+\)"\]\z/;
 };
 
 subtest 'objects whose stringification dies' => sub {
   {
-
     package My::Unprintable;
     use overload '""' => sub { die "no string\n" }, fallback => 1;
   }
@@ -98,7 +97,7 @@ subtest 'data nested too deep becomes null' => sub {
 };
 
 subtest 'NaN becomes a string' => sub {
-  my $nan = 9**9**9 - 9**9**9;
+  my $nan = 9 ** 9 ** 9 - 9 ** 9 ** 9;
   is encode_json([$nan]), qq{["$nan"]};
 };
 
@@ -110,11 +109,11 @@ subtest 'dualvars are what the codec makes of them' => sub {
 # see the same scalars, and the caller's data must stay as it was
 subtest 'the data encoded stays as it was' => sub {
   my $numeric_string = '12';
-  my $bytes          = "Gr\xc3\xb6\xc3\x9fe";
-  my $object         = bless {}, 'My::Untouched';
-  my $data           = {
-    plain  => { list => [$numeric_string, 1, undef], name => 'x' },
-    bytes  => [$bytes],
+  my $bytes = "Gr\xc3\xb6\xc3\x9fe";
+  my $object = bless {}, 'My::Untouched';
+  my $data = {
+    plain => { list => [$numeric_string, 1, undef], name => 'x' },
+    bytes => [$bytes],
     object => $object,
     shared => [],
   };
@@ -122,14 +121,15 @@ subtest 'the data encoded stays as it was' => sub {
   my $before = B::svref_2object(\$data->{plain}{list}[0])->FLAGS;
 
   is encode_json($data),
-      qq({"again":[],"bytes":["Gr\xc3\xb6\xc3\x9fe"],"object":")
-    . "$object"
-    . '","plain":{"list":["12",1,null],"name":"x"},"shared":[]}';
-  is_deeply [
-    B::svref_2object(\$data->{plain}{list}[0])->FLAGS,
-    utf8::is_utf8($data->{bytes}[0]),
-    $data->{bytes}[0],
-    $data->{object},
+    qq({"again":[],"bytes":["Gr\xc3\xb6\xc3\x9fe"],"object":") .
+      "$object" .
+      '","plain":{"list":["12",1,null],"name":"x"},"shared":[]}';
+  is_deeply
+    [
+      B::svref_2object(\$data->{plain}{list}[0])->FLAGS,
+      utf8::is_utf8($data->{bytes}[0]),
+      $data->{bytes}[0],
+      $data->{object},
     ],
     [$before, !!0, $bytes, $object];
 };
@@ -137,11 +137,13 @@ subtest 'the data encoded stays as it was' => sub {
 subtest 'tied containers are read once, by the SDK' => sub {
   require Tie::Hash;
   {
-
     package My::CountingHash;
     use parent -norequire, 'Tie::StdHash';
     our $Reads = 0;
-    sub FETCH ($self, $key) { $Reads++; return $self->{$key} }
+    sub FETCH($self, $key) {
+      $Reads++;
+      return $self->{$key};
+    }
   }
   tie my %tied, 'My::CountingHash';
   %tied = (a => 1);
@@ -151,8 +153,9 @@ subtest 'tied containers are read once, by the SDK' => sub {
 };
 
 subtest 'decoding' => sub {
-  is_deeply decode_json('{"a":[true,false,null,1,"é"]}'),
-    { a => [true, false, undef, 1, "\x{e9}"] };
+  is_deeply decode_json('{"a":[true,false,null,1,"é"]}'), {
+    a => [true, false, undef, 1, "\x{e9}"],
+  };
   is ref decode_json('true'), ref true, 'booleans of either decoder';
 };
 
@@ -165,17 +168,21 @@ subtest 'booleans' => sub {
 # "use utf8" are UTF-8 more often than Latin-1
 subtest 'UTF-8 bytes are decoded, other bytes are Latin-1' => sub {
   my $bytes = "Gr\xc3\xb6\xc3\x9fe";
-  my $data  = {
-    $bytes    => [$bytes, "caf\xe9", "Gr\x{f6}\x{df}e", 'plain', 42],
+  my $data = {
+    $bytes => [$bytes, "caf\xe9", "Gr\x{f6}\x{df}e", 'plain', 42],
     "caf\xe9" => "\xe2\x82\xac \xff",
   };
 
-  is_deeply decode_json(encode_json($data)),
-    {
-      "Gr\x{f6}\x{df}e" =>
-      ["Gr\x{f6}\x{df}e", "caf\x{e9}", "Gr\x{f6}\x{df}e", 'plain', 42],
-      "caf\x{e9}" => "\x{e2}\x{82}\x{ac} \x{ff}",
-    };
+  is_deeply decode_json(encode_json($data)), {
+    "Gr\x{f6}\x{df}e" => [
+      "Gr\x{f6}\x{df}e",
+      "caf\x{e9}",
+      "Gr\x{f6}\x{df}e",
+      'plain',
+      42,
+    ],
+    "caf\x{e9}" => "\x{e2}\x{82}\x{ac} \x{ff}",
+  };
 };
 
 done_testing;

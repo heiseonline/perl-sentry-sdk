@@ -9,23 +9,23 @@ use Sentry::Internal::Process ();
 
 my $transport;
 
-sub init (%options) {
+sub init(%options) {
   $transport = Sentry::Transport::Memory->new;
   Sentry::SDK->init({ transport => $transport, %options });
   return;
 }
 
 # The modules of the event captured with %event
-sub modules_sent (%event) {
+sub modules_sent(%event) {
   Sentry::SDK->capture_event({ message => 'oops', %event });
   return $transport->events->[-1]{modules};
 }
 
 # A module as loaded by require
-sub load ($module, $version) {
+sub load($module, $version) {
   my $file = ($module =~ s{::}{/}gr) . '.pm';
   $INC{$file} = __FILE__;
-  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
   ${"${module}::VERSION"} = $version if defined $version;
   return;
 }
@@ -34,20 +34,19 @@ sub load ($module, $version) {
 describe 'Sentry::Integration::Modules' => sub {
   before each => sub { init() };
 
-  after each => sub {
-    Sentry::Internal::Process->reset_for_tests;
-  };
+  after each => sub { Sentry::Internal::Process->reset_for_tests };
 
   it 'sends the modules loaded with their versions' => sub {
-    load('Local::Versioned',   '1.2');
+    load('Local::Versioned', '1.2');
     load('Local::Unversioned', undef);
     my $modules = modules_sent();
 
-    is_deeply [
-      $modules->{'Local::Versioned'},
-      exists $modules->{'Local::Unversioned'},
-      $modules->{'Sentry::SDK'},
-      $modules->{'Test::More'},
+    is_deeply
+      [
+        $modules->{'Local::Versioned'},
+        exists $modules->{'Local::Unversioned'},
+        $modules->{'Sentry::SDK'},
+        $modules->{'Test::More'},
       ],
       ['1.2', !!0, "$Sentry::SDK::VERSION", "$Test::More::VERSION"];
   };
@@ -56,8 +55,8 @@ describe 'Sentry::Integration::Modules' => sub {
     my $before = modules_sent();
     load('Local::Later', 'v1.2.3');
 
-    is_deeply [exists $before->{'Local::Later'},
-      modules_sent()->{'Local::Later'}],
+    is_deeply
+      [exists $before->{'Local::Later'}, modules_sent()->{'Local::Later'}],
       [!!0, 'v1.2.3'];
   };
 
@@ -67,9 +66,10 @@ describe 'Sentry::Integration::Modules' => sub {
     my $before = modules_sent();
     $Local::Compiling::VERSION = '0.5';
 
-    is_deeply [
-      exists $before->{'Local::Compiling'},
-      modules_sent()->{'Local::Compiling'}
+    is_deeply
+      [
+        exists $before->{'Local::Compiling'},
+        modules_sent()->{'Local::Compiling'},
       ],
       [!!0, '0.5'];
   };
@@ -84,12 +84,14 @@ describe 'Sentry::Integration::Modules' => sub {
   it 'leaves the modules an event has as they are' => sub {
     load('Local::Given', '2.0');
 
-    is_deeply [
-      map {
-        modules_sent(modules => { 'Local::Given' => '1.0', Extra => 'x' })
-          ->{$_}
-      } 'Local::Given',
-      'Extra'
+    is_deeply
+      [
+        map {
+          modules_sent(modules => {
+            'Local::Given' => '1.0',
+            Extra => 'x',
+          })->{$_}
+        } 'Local::Given', 'Extra',
       ],
       ['1.0', 'x'];
   };

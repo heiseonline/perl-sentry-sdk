@@ -1,50 +1,51 @@
 package Sentry::Integration::Elasticsearch;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                   qw(blessed);
+use Scalar::Util qw(blessed);
 use Sentry::Internal::Parameterize qw(parameterize_segment);
 
 # Its wrappers sit between the application and Elasticsearch: croak of the
 # client reports the application's line, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-sub origin ($self) {'auto.db.elasticsearch'}
+sub origin($self) {
+  'auto.db.elasticsearch';
+}
 
-sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
+sub instrumentation_class($class) {
+  'Sentry::Instrumentation::Db';
+}
 
 # The connection classes of Search::Elasticsearch: each request to a node,
 # also each retry on another node, passes their perform_request
-use constant _CONNECTIONS => map {"Search::Elasticsearch::Cxn::$_"}
-  qw(HTTPTiny LWP NetCurl Hijk);
+use constant _CONNECTIONS => map { "Search::Elasticsearch::Cxn::$_" } qw(
+  HTTPTiny LWP NetCurl Hijk
+);
 
-sub install ($self) {
+sub install($self) {
   for my $class (_CONNECTIONS) {
-    $self->patch(
-      $class, $class,
-      'perform_request',
-      {
-        before  => \&_start,
-        after   => \&_record,
-        finally => sub ($integration, $context, $state, $outcome) {
-          $state->{db}->end_span($state->{span}, $outcome);
-        },
-      }
-    );
+    $self->patch($class, $class, 'perform_request', {
+      before => \&_start,
+      after => \&_record,
+      finally => sub ($integration, $context, $state, $outcome) {
+        $state->{db}->end_span($state->{span}, $outcome);
+      },
+    });
   }
   return;
 }
 
-sub _start ($self, $context, $cxn, $params, @) {
-  my $db      = $self->instrumentation($context);
+sub _start($self, $context, $cxn, $params, @) {
+  my $db = $self->instrumentation($context);
   my $request = $self->_describe($db, $cxn, $params);
   return { db => $db, request => $request, span => $db->start_span($request) };
 }
 
-sub _record ($self, $context, $state, $outcome) {
+sub _record($self, $context, $state, $outcome) {
   my ($db, $span, $request) = $state->@{qw(db span request)};
 
   # Status codes of failed requests are only in the error
-  my $error  = $outcome->error;
+  my $error = $outcome->error;
   my $status = $outcome->value;
   $status = $error->{vars}{status_code}
     if blessed $error && ref $error->{vars} eq 'HASH';
@@ -52,25 +53,22 @@ sub _record ($self, $context, $state, $outcome) {
     if $span && defined $status && $status =~ /\A\d+\z/;
   $db->add_query_source($span);
   $db->add_breadcrumb({
-    type     => 'query',
+    type => 'query',
     category => 'elasticsearch',
-    message  => $request->{description},
-    data     => { $request->{data}->%* },
-  })
-    if $self->breadcrumbs;
+    message => $request->{description},
+    data => { $request->{data}->%* },
+  }) if $self->breadcrumbs;
   return;
 }
 
 # APIs whose next segment is a document id, which may be anything (a user
 # name, a mail address)
-my %BEFORE_ID
-  = map { ($_ => 1) } qw(_create _doc _explain _source _termvectors _update);
+my %BEFORE_ID =
+  map { ($_ => 1) } qw(_create _doc _explain _source _termvectors _update);
 
-sub _without_ids (@path) {
+sub _without_ids(@path) {
   return map {
-    $_ > 0 && $BEFORE_ID{ $path[$_ - 1] }
-      ? '*'
-      : parameterize_segment($path[$_])
+    $_ > 0 && $BEFORE_ID{$path[$_ - 1]} ? '*' : parameterize_segment($path[$_])
   } 0 .. $#path;
 }
 
@@ -79,28 +77,28 @@ sub _without_ids (@path) {
 # and path segments that look like ids become "*", as server-side
 # scrubbing does not read names; with send_default_pii, url.path keeps
 # them.
-sub _describe ($self, $db, $cxn, $params) {
+sub _describe($self, $db, $cxn, $params) {
   my $method = uc($params->{method} // 'GET');
-  my $path   = $params->{path} // '';
-  my @path   = grep {length} split m{/}, $path;
+  my $path = $params->{path} // '';
+  my @path = grep { length } split m{/}, $path;
   my @masked = _without_ids(@path);
-  my $pii    = $db->context->options->send_default_pii;
+  my $pii = $db->context->options->send_default_pii;
   @path = @masked if !$pii;
 
-  my ($operation) = map {s/\A_//r} grep {/\A_\w/} @path;
+  my ($operation) = map { s/\A_//r } grep { /\A_\w/ } @path;
   my $index = @path && $path[0] !~ /\A_/ ? $path[0] : undef;
   my ($host, $port) = map { $cxn->can($_) ? $cxn->$_ : undef } qw(host port);
 
   return {
-    op          => 'db',
+    op => 'db',
     description => "$method /" . join('/', @masked),
-    data        => {
+    data => {
       $db->span_data(
-        system     => 'elasticsearch',
-        operation  => $operation,
+        system => 'elasticsearch',
+        operation => $operation,
         collection => $index,
-        address    => $host,
-        port       => $port,
+        address => $host,
+        port => $port,
       )->%*,
       'http.request.method' => $method,
       $pii ? ('url.path' => $path) : (),

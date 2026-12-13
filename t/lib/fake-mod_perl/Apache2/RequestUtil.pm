@@ -6,9 +6,12 @@ use Sentry::Internal::Base;
 # The request being served, with PerlOptions +GlobalRequest
 our $Request;
 
-sub request ($class) {
-  return $Request // die "Global \$r object is not available. Set:\n"
-    . "\tPerlOptions +GlobalRequest\nin httpd.conf\n";
+sub request($class) {
+  return (
+    $Request //
+    die "Global \$r object is not available. Set:\n" .
+      "\tPerlOptions +GlobalRequest\nin httpd.conf\n"
+  );
 }
 
 1;

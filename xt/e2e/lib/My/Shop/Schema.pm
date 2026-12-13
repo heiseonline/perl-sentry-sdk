@@ -10,7 +10,9 @@ __PACKAGE__->load_namespaces;
 
 sub connect_shop {
   my ($class) = @_;
-  return $class->connect('dbi:mysql:database=shop;host=mysql', 'shop', 'shop', { RaiseError => 1 });
+  return $class->connect('dbi:mysql:database=shop;host=mysql', 'shop', 'shop', {
+    RaiseError => 1,
+  });
 }
 
 1;

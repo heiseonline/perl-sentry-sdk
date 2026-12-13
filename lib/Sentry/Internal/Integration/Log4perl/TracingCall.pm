@@ -6,31 +6,33 @@ use Sentry::Instrumentation qw(guarded);
 # The lines of a message and its stack trace that one call of logconfess
 # and its kin logs, as messages of its logger's category and level
 
-sub new ($class, $on_message, $category, $level) {
+sub new($class, $on_message, $category, $level) {
   return bless {
     on_message => $on_message,
-    category   => $category,
-    level      => $level,
-    lines      => [],
-    open       => 1,
+    category => $category,
+    level => $level,
+    lines => [],
+    open => 1,
   }, $class;
 }
 
 # Whether the message is a line of the call's
-sub take ($self, $category, $level, $parts) {
+sub take($self, $category, $level, $parts) {
   return 0
-    if !$self->{open}
-    || $category ne $self->{category}
-    || $level ne $self->{level};
+    if !$self->{open} ||
+      $category ne $self->{category} ||
+      $level ne $self->{level};
 
   push $self->{lines}->@*,
-    join($Log::Log4perl::JOIN_MSG_ARRAY_CHAR // '', map { $_ // '' } $parts->@*)
-    =~ s/\n+\z//r;
+    join(
+      $Log::Log4perl::JOIN_MSG_ARRAY_CHAR // '',
+      map { $_ // '' } $parts->@*,
+    ) =~ s/\n+\z//r;
   return 1;
 }
 
 # Records the lines taken and takes no more
-sub close ($self) {
+sub close($self) {
   return if !$self->{open};
   $self->{open} = 0;
 
@@ -38,7 +40,7 @@ sub close ($self) {
   # as given
   my ($lines, @message) = ($self->{lines});
   push @message, shift $lines->@* while $lines->@* && $lines->[0] !~ /\A\t/;
-  my @stack = map {s/\A\t//r} $lines->@*;
+  my @stack = map { s/\A\t//r } $lines->@*;
   return if !@message && !@stack;
 
   # Sentry::Integration::Logging's record keeps $! and $?
@@ -46,13 +48,13 @@ sub close ($self) {
     $self->{on_message}->(
       $self->@{qw(category level)},
       [join "\n", @message],
-      @stack ? \@stack : undef
+      @stack ? \@stack : undef,
     );
   });
   return;
 }
 
-sub DESTROY ($self) {
+sub DESTROY($self) {
   $self->close if ${^GLOBAL_PHASE} ne 'DESTRUCT';
   return;
 }

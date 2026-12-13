@@ -1,62 +1,62 @@
 package Sentry::Transport;
 use Sentry::Internal::Base -base;
 
-use Sentry::Internal::DataCategory             ();
-use Sentry::Internal::Logger                   qw(logger);
-use Sentry::Internal::Process                  ();
+use Sentry::Internal::DataCategory ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Process ();
 use Sentry::Internal::Transport::ClientReports ();
 
 # The discards of this transport; transports sharing state with others of
 # the process override it
 has client_reports => (
-  is      => 'rw',
-  default => sub { Sentry::Internal::Transport::ClientReports->new }
+  is => 'rw',
+  default => sub { Sentry::Internal::Transport::ClientReports->new },
 );
 
-sub from_options ($class, $options) {
+sub from_options($class, $options) {
   return $class->new;
 }
 
 # Every transport implements it: init refuses one that does not
-sub send_envelope ($self, $envelope) {
+sub send_envelope($self, $envelope) {
   die ref($self) . " does not implement send_envelope\n";
 }
 
 # Several envelopes at once, e.g. those held back until a request ended
-sub send_envelopes ($self, @envelopes) {
+sub send_envelopes($self, @envelopes) {
   $self->send_envelope($_) for @envelopes;
   return;
 }
 
-sub flush ($self, $timeout = undef) {
+sub flush($self, $timeout = undef) {
   return 1;
 }
 
 # What $code sends ends within $timeout seconds; a transport that sends
 # right away has nothing to hold back
-sub sending_by ($self, $timeout, $code) {
+sub sending_by($self, $timeout, $code) {
   return $code->();
 }
 
 # Seconds the request of one envelope may take, if the transport knows
-sub request_timeout ($self) {
+sub request_timeout($self) {
   return undef;
 }
 
 # Closes what it keeps open for the next envelope, e.g. before a server
 # forks its workers
-sub disconnect ($self) {
+sub disconnect($self) {
   return;
 }
 
 # Whether it counts the sessions items it gets and sends them in its own
 # time, so that the client hands them over at once
-sub aggregates_sessions ($self) {
+sub aggregates_sessions($self) {
   return !!0;
 }
 
 # For backpressure handling (see Sentry::Internal::Client::Backpressure)
-sub is_healthy ($self) {
+sub is_healthy($self) {
   return !!1;
 }
 
@@ -68,10 +68,10 @@ sub is_healthy ($self) {
   Sentry::Internal::Process->register_test_reset(
     Sentry::Internal::Process::RESET_WARNINGS,
     'Sentry::Transport: unknown data categories warned about',
-    sub { %warned = () }
+    sub { %warned = () },
   );
 
-  sub record_lost_event ($self, $reason, $category, $quantity = 1) {
+  sub record_lost_event($self, $reason, $category, $quantity = 1) {
     my $known = Sentry::Internal::DataCategory->parse($category);
     if (!$known) {
       $category //= 'undef';
@@ -84,12 +84,12 @@ sub is_healthy ($self) {
   }
 }
 
-sub record_lost_item ($self, $reason, $item) {
+sub record_lost_item($self, $reason, $item) {
   $self->client_reports->record_item($reason, $item);
   return;
 }
 
-sub record_lost_envelope ($self, $reason, $envelope) {
+sub record_lost_envelope($self, $reason, $envelope) {
   $self->client_reports->record_envelope($reason, $envelope);
   return;
 }

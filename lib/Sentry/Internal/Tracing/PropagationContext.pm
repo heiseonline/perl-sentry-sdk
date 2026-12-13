@@ -1,30 +1,32 @@
 package Sentry::Internal::Tracing::PropagationContext;
 use Sentry::Internal::Base -base;
 
-use Exporter                                    qw(import);
-use Sentry::Internal::Id::Span                  ();
-use Sentry::Internal::Id::Trace                 ();
-use Sentry::Internal::Random                    qw(random);
-use Sentry::Internal::Text                      qw(truncate);
-use Sentry::Result                              ();
-use Sentry::Internal::Tracing::Baggage          qw(sentry_entries);
-use Sentry::Internal::Tracing::SamplingCause    ();
+use Exporter qw(import);
+use Sentry::Internal::Id::Span ();
+use Sentry::Internal::Id::Trace ();
+use Sentry::Internal::Random qw(random);
+use Sentry::Internal::Text qw(truncate);
+use Sentry::Result ();
+use Sentry::Internal::Tracing::Baggage qw(sentry_entries);
+use Sentry::Internal::Tracing::SamplingCause ();
 use Sentry::Internal::Tracing::SamplingDecision ();
-use Sentry::Internal::Tracing::SamplingMethod   ();
-use Sentry::Internal::Value                     qw(is_fraction);
+use Sentry::Internal::Tracing::SamplingMethod ();
+use Sentry::Internal::Value qw(is_fraction);
 
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
 
 # The trace of a unit of work (e.g. a request): errors without span are
 # linked by it, root spans continuing it join it, outgoing requests
 # propagate it.
-has trace_id =>
-  (is => 'lazy', default => sub { Sentry::Internal::Id::Trace->generate });
+has trace_id => (is => 'lazy', default => sub {
+  Sentry::Internal::Id::Trace->generate;
+});
 
 # Stands for the unit of work where no span does. Sentry copes with
 # parents it never gets.
-has span_id =>
-  (is => 'lazy', default => sub { Sentry::Internal::Id::Span->generate });
+has span_id => (is => 'lazy', default => sub {
+  Sentry::Internal::Id::Span->generate;
+});
 
 # Of the incoming trace: the caller's span, its sampling decision and the
 # rate it was sampled with (of its dynamic sampling context)
@@ -50,17 +52,17 @@ use constant _MAX_HEADER_DETAIL => 100;
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
 use constant {
   SENTRY_TRACE_HEADER => 'sentry-trace',
-  BAGGAGE_HEADER      => 'baggage',
-  TRACEPARENT_HEADER  => 'traceparent',
+  BAGGAGE_HEADER => 'baggage',
+  TRACEPARENT_HEADER => 'traceparent',
 };
 
 our @EXPORT_OK = qw(BAGGAGE_HEADER SENTRY_TRACE_HEADER TRACEPARENT_HEADER);
 
 # Why an incoming trace is not continued
 use constant {
-  NO_HEADER      => 'no ' . SENTRY_TRACE_HEADER . ' header',
+  NO_HEADER => 'no ' . SENTRY_TRACE_HEADER . ' header',
   INVALID_HEADER => 'invalid ' . SENTRY_TRACE_HEADER . ' header',
-  FOREIGN_ORG    => 'trace of another organization',
+  FOREIGN_ORG => 'trace of another organization',
 };
 
 # traceid-spanid[-sampled]; the ids are checked by their classes
@@ -71,57 +73,59 @@ use constant _SENTRY_TRACE => qr/\A\s*(\w+)-(\w+)(?:-([01]))?\s*\z/a;
 # sentry-trace, or one of another organization. %args: sentry_trace,
 # baggage, org_id (of this SDK), strict (strict_trace_continuation),
 # trust_sampling (trust_incoming_sampling, default true).
-sub from_incoming ($class, %args) {
+sub from_incoming($class, %args) {
   my $header = $args{sentry_trace};
   return Sentry::Result->fail(NO_HEADER) if !defined $header || $header eq '';
   my ($trace_id, $parent_span_id, $sampled) = $header =~ _SENTRY_TRACE;
-  $trace_id       = Sentry::Internal::Id::Trace->parse($trace_id);
+  $trace_id = Sentry::Internal::Id::Trace->parse($trace_id);
   $parent_span_id = Sentry::Internal::Id::Span->parse($parent_span_id);
-  return Sentry::Result->fail(INVALID_HEADER,
-    truncate($header, _MAX_HEADER_DETAIL))
-    if !$trace_id || !$parent_span_id;
+  return Sentry::Result->fail(
+    INVALID_HEADER,
+    truncate($header, _MAX_HEADER_DETAIL),
+  ) if !$trace_id || !$parent_span_id;
 
   # Baggage of another trace says nothing about this one
   my $baggage = sentry_entries($args{baggage});
   $baggage = {} if lc($baggage->{trace_id} // $trace_id) ne $trace_id;
 
   my ($incoming_org, $own_org) = ($baggage->{org_id}, $args{org_id});
-  return Sentry::Result->fail(FOREIGN_ORG,
-        'org_id '
-      . ($incoming_org // 'unknown')
-      . ', own '
-      . ($own_org // 'unknown'))
-    if !_continues_org($incoming_org, $own_org, $args{strict});
+  return Sentry::Result->fail(
+    FOREIGN_ORG,
+    'org_id ' .
+      ($incoming_org // 'unknown') .
+      ', own ' .
+      ($own_org // 'unknown'),
+  ) if !_continues_org($incoming_org, $own_org, $args{strict});
 
   # The caller's decision, sample_rand and dynamic sampling context are
   # all the sampling it would decide: this service becomes the head of it
   return Sentry::Result->ok(
-    $class->new(trace_id => $trace_id, parent_span_id => $parent_span_id))
-    if !($args{trust_sampling} // 1);
+    $class->new(trace_id => $trace_id, parent_span_id => $parent_span_id),
+  ) if !($args{trust_sampling} // 1);
 
   my $self = $class->new(
-    trace_id           => $trace_id,
-    parent_span_id     => $parent_span_id,
-    parent_sampled     => defined $sampled ? 0+ $sampled : undef,
+    trace_id => $trace_id,
+    parent_span_id => $parent_span_id,
+    parent_sampled => defined $sampled ? 0 + $sampled : undef,
     parent_sample_rate => is_fraction($baggage->{sample_rate})
-    ? 0+ $baggage->{sample_rate}
-    : undef,
+      ? 0 + $baggage->{sample_rate}
+      : undef,
   );
   my $incoming_rand = _valid_sample_rand($baggage->{sample_rand});
-  $self->sample_rand($incoming_rand
-      // _consistent_sample_rand($baggage->{sample_rate}, $self->parent_sampled)
+  $self->sample_rand(
+    $incoming_rand //
+      _consistent_sample_rand($baggage->{sample_rate}, $self->parent_sampled),
   );
 
   # The head of the trace made the dynamic sampling context; it is passed
   # on as it is. Heads of older SDKs leave out sample_rand.
   $self->_dynamic_sampling_context({
     $baggage->%*,
-    trace_id    => $trace_id->to_string,
+    trace_id => $trace_id->to_string,
     sample_rand => defined $incoming_rand
-    ? $baggage->{sample_rand}
-    : _format_sample_rand($self->sample_rand)
-  })
-    if _is_complete_dsc($baggage);
+      ? $baggage->{sample_rand}
+      : _format_sample_rand($self->sample_rand),
+  }) if _is_complete_dsc($baggage);
   return Sentry::Result->ok($self);
 }
 
@@ -129,10 +133,11 @@ sub from_incoming ($class, %args) {
 # public_key (its ProjectKey: 32 ASCII characters): sentry- baggage
 # lacking either (e.g. a proxy's) is none, and the trace gets its own as
 # if it came without. A trace_id of the baggage is that of the trace.
-sub _is_complete_dsc ($baggage) {
-  return
-    defined $baggage->{trace_id}
-    && ($baggage->{public_key} // '') =~ /\A[[:ascii:]]{32}\z/;
+sub _is_complete_dsc($baggage) {
+  return (
+    defined $baggage->{trace_id} &&
+    ($baggage->{public_key} // '') =~ /\A[[:ascii:]]{32}\z/
+  );
 }
 
 # The context continuing the trace of incoming headers, or why not: like
@@ -140,8 +145,7 @@ sub _is_complete_dsc ($baggage) {
 # and may be given as CGI variables (HTTP_BAGGAGE); other variables of a
 # CGI environment (e.g. SENTRY_TRACE) are no headers. A trace has one
 # parent, but baggage may be split into several headers.
-sub from_headers ($class, $headers, %args) {
-
+sub from_headers($class, $headers, %args) {
   # Names differing in case only (or CGI's and HTTP's) give one list, in
   # the order of the names: never a choice by hash order
   my %incoming;
@@ -151,31 +155,31 @@ sub from_headers ($class, $headers, %args) {
     next if $normalized ne SENTRY_TRACE_HEADER && $normalized ne BAGGAGE_HEADER;
     my $value = $headers->{$name};
     push $incoming{$normalized}->@*,
-      grep {defined} ref $value eq 'ARRAY' ? $value->@* : $value;
+      grep { defined } ref $value eq 'ARRAY' ? $value->@* : $value;
   }
-  my $baggage = $incoming{ +BAGGAGE_HEADER };
+  my $baggage = $incoming{+BAGGAGE_HEADER};
 
   return $class->from_incoming(
     %args,
-    sentry_trace => ($incoming{ +SENTRY_TRACE_HEADER } // [])->[0],
-    baggage      => $baggage && $baggage->@* ? join(',', $baggage->@*) : undef,
+    sentry_trace => ($incoming{+SENTRY_TRACE_HEADER} // [])->[0],
+    baggage => $baggage && $baggage->@* ? join(',', $baggage->@*) : undef,
   );
 }
 
 # Traces of other organizations are not continued; with strict, neither
 # are those whose organization is unknown on one side
-sub _continues_org ($incoming, $own, $strict) {
+sub _continues_org($incoming, $own, $strict) {
   return !$strict if defined $incoming xor defined $own;
   return !defined $incoming || $incoming eq $own;
 }
 
-sub _valid_sample_rand ($rand) {
-  return is_fraction($rand) && $rand < 1 ? 0+ $rand : undef;
+sub _valid_sample_rand($rand) {
+  return is_fraction($rand) && $rand < 1 ? 0 + $rand : undef;
 }
 
 # Without an incoming sample_rand, one that the incoming decision would
 # have been made with
-sub _consistent_sample_rand ($rate, $sampled) {
+sub _consistent_sample_rand($rate, $sampled) {
   return _sample_rand(0, 1) if !defined $sampled || !is_fraction($rate);
   return $sampled ? _sample_rand(0, $rate) : _sample_rand($rate, 1);
 }
@@ -183,42 +187,40 @@ sub _consistent_sample_rand ($rate, $sampled) {
 # Six decimal places, in [$low, $high) and below 1. An interval narrower
 # than a step (e.g. a negative decision at rate 1) gets its closest value.
 # Spec: foundations/trace-propagation/#propagated-random-value
-sub _sample_rand ($low, $high) {
-  my $step   = 1 / _SAMPLE_RAND_PRECISION;
+sub _sample_rand($low, $high) {
+  my $step = 1 / _SAMPLE_RAND_PRECISION;
   my $scaled = $low + random() * ($high - $low);
-  my $rand   = int($scaled * _SAMPLE_RAND_PRECISION) / _SAMPLE_RAND_PRECISION;
+  my $rand = int($scaled * _SAMPLE_RAND_PRECISION) / _SAMPLE_RAND_PRECISION;
   $rand += $step if $rand < $low;
   $rand -= $step while $rand >= $high && $rand - $step >= $low;
   return $rand < 1 ? $rand : 1 - $step;
 }
 
-sub _format_sample_rand ($rand) {
+sub _format_sample_rand($rand) {
   return sprintf '%.6f', $rand;
 }
 
 # The ids are made on first use: before a fork, so that the child has the
 # same ones
-sub fix_ids ($self) {
+sub fix_ids($self) {
   $self->$_ for qw(trace_id span_id sample_rand);
   return $self;
 }
 
 # Whether the trace came from elsewhere
-sub is_continued ($self) {
+sub is_continued($self) {
   return defined $self->parent_span_id;
 }
 
 # The trace context of events while no span is active or tracing is disabled. Ids as plain strings: events
 # are data for before_send and JSON encoders.
-sub get_trace_context ($self) {
+sub get_trace_context($self) {
   return {
     trace_id => $self->trace_id->to_string,
-    span_id  => $self->span_id->to_string,
-    (
-      $self->is_continued
+    span_id => $self->span_id->to_string,
+    ($self->is_continued
       ? (parent_span_id => $self->parent_span_id->to_string)
-      : ()
-    ),
+      : ()),
   };
 }
 
@@ -230,21 +232,23 @@ sub get_trace_context ($self) {
 # Asked anew each time: a client initialized later with another rate
 # decides from then on, though a dynamic sampling context frozen before
 # keeps what it said.
-sub outgoing_sampled ($self, $core) {
+sub outgoing_sampled($self, $core) {
   my $sampled = $self->parent_sampled;
   return $sampled if defined $sampled;
   my $options = $core->get_options;
   return !!0
-    if defined $options->traces_sample_rate
-    && $options->traces_sample_rate == 0
-    && !defined $options->traces_sampler;
+    if defined $options->traces_sample_rate &&
+      $options->traces_sample_rate == 0 &&
+      !defined $options->traces_sampler;
   return undef;
 }
 
 # The value of the sentry-trace header
-sub to_trace_parent ($self, $core) {
+sub to_trace_parent($self, $core) {
   my $sampled = $self->outgoing_sampled($core);
-  return join '-', $self->trace_id, $self->span_id,
+  return join '-',
+    $self->trace_id,
+    $self->span_id,
     defined $sampled ? ($sampled ? 1 : 0) : ();
 }
 
@@ -253,25 +257,28 @@ sub to_trace_parent ($self, $core) {
 # without dynamic sampling context goes into it as root spans inherit it
 # (and as it is passed on while tracing is disabled), see
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#incoming-trace-without-dsc
-sub dynamic_sampling_context ($self, $core) {
+sub dynamic_sampling_context($self, $core) {
   my $sampled = $self->outgoing_sampled($core);
-  return $self->freeze_dynamic_sampling_context($core,
-    sample_rate => $core->get_options->traces_sample_rate)
-    if !defined $sampled;
+  return $self->freeze_dynamic_sampling_context(
+    $core,
+    sample_rate => $core->get_options->traces_sample_rate,
+  ) if !defined $sampled;
 
   # Its own decision goes into a context frozen before (e.g. an incoming
   # one without decision), as a root span's would
   $self->adopt_sampling_decision(
     Sentry::Internal::Tracing::SamplingDecision->of(
-      $sampled, Sentry::Internal::Tracing::SamplingCause::TRACES_SAMPLE_RATE,
-      0,        Sentry::Internal::Tracing::SamplingMethod->Rate,
-    )
+      $sampled,
+      Sentry::Internal::Tracing::SamplingCause::TRACES_SAMPLE_RATE,
+      0,
+      Sentry::Internal::Tracing::SamplingMethod->Rate,
+    ),
   ) if !defined $self->parent_sampled;
   my ($rate, $decision) = $sampled ? (1, 'true') : (0, 'false');
   return $self->freeze_dynamic_sampling_context(
     $core,
     sample_rate => $rate,
-    sampled     => $decision
+    sampled => $decision,
   );
 }
 
@@ -281,26 +288,26 @@ sub dynamic_sampling_context ($self, $core) {
 # incoming one) gets the rate the root span was sampled with, so that
 # Sentry extrapolates this service's spans with it, and its decision:
 # sample_rand < sample_rate must tell sampled.
-sub adopt_sampling_decision ($self, $decision) {
+sub adopt_sampling_decision($self, $decision) {
   my $frozen = $self->_dynamic_sampling_context or return;
-  my $rate   = $decision->sample_rate;
+  my $rate = $decision->sample_rate;
   return
-    if !defined $rate
-    || $decision->sampling_method eq
-    Sentry::Internal::Tracing::SamplingMethod->Inheritance;
+    if !defined $rate ||
+      $decision->sampling_method eq
+        Sentry::Internal::Tracing::SamplingMethod->Inheritance;
   $frozen->{sample_rate} = "$rate";
-  $frozen->{sampled}     = $decision->sampled ? 'true' : 'false';
+  $frozen->{sampled} = $decision->sampled ? 'true' : 'false';
   return;
 }
 
 # Frozen once made: a trace has one dynamic sampling context. Made by the
 # client from the given values of the trace (e.g. its root span's
 # sampling decision) unless the trace came with one.
-sub freeze_dynamic_sampling_context ($self, $core, %trace) {
+sub freeze_dynamic_sampling_context($self, $core, %trace) {
   my $frozen = $self->_dynamic_sampling_context;
   if (!$frozen) {
     $frozen = $core->dynamic_sampling_context(
-      trace_id    => $self->trace_id,
+      trace_id => $self->trace_id,
       sample_rand => _format_sample_rand($self->sample_rand),
       %trace,
     );
@@ -315,10 +322,10 @@ sub freeze_dynamic_sampling_context ($self, $core, %trace) {
 # frozen before as sampled (e.g. incoming, or before the root span was
 # ignored), so that callees do not record spans whose parents never arrive.
 # Frozen as %trace tells: other root spans of the trace share it.
-sub not_sampled_dynamic_sampling_context ($self, $core, %trace) {
+sub not_sampled_dynamic_sampling_context($self, $core, %trace) {
   return {
     $self->freeze_dynamic_sampling_context($core, %trace)->%*,
-    sampled => 'false'
+    sampled => 'false',
   };
 }
 

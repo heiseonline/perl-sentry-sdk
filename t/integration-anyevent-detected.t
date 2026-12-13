@@ -6,7 +6,10 @@ use Local::Spec;
 # the integration is set up: AnyEvent->signal and others are then inherited
 # from AnyEvent::Base, some of which replace themselves on their first call
 BEGIN {
-  eval { require AnyEvent; 1 } or plan skip_all => 'AnyEvent not installed';
+  eval {
+    require AnyEvent;
+    1;
+  } or plan skip_all => 'AnyEvent not installed';
   $ENV{PERL_ANYEVENT_MODEL} = 'Perl';
   AnyEvent::detect();
 }

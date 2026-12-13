@@ -1,32 +1,34 @@
 package Sentry::Internal::Stacktrace::Frame;
 use Sentry::Internal::Base -base;
 
-use Sentry::DataScrubber                 ();
-use Sentry::Internal::JSON               qw(false true);
+use Sentry::DataScrubber ();
+use Sentry::Internal::JSON qw(false true);
 use Sentry::Internal::SourceFileRegistry ();
 
 # abs_path is the file as perl knows it, filename its display name; a
 # template's frame may have no file and no line
 has [qw(module abs_path filename function in_app vars)];
-has 'line';    # a number, see _line_number
+has 'line'; # a number, see _line_number
 has include_source_context => (default => 1);
 
 # abs_path is a file a template engine rendered, which may have any name
 has is_template => (default => 0);
-has source_file_registry =>
-  (is => 'lazy', default => sub { Sentry::Internal::SourceFileRegistry->new });
+has source_file_registry => (is => 'lazy', default => sub {
+  Sentry::Internal::SourceFileRegistry->new;
+});
 
 # What scrubs its source context: that of the client's options
-has source_scrubber =>
-  (is => 'lazy', default => sub { Sentry::DataScrubber->new });
+has source_scrubber => (is => 'lazy', default => sub {
+  Sentry::DataScrubber->new;
+});
 
-sub new ($class, @args) {
+sub new($class, @args) {
   my $self = $class->SUPER::new(@args);
   $self->{line} = _line_number($self->{line});
   return $self;
 }
 
-sub line ($self, @value) {
+sub line($self, @value) {
   return $self->{line} if !@value;
   $self->{line} = _line_number($value[0]);
   return $self;
@@ -35,31 +37,33 @@ sub line ($self, @value) {
 # Template engines name lines in their messages: as text, which JSON would
 # send as such, while Relay takes only unsigned integers. Other text is no
 # line, nor are digits beyond what a double holds exactly.
-sub _line_number ($line) {
-  return defined $line && $line =~ /\A[0-9]{1,15}\z/ ? 0+ $line : undef;
+sub _line_number($line) {
+  return defined $line && $line =~ /\A[0-9]{1,15}\z/ ? 0 + $line : undef;
 }
 
-sub to_payload ($self) {
+sub to_payload($self) {
   my %frame = (
-    in_app   => $self->in_app ? true : false,
+    in_app => $self->in_app ? true : false,
     filename => $self->filename,
     $self->_has_source_context
-    ? $self->source_file_registry->get_context_lines(
-      $self->abs_path,    $self->line,
-      $self->is_template, $self->source_scrubber
+      ? $self->source_file_registry->get_context_lines(
+        $self->abs_path,
+        $self->line,
+        $self->is_template,
+        $self->source_scrubber,
       )->%*
-    : (),
+      : (),
   );
 
   # Templates may have neither file nor known line, code outside of any
   # subroutine has no function, that of main no module. Sentry takes null
   # as missing.
   my %optional = (
-    module   => $self->module,
+    module => $self->module,
     abs_path => $self->abs_path,
-    lineno   => $self->line,
+    lineno => $self->line,
     function => $self->function,
-    vars     => $self->vars,
+    vars => $self->vars,
   );
   $frame{$_} = $optional{$_} for grep { defined $optional{$_} } keys %optional;
 
@@ -67,14 +71,15 @@ sub to_payload ($self) {
 }
 
 # Code of no line (0) has no source context, nor has that of no file
-sub _has_source_context ($self) {
-  return
-       $self->include_source_context
-    && defined $self->abs_path
-    && ($self->line // 0) > 0;
+sub _has_source_context($self) {
+  return (
+    $self->include_source_context &&
+    defined $self->abs_path &&
+    ($self->line // 0) > 0
+  );
 }
 
-sub TO_JSON ($self) {
+sub TO_JSON($self) {
   return $self->to_payload;
 }
 

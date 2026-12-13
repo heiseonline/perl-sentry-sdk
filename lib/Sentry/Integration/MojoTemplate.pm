@@ -2,23 +2,26 @@ package Sentry::Integration::MojoTemplate;
 use Sentry::Internal::Base 'Sentry::Internal::Integration::Template';
 
 use Sentry::Instrumentation::Local qw(local_value);
-use Sentry::Internal::SpanStatus   ();
+use Sentry::Internal::SpanStatus ();
 
-use File::Basename        qw(basename);
-use File::Spec            ();
+use File::Basename qw(basename);
+use File::Spec ();
 use Hash::Util::FieldHash qw(fieldhash);
-use Scalar::Util          qw(blessed refaddr);
+use Scalar::Util qw(blessed refaddr);
 ## no perlimports
-use Sentry::Integration::DieHandler ();    # called by the templates' code
+use Sentry::Integration::DieHandler (); # called by the templates' code
 ## use perlimports
 use Sentry::Internal::CallContext ();
-use Sentry::Internal::Guard       ();
-use Sentry::Internal::Integration::TemplateFrames
-  qw(INLINE_TEMPLATE RENDER_OP rendered_template_file template_file);
+use Sentry::Internal::Guard ();
+use Sentry::Internal::Integration::TemplateFrames qw(
+  INLINE_TEMPLATE RENDER_OP rendered_template_file template_file
+);
 use Sentry::Internal::Stacktrace ();
-use Sentry::Internal::Process    ();
+use Sentry::Internal::Process ();
 
-sub origin ($self) {'auto.template.mojo_template'}
+sub origin($self) {
+  'auto.template.mojo_template';
+}
 
 has fix_stacktrace => (default => 1);
 
@@ -27,11 +30,11 @@ use constant _DEFAULT_NAME => 'template';
 
 # Set while Mojo::Template->render records a template: the process call it
 # makes on that template must not get a second span
-our $Rendering;    ## no critic (Variables::ProhibitPackageVars)
+our $Rendering; ## no critic (Variables::ProhibitPackageVars)
 
 # Set while Mojo::Template->render_file renders a template: the file it
 # read is that template's
-our $Reading;      ## no critic (Variables::ProhibitPackageVars)
+our $Reading; ## no critic (Variables::ProhibitPackageVars)
 
 # The file a template was read from by render_file, kept for the renders of
 # the compiled template (the renderer caches it), not for text the same
@@ -46,7 +49,9 @@ fieldhash my %Path_of;
 my %Templates;
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_RUNTIME,
-  __PACKAGE__, sub { %Templates = () });
+  __PACKAGE__,
+  sub { %Templates = () },
+);
 
 # Mojo::Template puts a die handler of its own in effect right before the
 # code of a template runs, which hides the SDK's: an exception object it
@@ -57,113 +62,91 @@ Sentry::Internal::Process->register_test_reset(
 # effect, and enabled, is told while the template runs (see
 # Sentry::Integration::DieHandler), not by fix_stacktrace: that is about
 # names only.
-use constant _DIE_HANDLER_IN_FRONT => 'local $SIG{__DIE__} = '
-  . 'Sentry::Integration::DieHandler->handler_in_front;';
+use constant _DIE_HANDLER_IN_FRONT =>
+  'local $SIG{__DIE__} = ' .
+  'Sentry::Integration::DieHandler->handler_in_front;';
 
 # Mojo::Template's (SandBox) and those of Mojolicious::Plugin::EPRenderer,
 # which contain a hash value: only template code
-use constant _GENERATED_NAMESPACE =>
-  qr/\AMojo::Template::Sand(?:box|Box)(?:::|\z)/;
+use constant _GENERATED_NAMESPACE => qr/\AMojo::Template::Sand(?:box|Box)(?:::|\z)/;
 
-sub install ($self) {
-
+sub install($self) {
   # What the renderer renders template files with. Read here, not by the SDK:
   # no other file is taken for a template's source.
-  $self->patch(
-    'Mojo::Template',
-    'Mojo::Template',
-    'render_file',
-    {
-      before => sub ($integration, $context, $mojo_template, $path, @) {
-        $Path_of{$mojo_template} = File::Spec->rel2abs($path);
-        return local_value(\$Reading, $mojo_template);
-      },
-    }
-  );
+  $self->patch('Mojo::Template', 'Mojo::Template', 'render_file', {
+    before => sub ($integration, $context, $mojo_template, $path, @) {
+      $Path_of{$mojo_template} = File::Spec->rel2abs($path);
+      return local_value(\$Reading, $mojo_template);
+    },
+  });
 
   # Its span also covers parsing. It returns the output, or the exception of
   # a failed template instead of dying: a scalar in any context.
-  $self->patch(
-    'Mojo::Template',
-    'Mojo::Template',
-    'render',
-    {
-      before => sub ($integration, $context, $mojo_template, @) {
-        delete $Path_of{$mojo_template}
-          if !$Reading || refaddr $Reading != refaddr $mojo_template;
-        return {
-          template  => $mojo_template,
-          reading   => local_value(\$Reading,   undef),
-          rendering => local_value(\$Rendering, $mojo_template),
-          rendered  => $integration->_start_render($context, $mojo_template),
-        };
-      },
-      after          => \&_render_done,
-      finally        => \&_end_render,
-      scalar_in_void => 1,
-    }
-  );
+  $self->patch('Mojo::Template', 'Mojo::Template', 'render', {
+    before => sub ($integration, $context, $mojo_template, @) {
+      delete $Path_of{$mojo_template}
+        if !$Reading || refaddr $Reading != refaddr $mojo_template;
+      return {
+        template => $mojo_template,
+        reading => local_value(\$Reading, undef),
+        rendering => local_value(\$Rendering, $mojo_template),
+        rendered => $integration->_start_render($context, $mojo_template),
+      };
+    },
+    after => \&_render_done,
+    finally => \&_end_render,
+    scalar_in_void => 1,
+  });
 
   # What renders templates compiled before, e.g. those the renderer cached
-  $self->patch(
-    'Mojo::Template',
-    'Mojo::Template',
-    'process',
-    {
-      before => sub ($integration, $context, $mojo_template, @) {
-        my $recorded = $Rendering && $Rendering == $mojo_template;
-        return {
-          template      => $mojo_template,
-          rendering     => local_value(\$Rendering, undef),
-          handler_first => _with_die_handler($mojo_template),
-          $recorded
+  $self->patch('Mojo::Template', 'Mojo::Template', 'process', {
+    before => sub ($integration, $context, $mojo_template, @) {
+      my $recorded = $Rendering && $Rendering == $mojo_template;
+      return {
+        template => $mojo_template,
+        rendering => local_value(\$Rendering, undef),
+        handler_first => _with_die_handler($mojo_template),
+        $recorded
           ? ()
-          : (rendered => $integration->_start_render($context, $mojo_template)
-          ),
-        };
-      },
-      after          => \&_render_done,
-      finally        => \&_end_render,
-      scalar_in_void => 1,
-    }
-  );
+          : (rendered => $integration->_start_render($context, $mojo_template)),
+      };
+    },
+    after => \&_render_done,
+    finally => \&_end_render,
+    scalar_in_void => 1,
+  });
 
   # Frames are named when stack traces are built: those of exceptions, and
   # live stacks taken while template code runs (attach_stacktrace, the
   # query source of a database span)
   # The integration of the current client tells, as for the patches
-  Sentry::Internal::Stacktrace->set_frame_rewriter(
-    __PACKAGE__,
-    sub () {
-      return undef if !%Templates;
-      my $integration
-        = Sentry::Internal::CallContext->current->integration(__PACKAGE__);
-      return undef if !$integration || !$integration->fix_stacktrace;
-      return sub ($frames) {
-        [map { rewritten_frame(\%Templates, $_) } $frames->@*];
-      };
-    }
-  );
+  Sentry::Internal::Stacktrace->set_frame_rewriter(__PACKAGE__, sub () {
+    return undef if !%Templates;
+    my $integration = Sentry::Internal::CallContext->current->integration(
+      __PACKAGE__,
+    );
+    return undef if !$integration || !$integration->fix_stacktrace;
+    return sub ($frames) {
+      [map { rewritten_frame(\%Templates, $_) } $frames->@*];
+    };
+  });
 
   return;
 }
 
 # Errors raised while rendering belong to the template's span
-sub _start_render ($self, $context, $mojo_template) {
+sub _start_render($self, $context, $mojo_template) {
   _remember($mojo_template);
-  return $self->start_template(
-    $self->instrumentation($context),
-    sub {
-      +{
-        op          => RENDER_OP,
-        description => _description($mojo_template->name),
-        data        => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
-      };
-    }
-  );
+  return $self->start_template($self->instrumentation($context), sub {
+    +{
+      op => RENDER_OP,
+      description => _description($mojo_template->name),
+      data => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
+    };
+  });
 }
 
-sub _render_done ($self, $context, $state, $outcome) {
+sub _render_done($self, $context, $state, $outcome) {
   my $rendered = $state->{rendered} or return;
   if ($outcome->has_returned) {
     my $output = $outcome->value;
@@ -177,7 +160,7 @@ sub _render_done ($self, $context, $state, $outcome) {
   return;
 }
 
-sub _end_render ($self, $context, $state, $outcome) {
+sub _end_render($self, $context, $state, $outcome) {
   $self->end_template($context, $state->{rendered}, $outcome)
     if $state->{rendered};
   return;
@@ -186,21 +169,22 @@ sub _end_render ($self, $context, $state, $outcome) {
 # Compiles the template with the SDK's die handler in front of
 # Mojo::Template's (see _DIE_HANDLER_IN_FRONT): what puts its prepend back
 # as it was, once the call is over
-sub _with_die_handler ($mojo_template) {
+sub _with_die_handler($mojo_template) {
   return undef if $mojo_template->compiled;
 
   my $prepend = $mojo_template->prepend;
-  my $restore
-    = Sentry::Internal::Guard->new(
-      sub ($, $, $template, $original) { $template->prepend($original) },
-      $mojo_template, $prepend);
+  my $restore = Sentry::Internal::Guard->new(
+    sub ($, $, $template, $original) { $template->prepend($original) },
+    $mojo_template,
+    $prepend,
+  );
   $mojo_template->prepend(_DIE_HANDLER_IN_FRONT . $prepend);
   return $restore;
 }
 
-sub _remember ($mojo_template) {
-  my $names = $Templates{ $mojo_template->namespace } //= {};
-  my $name  = _code_name($mojo_template);
+sub _remember($mojo_template) {
+  my $names = $Templates{$mojo_template->namespace} //= {};
+  my $name = _code_name($mojo_template);
   $names->{$name} = $Path_of{$mojo_template}
     if defined $name && defined _template_name($name);
   return;
@@ -209,21 +193,21 @@ sub _remember ($mojo_template) {
 # Mojo::Template returns exceptions instead of throwing them. One of
 # compiling a template has the stack of the code calling it, without the
 # template.
-sub _fix_exception ($self, $mojo_template, $output) {
+sub _fix_exception($self, $mojo_template, $output) {
   _add_compile_error_frame($mojo_template, $output)
-    if $self->fix_stacktrace
-    && _is_exception($output)
-    && !$mojo_template->compiled;
+    if $self->fix_stacktrace &&
+      _is_exception($output) &&
+      !$mojo_template->compiled;
   return;
 }
 
 # The frame of the template at the line perl names, as if its code ran
 # there; the frame outside of it then calls no subroutine. Named like the
 # other frames of the template (see rewritten_frame).
-sub _add_compile_error_frame ($mojo_template, $exception) {
+sub _add_compile_error_frame($mojo_template, $exception) {
   my $code_name = _code_name($mojo_template) // return;
-  my ($line) = ($exception->message // '') =~ / at \Q$code_name\E line (\d+)/
-    or return;
+  my ($line) = ($exception->message // '') =~ / at \Q$code_name\E line (\d+)/ or
+    return;
   my $frames = $exception->frames;
   return if $frames->@* && ($frames->[0][1] // '') eq $code_name;
 
@@ -233,7 +217,7 @@ sub _add_compile_error_frame ($mojo_template, $exception) {
   return;
 }
 
-sub _is_exception ($output) {
+sub _is_exception($output) {
   return blessed $output && $output->isa('Mojo::Exception');
 }
 
@@ -241,7 +225,7 @@ sub _is_exception ($output) {
 # templates `template "x.html.ep"` (also `... from DATA section`) and
 # `inline template "<md5 of the text>"`; render_file names it by its path,
 # of which the directories would only show where the application lives.
-sub _description ($name) {
+sub _description($name) {
   my $template = _template_name($name);
   return $template if defined $template;
   return INLINE_TEMPLATE
@@ -250,23 +234,23 @@ sub _description ($name) {
 }
 
 # The name of the template in its #line directives, which cannot have quotes
-sub _code_name ($mojo_template) {
+sub _code_name($mojo_template) {
   my $name = $mojo_template->name;
   return defined $name ? $name =~ tr/"//dr : undef;
 }
 
 # Of templates Mojolicious renders by name, also those of a DATA section.
 # Frames name them without the quotes (see _code_name).
-sub _template_name ($name) {
-  my (undef, $template)
-    = $name =~ /\Atemplate ("?)(.*?)\1(?: from DATA section)?\z/s;
+sub _template_name($name) {
+  my (undef, $template) =
+    $name =~ /\Atemplate ("?)(.*?)\1(?: from DATA section)?\z/s;
   return $template;
 }
 
 # What the wrapper uses of templates and their exceptions
-sub compatibility ($self, $module) {
+sub compatibility($self, $module) {
   return Sentry::Integration::Base::requires_api(
-    ['Mojo::Template',  qw(namespace name compiled render_file)],
+    ['Mojo::Template', qw(namespace name compiled render_file)],
     ['Mojo::Exception', qw(frames)],
   );
 }
@@ -281,20 +265,20 @@ sub compatibility ($self, $module) {
 # a frame names the subroutine called there, so the one compiled from a
 # template shows up in its calling frame. The frame itself stays as it is
 # (it may be the application's, e.g. of a Mojo::Exception), a copy differs.
-sub rewritten_frame ($templates, $frame) {
+sub rewritten_frame($templates, $frame) {
   my ($package, $file, undef, $subroutine) = $frame->@*;
   my $names = defined $package ? $templates->{$package} : undef;
-  my $in_template
-    = $names
-    && defined $file
-    && (exists $names->{$file} || $package =~ _GENERATED_NAMESPACE);
+  my $in_template =
+    $names &&
+    defined $file &&
+    (exists $names->{$file} || $package =~ _GENERATED_NAMESPACE);
 
   # A namespace of the application has other code, too
   my ($namespace, $called) = ($subroutine // '') =~ /\A(.+)::([^:]*)\z/s;
-  my $calls_template
-    = defined $namespace
-    && exists $templates->{$namespace}
-    && $namespace =~ _GENERATED_NAMESPACE;
+  my $calls_template =
+    defined $namespace &&
+    exists $templates->{$namespace} &&
+    $namespace =~ _GENERATED_NAMESPACE;
   return $frame if !$in_template && !$calls_template;
 
   my @rewritten = $frame->@*;
@@ -304,13 +288,13 @@ sub rewritten_frame ($templates, $frame) {
       ? (
         $name,
         defined $names->{$file}
-        ? rendered_template_file($name, $names->{$file})
-        : template_file($name)
+          ? rendered_template_file($name, $names->{$file})
+          : template_file($name),
       )
       : ('', $file);
   }
-  $rewritten[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE]
-    = $called eq '__ANON__' ? '' : $called
+  $rewritten[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] =
+    $called eq '__ANON__' ? '' : $called
     if $calls_template;
   return \@rewritten;
 }

@@ -1,9 +1,9 @@
 package Sentry::Internal::JSON;
 use Sentry::Internal::Base;
 
-use Exporter              qw(import);
-use overload              ();
-use Scalar::Util          qw(blessed looks_like_number refaddr);
+use Exporter qw(import);
+use overload ();
+use Scalar::Util qw(blessed looks_like_number refaddr);
 use Sentry::Internal::Try qw(try_catch);
 
 our @EXPORT_OK = qw(decode_json encode_json false true);
@@ -18,28 +18,36 @@ our @EXPORT_OK = qw(decode_json encode_json false true);
 my ($Codec, $True, $False);
 
 BEGIN {
-  my $class
-    = eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->VERSION('3.0201') }
+  my $class = eval {
+    require Cpanel::JSON::XS;
+    Cpanel::JSON::XS->VERSION('3.0201');
+  }
     ? 'Cpanel::JSON::XS'
-    : do { require JSON::PP; 'JSON::PP' };
+    : do {
+      require JSON::PP;
+      'JSON::PP';
+    };
   $Codec = $class->new;
   $Codec->$_(1) for qw(utf8 canonical allow_nonref);
   ($True, $False) = ($Codec->decode('true'), $Codec->decode('false'));
 }
 
-use constant true  => $True;
+use constant true => $True;
 use constant false => $False;
 
 # Both codecs die beyond 512 levels
 use constant _MAX_DEPTH => 500;
 
-sub encode_json ($data) {
+sub encode_json($data) {
   my $jsonable = _jsonable($data, _MAX_DEPTH, {});
 
   # A failure is the SDK's own, for no handler of the application
-  local ($@, $SIG{__DIE__});    ## no critic (Variables::RequireInitializationForLocalVars)
+  local ($@, $SIG{__DIE__}); ## no critic (Variables::RequireInitializationForLocalVars)
   my $json;
-  return $json if eval { $json = $Codec->encode($jsonable); 1 };
+  return $json if eval {
+    $json = $Codec->encode($jsonable);
+    1;
+  };
   return $Codec->encode(_globs_as_strings($jsonable));
 }
 
@@ -47,10 +55,10 @@ sub encode_json ($data) {
 # text they stringify to, which Cpanel::JSON::XS refuses. Looking for them
 # in every value would slow down every payload: only a failed encoding
 # does.
-sub _globs_as_strings ($value) {
-  no warnings 'recursion';      ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+sub _globs_as_strings($value) {
+  no warnings 'recursion'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   my $type = ref $value;
-  return ref \$value eq 'GLOB' ? "$value" : $value  if !$type;
+  return ref \$value eq 'GLOB' ? "$value" : $value if !$type;
   return [map { _globs_as_strings($_) } $value->@*] if $type eq 'ARRAY';
   return { map { ($_ => _globs_as_strings($value->{$_})) } keys $value->%* }
     if $type eq 'HASH';
@@ -68,86 +76,92 @@ use constant _NON_ASCII => qr/[^\x00-\x7f]/;
 # and ASCII text. A container whose values all stay as they are goes to the
 # codec itself; only those with something to change are copied, so the
 # caller's data stays as it was either way.
-sub _jsonable ($value, $depth, $ancestors) {
-  no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+sub _jsonable($value, $depth, $ancestors) {
+  no warnings 'recursion'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   my $type = ref $value;
   return _is_as_is($value) ? $value : _scalar($value) if !$type;
-  return undef                                        if $depth <= 0;
+  return undef if $depth <= 0;
 
   my $address = refaddr $value;
   return undef if $ancestors->{$address};
-  local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
+  local $ancestors->{$address} = 1; ## no critic (Variables::ProhibitLocalVars)
 
   if (blessed $value) {
-    return $value          if $value->isa('JSON::PP::Boolean');
+    return $value if $value->isa('JSON::PP::Boolean');
     return _string($value) if !$value->can('TO_JSON');
 
-    my ($data, $failed)
-      = try_catch(sub { (scalar $value->TO_JSON, 0) }, sub ($) { (undef, 1) });
+    my ($data, $failed) = try_catch(
+      sub { (scalar $value->TO_JSON, 0) },
+      sub ($) { (undef, 1) },
+    );
     return $failed ? _string($value) : _jsonable($data, $depth, $ancestors);
   }
 
-  return _hash($value, $depth - 1, $ancestors)  if $type eq 'HASH';
+  return _hash($value, $depth - 1, $ancestors) if $type eq 'HASH';
   return _array($value, $depth - 1, $ancestors) if $type eq 'ARRAY';
-  return $$value ? true : false                 if $type eq 'SCALAR';
+  return $$value ? true : false if $type eq 'SCALAR';
   return "$value";
 }
 
 # Every value of every payload passes here: finite numbers and ASCII text
 # stay. Infinity and NaN look like numbers, JSON knows neither. Of a copy:
 # numeric use would make the codecs write a string as number.
-sub _is_as_is ($value) {
-  return !defined $value
-    || (
-      looks_like_number($value) ? $value - $value == 0 : $value !~ _NON_ASCII);
+sub _is_as_is($value) {
+  return (
+    !defined $value ||
+    (looks_like_number($value) ? $value - $value == 0 : $value !~ _NON_ASCII)
+  );
 }
 
-sub _scalar ($value) {
+sub _scalar($value) {
   return looks_like_number($value) ? "$value" : _unicode($value);
 }
 
 # The values of containers, without a call for those that stay (see
 # _is_as_is). Tied containers are read once, into a copy: their methods may
 # return other values each time, or do I/O.
-sub _hash ($hash, $depth, $ancestors) {
-  no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+sub _hash($hash, $depth, $ancestors) {
+  no warnings 'recursion'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   return {
-    map { (($_ !~ _NON_ASCII ? $_ : _unicode($_)) =>
-        _jsonable($hash->{$_}, $depth, $ancestors)) } keys $hash->%*
-    }
-    if tied %$hash;
+    map {
+      (
+        ($_ !~ _NON_ASCII ? $_ : _unicode($_)) => _jsonable(
+          $hash->{$_},
+          $depth,
+          $ancestors,
+        ),
+      )
+    } keys $hash->%*,
+  } if tied %$hash;
 
   my $copy;
   for my $key (keys $hash->%*) {
-    my $value    = $hash->{$key};
+    my $value = $hash->{$key};
     my $json_key = $key !~ _NON_ASCII ? $key : _unicode($key);
     if (ref $value) {
       my $jsonable = _jsonable($value, $depth, $ancestors);
       next
-        if ref $jsonable
-        && refaddr $jsonable == refaddr $value
-        && $json_key eq $key;
+        if ref $jsonable &&
+          refaddr $jsonable == refaddr $value && $json_key eq $key;
       $value = $jsonable;
     } elsif (
-      !defined $value
-      || (looks_like_number($value)
-        ? $value - $value == 0
-        : $value !~ _NON_ASCII)
+      !defined $value ||
+      (looks_like_number($value) ? $value - $value == 0 : $value !~ _NON_ASCII)
     ) {
       next if $json_key eq $key;
       $value = $hash->{$key};
     } else {
       $value = _scalar($value);
     }
-    $copy //= {%$hash};
+    $copy //= { %$hash };
     delete $copy->{$key};
     $copy->{$json_key} = $value;
   }
   return $copy // $hash;
 }
 
-sub _array ($array, $depth, $ancestors) {
-  no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+sub _array($array, $depth, $ancestors) {
+  no warnings 'recursion'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   return [map { _jsonable($_, $depth, $ancestors) } $array->@*] if tied @$array;
 
   my $copy;
@@ -158,10 +172,8 @@ sub _array ($array, $depth, $ancestors) {
       next if ref $jsonable && refaddr $jsonable == refaddr $value;
       $value = $jsonable;
     } elsif (
-      !defined $value
-      || (looks_like_number($value)
-        ? $value - $value == 0
-        : $value !~ _NON_ASCII)
+      !defined $value ||
+      (looks_like_number($value) ? $value - $value == 0 : $value !~ _NON_ASCII)
     ) {
       next;
     } else {
@@ -174,9 +186,10 @@ sub _array ($array, $depth, $ancestors) {
 }
 
 # An overloaded stringification may die
-sub _string ($object) {
+sub _string($object) {
   return _unicode(
-    try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) }));
+    try_catch(sub { "$object" }, sub ($) { overload::StrVal($object) }),
+  );
 }
 
 # A regex rather than tr: before perl 5.32, a tr of code points beyond 255
@@ -190,7 +203,7 @@ use constant _NO_SCALAR_VALUE => qr/[^\x{0}-\x{D7FF}\x{E000}-\x{10FFFF}]/;
 # beyond U+10FFFF) become U+FFFD: Cpanel::JSON::XS dies on them, JSON::PP
 # writes invalid UTF-8. Perl's lax utf8::decode makes them of client bytes.
 # Valid strings stay the same scalar, so that numbers stay numbers.
-sub _unicode ($string) {
+sub _unicode($string) {
   return $string if !defined $string;
   if (!utf8::is_utf8($string)) {
     return $string if $string !~ /[\x80-\xff]/;
@@ -203,7 +216,7 @@ sub _unicode ($string) {
   return $string =~ s/$invalid/\x{FFFD}/gr;
 }
 
-sub decode_json ($bytes) {
+sub decode_json($bytes) {
   return $Codec->decode($bytes);
 }
 

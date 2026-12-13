@@ -7,13 +7,15 @@ use Sentry::Internal::Scope::Attributes;
 describe 'Sentry::Internal::Scope::Attributes' => sub {
   it 'sets and removes attributes, keeping copies of values as given' => sub {
     my $attributes = Sentry::Internal::Scope::Attributes->new;
-    my @duration   = (value => 3600, unit => 'second');
-    my $list       = [1, 2];
-    my @returned   = (
+    my @duration = (value => 3600, unit => 'second');
+    my $list = [1, 2];
+    my @returned = (
       $attributes->set('app.flag' => !!1),
-      $attributes->set_all(
-        { 'app.duration' => {@duration}, 'app.list' => $list, x => 1 }
-      ),
+      $attributes->set_all({
+        'app.duration' => { @duration },
+        'app.list' => $list,
+        x => 1,
+      }),
       $attributes->remove('x'),
       $attributes->remove('unknown'),
       $attributes->set('app.gone' => 1)->set('app.gone' => undef),
@@ -24,21 +26,21 @@ describe 'Sentry::Internal::Scope::Attributes' => sub {
       [
         (!!1) x 5,
         {
-          'app.flag'     => !!1,
-          'app.duration' => {@duration},
-          'app.list'     => [1, 2],
-        }
+          'app.flag' => !!1,
+          'app.duration' => { @duration },
+          'app.list' => [1, 2],
+        },
       ];
   };
 
   # As the normalizer breaks them when the attributes are sent; references
   # that are no cycle stay
   it 'copies cyclic values with the cycles broken' => sub {
-    my %node   = (name => 'a');
+    my %node = (name => 'a');
     my $shared = [1];
-    $node{self}     = \%node;
+    $node{self} = \%node;
     $node{children} = [\%node, { parent => \%node }];
-    $node{shared}   = [$shared, $shared];
+    $node{shared} = [$shared, $shared];
     local $SIG{__WARN__} = sub ($warning) { die $warning };
 
     my $copy = eval {
@@ -50,12 +52,12 @@ describe 'Sentry::Internal::Scope::Attributes' => sub {
         '',
         {
           tree => {
-            name     => 'a',
-            self     => '[Circular ~]',
+            name => 'a',
+            self => '[Circular ~]',
             children => ['[Circular ~]', { parent => '[Circular ~]' }],
-            shared   => [[1],            [1]],
-          }
-        }
+            shared => [[1], [1]],
+          },
+        },
       ];
   };
 
@@ -66,7 +68,7 @@ describe 'Sentry::Internal::Scope::Attributes' => sub {
 
     is_deeply(
       Sentry::Internal::Scope::Attributes->new->set(big => \@values)->to_hash,
-      { big => [(1) x 99_999, '[Array]', '[Object]'] }
+      { big => [(1) x 99_999, '[Array]', '[Object]'] },
     );
   };
 
@@ -78,15 +80,20 @@ describe 'Sentry::Internal::Scope::Attributes' => sub {
     local $SIG{ALRM} = sub { die "too slow\n" };
     alarm 5;
     my %count = eval {
-      my $copy
-        = Sentry::Internal::Scope::Attributes->new->set(tree => $shared)
-        ->to_hash->{tree};
+      my $copy =
+        Sentry::Internal::Scope::Attributes->new->set(
+          tree => $shared,
+        )->to_hash->{tree};
       my %seen;
       my @todo = ($copy);
       while (@todo) {
         my $value = shift @todo;
-        if (ref $value) { $seen{list}++; push @todo, $value->@* }
-        else            { $seen{$value}++ }
+        if (ref $value) {
+          $seen{list}++;
+          push @todo, $value->@*;
+        } else {
+          $seen{$value}++;
+        }
       }
       %seen;
     };
@@ -98,7 +105,7 @@ describe 'Sentry::Internal::Scope::Attributes' => sub {
 
   it 'clones independently' => sub {
     my $original = Sentry::Internal::Scope::Attributes->new->set(a => 1);
-    my $clone    = $original->clone->set(b => 2);
+    my $clone = $original->clone->set(b => 2);
     $original->set(c => 3);
 
     is_deeply [$original->to_hash, $clone->to_hash],
@@ -109,7 +116,9 @@ describe 'Sentry::Internal::Scope::Attributes' => sub {
   it 'merges those of scopes, later ones taking precedence' => sub {
     my $merged = Sentry::Internal::Scope::Attributes->merged(
       Sentry::Internal::Scope::Attributes->new->set_all({
-        a => 'global', b => 'global' }),
+        a => 'global',
+        b => 'global',
+      }),
       Sentry::Internal::Scope::Attributes->new->set(b => 'isolation'),
       Sentry::Internal::Scope::Attributes->new,
     );
@@ -119,25 +128,33 @@ describe 'Sentry::Internal::Scope::Attributes' => sub {
 
   it 'applies to logs and metrics, those given with them first' => sub {
     my $attributes = Sentry::Internal::Scope::Attributes->new->set_all({
-      a                           => 'scope',
-      b                           => 'scope',
-      'sentry.sdk.name'           => 'other',
+      a => 'scope',
+      b => 'scope',
+      'sentry.sdk.name' => 'other',
       'sentry.timestamp.sequence' => 1,
     });
 
-    is_deeply [$attributes->with({ b => 'log', c => 'log' }),
-      $attributes->with(undef)],
-      [{ a => 'scope', b => 'log', c => 'log' },
-        { a => 'scope', b => 'scope' }];
+    is_deeply
+      [$attributes->with({ b => 'log', c => 'log' }), $attributes->with(undef)],
+      [
+        { a => 'scope', b => 'log', c => 'log' },
+        { a => 'scope', b => 'scope' },
+      ];
   };
 
   it 'applies to spans where they have none of their own' => sub {
     my $attributes = Sentry::Internal::Scope::Attributes->new->set_all({
-      a => 'scope', b => 'scope', 'sentry.segment.name' => 'other', });
+      a => 'scope',
+      b => 'scope',
+      'sentry.segment.name' => 'other',
+    });
     my %span = (b => 'span', 'sentry.segment.name' => 'job');
 
-    is_deeply $attributes->apply_to(\%span),
-      { a => 'scope', b => 'span', 'sentry.segment.name' => 'job' };
+    is_deeply $attributes->apply_to(\%span), {
+      a => 'scope',
+      b => 'span',
+      'sentry.segment.name' => 'job',
+    };
   };
 };
 

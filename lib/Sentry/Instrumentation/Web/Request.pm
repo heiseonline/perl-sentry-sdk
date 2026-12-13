@@ -1,21 +1,21 @@
 package Sentry::Instrumentation::Web::Request;
 use Sentry::Internal::Base -base;
 
-use Exporter                                        qw(import);
-use Scalar::Util                                    qw(weaken);
-use Sentry::Instrumentation                         qw(guarded);
-use Sentry::Instrumentation::Web::Request::Capture  ();
-use Sentry::Instrumentation::Web::Request::Handle   ();
+use Exporter qw(import);
+use Scalar::Util qw(weaken);
+use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation::Web::Request::Capture ();
+use Sentry::Instrumentation::Web::Request::Handle ();
 use Sentry::Instrumentation::Web::Request::RootSpan ();
-use Sentry::Instrumentation::Web::Request::Session  ();
-use Sentry::Internal::CallContext                   ();
-use Sentry::Internal::CallContext::Epoch            ();
-use Sentry::Internal::Client::Hooks                 ();
-use Sentry::Internal::Parameterize                  qw(parameterize_segment);
-use Sentry::Internal::Runtime                       ();
-use Sentry::Internal::TransactionSource             ();
-use Sentry::Internal::Transport::Queue              ();
-use Sentry::Scope                                   ();
+use Sentry::Instrumentation::Web::Request::Session ();
+use Sentry::Internal::CallContext ();
+use Sentry::Internal::CallContext::Epoch ();
+use Sentry::Internal::Client::Hooks ();
+use Sentry::Internal::Parameterize qw(parameterize_segment);
+use Sentry::Internal::Runtime ();
+use Sentry::Internal::TransactionSource ();
+use Sentry::Internal::Transport::Queue ();
+use Sentry::Scope ();
 
 # Its wrappers sit between the application and the code it calls: croak
 # reports the application's frames, as without the SDK
@@ -33,23 +33,23 @@ our @EXPORT_OK = qw(http_method http_transaction_name);
 has data => (is => 'ro');
 
 has _capture => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     Sentry::Instrumentation::Web::Request::Capture->of(delete $self->{data});
-  }
+  },
 );
 has _root_span => (
-  is      => 'lazy',
-  default => sub { Sentry::Instrumentation::Web::Request::RootSpan->new }
+  is => 'lazy',
+  default => sub { Sentry::Instrumentation::Web::Request::RootSpan->new },
 );
-has _session => (is => 'ro');    # none if none started, see ::Session
+has _session => (is => 'ro'); # none if none started, see ::Session
 
-has failed   => (is => 'ro', default => !!0);
+has failed => (is => 'ro', default => !!0);
 has finished => (is => 'ro', default => !!0);
 
 # Of servers that read the HTTP status from the CGI header the application
 # prints (CGI, FastCGI): the status a nested adapter falls back to
-has 'response_header';           # Sentry::Instrumentation::Web::CGIHeader
+has 'response_header'; # Sentry::Instrumentation::Web::CGIHeader
 
 # The isolation scope of the request, which holds the request: weakly
 has _isolation => (is => 'ro');
@@ -59,9 +59,9 @@ has _isolation => (is => 'ro');
 # set_client in between (e.g. CGI::Application's plugin in the first
 # request); the epoch it was resolved in tells with one comparison
 has _context => (is => 'ro');
-has _epoch   => (is => 'ro', default => -1);
+has _epoch => (is => 'ro', default => -1);
 
-sub _call_context ($self) {
+sub _call_context($self) {
   my $epoch = Sentry::Internal::CallContext::Epoch::current();
   return $self->{_context} if $self->{_epoch} == $epoch;
   $self->{_epoch} = $epoch;
@@ -71,18 +71,22 @@ sub _call_context ($self) {
 # Began without client: its trace and id are read once init gives it one
 has _awaits_client => (is => 'ro', default => !!0);
 
-sub data ($self) { $self->_capture->data }
-sub span ($self) { $self->_root_span->span }
+sub data($self) {
+  $self->_capture->data;
+}
+sub span($self) {
+  $self->_root_span->span;
+}
 
 # The request being served in the scopes in effect, if any
-sub current ($class) {
+sub current($class) {
   my $request = Sentry::Scope->get_isolation_scope->request;
   return $request && !$request->finished ? $request : undef;
 }
 
 # Runs $cb in scopes of its own unless a request is being served already:
 # then the outer adapter (a server integration, a middleware) made them
-sub in_scopes ($class, $cb) {
+sub in_scopes($class, $cb) {
   return $class->current
     ? $cb->(Sentry::Scope->get_isolation_scope)
     : Sentry::Scope->with_isolation_scope($cb);
@@ -94,15 +98,16 @@ sub in_scopes ($class, $cb) {
 # (of the span), response_header and hold (hold sending until release,
 # default 1). Returns the adapter's
 # Sentry::Instrumentation::Web::Request::Handle.
-sub begin ($class, %args) {
+sub begin($class, %args) {
   if (my $outer = $class->current) {
     $outer->_adopt(%args);
     return Sentry::Instrumentation::Web::Request::Handle->new(
-      request => $outer);
+      request => $outer,
+    );
   }
 
   my $self = $class->new(
-    data            => $args{data},
+    data => $args{data},
     response_header => $args{response_header},
   );
   $self->_begin(\%args);
@@ -112,18 +117,21 @@ sub begin ($class, %args) {
   # sending back for the rest of the process
   return Sentry::Instrumentation::Web::Request::Handle->new(
     request => $self,
-    owner   => !!1,
+    owner => !!1,
     ($args{hold} // 1)
-    ? (_hold => Sentry::Internal::Transport::Queue->hold)
-    : (),
+      ? (_hold => Sentry::Internal::Transport::Queue->hold)
+      : (),
   );
 }
 
 # An adapter inside another one: the framework handles the request, which
 # it may name, and its origin is the span's, not the server's
-sub _adopt ($self, %args) {
-  if    (defined $args{route}) { $self->set_route($args{route}) }
-  elsif (defined $args{name})  { $self->set_name($args{name}, $args{source}) }
+sub _adopt($self, %args) {
+  if (defined $args{route}) {
+    $self->set_route($args{route});
+  } elsif (defined $args{name}) {
+    $self->set_name($args{name}, $args{source});
+  }
 
   $self->_root_span->set_attribute('sentry.origin' => $args{origin})
     if defined $args{origin};
@@ -131,7 +139,7 @@ sub _adopt ($self, %args) {
   return;
 }
 
-sub _begin ($self, $args) {
+sub _begin($self, $args) {
   my $context = $self->_call_context;
   Sentry::Internal::Runtime->runs_web_application;
 
@@ -146,31 +154,34 @@ sub _begin ($self, $args) {
   # or continues the caller's. What the process did before belongs to no
   # request.
   my $isolation = Sentry::Scope->get_isolation_scope;
-  my $current   = Sentry::Scope->get_current_scope;
+  my $current = Sentry::Scope->get_current_scope;
   $_->set_span(undef)->set_transaction_name(undef) for $isolation, $current;
-  $isolation->clear_breadcrumbs->forget_last_event_id->start_unit_of_work(
-    request => $self,
-    session => undef
-  );
+  $isolation
+    ->clear_breadcrumbs
+    ->forget_last_event_id
+    ->start_unit_of_work(request => $self, session => undef);
   weaken($self->{_isolation} = $isolation);
-  $self->{_session}
-    = Sentry::Instrumentation::Web::Request::Session->start($context,
-      $isolation);
+  $self->{_session} = Sentry::Instrumentation::Web::Request::Session->start(
+    $context,
+    $isolation,
+  );
 
-  if   ($has_client) { $self->_read_trace_and_id }
-  else               { $self->{_awaits_client} = !!1 }
+  if ($has_client) {
+    $self->_read_trace_and_id;
+  } else {
+    $self->{_awaits_client} = !!1;
+  }
 
   # Events of a request whose span is not recorded get its name, too
   my $route = $args->{route};
-  my $source
-    = defined $route
+  my $source = defined $route
     ? Sentry::Internal::TransactionSource::ROUTE
     : Sentry::Internal::TransactionSource->of($args->{source});
   my $name = _parameterize(
     defined $route
-    ? http_transaction_name($self->_capture->method, $route)
-    : $args->{name} // '<unlabeled request>',
-    $source
+      ? http_transaction_name($self->_capture->method, $route)
+      : $args->{name} // '<unlabeled request>',
+    $source,
   );
   $isolation->adopt_transaction_name($name, $source);
 
@@ -179,12 +190,12 @@ sub _begin ($self, $args) {
     $self->_capture,
     {
       isolation => $isolation,
-      current   => $current,
-      name      => $name,
-      source    => $source,
-      route     => $route,
-      origin    => $args->{origin} // 'auto.http',
-    }
+      current => $current,
+      name => $name,
+      source => $source,
+      route => $route,
+      origin => $args->{origin} // 'auto.http',
+    },
   );
   return;
 }
@@ -194,9 +205,10 @@ sub _begin ($self, $args) {
 # stays one that records nothing: the client came after the request began.
 Sentry::Internal::Client::Hooks->on_every_client(
   Sentry::Internal::Client::Hooks::AFTER_INIT,
-  __PACKAGE__ . ' began without client' => sub ($) { _adopt_client() });
+  __PACKAGE__ . ' began without client' => sub ($) { _adopt_client() },
+);
 
-sub _adopt_client () {
+sub _adopt_client() {
   my $self = __PACKAGE__->current or return;
   return if !$self->_awaits_client;
   $self->{_awaits_client} = !!0;
@@ -209,7 +221,7 @@ sub _adopt_client () {
 }
 
 # The incoming trace, and the id of the request its events are tagged with
-sub _read_trace_and_id ($self) {
+sub _read_trace_and_id($self) {
   my $isolation = $self->_isolation;
   $isolation->continue_trace($self->_capture->headers);
   guarded(sub {
@@ -221,18 +233,20 @@ sub _read_trace_and_id ($self) {
 
 # Frameworks parse the body, which servers leave to them, see
 # Sentry::Instrumentation::Web::Request::Capture
-sub _adopt_data ($self, $framework) {
+sub _adopt_data($self, $framework) {
   my $before = $self->_capture;
-  my $after  = $self->{_capture} = $before->adopting($framework);
-  $self->_root_span->describe_anew($before, $after,
-    $self->_call_context->options)
-    if $before->is_replaced_by_frameworks;
+  my $after = $self->{_capture} = $before->adopting($framework);
+  $self->_root_span->describe_anew(
+    $before,
+    $after,
+    $self->_call_context->options,
+  ) if $before->is_replaced_by_frameworks;
   return $self;
 }
 
 # Whether the request came from localhost, see
 # Sentry::Instrumentation::Web::Request::Capture
-sub is_localhost ($self) {
+sub is_localhost($self) {
   return $self->_capture->is_localhost;
 }
 
@@ -240,16 +254,17 @@ sub is_localhost ($self) {
 # would make transaction names of its own: others are "_OTHER", like in
 # OpenTelemetry's semantic conventions (which don't upper-case). None is
 # GET, as in CGI.
-use constant _KNOWN_METHODS => { map { ($_ => 1) }
-    qw(GET HEAD POST PUT DELETE CONNECT OPTIONS TRACE PATCH) };
+use constant _KNOWN_METHODS => {
+  map { ($_ => 1) } qw(GET HEAD POST PUT DELETE CONNECT OPTIONS TRACE PATCH),
+};
 
 # The name of a request: method and route, run mode or path. Public as
 # Sentry::SDK->http_transaction_name.
-sub http_transaction_name ($method, $target) {
+sub http_transaction_name($method, $target) {
   return http_method($method) . " $target";
 }
 
-sub http_method ($method) {
+sub http_method($method) {
   return 'GET' if !length($method // '');
   my $known = uc $method;
   return _KNOWN_METHODS->{$known} ? $known : '_OTHER';
@@ -263,7 +278,7 @@ sub http_method ($method) {
 # one, and the one the application gave (custom) is the one it groups by.
 # The name is the one of the isolation scope (see set_transaction_name in
 # Sentry::Scope), whose events get it, and of the request's span.
-sub set_name ($self, $name, $source) {
+sub set_name($self, $name, $source) {
   $source = Sentry::Internal::TransactionSource->of($source);
   my $renamed = $self->_rename($name, $source);
   $self->_root_span->ignore_if_matched($self->_call_context)
@@ -273,10 +288,11 @@ sub set_name ($self, $name, $source) {
 
 # Whether the span was renamed. $source: a
 # Sentry::Internal::TransactionSource
-sub _rename ($self, $name, $source) {
+sub _rename($self, $name, $source) {
   my $isolation = $self->_isolation // Sentry::Scope->get_isolation_scope;
-  my $current   = Sentry::Internal::TransactionSource->parse(
-    $isolation->transaction_source);
+  my $current = Sentry::Internal::TransactionSource->parse(
+    $isolation->transaction_source,
+  );
   return !!0 if $current && $current->outranks($source);
   $isolation->adopt_transaction_name(_parameterize($name, $source), $source);
   return !!$self->_root_span->set_name($isolation->transaction_name, $source);
@@ -286,37 +302,40 @@ sub _rename ($self, $name, $source) {
 # the span's http.route, and the name of the request after method and route
 # unless it has a more telling one. ignore_spans sees the route also when
 # the application's name stays.
-sub set_route ($self, $route) {
-  $self->_rename(http_transaction_name($self->_capture->method, $route),
-    Sentry::Internal::TransactionSource::ROUTE);
-  $self->_root_span->set_attribute('http.route' => $route)
-    ->ignore_if_matched($self->_call_context);
+sub set_route($self, $route) {
+  $self->_rename(
+    http_transaction_name($self->_capture->method, $route),
+    Sentry::Internal::TransactionSource::ROUTE,
+  );
+  $self->_root_span->set_attribute('http.route' => $route)->ignore_if_matched(
+    $self->_call_context,
+  );
   return $self;
 }
 
 # The function that handled the request (e.g. My::App::show), as the
 # framework called it: http.server spans carry it as code.function.name
-sub set_function_name ($self, $name) {
+sub set_function_name($self, $name) {
   $self->_root_span->set_attribute('code.function.name' => $name);
   return $self;
 }
 
 # For requests that turn out not to need one, e.g. static files: the span
 # is neither ended nor sent
-sub drop_span ($self) {
+sub drop_span($self) {
   $self->_root_span->drop;
   return $self;
 }
 
 # A failed request ends with status error, whatever its HTTP status
-sub fail ($self) {
+sub fail($self) {
   $self->{failed} = !!1;
   return $self;
 }
 
 # Ends the request with the HTTP status of the response, if known. Only
 # the adapter that began the request calls it, through its handle.
-sub finish ($self, $http_status = undef) {
+sub finish($self, $http_status = undef) {
   return $self if $self->finished;
   $self->{finished} = !!1;
   my $context = $self->_call_context;
@@ -335,13 +354,12 @@ sub finish ($self, $http_status = undef) {
 # (e.g. mod_perl's aborted connection) no longer reaches the span. The CGI
 # header the server has seen is the response, whatever the application
 # meant to send. Ending the request's span sends its trace.
-sub finish_span ($self, $http_status = undef) {
+sub finish_span($self, $http_status = undef) {
   my $header = $self->response_header;
   $self->_root_span->finish(
     $self->_call_context->options,
-    ($header && $header->ended ? $header->http_status : undef)
-      // $http_status,
-    $self->failed
+    ($header && $header->ended ? $header->http_status : undef) // $http_status,
+    $self->failed,
   );
   return $self;
 }
@@ -350,7 +368,7 @@ sub finish_span ($self, $http_status = undef) {
 # tokens: one name per user or document, and secrets sent along. Path
 # segments that look like one become "*", as Sentry's clustering of URL
 # names writes them; a file extension stays (e.g. "*.pdf").
-sub _parameterize ($name, $source) {
+sub _parameterize($name, $source) {
   return $name if $source != Sentry::Internal::TransactionSource::URL;
   return join '/', map { parameterize_segment($_) } split m{/}, $name, -1;
 }

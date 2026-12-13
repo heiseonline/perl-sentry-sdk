@@ -6,7 +6,7 @@ use Exporter qw(import);
 # What a route (Sentry::Internal::Transport::Route) answers an offer: it
 # took the envelope (sent, handed over, held back or dropped it), or the
 # next route is to take it
-use constant { TAKEN => !!1, DECLINED => !!0, };
+use constant { TAKEN => !!1, DECLINED => !!0 };
 
 our @EXPORT_OK = qw(DECLINED TAKEN);
 

@@ -1,11 +1,11 @@
 package Sentry::Internal::Process;
 use Sentry::Internal::Base;
 
-use Carp                             qw(croak);
-use List::Util                       qw(any);
+use Carp qw(croak);
+use List::Util qw(any);
 use Sentry::Internal::Process::Value ();
-use Sentry::Internal::Steps          ();
-use Sentry::Internal::Try            qw(try_catch);
+use Sentry::Internal::Steps ();
+use Sentry::Internal::Try qw(try_catch);
 
 # The life of the process the SDK runs in, as far as forks are concerned.
 # A forked child (a prefork or FastCGI worker, a job) inherits the memory
@@ -19,7 +19,7 @@ use Sentry::Internal::Try            qw(try_catch);
 # The order in which a child forgets what it inherited: first what the
 # process knows about itself, then what it collected. The parent's
 # connections and sockets (per-process values) are let go of last.
-use constant { RESET_RUNTIME => 100, RESET_TELEMETRY => 200, };
+use constant { RESET_RUNTIME => 100, RESET_TELEMETRY => 200 };
 
 # Unlike those, test resets run in no child: they forget what the program
 # learned, which a forked child keeps (rate limits, installed
@@ -27,8 +27,8 @@ use constant { RESET_RUNTIME => 100, RESET_TELEMETRY => 200, };
 # modules do again what they did as they loaded: they stay loaded.
 use constant {
   RESET_INSTALLED => 300,
-  RESET_LOADED    => 350,
-  RESET_WARNINGS  => 400,
+  RESET_LOADED => 350,
+  RESET_WARNINGS => 400,
 };
 
 my $Pid = $$;
@@ -42,12 +42,12 @@ my $Id = 1;
 # reset_for_tests runs, too, with the test resets, and the per-process
 # values (Sentry::Internal::Process::Value), made once per module, so held
 # for good
-my $Resets      = Sentry::Internal::Steps->new(kind => 'fork reset');
+my $Resets = Sentry::Internal::Steps->new(kind => 'fork reset');
 my $Test_resets = Sentry::Internal::Steps->new(kind => 'test reset');
 my @Values;
 
 # Returns whether the process was found forked just now: once per child
-sub detect_fork ($class) {
+sub detect_fork($class) {
   return !!0 if $Pid == $$;
   ($Pid, $Id) = ($$, $Id + 1);
   _forget($Resets, 'After the fork');
@@ -58,18 +58,20 @@ sub detect_fork ($class) {
 # a forked child forgets, and what it keeps. Lets go of the per-process
 # values as a child lets go of those it inherited (e.g. ends the sender
 # processes).
-sub reset_for_tests ($class) {
+sub reset_for_tests($class) {
   $class->detect_fork;
   _forget($Test_resets, 'Resetting for tests');
   return;
 }
 
-sub _forget ($resets, $when) {
+sub _forget($resets, $when) {
   my $on_error = sub ($name, $error) {
     # Not loaded with this module: the logger's state is in the registry
     require Sentry::Internal::Logger;
-    Sentry::Internal::Logger::logger()
-      ->error("$when, $name failed: $error", __PACKAGE__);
+    Sentry::Internal::Logger::logger()->error(
+      "$when, $name failed: $error",
+      __PACKAGE__,
+    );
   };
   # Taken out first: a reset asking for a value builds the process's own
   my @dropped = map { [$_, $_->take] } @Values;
@@ -77,8 +79,10 @@ sub _forget ($resets, $when) {
   for my $taken (@dropped) {
     my ($value, @dropped_value) = $taken->@*;
     next if !@dropped_value;
-    try_catch(sub { $value->release(@dropped_value) },
-      sub ($error) { $on_error->('a per-process value', $error) });
+    try_catch(
+      sub { $value->release(@dropped_value) },
+      sub ($error) { $on_error->('a per-process value', $error) },
+    );
   }
   return;
 }
@@ -88,31 +92,31 @@ sub _forget ($resets, $when) {
 # Sentry::Internal::ReleaseHealth::Session). Never unset: the process does not survive it.
 my $Dying = !!0;
 
-sub dies ($class) {
+sub dies($class) {
   $Dying = !!1;
   return;
 }
 
-sub is_dying ($class) {
+sub is_dying($class) {
   return $Dying;
 }
 
 # What objects belonging to this process are marked with (see owns)
-sub id ($class) {
+sub id($class) {
   $class->detect_fork;
   return $Id;
 }
 
 # Whether the object marked with $id (see id) belongs to this process,
 # not to the parent it was forked from
-sub owns ($class, $id) {
+sub owns($class, $id) {
   return defined $id && $id == $class->id;
 }
 
 # $code runs in a forked child and, unless tests => $other replaces it
 # there, in reset_for_tests: a child starts with what it inherited, a
 # test as the program started. See Sentry::Internal::Steps for the order.
-sub register_reset ($class, $priority, $name, $code, %how) {
+sub register_reset($class, $priority, $name, $code, %how) {
   my $for_tests = delete $how{tests} // $code;
   croak 'Unknown arguments of register_reset: ' . join ', ', sort keys %how
     if %how;
@@ -123,7 +127,7 @@ sub register_reset ($class, $priority, $name, $code, %how) {
 }
 
 # $code forgets state a forked child keeps: only reset_for_tests runs it
-sub register_test_reset ($class, $priority, $name, $code) {
+sub register_test_reset($class, $priority, $name, $code) {
   _croak_if_taken($Resets, $name);
   $Test_resets->register($priority, $name, $code);
   return;
@@ -131,20 +135,20 @@ sub register_test_reset ($class, $priority, $name, $code) {
 
 # Names are unique across both kinds: one would silently take the other's
 # place in reset_for_tests
-sub _croak_if_taken ($steps, $name) {
+sub _croak_if_taken($steps, $name) {
   croak "A reset named $name is registered already" if _has($steps, $name);
   return;
 }
 
-sub _has ($steps, $name) {
+sub _has($steps, $name) {
   return any { $_ eq $name } $steps->names;
 }
 
-sub resets ($class) {
+sub resets($class) {
   return $Resets->names;
 }
 
-sub test_resets ($class) {
+sub test_resets($class) {
   return $Test_resets->names;
 }
 
@@ -152,7 +156,7 @@ sub test_resets ($class) {
 # own. $let_go (optional) is called with a value dropped: in a forked child
 # with the parent's, e.g. to close its sockets, in reset_for_tests with the
 # process's own.
-sub per_process ($class, $build, $let_go = undef) {
+sub per_process($class, $build, $let_go = undef) {
   my $value = Sentry::Internal::Process::Value->new(
     build => $build,
     defined $let_go ? (let_go => $let_go) : (),

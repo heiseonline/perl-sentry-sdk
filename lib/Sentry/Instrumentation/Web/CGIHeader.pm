@@ -7,22 +7,24 @@ use Sentry::Internal::HttpStatus qw(FOUND OK);
 # status of their response: it is in the CGI header the application prints,
 # e.g. a Status header of its own
 
-has ended       => (is => 'rw', default => !!0);    # its end was printed
-has http_status => (is => 'rw');                    # once complete
+has ended => (is => 'rw', default => !!0); # its end was printed
+has http_status => (is => 'rw'); # once complete
 
-has _header   => (is => 'rw', default => '');
+has _header => (is => 'rw', default => '');
 has _complete => (is => 'rw', default => !!0);
 
 # Beyond that, the output is no CGI header this understands
 use constant _MAX_HEADER => 8_192;
 
 # Of non-parsed headers, and the Status header
-use constant _STATUS_LINES =>
-  (qr{\AHTTP/\d(?:\.\d)?[ \t]+(\d{3})\b}, qr/^Status:[ \t]*(\d{3})\b/mi);
+use constant _STATUS_LINES => (
+  qr{\AHTTP/\d(?:\.\d)?[ \t]+(\d{3})\b},
+  qr/^Status:[ \t]*(\d{3})\b/mi,
+);
 
 # Returns whether the header is complete: its end was printed, or what was
 # printed is no header
-sub add_output ($self, $output) {
+sub add_output($self, $output) {
   return !!1 if $self->_complete;
 
   my $header = $self->{_header} .= $output;
@@ -38,7 +40,7 @@ sub add_output ($self, $output) {
 # As CGI defines it: Status, or a redirect to another site, or 200. A
 # Location of the same site is a redirect inside the server (Apache), or a
 # 302 (nginx): unknown. Non-parsed headers start with the status line.
-sub _http_status ($header) {
+sub _http_status($header) {
   for my $status_line (_STATUS_LINES) {
     my ($status) = $header =~ $status_line;
     return $status if defined $status;

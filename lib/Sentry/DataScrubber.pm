@@ -2,33 +2,38 @@ package Sentry::DataScrubber;
 use Sentry::Internal::Base -base;
 
 use Hash::Util::FieldHash qw(fieldhash);
-use List::Util            qw(all any);
-use Scalar::Util          qw(looks_like_number refaddr);
-use Sentry::Internal::DataScrubber::Body
-  qw(fits least_json_length max_body_size);
-use Sentry::Internal::DataScrubber::Headers
-  qw(env_names header_name is_cookie_header is_pii_header is_url_header);
-use Sentry::Internal::DataScrubber::Names
-  qw(is_credential is_oauth_flow is_personal_key is_spec_denylisted squashed);
-use Sentry::Internal::DataScrubber::Text     ();
+use List::Util qw(all any);
+use Scalar::Util qw(looks_like_number refaddr);
+use Sentry::Internal::DataScrubber::Body qw(
+  fits least_json_length max_body_size
+);
+use Sentry::Internal::DataScrubber::Headers qw(
+  env_names header_name is_cookie_header is_pii_header is_url_header
+);
+use Sentry::Internal::DataScrubber::Names qw(
+  is_credential is_oauth_flow is_personal_key is_spec_denylisted squashed
+);
+use Sentry::Internal::DataScrubber::Text ();
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
-use Sentry::Internal::DataScrubber::Url      ();
-use Sentry::Internal::JSON                   qw(decode_json encode_json);
-use Sentry::Internal::Normalizer             ();
+use Sentry::Internal::DataScrubber::Url ();
+use Sentry::Internal::JSON qw(decode_json encode_json);
+use Sentry::Internal::Normalizer ();
 use Sentry::Internal::Parameterize qw(is_mail_address parameterize_key);
-use Sentry::Internal::Text         qw(base_name);
-use Sentry::Internal::Try          qw(try_catch);
+use Sentry::Internal::Text qw(base_name);
+use Sentry::Internal::Try qw(try_catch);
 
-has denylist              => (is      => 'lazy', default => sub { [] });
-has pii_denylist          => (is      => 'lazy', default => sub { [] });
-has send_default_pii      => (default => 0);
+has denylist => (is => 'lazy', default => sub { [] });
+has pii_denylist => (is => 'lazy', default => sub { [] });
+has send_default_pii => (default => 0);
 has max_request_body_size => (default => 'medium');
 
 # What scrubs events under these options: the option event_scrubber (false
 # scrubs nothing), or one configured by them
-sub in_effect ($package, $options, @sensitive_names) {
-  return $options->event_scrubber
-    // $package->of_options($options, @sensitive_names);
+sub in_effect($package, $options, @sensitive_names) {
+  return (
+    $options->event_scrubber //
+    $package->of_options($options, @sensitive_names)
+  );
 }
 
 # Asked for per event, log and command of instrumented clients (e.g.
@@ -36,16 +41,16 @@ sub in_effect ($package, $options, @sensitive_names) {
 # change; forgotten with them.
 fieldhash my %Of_options;
 
-sub of_options ($package, $options, @sensitive_names) {
-  return $Of_options{$options}{ join "\0", @sensitive_names }
-    //= $package->from_options($options, @sensitive_names);
+sub of_options($package, $options, @sensitive_names) {
+  return $Of_options{$options}{join "\0", @sensitive_names} //=
+    $package->from_options($options, @sensitive_names);
 }
 
-sub from_options ($package, $options, @sensitive_names) {
+sub from_options($package, $options, @sensitive_names) {
   return $package->new(
     denylist => [($options->{denylist} // [])->@*, @sensitive_names],
-    pii_denylist          => $options->{pii_denylist}          // [],
-    send_default_pii      => $options->{send_default_pii}      // 0,
+    pii_denylist => $options->{pii_denylist} // [],
+    send_default_pii => $options->{send_default_pii} // 0,
     max_request_body_size => $options->{max_request_body_size} // 'medium',
   );
 }
@@ -53,24 +58,27 @@ sub from_options ($package, $options, @sensitive_names) {
 # Strings in the notation is_sensitive compares them in. Personal data is
 # sensitive only without send_default_pii.
 has _denylist => (
-  is      => 'lazy',
-  default => sub ($self) { [
-    map { ref $_ eq 'Regexp' ? $_ : squashed($_) } $self->denylist->@*,
-    $self->send_default_pii ? () : $self->pii_denylist->@*
-  ] }
+  is => 'lazy',
+  default => sub ($self) {
+    [
+      map { ref $_ eq 'Regexp' ? $_ : squashed($_) }
+        $self->denylist->@*,
+        $self->send_default_pii ? () : $self->pii_denylist->@*,
+    ];
+  },
 );
 
 # Event scrubbing asks for the same few names over and over. Kept with the
 # client: names made of data (ids as keys) must not pile up.
 use constant _MAX_REMEMBERED_NAMES => 1000;
 
-sub is_sensitive ($self, $name) {
+sub is_sensitive($self, $name) {
   my $known = $self->{_sensitive} //= {};
   %$known = () if keys %$known >= _MAX_REMEMBERED_NAMES;
   return $known->{$name} //= $self->_is_sensitive($name);
 }
 
-sub _is_sensitive ($self, $name) {
+sub _is_sensitive($self, $name) {
   return 1 if is_credential($name);
   my $squashed = squashed($name);
   return (any { ref $_ ? $name =~ $_ : $_ eq $squashed } $self->_denylist->@*)
@@ -78,26 +86,26 @@ sub _is_sensitive ($self, $name) {
     : 0;
 }
 
-sub is_sensitive_http ($self, $name) {
+sub is_sensitive_http($self, $name) {
   return $self->is_sensitive($name) || is_spec_denylisted($name);
 }
 
 # What a key of event data is named like. Scrubbing asks for the same few
 # keys over and over, like is_sensitive.
 use constant {
-  _PLAIN_KEY      => 0,
-  _SENSITIVE_KEY  => 1,
-  _COOKIE_KEY     => 2,
+  _PLAIN_KEY => 0,
+  _SENSITIVE_KEY => 1,
+  _COOKIE_KEY => 2,
   _PII_HEADER_KEY => 3,
   _URL_HEADER_KEY => 4,
-  _PERSONAL_KEY   => 5,
+  _PERSONAL_KEY => 5,
 };
 
 # In the application's event data, keys named like headers are scrubbed
 # like them, e.g. the Cookie header in a copy of the environment
-sub _event_value ($self, $name, $value) {
+sub _event_value($self, $name, $value) {
   my $kind = $self->{_key_kinds}{$name} // $self->_key_kind($name);
-  return ()       if $kind == _PLAIN_KEY;
+  return () if $kind == _PLAIN_KEY;
   return FILTERED if $kind == _SENSITIVE_KEY;
 
   my $pii = $self->send_default_pii;
@@ -111,113 +119,117 @@ sub _event_value ($self, $name, $value) {
 }
 
 # Remembered like is_sensitive's answers: asked for every key
-sub _key_kind ($self, $name) {
+sub _key_kind($self, $name) {
   my $known = $self->{_key_kinds} //= {};
   %$known = () if keys %$known >= _MAX_REMEMBERED_NAMES;
   return $known->{$name} //= $self->_kind_of_key($name);
 }
 
-sub _kind_of_key ($self, $key) {
+sub _kind_of_key($self, $key) {
   my $name = _bare_name($key);
   return _SENSITIVE_KEY
-    if $self->is_sensitive($name)
-    || ($name ne $key && $self->is_sensitive($key));
+    if $self->is_sensitive($name) ||
+      ($name ne $key && $self->is_sensitive($key));
   my $header = header_name($name);
-  return _COOKIE_KEY     if is_cookie_header($header);
+  return _COOKIE_KEY if is_cookie_header($header);
   return _PII_HEADER_KEY if is_pii_header($header);
   return _URL_HEADER_KEY if is_url_header($header);
-  return _PERSONAL_KEY   if is_personal_key($name);
+  return _PERSONAL_KEY if is_personal_key($name);
   return _PLAIN_KEY;
 }
 
 # Variables of stack frames are named with their sigil: "$cookie" is
 # scrubbed like the key "cookie". Regexes of the denylist may name the
 # sigil, too.
-sub _bare_name ($key) {
+sub _bare_name($key) {
   return $key =~ s/\A[\$\@%]//r;
 }
 
 # Accepts header names in HTTP (Content-Type) and CGI (HTTP_CONTENT_TYPE) form
-sub headers ($self, $headers) {
-  return { map { ($_ => $self->_header_value(header_name($_), $headers->{$_})) }
-      keys $headers->%* };
+sub headers($self, $headers) {
+  return {
+    map {
+      ($_ => $self->_header_value(header_name($_), $headers->{$_}))
+    } keys $headers->%*,
+  };
 }
 
 # Repeated headers may come as list
-sub _header_value ($self, $name, $value) {
+sub _header_value($self, $name, $value) {
   return [map { $self->_header_value($name, $_) } $value->@*]
     if ref $value eq 'ARRAY';
-  return $value   if !defined $value;
+  return $value if !defined $value;
   return FILTERED if $self->is_sensitive_http($name) || is_cookie_header($name);
 
-  return FILTERED           if is_pii_header($name) && !$self->send_default_pii;
+  return FILTERED if is_pii_header($name) && !$self->send_default_pii;
   return $self->url($value) if is_url_header($name);
   return $self->text($value);
 }
 
 # Nameless cookies come under the empty name
-sub cookies ($self, $cookies) {
+sub cookies($self, $cookies) {
   return undef unless $self->send_default_pii;
   return $self->_scrub($cookies, $self->_cookie_value);
 }
 
-sub _cookie_value ($self) {
+sub _cookie_value($self) {
   return sub ($name, $) {
     $name eq '' || $self->is_sensitive_http($name) ? FILTERED : ();
   };
 }
 
-sub env ($self, $env) {
-  return { map { ($_ => $env->{$_}) }
-    grep { defined $env->{$_} } env_names($self->send_default_pii) };
+sub env($self, $env) {
+  return {
+    map { ($_ => $env->{$_}) }
+      grep { defined $env->{$_} }
+      env_names($self->send_default_pii),
+  };
 }
 
 # Any data, by the names in it: not the names of HTTP data
-sub data ($self, $data) {
+sub data($self, $data) {
   return $self->_scrub($data);
 }
 
 # Query string or form parameters, possibly nested (JSON): like event
 # data, with the names of HTTP data
-sub params ($self, $params) {
-  return $self->_scrub(
-    $params,
-    sub ($name, $value) {
-      $self->is_sensitive_http($name)
-        ? FILTERED
-        : $self->_event_value($name, $value);
-    }
-  );
+sub params($self, $params) {
+  return $self->_scrub($params, sub ($name, $value) {
+    $self->is_sensitive_http($name)
+      ? FILTERED
+      : $self->_event_value($name, $value);
+  });
 }
 
 # Query parameters (values, lists or, by some parsers, hashes of them)
 # like params; without send_default_pii, values that are mail addresses are
 # filtered whatever their name, as in URLs. They arrive unescaped: only a
 # real "@" counts.
-sub query_params ($self, $params) {
+sub query_params($self, $params) {
   return $self->params($params)
     if $self->send_default_pii || ref $params ne 'HASH';
   return $self->params(_without_mail_addresses($params));
 }
 
-sub _without_mail_addresses ($value) {
+sub _without_mail_addresses($value) {
   my $type = ref $value;
   return [map { _without_mail_addresses($_) } $value->@*] if $type eq 'ARRAY';
-  return { map { ($_ => _without_mail_addresses($value->{$_})) }
-      keys $value->%* }
-    if $type eq 'HASH';
-  return
-       !$type
-    && defined $value
-    && index($value, '@') >= 0
-    && is_mail_address($value) ? FILTERED : $value;
+  return {
+    map { ($_ => _without_mail_addresses($value->{$_})) } keys $value->%*,
+  } if $type eq 'HASH';
+  return !$type &&
+    defined $value &&
+    index($value, '@') >= 0 &&
+    is_mail_address($value)
+    ? FILTERED
+    : $value;
 }
 
 # Returns undef if the body is empty or too big to be sent. A body too big
 # as the client sent it is dropped before it is scrubbed and encoded, as
 # json_body drops one by its raw size, even if scrubbing would have
 # shortened it below the limit.
-sub body ($self, $params) {
+sub body($self, $params) {
   return undef unless $params && $params->%*;
   return undef
     if !$self->_fits(least_json_length($params, $self->_max_body_size));
@@ -228,18 +240,21 @@ sub body ($self, $params) {
 
 # A raw JSON request body. Returns undef if it is empty, too big or no valid
 # JSON: raw bodies may hold anything.
-sub json_body ($self, $json) {
+sub json_body($self, $json) {
   return undef unless defined $json && length $json;
   return undef unless $self->_fits(length $json);
 
-  return try_catch(sub { $self->params(decode_json($json)) }, sub ($) {undef});
+  return try_catch(
+    sub { $self->params(decode_json($json)) },
+    sub ($) { undef },
+  );
 }
 
-sub _fits ($self, $length) {
+sub _fits($self, $length) {
   return fits($self->max_request_body_size, $length);
 }
 
-sub _max_body_size ($self) {
+sub _max_body_size($self) {
   return max_body_size($self->max_request_body_size);
 }
 
@@ -247,59 +262,64 @@ sub _max_body_size ($self) {
 # tokens, e.g. session stores the session id: a credential like the session
 # cookie. The parts that look like one become "*" without
 # send_default_pii, as in request names made from URLs.
-sub key ($self, $key) {
+sub key($self, $key) {
   return $self->send_default_pii ? $key : parameterize_key($key);
 }
 
 # Extensions that tell the kind of file and nothing about its content:
 # any other suffix (".janedoe", ".2024") may be part of the name
 use constant _FILE_EXTENSIONS => {
-  map { ($_ => 1) }
-    qw(7z avif bmp bz2 csv doc docx eml eps gif gz heic heif htm html ico ics
-    jpeg jpg js json log md mp3 mp4 odp ods odt pdf png ppt pptx psd rar rtf
-    svg tar tgz tif tiff tsv txt wav webp xls xlsx xml xz yaml yml zip zst)
+  map { ($_ => 1) } qw(
+    7z avif bmp bz2 csv doc docx eml eps gif gz heic heif htm html ico ics jpeg
+    jpg js json log md mp3 mp4 odp ods odt pdf png ppt pptx psd rar rtf svg tar
+    tgz tif tiff tsv txt wav webp xls xlsx xml xz yaml yml zip zst
+  ),
 };
 
 # Spec: foundations/client/data-collection/#file-path-collection
-sub file_name ($self, $path) {
+sub file_name($self, $path) {
   my $name = base_name($path) // return undef;
   return $name if $self->send_default_pii;
   my ($extension) = $name =~ /.\.([^.]+)\z/s;
-  return FILTERED
-    . (defined $extension
-      && _FILE_EXTENSIONS->{ lc $extension } ? ".$extension" : '');
+  return (
+    FILTERED .
+    (defined $extension && _FILE_EXTENSIONS->{lc $extension}
+      ? ".$extension"
+      : '')
+  );
 }
 
-sub url ($self, $url) {
+sub url($self, $url) {
   return Sentry::Internal::DataScrubber::Url::url($self, $url);
 }
 
-sub text ($self, $text) {
+sub text($self, $text) {
   return $text if !defined $text || ref $text || looks_like_number $text;
   return Sentry::Internal::DataScrubber::Text::scrubbed($self, $text);
 }
 
-sub source_code ($self, $code) {
+sub source_code($self, $code) {
   return $code if !defined $code;
   return $self->text(
-    Sentry::Internal::DataScrubber::Text::masked_literals($self, $code));
+    Sentry::Internal::DataScrubber::Text::masked_literals($self, $code),
+  );
 }
 
-sub outgoing_url ($self, $url) {
+sub outgoing_url($self, $url) {
   return Sentry::Internal::DataScrubber::Url::outgoing_url($self, $url);
 }
 
-sub event_query ($self, $query) {
+sub event_query($self, $query) {
   return Sentry::Internal::DataScrubber::Url::event_query($self, $query);
 }
 
-sub fragment ($self, $fragment) {
+sub fragment($self, $fragment) {
   return Sentry::Internal::DataScrubber::Url::fragment($self, $fragment);
 }
 
 # $scrubbed_value for the names (keys of the hash) together, which may be
 # those of an OAuth flow
-sub _value_of_names ($scrubbed_value, $names) {
+sub _value_of_names($scrubbed_value, $names) {
   my $code = _oauth_code_name($names) // return $scrubbed_value;
   return sub ($name, $value) {
     $name eq $code ? FILTERED : $scrubbed_value->($name, $value);
@@ -307,11 +327,11 @@ sub _value_of_names ($scrubbed_value, $names) {
 }
 
 # Also among variables: "$code" next to "$state"
-sub _oauth_code_name ($names) {
+sub _oauth_code_name($names) {
   return 'code' if is_oauth_flow($names);
   return '$code'
-    if exists $names->{'$code'}
-    && is_oauth_flow({ map { (_bare_name($_) => 1) } keys $names->%* });
+    if exists $names->{'$code'} &&
+      is_oauth_flow({ map { (_bare_name($_) => 1) } keys $names->%* });
   return undef;
 }
 
@@ -319,22 +339,21 @@ sub _oauth_code_name ($names) {
 # else is scrubbed where the SDK collects it (see breadcrumb, event_data
 # and the instrumentation), so what the application sets is sent as set:
 # https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing
-sub event ($self, $event) {
+sub event($self, $event) {
   my %scrubbed = $event->%*;
   for my $key (qw(exception threads)) {
     my $values = ref $event->{$key} eq 'HASH' && $event->{$key}{values};
     next if ref $values ne 'ARRAY';
     $scrubbed{$key} = {
       $event->{$key}->%*,
-      values =>
-        [map { $self->_with_scrubbed_frame_variables($_) } $values->@*],
+      values => [map { $self->_with_scrubbed_frame_variables($_) } $values->@*],
     };
   }
   return \%scrubbed;
 }
 
 # The message of breadcrumbs is often a log message
-sub breadcrumb ($self, $breadcrumb) {
+sub breadcrumb($self, $breadcrumb) {
   return $breadcrumb if ref $breadcrumb ne 'HASH';
   my %scrubbed = $breadcrumb->%*;
   $scrubbed{data} = $self->event_data($breadcrumb->{data})
@@ -344,9 +363,9 @@ sub breadcrumb ($self, $breadcrumb) {
   return \%scrubbed;
 }
 
-sub _with_scrubbed_frame_variables ($self, $value) {
-  my $stacktrace = ref $value eq 'HASH'      && $value->{stacktrace};
-  my $frames     = ref $stacktrace eq 'HASH' && $stacktrace->{frames};
+sub _with_scrubbed_frame_variables($self, $value) {
+  my $stacktrace = ref $value eq 'HASH' && $value->{stacktrace};
+  my $frames = ref $stacktrace eq 'HASH' && $stacktrace->{frames};
   return $value if ref $frames ne 'ARRAY';
   return {
     $value->%*,
@@ -357,34 +376,39 @@ sub _with_scrubbed_frame_variables ($self, $value) {
           ref $_ eq 'HASH' && ref $_->{vars} eq 'HASH'
             ? { $_->%*, vars => $self->event_data($_->{vars}) }
             : $_
-        } $frames->@*
+        } $frames->@*,
       ],
     },
   };
 }
 
-sub event_data ($self, $data) {
-  return $self->_scrub($data,
-    sub ($name, $value) { $self->_event_value($name, $value) });
+sub event_data($self, $data) {
+  return $self->_scrub($data, sub ($name, $value) {
+    $self->_event_value($name, $value);
+  });
 }
 
 # $scrubbed_value returns the value of a key, or nothing to scrub inside it.
 # The data of events is normalized before, that of other callers may hold
 # cycles: they are broken as by Sentry::Internal::Normalizer.
-sub _scrub ($self, $data,
-  $scrubbed_value
-    = sub ($name, $) { $self->is_sensitive($name) ? FILTERED : () }) {
+sub _scrub(
+  $self,
+  $data,
+  $scrubbed_value = sub ($name, $) {
+    $self->is_sensitive($name) ? FILTERED : ();
+  },
+) {
   return $self->_scrubbed($data, $scrubbed_value, {});
 }
 
-sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
+sub _scrubbed($self, $data, $scrubbed_value, $ancestors) {
   my $type = ref $data;
   return _scrubbed_text($self, $data) if !$type;
-  return $data                        if $type ne 'HASH' && $type ne 'ARRAY';
+  return $data if $type ne 'HASH' && $type ne 'ARRAY';
 
   my $address = refaddr $data;
   return Sentry::Internal::Normalizer::CIRCULAR if $ancestors->{$address};
-  local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
+  local $ancestors->{$address} = 1; ## no critic (Variables::ProhibitLocalVars)
 
   return $self->_scrubbed_list($data, $scrubbed_value, $ancestors)
     if $type eq 'ARRAY';
@@ -394,22 +418,27 @@ sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
   for my $name (keys $data->%*) {
     my $value = $data->{$name};
     my @value = $value_of->($name, $value);
-    $scrubbed{$name}
-      = @value     ? $value[0]
-      : ref $value ? $self->_scrubbed($value, $scrubbed_value, $ancestors)
-      : !defined $value || looks_like_number $value ? $value
-      :   Sentry::Internal::DataScrubber::Text::scrubbed($self, $value);
+    $scrubbed{$name} = @value
+      ? $value[0]
+      : ref $value
+        ? $self->_scrubbed($value, $scrubbed_value, $ancestors)
+        : !defined $value ||
+          looks_like_number $value
+            ? $value
+            : Sentry::Internal::DataScrubber::Text::scrubbed($self, $value);
   }
   return \%scrubbed;
 }
 
 # A plain value. The loops over hashes and arrays do the same inline: an
 # event has many values, most of them plain.
-sub _scrubbed_text ($self, $value) {
-  return
-    defined $value && !looks_like_number $value
-    ? Sentry::Internal::DataScrubber::Text::scrubbed($self, $value)
-    : $value;
+sub _scrubbed_text($self, $value) {
+  return (
+    defined $value &&
+    !looks_like_number $value
+      ? Sentry::Internal::DataScrubber::Text::scrubbed($self, $value)
+      : $value
+  );
 }
 
 # Named arguments are lists of names and values: (user => 'jane',
@@ -419,13 +448,13 @@ sub _scrubbed_text ($self, $value) {
 # Sentry::Internal::Normalizer) does not count.
 use constant _NAME => qr/\A-{0,2}[[:alpha:]_][\w.-]{0,63}\z/;
 
-sub _scrubbed_list ($self, $list, $scrubbed_value, $ancestors) {
+sub _scrubbed_list($self, $list, $scrubbed_value, $ancestors) {
   my $last = $list->[-1];
-  my $length
-    = $list->@*
-    - (  defined $last
-      && !ref $last
-      && $last eq Sentry::Internal::Normalizer::CUT ? 1 : 0);
+  my $length =
+    $list->@* -
+    (defined $last && !ref $last && $last eq Sentry::Internal::Normalizer::CUT
+      ? 1
+      : 0);
   my @names = $length % 2 ? () : $list->@[map { 2 * $_ } 0 .. $length / 2 - 1];
   my %name_at;
   %name_at = map { (2 * $_ + 1 => $names[$_]) } 0 .. $#names
@@ -435,13 +464,18 @@ sub _scrubbed_list ($self, $list, $scrubbed_value, $ancestors) {
   my @scrubbed;
   for my $index (0 .. $list->$#*) {
     my $value = $list->[$index];
-    my @value
-      = exists $name_at{$index} ? $value_of->($name_at{$index}, $value) : ();
+    my @value = exists $name_at{$index}
+      ? $value_of->($name_at{$index}, $value)
+      : ();
     push @scrubbed,
-        @value     ? $value[0]
-      : ref $value ? $self->_scrubbed($value, $scrubbed_value, $ancestors)
-      : !defined $value || looks_like_number $value ? $value
-      :   Sentry::Internal::DataScrubber::Text::scrubbed($self, $value);
+      @value
+        ? $value[0]
+        : ref $value
+          ? $self->_scrubbed($value, $scrubbed_value, $ancestors)
+          : !defined $value ||
+            looks_like_number $value
+              ? $value
+              : Sentry::Internal::DataScrubber::Text::scrubbed($self, $value);
   }
   return \@scrubbed;
 }

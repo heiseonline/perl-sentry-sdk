@@ -5,13 +5,15 @@ use Local::Spec;
 # Optional, as for the integration's own tests
 BEGIN {
   require Test::More;
-  Test::More::plan(skip_all => 'Log::Log4perl is not installed')
-    if !eval { require Log::Log4perl; 1 };
+  Test::More::plan(skip_all => 'Log::Log4perl is not installed') if !eval {
+    require Log::Log4perl;
+    1;
+  };
 }
 
 use Local::Cookbook qw(log_record);
-use Local::Match    qw(is_matching);
-use Local::Recipe   qw(recipe);
+use Local::Match qw(is_matching);
+use Local::Recipe qw(recipe);
 use Sentry::SDK;
 use Sentry::Test;
 
@@ -32,18 +34,16 @@ describe 'Recipe: send Log4perl warnings as Sentry logs' => sub {
     $logger->warn('Stock low for item 7');
     $request->end;
 
-    is_matching $sentry->logs,
-      [
-        log_record(
-          warn => 'Stock low for item 7',
-          {
-            'logger.name'   => { type => 'string', value => 'Shop.Stock' },
-            'sentry.origin' =>
-            { type => 'string', value => 'auto.log.log4perl' },
-          },
-          $request->get_trace_context->%*,
-        )
-      ];
+    is_matching $sentry->logs, [
+      log_record(
+        warn => 'Stock low for item 7',
+        {
+          'logger.name' => { type => 'string', value => 'Shop.Stock' },
+          'sentry.origin' => { type => 'string', value => 'auto.log.log4perl' },
+        },
+        $request->get_trace_context->%*,
+      ),
+    ];
   };
 };
 

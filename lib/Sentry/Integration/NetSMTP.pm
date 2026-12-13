@@ -1,45 +1,48 @@
 package Sentry::Integration::NetSMTP;
 use Sentry::Internal::Base 'Sentry::Internal::Integration::NetCmd';
 
-sub origin   ($self) {'auto.smtp.net_smtp'}
-sub protocol ($self) {'smtp'}
+sub origin($self) {
+  'auto.smtp.net_smtp';
+}
+sub protocol($self) {
+  'smtp';
+}
 
-sub install ($self) {
-  $self->record_client(
-    'Net::SMTP',
-    {
-      # Each a round trip to the server. AUTH's arguments are credentials,
-      # DATA's the message: neither is recorded.
-      (map { ($_ => {}) } qw(auth data hello quit reset starttls)),
-      (
-        map { ($_ => { describe => \&_describe_sender }) }
-          qw(mail send send_and_mail send_or_mail)
-      ),
+sub install($self) {
+  $self->record_client('Net::SMTP', {
+    # Each a round trip to the server. AUTH's arguments are credentials,
+    # DATA's the message: neither is recorded.
+    (map { ($_ => {}) } qw(auth data hello quit reset starttls)),
+    (
+      map { ($_ => { describe => \&_describe_sender }) } qw(
+        mail send send_and_mail send_or_mail
+      )
+    ),
 
-      # to, cc and bcc are aliases of the original recipient
-      (
-        map { ($_ => { describe => \&_describe_recipients }) }
-          qw(bcc cc recipient to)
-      ),
+    # to, cc and bcc are aliases of the original recipient
+    (
+      map { ($_ => { describe => \&_describe_recipients }) } qw(
+        bcc cc recipient to
+      )
+    ),
 
-      # The server accepted (or refused) the message
-      dataend => { breadcrumb => !!1 },
-    }
-  );
+    # The server accepted (or refused) the message
+    dataend => { breadcrumb => !!1 },
+  });
   return;
 }
 
 # Addresses identify people: only with send_default_pii
-sub _describe_sender ($instrumentation, $name, $smtp, $address = undef, @) {
+sub _describe_sender($instrumentation, $name, $smtp, $address = undef, @) {
   return _with_addresses($instrumentation, $name, $address);
 }
 
-sub _describe_recipients ($instrumentation, $name, $smtp, @addresses) {
-  pop @addresses if @addresses && ref $addresses[-1];    # options
+sub _describe_recipients($instrumentation, $name, $smtp, @addresses) {
+  pop @addresses if @addresses && ref $addresses[-1]; # options
   return _with_addresses($instrumentation, $name, @addresses);
 }
 
-sub _with_addresses ($instrumentation, $name, @addresses) {
+sub _with_addresses($instrumentation, $name, @addresses) {
   my @shown = grep { defined && !ref } @addresses;
   return $name
     if !@shown || !$instrumentation->context->options->send_default_pii;

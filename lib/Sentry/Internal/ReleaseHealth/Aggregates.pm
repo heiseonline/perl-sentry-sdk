@@ -16,51 +16,58 @@ use constant _OUTCOMES => qw(exited errored abnormal unhandled crashed);
 # attributes key => {attrs, buckets}
 has _groups => (is => 'rw', default => sub { {} });
 
-sub is_empty ($self) {
+sub is_empty($self) {
   return !$self->_groups->%*;
 }
 
 # Counts an ended Sentry::Internal::ReleaseHealth::Session of mode request
-sub add_session ($self, $session) {
-  $self->_bucket($session->attributes, $session->started_minute, $session->did)
-    ->{ $session->outcome }++;
+sub add_session($self, $session) {
+  $self->_bucket(
+    $session->attributes,
+    $session->started_minute,
+    $session->did,
+  )->{$session->outcome}++;
   return $self;
 }
 
 # Adds the counts of the payload of a sessions item
-sub add_payload ($self, $payload) {
+sub add_payload($self, $payload) {
   for my $aggregate ($payload->{aggregates}->@*) {
-    my $bucket
-      = $self->_bucket($payload->{attrs}, $aggregate->@{qw(started did)});
+    my $bucket = $self->_bucket(
+      $payload->{attrs},
+      $aggregate->@{qw(started did)},
+    );
     $bucket->{$_} += $aggregate->{$_} for grep { $aggregate->{$_} } _OUTCOMES;
   }
   return $self;
 }
 
-sub _bucket ($self, $attributes, $started, $did) {
-  my $key   = join "\0", map {"$_=$attributes->{$_}"} sort keys $attributes->%*;
+sub _bucket($self, $attributes, $started, $did) {
+  my $key = join "\0", map { "$_=$attributes->{$_}" } sort keys $attributes->%*;
   my $group = $self->_groups->{$key} //= { attrs => { $attributes->%* } };
 
-# A user's id is never empty, see Sentry::Internal::ReleaseHealth::Session->set_user
-  return $group->{buckets}{ join "\0", $started, $did // '' }
-    //= { started => $started, defined $did ? (did => $did) : () };
+  # A user's id is never empty, see Sentry::Internal::ReleaseHealth::Session->set_user
+  return $group->{buckets}{join "\0", $started, $did // ''} //= {
+    started => $started,
+    defined $did ? (did => $did) : (),
+  };
 }
 
 # The payloads of sessions items, one per release and environment
-sub payloads ($self) {
+sub payloads($self) {
   my $groups = $self->_groups;
   return map { _payload($groups->{$_}) } sort keys $groups->%*;
 }
 
-sub _payload ($group) {
+sub _payload($group) {
   my ($attributes, $buckets) = $group->@{qw(attrs buckets)};
   return {
-    attrs      => $attributes,
+    attrs => $attributes,
     aggregates => [map { $buckets->{$_} } sort keys $buckets->%*],
   };
 }
 
-sub clear ($self) {
+sub clear($self) {
   $self->_groups({});
   return $self;
 }

@@ -11,17 +11,17 @@ our @EXPORT_OK = qw(local_value local_elements);
 # original code, which runs outside of them. The state of the call holds
 # the object; it goes when the call returned or perl unwound it.
 
-sub local_value ($ref, $value) {
+sub local_value($ref, $value) {
   my $self = bless [$ref, $$ref], __PACKAGE__;
   $$ref = $value;
   return $self;
 }
 
-use constant _PER_ELEMENT => 3;    # key, existed, value
+use constant _PER_ELEMENT => 3; # key, existed, value
 
 # Elements not there before are deleted again. Flat: [hash, (key, existed,
 # value) ...], made per instrumented call.
-sub local_elements ($hash, %values) {
+sub local_elements($hash, %values) {
   my $self = bless [$hash], __PACKAGE__;
   for my $key (keys %values) {
     push @$self, $key, exists $hash->{$key}, $hash->{$key};
@@ -30,15 +30,18 @@ sub local_elements ($hash, %values) {
   return $self;
 }
 
-sub DESTROY ($self) {
+sub DESTROY($self) {
   my ($target, @before) = @$self;
   if (ref $target ne 'HASH') {
     $$target = $before[0];
     return;
   }
   while (my ($key, $existed, $value) = splice @before, 0, _PER_ELEMENT) {
-    if ($existed) { $target->{$key} = $value }
-    else          { delete $target->{$key} }
+    if ($existed) {
+      $target->{$key} = $value;
+    } else {
+      delete $target->{$key};
+    }
   }
   return;
 }

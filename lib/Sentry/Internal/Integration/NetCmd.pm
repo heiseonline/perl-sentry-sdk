@@ -1,9 +1,9 @@
 package Sentry::Internal::Integration::NetCmd;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation      qw(guarded);
+use Sentry::Instrumentation qw(guarded);
 use Sentry::Internal::SpanStatus ();
-use Sentry::Severity             ();
+use Sentry::Severity ();
 
 use Scalar::Util qw(blessed);
 
@@ -13,12 +13,14 @@ use Scalar::Util qw(blessed);
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # The category of the breadcrumbs, e.g. ftp
-sub protocol ($self) {
+sub protocol($self) {
   die ref($self) . ' must implement protocol()';
 }
 
 # The op of the spans
-sub op ($self) { $self->protocol . '.client' }
+sub op($self) {
+  $self->protocol . '.client';
+}
 
 # Records the connection (new) and the given methods of $class, a Net::Cmd
 # client: $methods->{$name} = { describe => sub ($instrumentation, $name,
@@ -26,50 +28,43 @@ sub op ($self) { $self->protocol . '.client' }
 # without describe. describe gets the instrumentation of the call: what it
 # shows depends on the options of its client. A method fails if it leaves
 # an error code (4xx, 5xx), as Net::Cmd->ok tells.
-sub record_client ($self, $class, $methods) {
-
+sub record_client($self, $class, $methods) {
   # Connecting includes the greeting, and the hello of Net::SMTP. The
   # client knows the host it got connected to.
-  $self->patch(
-    $class, $class, 'new',
-    {
-      before => sub ($integration, $context, $package, @args) {
-        return $integration->_start(
-          $integration->instrumentation($context),
-          description => 'connect',
-          server      => sub { _connect_data(@args) },
-          failed      => sub ($client = undef) { !$client },
-          connected   => \&_server_data,
-          breadcrumb  => !!1,
-        );
-      },
-      after   => \&_record,
-      finally => \&_end,
-    }
-  );
+  $self->patch($class, $class, 'new', {
+    before => sub ($integration, $context, $package, @args) {
+      return $integration->_start(
+        $integration->instrumentation($context),
+        description => 'connect',
+        server => sub { _connect_data(@args) },
+        failed => sub ($client = undef) { !$client },
+        connected => \&_server_data,
+        breadcrumb => !!1,
+      );
+    },
+    after => \&_record,
+    finally => \&_end,
+  });
 
   for my $name (sort keys $methods->%*) {
     my $method = $methods->{$name};
-    $self->patch(
-      $class, $class, $name,
-      {
-        before => sub ($integration, $context, $client, @args) {
-          my $instrumentation = $integration->instrumentation($context);
-          return $integration->_start(
-            $instrumentation,
-            description => sub {
-              my $describe = $method->{describe} or return $name;
-              return $describe->($instrumentation, $name, $client, @args);
-            },
-            server     => sub { _server_data($client) },
-            failed     => sub (@) { !$client->ok },
-            breadcrumb => $method->{breadcrumb},
-          );
-        },
-        after   => \&_record,
-        finally => \&_end,
-      }
-    );
+    $self->patch($class, $class, $name, {
+      before => sub ($integration, $context, $client, @args) {
+        my $instrumentation = $integration->instrumentation($context);
+        return $integration->_start(
+          $instrumentation,
+          description => sub {
+            my $describe = $method->{describe} or return $name;
+            return $describe->($instrumentation, $name, $client, @args);
+          },
+          server => sub { _server_data($client) },
+          failed => sub (@) { !$client->ok },
+          breadcrumb => $method->{breadcrumb},
+        );
+      },
+      after => \&_record,
+      finally => \&_end,
+    });
   }
   return;
 }
@@ -77,24 +72,26 @@ sub record_client ($self, $class, $methods) {
 # description and server are code, as what they read may fail: the call is
 # recorded without. Methods built on others (e.g. Net::FTP's rmdir with
 # $recurse) get child spans for them.
-sub _start ($self, $instrumentation, %command) {
+sub _start($self, $instrumentation, %command) {
   my $description = $command{description};
   $description = guarded($description) // $self->protocol if ref $description;
   my $server = guarded($command{server}) // {};
   return {
     %command,
     instrumentation => $instrumentation,
-    description     => $description,
-    server          => $server,
-    span            => $instrumentation->start_active_span(
-      { op => $self->op, description => $description, data => $server }
-    ),
+    description => $description,
+    server => $server,
+    span => $instrumentation->start_active_span({
+      op => $self->op,
+      description => $description,
+      data => $server,
+    }),
   };
 }
 
-sub _record ($self, $context, $command, $outcome) {
-  my ($instrumentation, $span, $server)
-    = $command->@{qw(instrumentation span server)};
+sub _record($self, $context, $command, $outcome) {
+  my ($instrumentation, $span, $server) =
+    $command->@{qw(instrumentation span server)};
   my $ok = $outcome->has_returned && !$command->{failed}->($outcome->result);
   $server = { $server->%*, $command->{connected}->($outcome->value)->%* }
     if $ok && $command->{connected};
@@ -103,38 +100,37 @@ sub _record ($self, $context, $command, $outcome) {
 
   $instrumentation->add_breadcrumb({
     category => $self->protocol,
-    message  => $command->{description},
-    data     => $server,
+    message => $command->{description},
+    data => $server,
     $ok ? () : (level => Sentry::Severity::ERROR),
-  })
-    if $command->{breadcrumb} && $self->breadcrumbs;
+  }) if $command->{breadcrumb} && $self->breadcrumbs;
   return;
 }
 
-sub _end ($self, $context, $command, $outcome) {
+sub _end($self, $context, $command, $outcome) {
   $command->{instrumentation}->end_span($command->{span}, $outcome);
   return;
 }
 
 # Host and port as passed to new: ($host, %options) or (Host => ..., ...)
-sub _connect_data (@args) {
+sub _connect_data(@args) {
   my ($host, %options) = @args % 2 ? @args : (undef, @args);
   $host //= $options{Host};
   return {
     defined $host && !ref $host ? ('server.address' => $host) : (),
     ($options{Port} // '') =~ /\A[0-9]+\z/
-    ? ('server.port' => 0+ $options{Port})
-    : (),
+      ? ('server.port' => 0 + $options{Port})
+      : (),
   };
 }
 
 # The host as the application named it, and the port connected to
-sub _server_data ($client) {
+sub _server_data($client) {
   return {} if !blessed $client || !$client->can('host');
   my ($host, $port) = ($client->host, $client->peerport);
   return {
-    defined $host ? ('server.address' => $host)    : (),
-    $port         ? ('server.port'    => 0+ $port) : (),
+    defined $host ? ('server.address' => $host) : (),
+    $port ? ('server.port' => 0 + $port) : (),
   };
 }
 

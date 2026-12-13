@@ -4,7 +4,7 @@ use Local::Event qw(thrown_exception);
 use Local::Spec;
 
 use Local::Capture qw(capture);
-use File::Temp     qw(tempfile);
+use File::Temp qw(tempfile);
 use IO::Socket::INET;
 use Sentry::Internal::JSON qw(decode_json);
 
@@ -13,14 +13,14 @@ use Sentry::Internal::JSON qw(decode_json);
 
 my %Request = (
   GATEWAY_INTERFACE => 'CGI/1.1',
-  REQUEST_METHOD    => 'GET',
-  REQUEST_URI       => '/cgi-bin/hello.pl/users/12345?page=2',
-  SCRIPT_NAME       => '/cgi-bin/hello.pl',
-  PATH_INFO         => '/users/12345',
-  QUERY_STRING      => 'page=2',
-  HTTP_HOST         => 'example.com',
-  SERVER_NAME       => 'example.com',
-  SERVER_PORT       => 80,
+  REQUEST_METHOD => 'GET',
+  REQUEST_URI => '/cgi-bin/hello.pl/users/12345?page=2',
+  SCRIPT_NAME => '/cgi-bin/hello.pl',
+  PATH_INFO => '/users/12345',
+  QUERY_STRING => 'page=2',
+  HTTP_HOST => 'example.com',
+  SERVER_NAME => 'example.com',
+  SERVER_PORT => 80,
 );
 
 # Its END block, compiled before the SDK's, runs after them: the request
@@ -47,52 +47,54 @@ PERL
 
 # %options: env (added to the request's, undef removes), stdin (a handle),
 # without_sdk
-sub run_cgi ($code, %options) {
+sub run_cgi($code, %options) {
   my (undef, $sent_file) = tempfile(UNLINK => 1);
   my %env = (%Request, ($options{env} // {})->%*);
   local %ENV = (%ENV, %env, TEST_SENT_FILE => $sent_file);
-  delete @ENV{ grep { !defined $env{$_} } keys %env };
+  delete @ENV{grep { !defined $env{$_} } keys %env};
   $ENV{TEST_WITHOUT_SDK} = 1 if $options{without_sdk};
 
   # The script's file descriptor 0, as a server gives it
   open my $saved_stdin, '<&', \*STDIN or die $!;
-  my $stdin_opened
-    = $options{stdin}
+  my $stdin_opened = $options{stdin}
     ? open(STDIN, '<&', $options{stdin})
-    : open(STDIN, '<',  '/dev/null');
+    : open(STDIN, '<', '/dev/null');
   $stdin_opened or die $!;
 
   my ($stdout, $stderr, $exit_code) = capture {
-    system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', "$Preamble\n$code";
+    system $^X, (map { "-I$_" } grep { !ref } @INC), '-e', "$Preamble\n$code";
     $? >> 8;
   };
   open STDIN, '<&', $saved_stdin or die $!;
-  my $sent = do { local (@ARGV, $/) = $sent_file; <> };
+  my $sent = do {
+    local (@ARGV, $/) = $sent_file;
+    <>;
+  };
   return {
-    stdout    => $stdout,
-    stderr    => $stderr,
+    stdout => $stdout,
+    stderr => $stderr,
     exit_code => $exit_code,
     (length $sent ? decode_json($sent)->%* : ()),
   };
 }
 
 # The root spans of the requests
-sub root_spans ($run) {
+sub root_spans($run) {
   return [
     map {
       my $attributes = $_->{attributes};
       +{
-        name        => $_->{name},
-        source      => $attributes->{'sentry.segment.name.source'}{value},
-        origin      => $attributes->{'sentry.origin'}{value},
-        status      => $_->{status},
+        name => $_->{name},
+        source => $attributes->{'sentry.segment.name.source'}{value},
+        origin => $attributes->{'sentry.origin'}{value},
+        status => $_->{status},
         http_status => $attributes->{'http.response.status_code'}{value},
-      }
-    } $run->{root_spans}->@*
+      };
+    } $run->{root_spans}->@*,
   ];
 }
 
-sub http_statuses ($run) {
+sub http_statuses($run) {
   return [map { $_->{http_status} } root_spans($run)->@*];
 }
 
@@ -123,16 +125,15 @@ Sentry::SDK->init({
 print "Content-Type: text/plain\r\n\r\nok";
 PERL
 
-    is_deeply decode_json($run->{stderr}),
-      {
-        'url.full'   => 'http://example.com/cgi-bin/hello.pl/users/12345',
-        'url.path'   => '/cgi-bin/hello.pl/users/12345',
-        'url.scheme' => 'http',
-        'url.query'  => 'page=2',
-        'http.request.method'         => 'GET',
-        'http.request.header.host'    => ['example.com'],
-        'http.request.header.x-probe' => ['health'],
-      };
+    is_deeply decode_json($run->{stderr}), {
+      'url.full' => 'http://example.com/cgi-bin/hello.pl/users/12345',
+      'url.path' => '/cgi-bin/hello.pl/users/12345',
+      'url.scheme' => 'http',
+      'url.query' => 'page=2',
+      'http.request.method' => 'GET',
+      'http.request.header.host' => ['example.com'],
+      'http.request.header.x-probe' => ['health'],
+    };
   };
 
   it 'gives the request a root span, and its events the request' => sub {
@@ -142,27 +143,32 @@ Sentry::SDK->capture_message('hello');
 print "Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\nno such user";
 PERL
 
-    is_deeply [
-      root_spans($run),
+    is_deeply
       [
-        map { [
-          $_->{transaction}, $_->{request}{url}, $_->{request}{query_string}
-        ] } $run->{events}->@*
-      ],
+        root_spans($run),
+        [
+          map {
+            [$_->{transaction}, $_->{request}{url}, $_->{request}{query_string}]
+          } $run->{events}->@*,
+        ],
       ],
       [
-        [{
-          name        => 'GET /cgi-bin/hello.pl/users/*',
-          source      => 'url',
-          origin      => 'auto.http.cgi',
-          status      => 'error',
-          http_status => 404,
-        }],
-        [[
-          'GET /cgi-bin/hello.pl/users/*',
-          'http://example.com/cgi-bin/hello.pl/users/12345',
-          { page => 2 }
-        ]],
+        [
+          {
+            name => 'GET /cgi-bin/hello.pl/users/*',
+            source => 'url',
+            origin => 'auto.http.cgi',
+            status => 'error',
+            http_status => 404,
+          },
+        ],
+        [
+          [
+            'GET /cgi-bin/hello.pl/users/*',
+            'http://example.com/cgi-bin/hello.pl/users/12345',
+            { page => 2 },
+          ],
+        ],
       ];
   };
 
@@ -182,12 +188,18 @@ $fail->('https://api.example.com/items/2');
 print "Status: 502 Bad Gateway\r\n\r\n";
 PERL
 
-    is_deeply [map { [$_->{exception}{values}[0]{value}, $_->{request}{url}] }
-        $run->{events}->@*],
-      [[
-        'HTTP Client Error with status code: 502 from https://api.example.com',
-        'https://api.example.com/items/1'
-      ]];
+    is_deeply
+      [
+        map {
+          [$_->{exception}{values}[0]{value}, $_->{request}{url}]
+        } $run->{events}->@*,
+      ],
+      [
+        [
+          'HTTP Client Error with status code: 502 from https://api.example.com',
+          'https://api.example.com/items/1',
+        ],
+      ];
   };
 
   it 'reads the request at init, not when it ends' => sub {
@@ -198,13 +210,14 @@ Sentry::SDK->capture_message('hello');
 print "Content-Type: text/plain\n\nok";
 PERL
 
-    is_deeply [
-      $run->{events}[0]{request}{url},
-      map { $_->{name} } $run->{root_spans}->@*
+    is_deeply
+      [
+        $run->{events}[0]{request}{url},
+        map { $_->{name} } $run->{root_spans}->@*,
       ],
       [
         'http://example.com/cgi-bin/hello.pl/users/12345',
-        'GET /cgi-bin/hello.pl/users/*'
+        'GET /cgi-bin/hello.pl/users/*',
       ];
   };
 
@@ -223,14 +236,16 @@ PERL
       q{binmode STDOUT; print "Status: 404\n\n\xff"},
     );
 
-    is_deeply [
-      (map { http_statuses(run_cgi("init_sentry(); $_"))->[0] } @headers),
+    is_deeply
+      [
+        (map { http_statuses(run_cgi("init_sentry(); $_"))->[0] } @headers),
 
-      # Not read under character layers, which would give it characters
-      http_statuses(
-        run_cgi(
-          q{binmode STDOUT, ':utf8'; init_sentry(); print "Status: 404\n\n"})
-      )->[0]
+        # Not read under character layers, which would give it characters
+        http_statuses(
+          run_cgi(
+            q{binmode STDOUT, ':utf8'; init_sentry(); print "Status: 404\n\n"},
+          ),
+        )->[0],
       ],
       [200, 403, 302, undef, 503, 201, 404, undef];
   };
@@ -244,20 +259,21 @@ die "failed\\n";
 PERL
     } 'before the header', 'after the header';
 
-    is_deeply {
-      map {
-        my $run = $runs{$_};
-        (
-          $_ => [
-            root_spans($run)->[0]->@{qw(status http_status)},
-            map { thrown_exception($_)->{value} } $run->{events}->@*
-          ]
-        )
-      } keys %runs
-    },
+    is_deeply
+      {
+        map {
+          my $run = $runs{$_};
+          (
+            $_ => [
+              root_spans($run)->[0]->@{qw(status http_status)},
+              map { thrown_exception($_)->{value} } $run->{events}->@*,
+            ],
+          );
+        } keys %runs,
+      },
       {
         'before the header' => ['error', 500, 'failed'],
-        'after the header'  => ['error', 404, 'failed'],
+        'after the header' => ['error', 404, 'failed'],
       };
   };
 
@@ -319,15 +335,15 @@ PERL
       my $script = $scripts{$_};
       (
         $_ => [
-          map { [$_->@{qw(stdout stderr exit_code)}] } run_cgi($script),
-          run_cgi($script, without_sdk => 1)
-        ]
-      )
+          map { [$_->@{qw(stdout stderr exit_code)}] }
+            run_cgi($script),
+            run_cgi($script, without_sdk => 1),
+        ],
+      );
     } keys %scripts;
 
-    is_deeply {
-      map { ($_ => $runs{$_}[0]) } keys %runs
-    }, { map { ($_ => $runs{$_}[1]) } keys %runs };
+    is_deeply { map { ($_ => $runs{$_}[0]) } keys %runs },
+      { map { ($_ => $runs{$_}[1]) } keys %runs };
   };
 
   it 'leaves the request to the parent of forked children' => sub {
@@ -351,32 +367,31 @@ PERL
     my $listening = IO::Socket::INET->new(
       LocalAddr => '127.0.0.1',
       LocalPort => 0,
-      Listen    => 1
+      Listen => 1,
     ) or die "Cannot listen: $!";
     my %runs = (
-      script =>
-        run_cgi('init_sentry()', env => { GATEWAY_INTERFACE => undef }),
-      mod_perl => run_cgi(
-        'init_sentry()', env => { GATEWAY_INTERFACE => 'CGI-Perl/1.1' }
-      ),
+      script => run_cgi('init_sentry()', env => { GATEWAY_INTERFACE => undef }),
+      mod_perl => run_cgi('init_sentry()', env => {
+        GATEWAY_INTERFACE => 'CGI-Perl/1.1',
+      }),
       fastcgi => run_cgi('init_sentry()', stdin => $listening),
 
       # e.g. HTTP::Server::Simple::CGI
-      'server putting requests into %ENV' => run_cgi(
-        <<'PERL', env => { GATEWAY_INTERFACE => undef, REQUEST_METHOD => undef }),
+      'server putting requests into %ENV' => run_cgi(<<'PERL', env => {
 @ENV{qw(GATEWAY_INTERFACE REQUEST_METHOD)} = ('CGI/1.1', 'GET');
 init_sentry();
 PERL
+        GATEWAY_INTERFACE => undef,
+        REQUEST_METHOD => undef,
+      }),
     );
 
-    is_deeply {
-      map { ($_ => $runs{$_}{root_spans}) } keys %runs
-    },
+    is_deeply { map { ($_ => $runs{$_}{root_spans}) } keys %runs },
       {
-        script                              => [],
-        mod_perl                            => [],
-        fastcgi                             => [],
-        'server putting requests into %ENV' => []
+        script => [],
+        mod_perl => [],
+        fastcgi => [],
+        'server putting requests into %ENV' => [],
       };
   };
 
@@ -390,18 +405,22 @@ init_sentry();
 My::App->new->run;
 PERL
 
-    is_deeply root_spans($run),
-      [{
-        name        => 'GET My::App#start',
-        source      => 'component',
-        origin      => 'auto.http.cgi_application',
-        status      => 'ok',
+    is_deeply root_spans($run), [
+      {
+        name => 'GET My::App#start',
+        source => 'component',
+        origin => 'auto.http.cgi_application',
+        status => 'ok',
         http_status => 200,
-      }];
+      },
+    ];
   };
 
   it 'is adopted by a PSGI application under Plack::Handler::CGI' => sub {
-    return pass 'needs Plack' if !eval { require Plack; 1 };
+    return pass 'needs Plack' if !eval {
+      require Plack;
+      1;
+    };
 
     my $run = run_cgi(<<'PERL');
 use Plack::Builder;
@@ -413,14 +432,12 @@ Plack::Handler::CGI->new->run(builder {
 });
 PERL
 
-    is_deeply [map { $_->@{qw(name origin http_status)} }
-        root_spans($run)->@*],
+    is_deeply [map { $_->@{qw(name origin http_status)} } root_spans($run)->@*],
       ['GET /cgi-bin/hello.pl/users/*', 'auto.http.plack', 201];
   };
 
-  it 'begins when CGI::Application::Plugin::Sentry initializes the SDK' =>
-    sub {
-      my $run = run_cgi(<<'PERL');
+  it 'begins when CGI::Application::Plugin::Sentry initializes the SDK' => sub {
+    my $run = run_cgi(<<'PERL');
 package My::App;
 use parent 'CGI::Application';
 use CGI::Application::Plugin::Sentry;
@@ -434,15 +451,16 @@ package main;
 My::App->new->run;
 PERL
 
-      is_deeply root_spans($run),
-      [{
-        name        => 'GET My::App#start',
-        source      => 'component',
-        origin      => 'auto.http.cgi_application',
-        status      => 'ok',
+    is_deeply root_spans($run), [
+      {
+        name => 'GET My::App#start',
+        source => 'component',
+        origin => 'auto.http.cgi_application',
+        status => 'ok',
         http_status => 200,
-      }];
-    };
+      },
+    ];
+  };
 
   it 'stays one request when initialized again' => sub {
     my $run = run_cgi(<<'PERL');
@@ -455,7 +473,10 @@ PERL
   };
 
   it 'is adopted by an FCGI loop run as CGI script' => sub {
-    return pass 'needs FCGI' if !eval { require FCGI; 1 };
+    return pass 'needs FCGI' if !eval {
+      require FCGI;
+      1;
+    };
 
     my $run = run_cgi(<<'PERL');
 use FCGI;
@@ -466,8 +487,7 @@ while ($request->Accept >= 0) {
 }
 PERL
 
-    is_deeply [map { $_->@{qw(name origin http_status)} }
-        root_spans($run)->@*],
+    is_deeply [map { $_->@{qw(name origin http_status)} } root_spans($run)->@*],
       ['GET /cgi-bin/hello.pl/users/*', 'auto.http.cgi', 404];
   };
 };

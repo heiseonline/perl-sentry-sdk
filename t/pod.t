@@ -15,10 +15,13 @@ pod_file_ok($_) for @files;
 
 # Every module says what it is instead of leaving users to guess from the
 # code
-for my $file (grep {/\.pm\z/} @files) {
-  my $source    = do { local (@ARGV, $/) = $file; <> };
+for my $file (grep { /\.pm\z/ } @files) {
+  my $source = do {
+    local (@ARGV, $/) = $file;
+    <>;
+  };
   my ($package) = $source =~ /^package\s+([\w:]+)/m;
-  my ($name)    = $source =~ /^=head1\s+NAME\s*\n\s*\n(\S+ - \S.*)$/m;
+  my ($name) = $source =~ /^=head1\s+NAME\s*\n\s*\n(\S+ - \S.*)$/m;
   ok defined $name, "$file has a NAME section" or next;
   like $name, qr/\A\Q$package\E - \S/, "$file: NAME section names $package";
 }

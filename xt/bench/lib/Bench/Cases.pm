@@ -1,7 +1,7 @@
 package Bench::Cases;
 use Sentry::Internal::Base;
 
-use Exporter   qw(import);
+use Exporter qw(import);
 use File::Spec ();
 
 our @EXPORT_OK = qw(cases find_case);
@@ -24,97 +24,99 @@ use constant DSN => 'https://public@sentry.invalid/1';
 
 my @Cases = (
   {
-    name  => 'request-psgi',
+    name => 'request-psgi',
     title => 'PSGI request (Plack::Middleware::SentrySDK)',
     modes => [qw(bare off rate0 rate1)],
     setup => \&_psgi,
   },
   {
-    name  => 'request-cgiapp',
+    name => 'request-cgiapp',
     title => 'CGI::Application request (FastCGI-style loop)',
     modes => [qw(bare off rate0 rate1)],
     setup => \&_cgiapp,
   },
   {
-    name  => 'request-mojo',
+    name => 'request-mojo',
     title => 'Mojolicious request (plugin)',
     modes => [qw(bare off rate0 rate1)],
     setup => \&_mojo,
   },
   {
-    name  => 'capture-exception',
+    name => 'capture-exception',
     title => 'die + capture_exception (5 frames deep, rate-limited locals)',
     modes => [qw(off on)],
     setup => \&_capture_exception,
   },
   {
-    name  => q{capture-exception-deep},
+    name => q{capture-exception-deep},
     title => q{die + capture_exception (30 frames, 15 of the application)},
     modes => [qw(off on)],
     setup => \&_capture_exception_deep,
   },
   {
-    name  => q{die-deep},
+    name => q{die-deep},
     title => q{die caught by the application (30 frames, 15 of it)},
     modes => [qw(off on)],
     setup => \&_die_deep,
   },
   {
-    name  => 'span',
+    name => 'span',
     title => 'start_span + end (a child of a root span)',
     modes => [qw(off rate0 rate1)],
     setup => \&_span,
   },
   {
-    name  => 'breadcrumb',
+    name => 'breadcrumb',
     title => 'add_breadcrumb',
     modes => [qw(off on)],
     setup => \&_breadcrumb,
   },
   {
-    name  => 'dbi',
+    name => 'dbi',
     title => 'DBI query (SQLite in memory, prepared, in a root span)',
     modes => [qw(bare rate0 rate1)],
     setup => \&_dbi,
   },
   {
-    name  => 'http-tiny',
+    name => 'http-tiny',
     title => 'outgoing HTTP::Tiny request (socket stubbed, in a root span)',
     modes => [qw(bare rate0 rate1)],
     setup => \&_http_tiny,
   },
   {
-    name  => 'mojo-log',
+    name => 'mojo-log',
     title => 'Mojo::Log line (to /dev/null)',
     modes => [qw(bare on logs)],
     setup => \&_mojo_log,
   },
   {
-    name  => 'logger',
+    name => 'logger',
     title => 'Sentry::SDK->logger->info',
     modes => [qw(off on)],
     setup => \&_logger,
   },
 );
 
-sub cases () { return @Cases }
+sub cases() {
+  return @Cases;
+}
 
-sub find_case ($name) {
+sub find_case($name) {
   my ($case) = grep { $_->{name} eq $name } @Cases;
   return $case;
 }
 
-sub _options ($mode, %extra) {
+sub _options($mode, %extra) {
   return {
-    dsn                => DSN,
-    transport          => 'Bench::NullTransport',
-    traces_sample_rate => $mode eq 'rate1' ? 1           : 0,
-    enable_logs        => $mode eq 'logs'  ? ['MojoLog'] : [],
+    dsn => DSN,
+    transport => 'Bench::NullTransport',
+    traces_sample_rate => $mode eq 'rate1' ? 1 : 0,
+    enable_logs => $mode eq 'logs' ? ['MojoLog'] : [],
     %extra,
   };
 }
 
-sub _init ($mode, %extra) {
+sub _init($mode, %extra) {
   return if $mode eq 'bare' || $mode eq 'off';
   require Bench::NullTransport;
   require Sentry::SDK;
@@ -124,7 +126,7 @@ sub _init ($mode, %extra) {
 
 # Runs $op inside a root span that is replaced every $per operations, as a
 # request does a few of them: the root span's cost is spread over them.
-sub _in_root_span ($mode, $op, $per = 100) {
+sub _in_root_span($mode, $op, $per = 100) {
   return $op if $mode eq 'bare';
   my ($root, $count) = (undef, 0);
   return sub {
@@ -136,33 +138,33 @@ sub _in_root_span ($mode, $op, $per = 100) {
   };
 }
 
-sub _psgi_env () {
+sub _psgi_env() {
   open my $input, '<', \q{} or die $!;
   return {
-    REQUEST_METHOD      => 'GET',
-    SCRIPT_NAME         => q{},
-    PATH_INFO           => '/hello',
-    REQUEST_URI         => '/hello?a=1',
-    QUERY_STRING        => 'a=1',
-    SERVER_NAME         => 'localhost',
-    SERVER_PORT         => 80,
-    SERVER_PROTOCOL     => 'HTTP/1.1',
-    REMOTE_ADDR         => '127.0.0.1',
-    HTTP_HOST           => 'localhost',
-    HTTP_USER_AGENT     => 'bench',
-    'psgi.version'      => [1, 1],
-    'psgi.url_scheme'   => 'http',
-    'psgi.input'        => $input,
-    'psgi.errors'       => \*STDERR,
-    'psgi.multithread'  => q{},
+    REQUEST_METHOD => 'GET',
+    SCRIPT_NAME => q{},
+    PATH_INFO => '/hello',
+    REQUEST_URI => '/hello?a=1',
+    QUERY_STRING => 'a=1',
+    SERVER_NAME => 'localhost',
+    SERVER_PORT => 80,
+    SERVER_PROTOCOL => 'HTTP/1.1',
+    REMOTE_ADDR => '127.0.0.1',
+    HTTP_HOST => 'localhost',
+    HTTP_USER_AGENT => 'bench',
+    'psgi.version' => [1, 1],
+    'psgi.url_scheme' => 'http',
+    'psgi.input' => $input,
+    'psgi.errors' => \*STDERR,
+    'psgi.multithread' => q{},
     'psgi.multiprocess' => 1,
-    'psgi.run_once'     => q{},
-    'psgi.streaming'    => 1,
-    'psgi.nonblocking'  => q{},
+    'psgi.run_once' => q{},
+    'psgi.streaming' => 1,
+    'psgi.nonblocking' => q{},
   };
 }
 
-sub _psgi ($mode) {
+sub _psgi($mode) {
   require Plack::Util;
   my $app = sub ($env) {
     return [200, ['Content-Type' => 'text/plain'], ['hello']];
@@ -174,41 +176,41 @@ sub _psgi ($mode) {
   }
   return sub {
     my $response = $app->(_psgi_env());
-    Plack::Util::foreach($response->[2], sub { });
+    Plack::Util::foreach($response->[2], sub {});
   };
 }
 
-sub _cgiapp ($mode) {
+sub _cgiapp($mode) {
   require CGI;
   my $options = $mode eq 'bare' || $mode eq 'off' ? undef : _options($mode);
-  require Bench::NullTransport             if $options;
+  require Bench::NullTransport if $options;
   require CGI::Application::Plugin::Sentry if $mode ne 'bare';
 
   require Bench::CGIApp;
 
   $ENV{CGI_APP_RETURN_ONLY} = 1;
-  $ENV{REQUEST_METHOD}      = 'GET';
-  $ENV{QUERY_STRING}        = 'rm=hello&a=1';
-  $ENV{SCRIPT_NAME}         = '/app';
-  $ENV{PATH_INFO}           = '/hello';
-  $ENV{REQUEST_URI}         = '/app/hello?rm=hello&a=1';
-  $ENV{SERVER_NAME}         = 'localhost';
-  $ENV{SERVER_PORT}         = 80;
-  $ENV{HTTP_HOST}           = 'localhost';
-  $ENV{HTTP_USER_AGENT}     = 'bench';
-  $ENV{REMOTE_ADDR}         = '127.0.0.1';
+  $ENV{REQUEST_METHOD} = 'GET';
+  $ENV{QUERY_STRING} = 'rm=hello&a=1';
+  $ENV{SCRIPT_NAME} = '/app';
+  $ENV{PATH_INFO} = '/hello';
+  $ENV{REQUEST_URI} = '/app/hello?rm=hello&a=1';
+  $ENV{SERVER_NAME} = 'localhost';
+  $ENV{SERVER_PORT} = 80;
+  $ENV{HTTP_HOST} = 'localhost';
+  $ENV{HTTP_USER_AGENT} = 'bench';
+  $ENV{REMOTE_ADDR} = '127.0.0.1';
 
   # What CGI::Fast does per FastCGI request
   return sub {
     CGI::initialize_globals();
     Bench::CGIApp->new(
-      QUERY  => CGI->new,
+      QUERY => CGI->new,
       PARAMS => $options ? { sentry_options => $options } : {},
     )->run;
   };
 }
 
-sub _mojo ($mode) {
+sub _mojo($mode) {
   require Mojolicious;
   require Mojo::Transaction::HTTP;
   my $app = Mojolicious->new;
@@ -230,34 +232,43 @@ sub _mojo ($mode) {
   };
 }
 
-sub _capture_exception ($mode) {
+sub _capture_exception($mode) {
   require Sentry::SDK;
   _init($mode);
   my $deep;
   $deep = sub ($n) { $n ? $deep->($n - 1) : die "failed\n" };
   return sub {
-    eval { $deep->(5); 1 } or Sentry::SDK->capture_exception($@);
+    eval {
+      $deep->(5);
+      1;
+    } or Sentry::SDK->capture_exception($@);
   };
 }
 
 # A web application's error: see Bench::DeepStack
-sub _capture_exception_deep ($mode) {
+sub _capture_exception_deep($mode) {
   my $throw = _deep_stack($mode);
   return sub {
-    eval { $throw->(); 1 } or Sentry::SDK->capture_exception($@);
+    eval {
+      $throw->();
+      1;
+    } or Sentry::SDK->capture_exception($@);
   };
 }
 
 # An exception the application catches: the die handler takes its stack and
 # variables all the same, as it cannot know
-sub _die_deep ($mode) {
+sub _die_deep($mode) {
   my $throw = _deep_stack($mode);
   return sub {
-    eval { $throw->(); 1 }
+    eval {
+      $throw->();
+      1;
+    };
   };
 }
 
-sub _deep_stack ($mode) {
+sub _deep_stack($mode) {
   require Bench::DeepStack;
   require Sentry::SDK;
   _init($mode, in_app_exclude => [Bench::DeepStack->LIBRARY_PACKAGE]);
@@ -265,51 +276,52 @@ sub _deep_stack ($mode) {
   # Beyond 200 throws and 50 events a second the SDK takes no variables:
   # a loop of thousands a second would time that instead of their cost
   if ($mode ne 'off') {
-    no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+    no warnings 'redefine'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
     *Sentry::Internal::Stacktrace::LocalVariables::_counts_over = sub { !!0 };
   }
   return sub { Bench::DeepStack::deep_die(15) };
 }
 
-sub _breadcrumb ($mode) {
+sub _breadcrumb($mode) {
   require Sentry::SDK;
   _init($mode);
   return sub {
-    Sentry::SDK->add_breadcrumb(
-      { category => 'bench', message => 'a breadcrumb', data => { n => 1 } });
+    Sentry::SDK->add_breadcrumb({
+      category => 'bench',
+      message => 'a breadcrumb',
+      data => { n => 1 },
+    });
   };
 }
 
-sub _span ($mode) {
+sub _span($mode) {
   require Sentry::SDK;
   _init($mode);
-  return _in_root_span(
-    $mode,
-    sub {
-      Sentry::SDK->start_span({
-        name => 'work', attributes => { 'sentry.op' => 'function' } })->end;
-    }
-  );
+  return _in_root_span($mode, sub {
+    Sentry::SDK->start_span({
+      name => 'work',
+      attributes => { 'sentry.op' => 'function' },
+    })->end;
+  });
 }
 
-sub _dbi ($mode) {
+sub _dbi($mode) {
   require DBI;
   _init($mode);
-  my $dbh = DBI->connect('dbi:SQLite:dbname=:memory:', q{}, q{},
-    { RaiseError => 1, AutoCommit => 1 });
+  my $dbh = DBI->connect('dbi:SQLite:dbname=:memory:', q{}, q{}, {
+    RaiseError => 1,
+    AutoCommit => 1,
+  });
   $dbh->do('CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)');
   $dbh->do(q{INSERT INTO t (name) VALUES ('a'), ('b'), ('c')});
   my $sth = $dbh->prepare('SELECT id, name FROM t WHERE id = ?');
-  return _in_root_span(
-    $mode,
-    sub {
-      $sth->execute(2);
-      $sth->fetchall_arrayref;
-    }
-  );
+  return _in_root_span($mode, sub {
+    $sth->execute(2);
+    $sth->fetchall_arrayref;
+  });
 }
 
-sub _http_tiny ($mode) {
+sub _http_tiny($mode) {
   require HTTP::Tiny;
 
   # Before init, so that the integration wraps the stub as it would the
@@ -318,23 +330,24 @@ sub _http_tiny ($mode) {
     no warnings 'redefine';
     *HTTP::Tiny::_request = sub ($http, $method, $url, $args) {
       return {
-        url      => $url,
-        success  => 1,
-        status   => 200,
-        reason   => 'OK',
-        headers  => { 'content-type' => 'text/plain' },
-        content  => 'hello',
+        url => $url,
+        success => 1,
+        status => 200,
+        reason => 'OK',
+        headers => { 'content-type' => 'text/plain' },
+        content => 'hello',
         protocol => 'HTTP/1.1',
       };
     };
   }
   _init($mode);
   my $http = HTTP::Tiny->new;
-  return _in_root_span($mode,
-    sub { $http->get('http://api.example.com/items/1?a=1') });
+  return _in_root_span($mode, sub {
+    $http->get('http://api.example.com/items/1?a=1');
+  });
 }
 
-sub _mojo_log ($mode) {
+sub _mojo_log($mode) {
   require Mojo::Log;
   _init($mode);
   open my $null, '>', File::Spec->devnull or die $!;
@@ -342,7 +355,7 @@ sub _mojo_log ($mode) {
   return sub { $log->info('user 42 logged in') };
 }
 
-sub _logger ($mode) {
+sub _logger($mode) {
   require Sentry::SDK;
   _init($mode);
   my $logger = Sentry::SDK->logger;

@@ -2,10 +2,10 @@ package Sentry::Integration::FunctionsToTrace;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Internal::CallContext    ();
-use Sentry::Internal::Logger         qw(logger);
-use Sentry::Internal::Phases         ();
-use Sentry::Internal::Process        ();
+use Sentry::Internal::CallContext ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Phases ();
+use Sentry::Internal::Process ();
 
 # The function specs of the option functions_to_trace, validated by
 # Sentry::Options: { qualified_name => 'Pkg::sub', op => ..., description => ... },
@@ -13,16 +13,18 @@ use Sentry::Internal::Process        ();
 has functions => (is => 'lazy', default => sub { [] });
 
 has _by_name => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     +{ map { ($_->{qualified_name} => $_) } $self->functions->@* };
-  }
+  },
 );
 
 # The application's own code. Spec: telemetry/traces/trace-origin/
-sub origin ($self) {'manual'}
+sub origin($self) {
+  'manual';
+}
 
-sub setup_once ($self) {
+sub setup_once($self) {
   return;
 }
 
@@ -32,12 +34,12 @@ my %Pending;
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_INSTALLED,
   'Sentry::Integration::FunctionsToTrace: waiting for modules',
-  sub { %Pending = () }
+  sub { %Pending = () },
 );
 
 # Per client: a later init may name further functions. Each is wrapped once
 # per process; the wrapper asks the current client whether to trace it.
-sub setup ($self, $client) {
+sub setup($self, $client) {
   for my $name (sort keys $self->_by_name->%*) {
     my ($package, $function) = $name =~ /\A(.+)::(\w+)\z/;
 
@@ -47,25 +49,22 @@ sub setup ($self, $client) {
     if (_has_functions($package)) {
       $self->_wrap($package, $function);
     } elsif (!$Pending{$name}++) {
-      Sentry::Instrumentation::Patcher::when_loaded(
-        $package,
-        sub {
-          delete $Pending{$name};
-          $self->_wrap($package, $function);
-        }
-      );
+      Sentry::Instrumentation::Patcher::when_loaded($package, sub {
+        delete $Pending{$name};
+        $self->_wrap($package, $function);
+      });
     }
   }
   return;
 }
 
-sub _has_functions ($package) {
-  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+sub _has_functions($package) {
+  no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
   return grep { _is_defined("${package}::$_") } keys %{"${package}::"};
 }
 
-sub _is_defined ($name) {
-  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+sub _is_defined($name) {
+  no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
   return defined &{$name};
 }
 
@@ -74,10 +73,10 @@ my %Missing;
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_WARNINGS,
   'Sentry::Integration::FunctionsToTrace: missing ones warned about',
-  sub { %Missing = () }
+  sub { %Missing = () },
 );
 
-sub _wrap ($self, $package, $function) {
+sub _wrap($self, $package, $function) {
   my $name = "${package}::$function";
   if (!_is_defined($name)) {
     logger->warn("functions_to_trace: $name is no function")
@@ -93,19 +92,20 @@ sub _wrap ($self, $package, $function) {
         _start($integration, $context, $name);
       },
       finally => \&_end,
-    }
+    },
   );
   Sentry::Instrumentation::Patcher::around(
-    $package, $function,
+    $package,
+    $function,
     # Not by patch: functions are wrapped whenever init names them, not
     # once per process. The arguments stay aliased to the caller's, which
     # functions may change ($_[0] =~ s/...//).
     $phases->resolving_wrapper(sub {
-      my $context     = Sentry::Internal::CallContext->current;
+      my $context = Sentry::Internal::CallContext->current;
       my $integration = $context->integration(__PACKAGE__) or return;
       return ($integration, $context);
     }),
-    __PACKAGE__
+    __PACKAGE__,
   );
   $self->activate;
   return;
@@ -113,23 +113,20 @@ sub _wrap ($self, $package, $function) {
 
 # The span is the active one during the call, so that spans of what the
 # function calls (queries, requests, other traced functions) nest in it
-sub _start ($self, $context, $name) {
-  my $spec            = $self->_by_name->{$name} or return;
+sub _start($self, $context, $name) {
+  my $spec = $self->_by_name->{$name} or return;
   my $instrumentation = $self->instrumentation($context);
-  my $parent          = $instrumentation->parent_span or return;
+  my $parent = $instrumentation->parent_span or return;
   return {
     instrumentation => $instrumentation,
-    span            => $instrumentation->start_active_child_span(
-      $parent,
-      {
-        op          => $spec->{op}          // 'function',
-        description => $spec->{description} // $spec->{qualified_name},
-      }
-    ),
+    span => $instrumentation->start_active_child_span($parent, {
+      op => $spec->{op} // 'function',
+      description => $spec->{description} // $spec->{qualified_name},
+    }),
   };
 }
 
-sub _end ($self, $context, $state, $outcome) {
+sub _end($self, $context, $state, $outcome) {
   $state->{instrumentation}->end_span($state->{span}, $outcome);
   return;
 }

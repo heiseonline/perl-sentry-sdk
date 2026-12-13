@@ -1,7 +1,7 @@
 package Sentry::Internal::Signal;
 use Sentry::Internal::Base;
 
-use B        ();
+use B ();
 use Exporter qw(import);
 
 our @EXPORT_OK = qw(is_skipped_running signal_handler);
@@ -9,8 +9,8 @@ our @EXPORT_OK = qw(is_skipped_running signal_handler);
 # The code a %SIG handler names, as perl calls it: a code ref or the name
 # of a subroutine (which perl qualified when it was assigned). Undef for
 # none, DEFAULT, IGNORE and undefined subroutines, which perl skips.
-sub signal_handler ($handler) {
-  return undef    if !$handler || $handler eq 'DEFAULT' || $handler eq 'IGNORE';
+sub signal_handler($handler) {
+  return undef if !$handler || $handler eq 'DEFAULT' || $handler eq 'IGNORE';
   return $handler if ref $handler;
 
   ## no critic (TestingAndDebugging::ProhibitNoStrict)
@@ -27,13 +27,16 @@ use constant _SKIPS_RUNNING => do {
   my $probe;
   $probe = sub (@) { CORE::die "probe\n" if !$calls++ };
   local $SIG{__DIE__} = $probe;
-  local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
-  eval { $probe->(); 1 } and die "The probe of die handlers did not die\n";
+  local $@; ## no critic (Variables::RequireInitializationForLocalVars)
+  eval {
+    $probe->();
+    1;
+  } and die "The probe of die handlers did not die\n";
   undef $probe;
   $calls == 1;
 };
 
-sub is_skipped_running ($code) {
+sub is_skipped_running($code) {
   return _SKIPS_RUNNING && !!B::svref_2object($code)->DEPTH;
 }
 

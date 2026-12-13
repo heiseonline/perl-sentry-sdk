@@ -10,21 +10,26 @@ use Sentry::Internal::Stacktrace::Registry;
 use Sentry::Scope;
 
 # Mojolicious is optional
-my $Has_mojolicious = eval { require Mojo::Exception; 1 };
+my $Has_mojolicious = eval {
+  require Mojo::Exception;
+  1;
+};
 
 my $Reported = 'Sentry::Internal::ReportedExceptions';
 my $Registry = 'Sentry::Internal::Stacktrace::Registry';
 
 # Frames of `main::run -> My::outer -> My::inner -> die`
-my @Die      = ('My',   'My.pm',  3,  '__ANON__');
-my @In_inner = ('My',   'My.pm',  8,  'My::inner');
-my @Eval     = ('My',   'My.pm',  8,  '(eval)');
+my @Die = ('My', 'My.pm', 3, '__ANON__');
+my @In_inner = ('My', 'My.pm', 8, 'My::inner');
+my @Eval = ('My', 'My.pm', 8, '(eval)');
 my @In_outer = ('main', 'app.pl', 20, 'My::outer');
 my $Original = [[@Die], [@In_inner], [@Eval], [@In_outer]];
-my $Rethrow  = [['My', 'My.pm', 9, '__ANON__'], [@In_outer]];
-my $Other    = [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']];
+my $Rethrow = [['My', 'My.pm', 9, '__ANON__'], [@In_outer]];
+my $Other = [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']];
 
-sub error () { bless {}, 'My::Error' }
+sub error() {
+  bless {}, 'My::Error';
+}
 
 describe 'Sentry::Internal::ReportedExceptions' => sub {
   before each => sub { Sentry::Internal::Process->reset_for_tests };
@@ -35,28 +40,33 @@ describe 'Sentry::Internal::ReportedExceptions' => sub {
     before each => sub {
       $exception = error();
       $Registry->record($_, $Original) for "boom\n", $exception;
-      $Reported->mark($_)              for "boom\n", $exception;
+      $Reported->mark($_) for "boom\n", $exception;
     };
 
     it 'stays true when the exception is rethrown' => sub {
       $Registry->record($_, $Rethrow) for "boom\n", $exception;
 
-      is_deeply [
-        map { $Reported->was_captured($_) } "boom\n", $exception,
-        error(),                                      "other\n"
+      is_deeply
+        [
+          map { $Reported->was_captured($_) }
+            "boom\n",
+            $exception,
+            error(),
+            "other\n",
         ],
         [!!1, !!1, !!0, !!0];
     };
 
     it 'holds for one captured before it is thrown' => sub {
       my $unthrown = error();
-      $Reported->mark($_)              for "unthrown\n", $unthrown;
+      $Reported->mark($_) for "unthrown\n", $unthrown;
       $Registry->record($_, $Original) for "unthrown\n", $unthrown;
 
-      is_deeply [
-        map { [$Reported->was_captured($_), $Registry->frames_for($_)] }
-          "unthrown\n",
-        $unthrown
+      is_deeply
+        [
+          map { [$Reported->was_captured($_), $Registry->frames_for($_)] }
+            "unthrown\n",
+            $unthrown,
         ],
         [[!!1, $Original], [!!1, $Original]];
     };
@@ -75,9 +85,12 @@ describe 'Sentry::Internal::ReportedExceptions' => sub {
       $Registry->record($wrapped, $Original);
       $Reported->mark("failed: boom\n");
 
-      is_deeply [
-        map { $Reported->was_captured($_) } "failed: boom\n", $wrapped,
-        error()
+      is_deeply
+        [
+          map { $Reported->was_captured($_) }
+            "failed: boom\n",
+            $wrapped,
+            error(),
         ],
         [!!1, !!1, !!0];
     };
@@ -88,10 +101,8 @@ describe 'Sentry::Internal::ReportedExceptions' => sub {
       my ($unit, $other) = ([], []);
       $Reported->mark($captured, $unit);
 
-      is_deeply [
-        map { $Reported->was_captured($captured, $_) } undef, $unit,
-        $other
-        ],
+      is_deeply
+        [map { $Reported->was_captured($captured, $_) } undef, $unit, $other],
         [!!1, !!1, !!0];
     };
   };
@@ -123,26 +134,30 @@ describe 'Sentry::Internal::ReportedExceptions' => sub {
       my $wrapper = Mojo::Exception->new("wrapped\n");
       $Registry->record_wrapping($wrapper, "wrapped\n");
 
-      is_deeply [
-        $Reported->is_reported($wrapper),
-        $Reported->is_reported(Mojo::Exception->new)
+      is_deeply
+        [
+          $Reported->is_reported($wrapper),
+          $Reported->is_reported(Mojo::Exception->new),
         ],
         [!!1, !!0];
     };
 
     it 'holds in the isolation scope the client captured it in' => sub {
       my $captured = error();
-      my $client
-        = Sentry::Client->new(transport => Mock::Sentry::Transport::HTTP->new);
+      my $client = Sentry::Client->new(
+        transport => Mock::Sentry::Transport::HTTP->new,
+      );
       my $scope;
       Sentry::Scope->with_isolation_scope(sub ($isolation) {
         $scope = $isolation;
         $client->capture_exception($captured);
       });
 
-      is_deeply [
-        map { $Reported->is_reported($captured, $_) } $scope,
-        Sentry::Scope->get_isolation_scope
+      is_deeply
+        [
+          map { $Reported->is_reported($captured, $_) }
+            $scope,
+            Sentry::Scope->get_isolation_scope,
         ],
         [!!1, !!0];
     };

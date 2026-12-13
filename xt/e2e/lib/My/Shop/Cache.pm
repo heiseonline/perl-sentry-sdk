@@ -8,7 +8,10 @@ use parent 'Cache::Memcached';
 
 sub new {
   my ($class, $namespace) = @_;
-  return $class->SUPER::new({ servers => ['memcached:11211'], namespace => "$namespace:" });
+  return $class->SUPER::new({
+    servers => ['memcached:11211'],
+    namespace => "$namespace:",
+  });
 }
 
 sub get_or_create {

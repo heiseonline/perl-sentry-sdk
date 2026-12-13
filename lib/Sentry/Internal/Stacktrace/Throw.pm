@@ -6,7 +6,7 @@ use Sentry::Internal::Base -base;
 # Sentry::Internal::ReportedExceptions): a new throw is a new object.
 
 # In caller() layout, innermost first; with their variables, if taken
-has frames    => (is => 'rw');
+has frames => (is => 'rw');
 has variables => (is => 'rw');
 
 # The message, by which a string is found again; undef for a reference
@@ -14,7 +14,7 @@ has message => (is => 'rw');
 
 # What an integration found out about the exception's type, and what the
 # message was made of (see the registry's record_type, record_wrapping)
-has type    => (is => 'rw');
+has type => (is => 'rw');
 has wrapped => (is => 'rw');
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

@@ -1,12 +1,12 @@
 package Sentry::Internal::CallContext;
 use Sentry::Internal::Base;
 
-use Hash::Util::FieldHash           ();
-use Scalar::Util                    qw(weaken);
-use Sentry::Client::NoOp            ();
-use Sentry::DataScrubber            ();
+use Hash::Util::FieldHash ();
+use Scalar::Util qw(weaken);
+use Sentry::Client::NoOp ();
+use Sentry::DataScrubber ();
 use Sentry::Internal::Client::Cores ();
-use Sentry::Scope                   ();
+use Sentry::Scope ();
 
 # What a call of the SDK on behalf of the application works with (a call
 # an integration wrapped, a phase of a request): looked up once where the
@@ -21,63 +21,70 @@ use Sentry::Scope                   ();
 # client is gone.
 Hash::Util::FieldHash::fieldhash my %Of_client;
 
-sub current ($class) {
+sub current($class) {
   my $client = Sentry::Scope->get_client;
   return $Of_client{$client} //= $class->_of($client);
 }
 
 # That of a call whose client is gone: it records nothing
-sub of_no_client ($class) {
+sub of_no_client($class) {
   state $no_client = Sentry::Client::NoOp->new;
   return $Of_client{$no_client} //= $class->_of($no_client);
 }
 
-sub _of ($class, $client) {
+sub _of($class, $client) {
   my $core = Sentry::Internal::Client::Cores->of($client);
   my $self = bless {
-    client           => $client,
-    core             => $core,
-    options          => $core->get_options,
-    instrumentations =>
-      do { Hash::Util::FieldHash::fieldhash my %bound; \%bound },
+    client => $client,
+    core => $core,
+    options => $core->get_options,
+    instrumentations => do {
+      Hash::Util::FieldHash::fieldhash my %bound;
+      \%bound;
+    },
   }, $class;
   weaken $self->{$_} for qw(client core);
   return $self;
 }
 
-sub client ($self) {
+sub client($self) {
   return $self->{client} // (ref $self)->of_no_client->client;
 }
 
 # The client's Sentry::Internal::Client::Core: what the SDK's own code
 # calls besides the public methods
-sub core ($self) {
+sub core($self) {
   return $self->{core} // Sentry::Internal::Client::Cores->of($self->client);
 }
 
 # The client's Sentry::Options
-sub options ($self) { $self->{options} }
+sub options($self) {
+  $self->{options};
+}
 
 # The instrumentation $configured (an integration's) bound to this context,
 # made once per client, not per call
-sub instrumentation ($self, $configured) {
-  return $self->{instrumentations}{$configured}
-    //= $configured->for_call($self);
+sub instrumentation($self, $configured) {
+  return $self->{instrumentations}{$configured} //= $configured->for_call(
+    $self,
+  );
 }
 
 # What scrubs the data integrations collect: by the options, with the
 # session cookie of the request in the isolation scope in effect now (the
 # call may have switched it) and @sensitive_names
-sub scrubber ($self, @sensitive_names) {
-  return Sentry::DataScrubber->of_options($self->{options},
+sub scrubber($self, @sensitive_names) {
+  return Sentry::DataScrubber->of_options(
+    $self->{options},
     Sentry::Scope->get_isolation_scope->session_cookie,
-    @sensitive_names);
+    @sensitive_names,
+  );
 }
 
 # The client's instance of the integration class, undef if it uses none
 # or is gone. Asked on every instrumented call; the client's integrations
 # never change.
-sub integration ($self, $class) {
+sub integration($self, $class) {
   return undef if !$self->{core};
   return ($self->{integrations} //= $self->{core}->integrations)->get($class);
 }

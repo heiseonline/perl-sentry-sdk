@@ -2,10 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture       qw(stderr_of);
+use Local::Capture qw(stderr_of);
 use Local::SenderProcess qw(describe_sender_process kill_sender sender);
-use Local::Wait          qw(wait_until);
-use POSIX                ();
+use Local::Wait qw(wait_until);
+use POSIX ();
 use Sentry::Internal::Client::Cores ();
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
@@ -22,23 +22,23 @@ use Sentry::Test::Server;
 # it holds goes with every flush, close or exit of the client, to the
 # client's Sentry only, and only once.
 describe_sender_process sub {
-  my sub init ($sentry, %options) {
+  my sub init($sentry, %options) {
     Sentry::SDK->init({
-      dsn                   => $sentry->dsn,
-      send_client_reports   => 0,
+      dsn => $sentry->dsn,
+      send_client_reports => 0,
       auto_session_tracking => 0,
-      batch_flush_interval  => 30,
+      batch_flush_interval => 30,
       %options,
     });
     return;
   }
 
   # A request of the worker logging @bodies
-  my sub request (@bodies) {
+  my sub request(@bodies) {
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = Sentry::Instrumentation::Web::Request->begin(
-        name   => 'GET /',
-        source => Sentry::Internal::TransactionSource::URL
+        name => 'GET /',
+        source => Sentry::Internal::TransactionSource::URL,
       );
       Sentry::SDK->logger->info($_) for @bodies;
       $request->finish(200);
@@ -48,42 +48,49 @@ describe_sender_process sub {
 
   # The bodies of each log envelope Sentry got, or the names of each
   # metrics envelope
-  my sub batches ($sentry, $type = 'log', $field = 'body') {
-    return [map { [map { $_->{$field} } $_->payload->{items}->@*] }
-      grep { $_->type eq $type }
-      map { $_->items->@* } $sentry->envelopes->@*];
+  my sub batches($sentry, $type = 'log', $field = 'body') {
+    return [
+      map { [map { $_->{$field} } $_->payload->{items}->@*] }
+        grep { $_->type eq $type }
+        map { $_->items->@* }
+        $sentry->envelopes->@*,
+    ];
   }
 
   # What the client reports Sentry got counted as lost, of $category
-  my sub lost ($sentry, $category) {
-    return [grep { $_->{category} eq $category }
-      map  { $_->payload->{discarded_events}->@* }
-      grep { $_->type eq 'client_report' }
-      map  { $_->items->@* } $sentry->envelopes->@*];
+  my sub lost($sentry, $category) {
+    return [
+      grep { $_->{category} eq $category }
+        map { $_->payload->{discarded_events}->@* }
+        grep { $_->type eq 'client_report' }
+        map { $_->items->@* }
+        $sentry->envelopes->@*,
+    ];
   }
 
   before each => sub {
     Sentry::Internal::Runtime->serves_requests(
-      Sentry::Internal::Runtime::FASTCGI);
+      Sentry::Internal::Runtime::FASTCGI,
+    );
   };
 
-  it 'sends what the sender batched and the client buffered at a flush' =>
-    sub {
-      my $sentry = Sentry::Test::Server->start;
-      init($sentry);
-      request('handed over');
-      Sentry::SDK->logger->info('buffered');
-      Sentry::SDK->metrics->count('handed.over');
-      request();
-      Sentry::SDK->metrics->count('buffered');
-      my $before
-      = [map { batches($sentry, @$_) } ['log'], ['trace_metric', 'name']];
-      Sentry::SDK->flush(5);
+  it 'sends what the sender batched and the client buffered at a flush' => sub {
+    my $sentry = Sentry::Test::Server->start;
+    init($sentry);
+    request('handed over');
+    Sentry::SDK->logger->info('buffered');
+    Sentry::SDK->metrics->count('handed.over');
+    request();
+    Sentry::SDK->metrics->count('buffered');
+    my $before = [
+      map { batches($sentry, @$_) } ['log'], ['trace_metric', 'name'],
+    ];
+    Sentry::SDK->flush(5);
 
-      is_deeply [$before, batches($sentry),
-        batches($sentry, 'trace_metric', 'name')],
+    is_deeply
+      [$before, batches($sentry), batches($sentry, 'trace_metric', 'name')],
       [[[], []], [['handed over', 'buffered']], [['handed.over', 'buffered']]];
-    };
+  };
 
   it 'sends them when the client closes' => sub {
     my $sentry = Sentry::Test::Server->start;
@@ -145,22 +152,25 @@ describe_sender_process sub {
       Sentry::SDK->flush(5);
     };
 
-    is_deeply [
-      batches($sentry),
-      [$stderr =~ /WARNING: (.+)/g],
-      lost($sentry, 'log_item')
+    is_deeply
+      [
+        batches($sentry),
+        [$stderr =~ /WARNING: (.+)/g],
+        lost($sentry, 'log_item'),
       ],
       [
         [],
         [
           'The sender process ended (it ended)',
-          'Dropping envelope: the sender process lost it'
+          'Dropping envelope: the sender process lost it',
         ],
-        [{
-          reason   => 'internal_sdk_error',
-          category => 'log_item',
-          quantity => 1
-        }]
+        [
+          {
+            reason => 'internal_sdk_error',
+            category => 'log_item',
+            quantity => 1,
+          },
+        ],
       ];
   };
 
@@ -170,16 +180,18 @@ describe_sender_process sub {
     init($sentry, send_client_reports => 1, transport_queue_size => 1);
     my $envelope = Sentry::Envelope->new;
     $envelope->add_item(
-      Sentry::Envelope::Item->for_batch(
-        Sentry::Internal::ItemType::LOG,
-        [{ body => 'held' }]
-      )
+      Sentry::Envelope::Item->for_batch(Sentry::Internal::ItemType::LOG, [
+        { body => 'held' },
+      ]),
     );
     $envelope->add_item(
-      Sentry::Internal::Event->from_hash({ message => 'sent' })
-        ->to_envelope_item);
+      Sentry::Internal::Event->from_hash({
+        message => 'sent',
+      })->to_envelope_item,
+    );
     Sentry::Internal::Client::Cores->current->transport->send_envelope(
-      $envelope);
+      $envelope,
+    );
 
     my $sender = sender();
     wait_until(sub { $sender->is_healthy && $sentry->events->@* }, 5);
@@ -188,27 +200,31 @@ describe_sender_process sub {
       Sentry::SDK->flush(5);
     };
 
-    is_deeply [
-      [map { $_->{message} } $sentry->events->@*],
-
-      # Bytes as the client counts them
+    is_deeply
       [
-        map { [
-          $_->@{qw(category reason)},
-          $_->{category} eq 'log_byte' || $_->{quantity}
-        ] }
-        sort { $a->{category} cmp $b->{category} }
-        map  { $_->payload->{discarded_events}->@* }
-        grep { $_->type eq 'client_report' }
-        map  { $_->items->@* } $sentry->envelopes->@*
-      ]
+        [map { $_->{message} } $sentry->events->@*],
+
+        # Bytes as the client counts them
+        [
+          map {
+            [
+              $_->@{qw(category reason)},
+              $_->{category} eq 'log_byte' || $_->{quantity},
+            ]
+          }
+            sort { $a->{category} cmp $b->{category} }
+            map { $_->payload->{discarded_events}->@* }
+            grep { $_->type eq 'client_report' }
+            map { $_->items->@* }
+            $sentry->envelopes->@*,
+        ],
       ],
       [
         ['sent'],
         [
           ['log_byte', 'internal_sdk_error', !!1],
-          ['log_item', 'internal_sdk_error', 1]
-        ]
+          ['log_item', 'internal_sdk_error', 1],
+        ],
       ];
   };
 
@@ -233,10 +249,9 @@ describe_sender_process sub {
     # Also of the sender process it starts
     my $stderr = stderr_of {
       init($sentry, send_client_reports => 1);
-      $sentry->respond_with(
-        status  => 429,
-        headers => { 'X-Sentry-Rate-Limits' => '60:log_item:organization' }
-      );
+      $sentry->respond_with(status => 429, headers => {
+        'X-Sentry-Rate-Limits' => '60:log_item:organization',
+      });
       Sentry::SDK->capture_message('limited');
       Sentry::SDK->flush(5);
       $sentry->respond_with;
@@ -246,19 +261,22 @@ describe_sender_process sub {
       Sentry::SDK->close(5);
     };
 
-    is_deeply [
-      batches($sentry),
-      [$stderr =~ /WARNING: (Rate limited) \(/g],
-      lost($sentry, 'log_item')
+    is_deeply
+      [
+        batches($sentry),
+        [$stderr =~ /WARNING: (Rate limited) \(/g],
+        lost($sentry, 'log_item'),
       ],
       [
         [],
         ['Rate limited'],
-        [{
-          reason   => 'ratelimit_backoff',
-          category => 'log_item',
-          quantity => 1
-        }]
+        [
+          {
+            reason => 'ratelimit_backoff',
+            category => 'log_item',
+            quantity => 1,
+          },
+        ],
       ];
   };
 };

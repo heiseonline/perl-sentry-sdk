@@ -1,43 +1,47 @@
 package Sentry::Integration::CGI;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Errno                                          qw(ENOTCONN);
-use Sentry::Internal::AtExit                       ();
-use Sentry::Internal::HttpStatus                   qw(INTERNAL_SERVER_ERROR);
-use Sentry::Internal::Integration::CGI::Output     ();
-use Sentry::Internal::Process                      ();
-use Sentry::Internal::Runtime                      ();
-use Sentry::Instrumentation::Web::CGIHeader        ();
-use Sentry::Instrumentation                        qw(guarded);
-use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
+use Errno qw(ENOTCONN);
+use Sentry::Internal::AtExit ();
+use Sentry::Internal::HttpStatus qw(INTERNAL_SERVER_ERROR);
+use Sentry::Internal::Integration::CGI::Output ();
+use Sentry::Internal::Process ();
+use Sentry::Internal::Runtime ();
+use Sentry::Instrumentation::Web::CGIHeader ();
+use Sentry::Instrumentation qw(guarded);
+use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
-use Sentry::Internal::TransactionSource            ();
+use Sentry::Internal::TransactionSource ();
 
 # The request this process serves, from the init on; forked children
 # inherit it, but neither serve nor end it
 my $Serving;
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_RUNTIME,
-  __PACKAGE__, sub { undef $Serving });
+  __PACKAGE__,
+  sub { undef $Serving },
+);
 
 # Of its root spans
-sub origin ($self) {'auto.http.cgi'}
+sub origin($self) {
+  'auto.http.cgi';
+}
 
 # Nothing to patch: a CGI process is one request
-sub install ($self) {
+sub install($self) {
   return;
 }
 
 # At every init, as the first may have had no client; once per process.
 # Servers adopt a request begun before (FCGI when the SDK is initialized
 # during one).
-sub setup ($self, $client) {
+sub setup($self, $client) {
   # perl exits with $! when the script dies: the SDK's must not leak into it
-  local $!;    ## no critic (Variables::RequireInitializationForLocalVars)
+  local $!; ## no critic (Variables::RequireInitializationForLocalVars)
   return
-       if $Serving
-    || Sentry::Instrumentation::Web::Request->current
-    || !_is_cgi_request();
+    if $Serving ||
+      Sentry::Instrumentation::Web::Request->current ||
+      !_is_cgi_request();
   guarded(sub {
     $Serving = _begin();
     $self->activate;
@@ -46,48 +50,51 @@ sub setup ($self, $client) {
 }
 
 # FastCGI processes serve many requests (their STDIN is a listening socket)
-sub _is_cgi_request () {
-  return
-       Sentry::Internal::Runtime->started_as_cgi
-    && Sentry::Internal::Runtime->has_cgi_environment
-    && !_stdin_listens();
+sub _is_cgi_request() {
+  return (
+    Sentry::Internal::Runtime->started_as_cgi &&
+    Sentry::Internal::Runtime->has_cgi_environment &&
+    !_stdin_listens()
+  );
 }
 
 # As FCGI tells FastCGI from CGI
-sub _stdin_listens () {
-  local $!;                ## no critic (Variables::RequireInitializationForLocalVars)
-  no warnings 'closed';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+sub _stdin_listens() {
+  local $!; ## no critic (Variables::RequireInitializationForLocalVars)
+  no warnings 'closed'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   return !getpeername(STDIN) && $! == ENOTCONN;
 }
 
 # Forked children inherit the request, but its end is the parent's
-sub _serving () {
-  return $Serving
-    && Sentry::Internal::Process->owns($Serving->{owner}) ? $Serving : undef;
+sub _serving() {
+  return $Serving && Sentry::Internal::Process->owns($Serving->{owner})
+    ? $Serving
+    : undef;
 }
 
 # The environment is read now: the script may change %ENV, e.g. for
 # programs it runs
-sub _begin () {
-  my $data
-    = Sentry::Instrumentation::Web::RequestData::Env->new(environment => \%ENV);
+sub _begin() {
+  my $data = Sentry::Instrumentation::Web::RequestData::Env->new(
+    environment => \%ENV,
+  );
   my $header = Sentry::Instrumentation::Web::CGIHeader->new;
-  my $state  = {
-    owner   => Sentry::Internal::Process->id,
-    header  => $header,
+  my $state = {
+    owner => Sentry::Internal::Process->id,
+    header => $header,
     request => Sentry::Instrumentation::Web::Request->begin(
-      data            => $data,
-      name            => http_transaction_name($data->method, $data->path),
-      source          => Sentry::Internal::TransactionSource::URL,
-      origin          => __PACKAGE__->origin,
+      data => $data,
+      name => http_transaction_name($data->method, $data->path),
+      source => Sentry::Internal::TransactionSource::URL,
+      origin => __PACKAGE__->origin,
       response_header => $header,
     ),
   };
 
   # A tied STDOUT is not the server's, whose CGI header tells the status
-  Sentry::Internal::Integration::CGI::Output->watch(\*STDOUT,
-    sub ($output) { $header->add_output($output) })
-    if !tied *STDOUT && defined fileno STDOUT;
+  Sentry::Internal::Integration::CGI::Output->watch(\*STDOUT, sub ($output) {
+    $header->add_output($output);
+  }) if !tied *STDOUT && defined fileno STDOUT;
   return $state;
 }
 
@@ -97,7 +104,7 @@ sub _begin () {
 # by a layer above (e.g. :encoding) included. Before the flush at exit,
 # which would otherwise wait for the held events first, and for the span
 # of the request again afterwards.
-sub end_request ($class) {
+sub end_request($class) {
   my $state = _serving() or return;
   undef $Serving;
   guarded(sub {
@@ -109,13 +116,16 @@ sub end_request ($class) {
   return;
 }
 
-Sentry::Internal::AtExit->register(Sentry::Internal::AtExit::END_REQUESTS,
-  __PACKAGE__, sub { __PACKAGE__->end_request });
+Sentry::Internal::AtExit->register(
+  Sentry::Internal::AtExit::END_REQUESTS,
+  __PACKAGE__,
+  sub { __PACKAGE__->end_request },
+);
 
 # The server answers a script that died before the end of its header with
 # 500; one that printed none at all may have written it otherwise (e.g.
 # with syswrite)
-sub _http_status ($header, $failed) {
+sub _http_status($header, $failed) {
   return $header->http_status if $header->ended;
   return $failed ? INTERNAL_SERVER_ERROR : undef;
 }

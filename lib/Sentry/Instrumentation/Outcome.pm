@@ -3,31 +3,45 @@ use Sentry::Internal::Base;
 
 use constant {
   _RETURNED => 0,
-  _FAILED   => 1,
-  _ERROR    => 2,
-  _WANT     => 3,
-  _RESULT   => 4,
+  _FAILED => 1,
+  _ERROR => 2,
+  _WANT => 3,
+  _RESULT => 4,
   _REPLACED => 5,
 };
 
 # Made per instrumented call that has phases after it: an array, as cheap
 # as it gets
-sub returned ($class, $want, $replaced, $result) {
+sub returned($class, $want, $replaced, $result) {
   return bless [!!1, !!0, undef, $want, $result, !!$replaced], $class;
 }
 
-sub unwound ($class, $failed, $error, $want, $replaced) {
+sub unwound($class, $failed, $error, $want, $replaced) {
   return bless [!!0, !!$failed, $error, $want, [], !!$replaced], $class;
 }
 
-sub has_returned ($self) { $self->[_RETURNED] }
-sub has_failed   ($self) { $self->[_FAILED] }
-sub error        ($self) { $self->[_ERROR] }
-sub want         ($self) { $self->[_WANT] }
-sub result       ($self) { $self->[_RESULT]->@* }
-sub value        ($self) { $self->[_RESULT][0] }
+sub has_returned($self) {
+  $self->[_RETURNED];
+}
+sub has_failed($self) {
+  $self->[_FAILED];
+}
+sub error($self) {
+  $self->[_ERROR];
+}
+sub want($self) {
+  $self->[_WANT];
+}
+sub result($self) {
+  $self->[_RESULT]->@*;
+}
+sub value($self) {
+  $self->[_RESULT][0];
+}
 
-sub has_replaced_arguments ($self) { $self->[_REPLACED] }
+sub has_replaced_arguments($self) {
+  $self->[_REPLACED];
+}
 
 1;
 

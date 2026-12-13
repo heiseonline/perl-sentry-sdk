@@ -1,9 +1,15 @@
 package Sentry::Internal::Tracing::SamplingMethod;
 use Sentry::Internal::Base -base;
 
-sub Sampler     {'client_sampler'}
-sub Rate        {'client_rate'}
-sub Inheritance {'inheritance'}
+sub Sampler {
+  'client_sampler';
+}
+sub Rate {
+  'client_rate';
+}
+sub Inheritance {
+  'inheritance';
+}
 
 1;
 

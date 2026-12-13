@@ -25,30 +25,46 @@ Sentry::SDK->flush;
 print join ',', sort grep {m{\A(?:Mojo|Mojolicious|ojo)[/.]}} keys %INC;
 PERL
 
-sub run_application ($hide_mojolicious) {
+sub run_application($hide_mojolicious) {
   my $server = Local::HttpServer->start(Local::HttpServer->ok);
-  my $dsn    = 'http://key@127.0.0.1:' . $server->port . '/1';
+  my $dsn = 'http://key@127.0.0.1:' . $server->port . '/1';
 
-  open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC),
-    '-Mfeature=signatures', '-M-warnings=experimental::signatures', '-e',
-    $Application, $dsn, $hide_mojolicious
-    or die "Cannot run perl: $!";
-  my $loaded = do { local $/ = undef; readline $child };
+  open my $child,
+    '-|',
+    $^X,
+    (map { "-I$_" } grep { !ref } @INC),
+    '-Mfeature=signatures',
+    '-M-warnings=experimental::signatures',
+    '-e',
+    $Application,
+    $dsn,
+    $hide_mojolicious or die "Cannot run perl: $!";
+  my $loaded = do {
+    local $/ = undef;
+    readline $child;
+  };
   close $child;
   my ($request) = $server->requests->@*;
-  my ($body)    = $request =~ /\r\n\r\n(.*)\z/s;
+  my ($body) = $request =~ /\r\n\r\n(.*)\z/s;
 
-  return [$?, $loaded,
-    Mock::Sentry::Delivery::parse_envelope($body)
-      ->{items}[0]{payload}{message}];
+  return [
+    $?,
+    $loaded,
+    Mock::Sentry::Delivery::parse_envelope($body)->{items}[0]{payload}{message},
+  ];
 }
 
-is_deeply run_application(1), [0, '', 'without Mojolicious'],
+is_deeply run_application(1),
+  [0, '', 'without Mojolicious'],
   'works without Mojolicious';
 
 SKIP: {
-  skip 'Mojolicious is not installed', 1 if !eval { require Mojolicious; 1 };
-  is_deeply run_application(0), [0, '', 'without Mojolicious'],
+  skip 'Mojolicious is not installed', 1 if !eval {
+    require Mojolicious;
+    1;
+  };
+  is_deeply run_application(0),
+    [0, '', 'without Mojolicious'],
     'loads none of Mojolicious if it is installed';
 }
 

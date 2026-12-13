@@ -1,9 +1,9 @@
 package Sentry::Internal::SourceFileRegistry;
 use Sentry::Internal::Base -base;
 
-use Encode                                            qw(decode);
-use Scalar::Util                                      qw(refaddr);
-use Sentry::Internal::Cache                           ();
+use Encode qw(decode);
+use Scalar::Util qw(refaddr);
+use Sentry::Internal::Cache ();
 use Sentry::Internal::SourceFileRegistry::ContextLine ();
 
 # Source context is read from files named in stack traces, and those names
@@ -20,17 +20,19 @@ use constant _SOURCE_FILE => qr{
 }xi;
 use constant _MAX_SHEBANG_LENGTH => 256;
 
-has cache =>
-  (is => 'lazy', default => sub { Sentry::Internal::Cache->get_instance });
+has cache => (is => 'lazy', default => sub {
+  Sentry::Internal::Cache->get_instance;
+});
 
 # A template is cached apart: the file may have been refused before by its
 # name. Per scrubber: clients with different denylists scrub differently.
-sub _get_cached_context_line ($self, $file, $is_template, $scrubber) {
+sub _get_cached_context_line($self, $file, $is_template, $scrubber) {
   my $key = join "\0", $file, $is_template ? 'template' : (), refaddr $scrubber;
   if (!$self->cache->exists($key)) {
     my $content = $scrubber->source_code(_read_source($file, $is_template));
     my $context = Sentry::Internal::SourceFileRegistry::ContextLine->new(
-      content => $content);
+      content => $content,
+    );
 
     $self->cache->set($key, $context, length($content // ''));
   }
@@ -40,18 +42,21 @@ sub _get_cached_context_line ($self, $file, $is_template, $scrubber) {
 
 # Undecoded, the JSON encoder would encode UTF-8 sources twice. Legacy
 # (e.g. Latin-1) bytes become U+FFFD.
-sub _read_source ($file, $is_template) {
+sub _read_source($file, $is_template) {
   return undef if !_is_source($file, $is_template);
 
   open my $handle, '<:raw', $file or return undef;
-  my $content = do { local $/ = undef; readline $handle };
+  my $content = do {
+    local $/ = undef;
+    readline $handle;
+  };
   close $handle or return undef;
   return decode('UTF-8', $content // '', Encode::FB_DEFAULT);
 }
 
 # Scripts often have no extension, but a shebang line
-sub _is_source ($file, $is_template) {
-  return 0 if !-f $file    || !-r _ || -s _ > _MAX_FILE_SIZE;
+sub _is_source($file, $is_template) {
+  return 0 if !-f $file || !-r _ || -s _ > _MAX_FILE_SIZE;
   return 1 if $is_template || $file =~ _SOURCE_FILE;
   return 0 if $file =~ m{\.[^/]*\z};
 
@@ -63,9 +68,10 @@ sub _is_source ($file, $is_template) {
 }
 
 # $is_template: the file is one a template engine rendered
-sub get_context_lines ($self, $file, $line, $is_template, $scrubber) {
-  return $self->_get_cached_context_line($file, !!$is_template, $scrubber)
-    ->get($line);
+sub get_context_lines($self, $file, $line, $is_template, $scrubber) {
+  return $self->_get_cached_context_line($file, !!$is_template, $scrubber)->get(
+    $line,
+  );
 }
 
 1;

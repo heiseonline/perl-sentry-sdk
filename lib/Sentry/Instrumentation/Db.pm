@@ -1,8 +1,8 @@
 package Sentry::Instrumentation::Db;
 use Sentry::Internal::Base 'Sentry::Instrumentation';
 
-use Carp                         qw(croak);
-use Hash::Util                   qw(lock_hashref);
+use Carp qw(croak);
+use Hash::Util qw(lock_hashref);
 use Sentry::Internal::Stacktrace ();
 
 # Its frames sit between the application and the code it calls: carp and
@@ -12,30 +12,30 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 # A slow query names the code of the application that ran it, which
 # Sentry's Queries insight shows (Spec: telemetry/traces/#enabledbquerysource).
 # Called before the span finishes, inside the call of the application.
-sub add_query_source ($self, $span) {
+sub add_query_source($self, $span) {
   return if !$span || !$span->is_recording;
   my $options = $self->context->options;
   return
-    if !$options->enable_db_query_source
-    || !$span->took_longer_than($options->db_query_source_threshold_ms);
+    if !$options->enable_db_query_source ||
+      !$span->took_longer_than($options->db_query_source_threshold_ms);
 
-  $self->add_code_source($span,
-    Sentry::Internal::Stacktrace->frames_from_caller);
+  $self->add_code_source(
+    $span,
+    Sentry::Internal::Stacktrace->frames_from_caller,
+  );
   return;
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization:
 # the name of a span holds no query whose literals were not replaced, as
 # server-side scrubbing leaves names alone
-sub span_name ($self, $data, $parameterized = undef) {
+sub span_name($self, $data, $parameterized = undef) {
   return $parameterized if defined $parameterized && length $parameterized;
   return $data->{'db.query.summary'} if defined $data->{'db.query.summary'};
 
-  my ($target)
-    = grep { defined && length }
-    $data->@{
-    qw(db.collection.name db.stored_procedure.name db.namespace server.address)
-    };
+  my ($target) = grep { defined && length } $data->@{qw(
+    db.collection.name db.stored_procedure.name db.namespace server.address
+  )};
   my $operation = $data->{'db.operation.name'};
   return "$operation $target" if defined $operation && defined $target;
   return $target // $data->{'db.system.name'};
@@ -45,26 +45,26 @@ sub span_name ($self, $data, $parameterized = undef) {
 # .../server/: the attributes of a database call, by the names span_data
 # takes
 use constant _SPAN_DATA => lock_hashref({
-  system     => 'db.system.name',
-  driver     => 'db.driver.name',
-  namespace  => 'db.namespace',
+  system => 'db.system.name',
+  driver => 'db.driver.name',
+  namespace => 'db.namespace',
   collection => 'db.collection.name',
-  operation  => 'db.operation.name',
-  user       => 'db.user',
-  address    => 'server.address',
-  port       => 'server.port',
+  operation => 'db.operation.name',
+  user => 'db.user',
+  address => 'server.address',
+  port => 'server.port',
 });
 
 # Integrations know what they know of a call: what is unknown, empty or (a
 # port) no number is left out rather than sent as an empty attribute
-sub span_data ($class, @fields) {
+sub span_data($class, @fields) {
   my %data;
   while (my ($field, $value) = splice @fields, 0, 2) {
     croak "Unknown span data: $field" if !exists _SPAN_DATA->{$field};
     my $key = _SPAN_DATA->{$field};
     next if !defined $value || ref $value || $value eq '';
     next if $field eq 'port' && $value !~ /\A[0-9]+\z/;
-    $data{$key} = $field eq 'port' ? 0+ $value : "$value";
+    $data{$key} = $field eq 'port' ? 0 + $value : "$value";
   }
   return \%data;
 }
@@ -74,7 +74,7 @@ sub span_data ($class, @fields) {
 # Code making the query is called only then. Also returns whether the text
 # is the parameterized query, which is never scrubbed:
 # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk
-sub query_text ($self, $parameterized, $query) {
+sub query_text($self, $parameterized, $query) {
   return ($parameterized, !!1) if !$self->context->options->send_default_pii;
   return (ref $query eq 'CODE' ? $query->() : $query, !!0);
 }
@@ -83,12 +83,13 @@ sub query_text ($self, $parameterized, $query) {
 # bind values by their 0-based position, as strings. References (arrays of
 # PostgreSQL, objects) are left to the normalizer of the attributes, whose
 # failures the application never sees.
-sub query_parameters ($self, $values) {
+sub query_parameters($self, $values) {
   my %parameters;
   for my $position (0 .. $values->$#*) {
     my $value = $values->[$position] // next;
-    $parameters{"db.query.parameter.$position"}
-      = ref $value ? $value : "$value";
+    $parameters{"db.query.parameter.$position"} = ref $value
+      ? $value
+      : "$value";
   }
   return \%parameters;
 }

@@ -1,8 +1,8 @@
 package Sentry::Internal::Enum;
 use Sentry::Internal::Base -base;
 
-use Carp         qw(croak);
-use Hash::Util   qw(lock_hashref);
+use Carp qw(croak);
+use Hash::Util qw(lock_hashref);
 use Scalar::Util qw(blessed);
 
 # A closed set of values Sentry knows by their string, e.g. the statuses of
@@ -11,13 +11,13 @@ use Scalar::Util qw(blessed);
 # spans, logs), which hooks and the wire get, holds their strings.
 has 'value';
 
-my %Instances;    # class => [instances, in the order declared]
-my %Of_value;     # class => { value => instance }
+my %Instances; # class => [instances, in the order declared]
+my %Of_value; # class => { value => instance }
 
 # Declares an instance, for `use constant`:
 #   use constant { OK => __PACKAGE__->instance('ok'), ... };
 # Immutable: each is shared by the whole process.
-sub instance ($class, $value, %attributes) {
+sub instance($class, $value, %attributes) {
   croak "$class has $value already" if $Of_value{$class}{$value};
   my $instance = bless { %attributes, value => $value }, $class;
   lock_hashref($instance);
@@ -25,19 +25,21 @@ sub instance ($class, $value, %attributes) {
   return $Of_value{$class}{$value} = $instance;
 }
 
-sub all ($class) {
+sub all($class) {
   return ($Instances{$class} // [])->@*;
 }
 
 # The instance of a string from outside the SDK, undef for none of them.
 # An instance is itself, so that APIs take strings and constants alike.
-sub parse ($class, $value) {
+sub parse($class, $value) {
   return $value if blessed $value && $value->isa($class);
-  return undef  if !defined $value || ref $value;
+  return undef if !defined $value || ref $value;
   return $Of_value{$class}{$value};
 }
 
-sub TO_JSON ($self) { return $self->value }
+sub TO_JSON($self) {
+  return $self->value;
+}
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 

@@ -1,37 +1,40 @@
 package CGI::Application::Plugin::Sentry;
 use Sentry::Internal::Base;
 
-use Scalar::Util                        qw(blessed refaddr reftype);
+use Scalar::Util qw(blessed refaddr reftype);
 use Sentry::Integration::CGIApplication ();
-use Sentry::Internal::Logger            qw(logger);
-use Sentry::Options                     ();
-use Sentry::Scope                       ();
-use Sentry::SDK                         ();
-use Sentry::Internal::Stacktrace        ();
-use Sentry::Internal::Try               qw(try_catch);
-use Sentry::Internal::Process           ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Options ();
+use Sentry::Scope ();
+use Sentry::SDK ();
+use Sentry::Internal::Stacktrace ();
+use Sentry::Internal::Try qw(try_catch);
+use Sentry::Internal::Process ();
 
 # What init loads: preforking servers load the application in their
 # manager, the plugin initializes the SDK at the first request of each
 # worker. Loaded here, the workers share it.
 require Sentry::Client;
 
-Sentry::Internal::Stacktrace->register_frame_filter(__PACKAGE__,
-  kind => Sentry::Internal::Stacktrace::SDK_CODE);
+Sentry::Internal::Stacktrace->register_frame_filter(
+  __PACKAGE__,
+  kind => Sentry::Internal::Stacktrace::SDK_CODE,
+);
 
 # At load time, as applications often load plugins without calling import
 # (`use ... qw()`). The integration instruments every application of the
 # process; the plugin adds the initialization from sentry_options.
-sub _instrument () {
-  Sentry::Integration::CGIApplication->instrument_for_plugin(
-    sub ($c) { _init_once($c->param('sentry_options')) });
+sub _instrument() {
+  Sentry::Integration::CGIApplication->instrument_for_plugin(sub ($c) {
+    _init_once($c->param('sentry_options'));
+  });
   return;
 }
 _instrument();
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_LOADED,
   'CGI::Application::Plugin::Sentry: loaded',
-  \&_instrument
+  \&_instrument,
 );
 
 # Persistent processes (FastCGI, mod_perl) run cgiapp_init for every request.
@@ -54,21 +57,22 @@ Sentry::Internal::Process->register_test_reset(
     sub {
       undef $initialized_with;
       %latest = ();
-    }
+    },
   );
 
-  sub _init_once ($options) {
+  sub _init_once($options) {
     # Every application of the process gets the plugin. One without options
     # must not replace the client of another one, nor one the application
     # initialized itself, but may use SENTRY_DSN.
     return
-      if !defined $options
-      && (defined $initialized_with || Sentry::Scope->get_client->is_active);
+      if !defined $options &&
+        (defined $initialized_with || Sentry::Scope->get_client->is_active);
     $options //= {};
 
     %latest = _callbacks($options);
-    Sentry::Scope->get_isolation_scope->integration_data->{ +__PACKAGE__ }
-      = {%latest};
+    Sentry::Scope->get_isolation_scope->integration_data->{+__PACKAGE__} = {
+      %latest,
+    };
 
     my $dump = _canonical(Sentry::Options->with_env($options));
     return if defined $initialized_with && $dump eq $initialized_with;
@@ -80,13 +84,13 @@ Sentry::Internal::Process->register_test_reset(
       sub {
         Sentry::SDK->init({
           $options->%*,
-          map { ($_ => _dispatcher($_, \%latest)) } keys %latest
+          map { ($_ => _dispatcher($_, \%latest)) } keys %latest,
         });
       },
       sub ($error) {
         _report_failed_init($error);
         _turn_off();
-      }
+      },
     );
     return;
   }
@@ -94,8 +98,8 @@ Sentry::Internal::Process->register_test_reset(
 
 # A client of earlier options would go on as if configured: a failed init
 # leaves it in effect
-sub _turn_off () {
-  my $global   = Sentry::Scope->get_global_scope;
+sub _turn_off() {
+  my $global = Sentry::Scope->get_global_scope;
   my $previous = $global->client;
   $global->set_client(undef);
   $previous->close if $previous->is_active;
@@ -108,33 +112,34 @@ sub _turn_off () {
   Sentry::Internal::Process->register_test_reset(
     Sentry::Internal::Process::RESET_WARNINGS,
     'CGI::Application::Plugin::Sentry: failed inits reported',
-    sub { %reported = () }
+    sub { %reported = () },
   );
 
-  sub _report_failed_init ($error) {
+  sub _report_failed_init($error) {
     $error =~ s/ at \S+ line \d+\.\n\z//;
     return if $reported{$error}++;
-    logger->error(__PACKAGE__
-        . " could not initialize Sentry::SDK, serving requests without it: $error"
+    logger->error(
+      __PACKAGE__ .
+        " could not initialize Sentry::SDK, serving requests without it: $error",
     );
     return;
   }
 }
 
-sub _callbacks ($options) {
-  return
-    map { ($_ => $options->{$_}) }
-    grep { ref $options->{$_} eq 'CODE' } Sentry::Options->callback_names;
+sub _callbacks($options) {
+  return map { ($_ => $options->{$_}) }
+    grep { ref $options->{$_} eq 'CODE' }
+    Sentry::Options->callback_names;
 }
 
 # The client keeps the callbacks of init: they hand over to those of the
 # request in effect. The options compare equal only with the same
 # callbacks set, so each request has every one of them.
-sub _dispatcher ($name, $latest) {
+sub _dispatcher($name, $latest) {
   return sub {
-    my $of_request
-      = Sentry::Scope->get_isolation_scope->integration_data->{ +__PACKAGE__ };
-    goto &{ ($of_request // $latest)->{$name} };
+    my $of_request =
+      Sentry::Scope->get_isolation_scope->integration_data->{+__PACKAGE__};
+    goto &{($of_request // $latest)->{$name}};
   };
 }
 
@@ -142,26 +147,30 @@ sub _dispatcher ($name, $latest) {
 # compared at every request. Numbers are their string (1 and '1' are the
 # same option), code references all alike, structures blessed or not by
 # their class and content, a structure met again inside itself only once.
-sub _canonical ($data, $seen = {}) {
+sub _canonical($data, $seen = {}) {
   return 'u' if !defined $data;
   my $type = ref $data;
   if (!$type) {
-    my $text = "$data";    # numbers of the options stay numbers
+    my $text = "$data"; # numbers of the options stay numbers
     return 's' . length($text) . ":$text";
   }
-  return 'c'      if $type eq 'CODE';
+  return 'c' if $type eq 'CODE';
   return "r$data" if $type eq 'Regexp';
-  return 'seen'   if $seen->{ refaddr $data }++;
+  return 'seen' if $seen->{refaddr $data}++;
 
   my $class = blessed $data ? "$type=" : '';
   my $shape = reftype $data;
-  return
-    $class . '{'
-    . join(',',
-    map { _canonical($_, $seen) . _canonical($data->{$_}, $seen) }
-    sort keys %$data)
-    . '}'
-    if $shape eq 'HASH';
+  return (
+    $class .
+    '{' .
+    join(
+      ',',
+      map {
+        _canonical($_, $seen) . _canonical($data->{$_}, $seen)
+      } sort keys %$data,
+    ) .
+    '}'
+  ) if $shape eq 'HASH';
   return $class . '[' . join(',', map { _canonical($_, $seen) } @$data) . ']'
     if $shape eq 'ARRAY';
   return $class . '\\' . _canonical($$data, $seen)

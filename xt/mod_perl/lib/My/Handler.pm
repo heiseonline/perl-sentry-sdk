@@ -5,12 +5,12 @@ use strict;
 use warnings;
 
 use Apache2::Const -compile => qw(OK);
-use Apache2::RequestIO  ();
+use Apache2::RequestIO ();
 use Apache2::RequestRec ();
 use Apache2::SubRequest ();
 use Apache2::Connection ();
-use Sentry::SDK         ();
-use Time::HiRes         ();
+use Sentry::SDK ();
+use Time::HiRes ();
 
 sub handler {
   my ($r) = @_;

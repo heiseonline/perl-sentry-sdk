@@ -2,8 +2,9 @@ package Sentry::Internal::Transport::Response;
 use Sentry::Internal::Base -base;
 
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
-use Sentry::Internal::HttpStatus
-  qw(CONTENT_TOO_LARGE FIRST_REDIRECTION FIRST_SUCCESS TOO_MANY_REQUESTS);
+use Sentry::Internal::HttpStatus qw(
+  CONTENT_TOO_LARGE FIRST_REDIRECTION FIRST_SUCCESS TOO_MANY_REQUESTS
+);
 
 # Where Sentry tells its rate limits, see
 # https://develop.sentry.dev/sdk/foundations/transport/rate-limiting/
@@ -30,7 +31,7 @@ has misconfigured => (default => !!0);
 # e.g. a timeout in an event loop the application may have blocked
 has inconclusive => (default => !!0);
 
-sub new ($class, @args) {
+sub new($class, @args) {
   my $self = $class->SUPER::new(@args);
   $self->{error} = _scrub($self->{error}) if defined $self->{error};
   return $self;
@@ -38,39 +39,42 @@ sub new ($class, @args) {
 
 # Errors of HTTP clients may quote the proxy URL or the auth header, and they
 # end up in the log
-sub _scrub ($error) {
-  return $error =~ s{//[^/\s@]*@}{//${\ FILTERED}@}gr
-    =~ s{(sentry_secret=)[^,\s]*}{$1${\ FILTERED}}gr;
+sub _scrub($error) {
+  return (
+    $error =~
+    s{//[^/\s@]*@}{//${\ FILTERED}@}gr =~
+    s{(sentry_secret=)[^,\s]*}{$1${\ FILTERED}}gr
+  );
 }
 
-sub is_success ($self) {
+sub is_success($self) {
   my $status = $self->status // return 0;
   return $status >= FIRST_SUCCESS && $status < FIRST_REDIRECTION;
 }
 
-sub is_network_error ($self) {
+sub is_network_error($self) {
   return !defined $self->status && !$self->sdk_error;
 }
 
-sub is_sdk_error ($self) {
+sub is_sdk_error($self) {
   return !defined $self->status && !!$self->sdk_error;
 }
 
 # Worth sending again (see Sentry::Internal::Transport::Retry)
-sub is_transient ($self) {
+sub is_transient($self) {
   return $self->is_network_error && !!$self->transient;
 }
 
-sub is_too_large ($self) {
+sub is_too_large($self) {
   return ($self->status // 0) == CONTENT_TOO_LARGE;
 }
 
-sub is_rate_limited ($self) {
+sub is_rate_limited($self) {
   return ($self->status // 0) == TOO_MANY_REQUESTS;
 }
 
 # For log messages
-sub description ($self) {
+sub description($self) {
   return $self->status // $self->error // 'no response';
 }
 

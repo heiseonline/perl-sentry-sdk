@@ -1,13 +1,13 @@
 package Sentry::Instrumentation::HttpClient::FailedRequests;
 use Sentry::Internal::Base -base;
 
-use Hash::Util::FieldHash          qw(fieldhash);
-use Sentry::Internal::HttpStatus   qw(FIRST_SERVER_ERROR TOO_MANY_REQUESTS);
-use Sentry::Internal::StatusCodes  ();
+use Hash::Util::FieldHash qw(fieldhash);
+use Sentry::Internal::HttpStatus qw(FIRST_SERVER_ERROR TOO_MANY_REQUESTS);
+use Sentry::Internal::StatusCodes ();
 use Sentry::Internal::DataCategory ();
 use Sentry::Internal::Tracing::PropagationTargets ();
-use Sentry::Internal::Transport::ClientReports    qw(EVENT_PROCESSOR);
-use Sentry::Scope                                 ();
+use Sentry::Internal::Transport::ClientReports qw(EVENT_PROCESSOR);
+use Sentry::Scope ();
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors:
 # which responses the HTTP client integrations capture as errors, by the
@@ -15,42 +15,44 @@ use Sentry::Scope                                 ();
 # [min, max] ranges) and failed_request_targets (matched like
 # trace_propagation_targets)
 has enabled => (default => !!0);
-has status_codes =>
-  (is => 'lazy', default => sub { Sentry::Internal::StatusCodes->new });
+has status_codes => (is => 'lazy', default => sub {
+  Sentry::Internal::StatusCodes->new;
+});
 has targets => (
-  is      => 'lazy',
-  default => sub { Sentry::Internal::Tracing::PropagationTargets->new }
+  is => 'lazy',
+  default => sub { Sentry::Internal::Tracing::PropagationTargets->new },
 );
 
 # Asked for per response: one per client's options, which never change
 fieldhash my %Of_options;
 
-sub of_options ($class, $options) {
+sub of_options($class, $options) {
   return $Of_options{$options} //= $class->new(
-    enabled      => !!$options->capture_failed_requests,
-    status_codes =>
-      Sentry::Internal::StatusCodes->of($options->failed_request_status_codes),
+    enabled => !!$options->capture_failed_requests,
+    status_codes => Sentry::Internal::StatusCodes->of(
+      $options->failed_request_status_codes,
+    ),
     targets => Sentry::Internal::Tracing::PropagationTargets->new(
-      targets => $options->failed_request_targets
+      targets => $options->failed_request_targets,
     ),
   );
 }
 
 # Server errors and throttling are the backend's, the same on each of its
 # endpoints and for each operation
-sub is_backend_failure ($class, $status) {
+sub is_backend_failure($class, $status) {
   return $status >= FIRST_SERVER_ERROR || $status == TOO_MANY_REQUESTS;
 }
 
-sub captures_status ($self, $status) {
+sub captures_status($self, $status) {
   return $self->enabled && $self->status_codes->contains($status);
 }
 
-sub captures_url ($self, $url) {
+sub captures_url($self, $url) {
   return $self->enabled && $self->targets->matches($url);
 }
 
-sub captures ($self, $status, $url) {
+sub captures($self, $status, $url) {
   return $self->captures_status($status) && $self->targets->matches($url);
 }
 
@@ -63,16 +65,18 @@ fieldhash my %Captured;
 # later events. Dropped ones count like those of a dedupe event processor.
 # Outside of units of work (a script, a daemon) that would be once for
 # good: each is captured.
-sub capture_once ($class, $context, $failure, $capture) {
+sub capture_once($class, $context, $failure, $capture) {
   my $core = $context->core;
   return if !$core->is_active;
   my $isolation = Sentry::Scope->get_isolation_scope;
-  my $unit      = $isolation->unit_of_work;
+  my $unit = $isolation->unit_of_work;
   return $capture->() if !$unit->is_started;
   my $key = join "\0", $failure->@*;
   if (($Captured{$unit} //= {})->{$key}++) {
-    $core->record_lost_event(EVENT_PROCESSOR,
-      Sentry::Internal::DataCategory::ERROR);
+    $core->record_lost_event(
+      EVENT_PROCESSOR,
+      Sentry::Internal::DataCategory::ERROR,
+    );
     return;
   }
   return $capture->();

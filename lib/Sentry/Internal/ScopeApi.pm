@@ -2,7 +2,7 @@ package Sentry::Internal::ScopeApi;
 use Sentry::Internal::Base;
 
 use Sentry::FeatureFlags ();
-use Sentry::Scope        ();
+use Sentry::Scope ();
 
 # What Sentry::SDK's functions configuring the scopes in effect do beyond
 # handing the call to one scope: which scope, whether at all, and the
@@ -11,7 +11,7 @@ use Sentry::Scope        ();
 # The isolation scope: what applications configure belongs to the whole
 # request (or job), not only to the innermost with_scope block. Not while
 # the SDK is disabled, as the spec says.
-sub configure ($class, $cb) {
+sub configure($class, $cb) {
   $cb->(Sentry::Scope->get_isolation_scope)
     if Sentry::Scope->get_client->is_active;
   return;
@@ -20,7 +20,7 @@ sub configure ($class, $cb) {
 # Errors of the whole request get the flags, the active span those
 # evaluated in it
 # Spec: foundations/client/integrations/feature-flags/#tracking-feature-flag-evaluations
-sub add_feature_flag ($class, $flag, $result) {
+sub add_feature_flag($class, $flag, $result) {
   $result = Sentry::FeatureFlags->checked($flag, $result) // return;
   Sentry::Scope->get_isolation_scope->add_feature_flag($flag, $result);
   my $span = Sentry::Scope->get_active_span;
@@ -28,7 +28,7 @@ sub add_feature_flag ($class, $flag, $result) {
   return;
 }
 
-sub ignore_current_request ($class) {
+sub ignore_current_request($class) {
   my $span = Sentry::Scope->get_active_span or return;
   $span->root_span->ignore;
   return;

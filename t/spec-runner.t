@@ -12,50 +12,52 @@ use Test::More;
 # Runs the spec, in the environment given (without CI and SPEC_FILTER
 # else); returns its exit status, the top level of its TAP with what the
 # spec printed (no subtest details, no comments), and STDERR
-sub run_spec ($spec, %env) {
-  local $ENV{CI}          = $env{CI};
+sub run_spec($spec, %env) {
+  local $ENV{CI} = $env{CI};
   local $ENV{SPEC_FILTER} = $env{SPEC_FILTER};
-  delete local $ENV{CI}          if !defined $env{CI};
+  delete local $ENV{CI} if !defined $env{CI};
   delete local $ENV{SPEC_FILTER} if !defined $env{SPEC_FILTER};
   my ($stdout, $stderr, $status) = capture {
-    system $^X, "-I$FindBin::RealBin/../lib", "-I$FindBin::RealBin/lib", '-e',
+    system $^X,
+      "-I$FindBin::RealBin/../lib",
+      "-I$FindBin::RealBin/lib",
+      '-e',
       "\$| = 1; use Local::Spec; $spec";
     $? >> 8;
   };
   return ($status, [grep { !/\A\s|\A#/ } split /\n/, $stdout], $stderr);
 }
 
-subtest 'runs examples in subtests, each within the hooks of its groups' =>
-  sub {
-    my ($status, $output) = run_spec(<<~'SPEC');
-      before all => sub { print "before all\n" };
-      after all  => sub { print "after all\n" };
-      describe 'outer' => sub {
-        before all  => sub { print "outer before all\n" };
-        before each => sub { print "outer before each\n" };
-        before sub { print "outer before each, implicitly\n" };
-        after each  => sub { print "outer after each\n" };
-        after all   => sub { print "outer after all\n" };
-        around sub ($example) {
-          print "outer around\n";
-          $example->();
-          print "outer around end\n";
-        };
-        it 'first' => sub { print "first\n"; pass };
-        context 'inner' => sub {
-          before each => sub { print "inner before each\n" };
-          after each  => sub { print "inner after each\n" };
-          they 'second' => sub { print "second\n"; pass };
-        };
-        describe 'without examples' => sub {
-          before all => sub { print "never\n" };
-        };
-        it "  third\n  example " => sub { print "third\n"; pass };
+subtest 'runs examples in subtests, each within the hooks of its groups' => sub {
+  my ($status, $output) = run_spec(<<~'SPEC');
+    before all => sub { print "before all\n" };
+    after all  => sub { print "after all\n" };
+    describe 'outer' => sub {
+      before all  => sub { print "outer before all\n" };
+      before each => sub { print "outer before each\n" };
+      before sub { print "outer before each, implicitly\n" };
+      after each  => sub { print "outer after each\n" };
+      after all   => sub { print "outer after all\n" };
+      around sub ($example) {
+        print "outer around\n";
+        $example->();
+        print "outer around end\n";
       };
-      runtests;
-      SPEC
+      it 'first' => sub { print "first\n"; pass };
+      context 'inner' => sub {
+        before each => sub { print "inner before each\n" };
+        after each  => sub { print "inner after each\n" };
+        they 'second' => sub { print "second\n"; pass };
+      };
+      describe 'without examples' => sub {
+        before all => sub { print "never\n" };
+      };
+      it "  third\n  example " => sub { print "third\n"; pass };
+    };
+    runtests;
+    SPEC
 
-    is_deeply [$status, $output],
+  is_deeply [$status, $output],
     [
       0,
       [
@@ -87,9 +89,9 @@ subtest 'runs examples in subtests, each within the hooks of its groups' =>
         'outer after all',
         'after all',
         '1..3',
-      ]
+      ],
     ];
-  };
+};
 
 subtest 'fails an example that dies, after its after each hooks' => sub {
   my ($status, $output, $stderr) = run_spec(<<~'SPEC');
@@ -114,7 +116,7 @@ subtest 'fails an example that dies, after its after each hooks' => sub {
         'ok 2 - group goes on',
         '1..2',
       ],
-      'broken'
+      'broken',
     ];
 };
 
@@ -137,10 +139,12 @@ subtest 'fails an example whose hooks die, after the other after hooks' => sub {
     runtests;
     SPEC
 
-  is_deeply [
-    $status, $output,
-    [$stderr =~ /^\s*# (\w+ broken)$/mg],
-    $stderr =~ /^\s*# (around did not run the example) at /m,
+  is_deeply
+    [
+      $status,
+      $output,
+      [$stderr =~ /^\s*# (\w+ broken)$/mg],
+      $stderr =~ /^\s*# (around did not run the example) at /m,
     ],
     [
       3,
@@ -152,7 +156,7 @@ subtest 'fails an example whose hooks die, after the other after hooks' => sub {
         '1..3',
       ],
       ['before broken', 'after broken'],
-      'around did not run the example'
+      'around did not run the example',
     ];
 };
 
@@ -170,8 +174,7 @@ subtest 'skips the examples of a group whose before all hook dies' => sub {
     runtests;
     SPEC
 
-  is_deeply [$status, $output,
-    [$stderr =~ /^# (no server|cleanup failed)$/mg]],
+  is_deeply [$status, $output, [$stderr =~ /^# (no server|cleanup failed)$/mg]],
     [
       2,
       [
@@ -180,7 +183,7 @@ subtest 'skips the examples of a group whose before all hook dies' => sub {
         'not ok 3 - fine (after all)',
         '1..3',
       ],
-      ['no server', 'cleanup failed']
+      ['no server', 'cleanup failed'],
     ];
 };
 
@@ -195,29 +198,28 @@ subtest 'supports TODO and skip within examples' => sub {
     SPEC
 
   is_deeply [$status, $output],
-    [0, ['ok 1 - todo', 'ok 2 - skips', 'ok 3 # skip not here', '1..3',]];
+    [0, ['ok 1 - todo', 'ok 2 - skips', 'ok 3 # skip not here', '1..3']];
 };
 
-subtest 'runs on_finish code after the example and its hooks, last first' =>
-  sub {
-    my ($status, $output, $stderr) = run_spec(<<~'SPEC');
-      describe 'group' => sub {
-        before all => sub { on_finish { print "after the group\n" } };
-        before each => sub { on_finish { print "registered before\n" } };
-        after each  => sub { print "after each\n" };
-        after all   => sub { print "after all\n" };
-        it 'registers' => sub {
-          on_finish { print "first\n" };
-          on_finish { die "broken\n" };
-          on_finish { print "last\n" };
-          pass;
-        };
-        it 'goes on' => sub { pass };
+subtest 'runs on_finish code after the example and its hooks, last first' => sub {
+  my ($status, $output, $stderr) = run_spec(<<~'SPEC');
+    describe 'group' => sub {
+      before all => sub { on_finish { print "after the group\n" } };
+      before each => sub { on_finish { print "registered before\n" } };
+      after each  => sub { print "after each\n" };
+      after all   => sub { print "after all\n" };
+      it 'registers' => sub {
+        on_finish { print "first\n" };
+        on_finish { die "broken\n" };
+        on_finish { print "last\n" };
+        pass;
       };
-      runtests;
-      SPEC
+      it 'goes on' => sub { pass };
+    };
+    runtests;
+    SPEC
 
-    is_deeply [$status, $output, [$stderr =~ /^\s*# (broken)$/mg]],
+  is_deeply [$status, $output, [$stderr =~ /^\s*# (broken)$/mg]],
     [
       1,
       [
@@ -233,9 +235,9 @@ subtest 'runs on_finish code after the example and its hooks, last first' =>
         'after the group',
         '1..2',
       ],
-      ['broken']
+      ['broken'],
     ];
-  };
+};
 
 subtest 'rejects on_finish outside examples and hooks' => sub {
   my ($status, undef, $stderr) = run_spec(q{on_finish { }});
@@ -269,7 +271,7 @@ subtest 'skips examples and groups, without their hooks' => sub {
         'before each',
         'ok 5 - runs',
         '1..5',
-      ]
+      ],
     ];
 };
 
@@ -291,7 +293,7 @@ subtest 'runs todo examples without failing, reminds of those to write' => sub {
         'ok 2 - group passes # TODO todo',
         'not ok 3 # TODO & SKIP to write: some day',
         '1..3',
-      ]
+      ],
     ];
 };
 
@@ -324,9 +326,13 @@ subtest 'runs only the examples marked only, but fails in CI' => sub {
   my ($status, $output) = run_spec($spec);
   my ($ci_status, $ci_output, $ci_stderr) = run_spec($spec, CI => 'true');
 
-  is_deeply [
-    $status, $output, $ci_status, $ci_output,
-    [$ci_stderr =~ /^# (marked|group)$/mg]
+  is_deeply
+    [
+      $status,
+      $output,
+      $ci_status,
+      $ci_output,
+      [$ci_stderr =~ /^# (marked|group)$/mg],
     ],
     [
       0,
@@ -334,7 +340,8 @@ subtest 'runs only the examples marked only, but fails in CI' => sub {
         'ok 1 # skip left out: not marked only',
         'ok 2 # skip other left out: not marked only',
         'ok 3 - marked',
-        'ok 4 - group example', '1..4',
+        'ok 4 - group example',
+        '1..4',
       ],
       1,
       [
@@ -346,7 +353,7 @@ subtest 'runs only the examples marked only, but fails in CI' => sub {
         'ok 5 - group example',
         '1..5',
       ],
-      ['marked', 'group']
+      ['marked', 'group'],
     ];
 };
 
@@ -364,12 +371,13 @@ subtest 'runs the examples SPEC_FILTER matches, or none' => sub {
     runtests;
     SPEC
 
-  is_deeply [
-    [run_spec($spec, SPEC_FILTER => 'group sec')],
-    [run_spec($spec, SPEC_FILTER => 'fourth')],
+  is_deeply
+    [
+      [run_spec($spec, SPEC_FILTER => 'group sec')],
+      [run_spec($spec, SPEC_FILTER => 'fourth')],
     ],
     [
-      [0, ['before all', 'ok 1 - group second', '1..1'],        ''],
+      [0, ['before all', 'ok 1 - group second', '1..1'], ''],
       [0, ["1..0 # SKIP SPEC_FILTER 'fourth' matches nothing"], ''],
     ];
 };
@@ -393,29 +401,34 @@ subtest 'tells where a failing example is defined' => sub {
     runtests;
     SPEC
 
-  is_deeply [
-    $status, [$stderr =~ /^\s*# (The example is defined at -e line \d+\.)$/mg]
+  is_deeply
+    [
+      $status,
+      [$stderr =~ /^\s*# (The example is defined at -e line \d+\.)$/mg],
     ],
     [
       2,
       [
         'The example is defined at -e line 1.',
         'The example is defined at -e line 2.',
-      ]
+      ],
     ];
 };
 
 subtest 'rejects a SPEC_FILTER that is no regex' => sub {
-  my ($status, undef, $stderr)
-    = run_spec(q{it 'x' => sub { pass }; runtests;}, SPEC_FILTER => '(');
+  my ($status, undef, $stderr) = run_spec(
+    q{it 'x' => sub { pass }; runtests;},
+    SPEC_FILTER => '(',
+  );
 
   is_deeply [$status, $stderr =~ /^(SPEC_FILTER is no regex): /m],
     [255, 'SPEC_FILTER is no regex'];
 };
 
 subtest 'rejects unknown options' => sub {
-  my ($status, undef, $stderr)
-    = run_spec(q{it 'x' => { focus => 1 } => sub { }});
+  my ($status, undef, $stderr) = run_spec(
+    q{it 'x' => { focus => 1 } => sub { }},
+  );
 
   is_deeply [$status, $stderr =~ /^(.+?) at /],
     [255, q{it 'x': unknown options focus}];
@@ -443,7 +456,7 @@ subtest 'runs an example per row of a table' => sub {
         'one',
         'ok 3 - one is 1',
         '1..3',
-      ]
+      ],
     ];
 };
 
@@ -479,12 +492,14 @@ subtest 'fails examples that warn, unless the warnings are caught' => sub {
     warn "after the run\n";
     SPEC
 
-  is_deeply [
-    $status, $output,
+  is_deeply
     [
-      $stderr
-        =~ /^\s*(?:# )?(at load|unexpected|in the child|after the run)$/mg
-    ]
+      $status,
+      $output,
+      [
+        $stderr =~
+          /^\s*(?:# )?(at load|unexpected|in the child|after the run)$/mg,
+      ],
     ],
     [
       2,
@@ -492,9 +507,10 @@ subtest 'fails examples that warn, unless the warnings are caught' => sub {
         'not ok 1 - no warning outside examples',
         'not ok 2 - warns',
         'ok 3 - catches',
-        'ok 4 - forks', '1..4',
+        'ok 4 - forks',
+        '1..4',
       ],
-      ['at load', 'unexpected', 'in the child', 'after the run']
+      ['at load', 'unexpected', 'in the child', 'after the run'],
     ];
 };
 
@@ -505,27 +521,27 @@ subtest 'runtests returns true for do FILE, outside groups only' => sub {
     describe 'group' => sub { runtests };
     SPEC
 
-  is_deeply [
-    $status,
-    $output,
-    $stderr
-      =~ /^(runtests belongs at the end of the file, outside describe) at /m
+  is_deeply
+    [
+      $status,
+      $output,
+      $stderr =~
+        /^(runtests belongs at the end of the file, outside describe) at /m,
     ],
     [
       255,
       ['ok 1 - example', '1..1', 'true'],
-      'runtests belongs at the end of the file, outside describe'
+      'runtests belongs at the end of the file, outside describe',
     ];
 };
 
 subtest 'rejects definitions without code' => sub {
-  is_deeply [
-    map {
-      my ($status, undef, $stderr) = run_spec($_);
-      [$status, $stderr =~ /^(.+?) at /]
-    } q{it 'pending'},
-    q{describe 'group' => 1},
-    q{before every => sub { }},
+  is_deeply
+    [
+      map {
+        my ($status, undef, $stderr) = run_spec($_);
+        [$status, $stderr =~ /^(.+?) at /];
+      } q{it 'pending'}, q{describe 'group' => 1}, q{before every => sub { }},
     ],
     [
       [255, '"pending" needs a code reference'],

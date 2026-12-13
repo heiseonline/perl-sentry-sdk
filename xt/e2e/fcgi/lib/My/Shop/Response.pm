@@ -7,7 +7,7 @@ use warnings;
 
 sub new {
   my ($class, %args) = @_;
-  return bless {%args}, $class;
+  return bless { %args }, $class;
 }
 
 package My::Shop::Response::Redirect;

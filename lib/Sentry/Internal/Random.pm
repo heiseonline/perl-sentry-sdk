@@ -1,28 +1,30 @@
 package Sentry::Internal::Random;
 use Sentry::Internal::Base;
 
-use Exporter                  qw(import);
-use Sentry::Internal::Logger  qw(logger);
+use Exporter qw(import);
+use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Process ();
 
 our @EXPORT_OK = qw(random random_bytes);
 
 use constant _BYTE_VALUES => 256;
-use constant _STAT_RDEV   => 6;
+use constant _STAT_RDEV => 6;
 
 # Forked workers must not repeat the sequence of their parent (and with it
 # its sampling decisions). Only in a child, and only when the SDK draws:
 # reseeding earlier would destroy an srand() of the application.
 my $Reseed = 0;
 Sentry::Internal::Process->register_reset(
-  Sentry::Internal::Process::RESET_RUNTIME, __PACKAGE__, sub { $Reseed = 1 },
+  Sentry::Internal::Process::RESET_RUNTIME,
+  __PACKAGE__,
+  sub { $Reseed = 1 },
 
   # A program just started has nothing to reseed; a child that did not draw
   # yet keeps its reseed
-  tests => sub { }
+  tests => sub {},
 );
 
-sub random () {
+sub random() {
   Sentry::Internal::Process->detect_fork;
   if ($Reseed) {
     srand();
@@ -33,9 +35,11 @@ sub random () {
 
 # Unpredictable: rand() reveals its seed after a few outputs, so one id
 # sent would tell all later ones
-sub random_bytes ($length) {
-  return _urandom_bytes($length) // pack 'C*',
-    map { int(random() * _BYTE_VALUES) } 1 .. $length;
+sub random_bytes($length) {
+  return (
+    _urandom_bytes($length) //
+    pack 'C*', map { int(random() * _BYTE_VALUES) } 1 .. $length
+  );
 }
 
 # Read unbuffered, so that forked processes share no bytes read ahead. The
@@ -46,7 +50,7 @@ sub random_bytes ($length) {
   my $urandom;
   my $device;
 
-  sub _urandom_bytes ($length) {
+  sub _urandom_bytes($length) {
     return undef if !-e $path;
 
     # A second attempt for a handle closed behind our back (daemonizing).
@@ -54,7 +58,7 @@ sub random_bytes ($length) {
     for (1 .. 2) {
       undef $urandom if $urandom && !_is_device($urandom, $device);
       if (!$urandom) {
-        open $urandom, '<:raw', $path or last;    ## no critic (InputOutput::RequireBriefOpen)
+        open $urandom, '<:raw', $path or last; ## no critic (InputOutput::RequireBriefOpen)
         $device = (stat $urandom)[_STAT_RDEV];
       }
 
@@ -68,11 +72,14 @@ sub random_bytes ($length) {
     return undef;
   }
 
-  sub with_device ($other, $code) {
+  sub with_device($other, $code) {
     my @saved = ($path, $urandom, $device);
     ($path, $urandom) = ($other, undef);
     my @result;
-    my $ok    = eval { @result = $code->(); 1 };
+    my $ok = eval {
+      @result = $code->();
+      1;
+    };
     my $error = $@;
     ($path, $urandom, $device) = @saved;
     die $error if !$ok;
@@ -80,7 +87,7 @@ sub random_bytes ($length) {
   }
 }
 
-sub _is_device ($handle, $device) {
+sub _is_device($handle, $device) {
   return !!0 if !defined fileno $handle;
   my @stat = stat $handle;
   return @stat && -c _ && $stat[_STAT_RDEV] == $device;

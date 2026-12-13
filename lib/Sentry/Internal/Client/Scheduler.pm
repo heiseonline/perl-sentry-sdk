@@ -1,14 +1,14 @@
 package Sentry::Internal::Client::Scheduler;
 use Sentry::Internal::Base -base;
 
-use List::Util             qw(any min);
+use List::Util qw(any min);
 use Sentry::Internal::Type qw(CODE instance_of POSITIVE_NUMBER);
-use Sentry::Internal::Client::Buffer::Batch    ();
+use Sentry::Internal::Client::Buffer::Batch ();
 use Sentry::Internal::Client::Buffer::Sessions ();
-use Sentry::Internal::Client::Buffer::Spans    ();
-use Sentry::Internal::Logger                   qw(logger);
+use Sentry::Internal::Client::Buffer::Spans ();
+use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Transport::ClientReports qw(INTERNAL_SDK_ERROR);
-use Sentry::Internal::Try                      qw(try_catch);
+use Sentry::Internal::Try qw(try_catch);
 
 # When a client sends what it buffers: a batch once it is full, the
 # buffers that must not wait when a request ends, those that are due while
@@ -32,47 +32,47 @@ has batch_flush_interval => (required => 1, isa => POSITIVE_NUMBER);
 has sampling_context_of => (isa => CODE);
 
 has _by_name => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     return {
-      sessions     => Sentry::Internal::Client::Buffer::Sessions->new,
-      log          => $self->_batch(log          => 100),
+      sessions => Sentry::Internal::Client::Buffer::Sessions->new,
+      log => $self->_batch(log => 100),
       trace_metric => $self->_batch(trace_metric => 100),
-      span         => Sentry::Internal::Client::Buffer::Spans->new(
-        interval            => $self->batch_flush_interval,
+      span => Sentry::Internal::Client::Buffer::Spans->new(
+        interval => $self->batch_flush_interval,
         sampling_context_of => $self->sampling_context_of,
       ),
     };
-  }
+  },
 );
 
 # The order in which they are sent at a flush
 use constant _NAMES => qw(sessions log trace_metric span);
 
-sub _batch ($self, $item_type, $max_items) {
+sub _batch($self, $item_type, $max_items) {
   return Sentry::Internal::Client::Buffer::Batch->new(
     item_type => $item_type,
     max_items => $max_items,
-    interval  => $self->batch_flush_interval,
+    interval => $self->batch_flush_interval,
   );
 }
 
-sub get ($self, $name) {
+sub get($self, $name) {
   return $self->_by_name->{$name} // die "No buffer $name\n";
 }
 
 # Sends the buffer if it is due or $send_now
-sub add ($self, $name, $item, $send_now = !!0) {
+sub add($self, $name, $item, $send_now = !!0) {
   my $buffer = $self->get($name);
   $self->_send($buffer)
-    if $buffer->add($item)
-    || $send_now
-    || $buffer->hands_over_at_once($self->sender, $item);
+    if $buffer->add($item) ||
+      $send_now ||
+      $buffer->hands_over_at_once($self->sender, $item);
   return;
 }
 
 # The named buffers, else those that must not wait for the next request
-sub send_buffered ($self, @names) {
+sub send_buffered($self, @names) {
   if (@names) {
     $self->_send($self->get($_), all => !!1) for @names;
     return;
@@ -89,7 +89,7 @@ sub send_buffered ($self, @names) {
 my %Loops;
 
 # Without code, the loop of that name no longer does
-sub register_loop ($class, $name, $sends_due = undef) {
+sub register_loop($class, $name, $sends_due = undef) {
   if (!defined $sends_due) {
     delete $Loops{$name};
     return;
@@ -99,7 +99,7 @@ sub register_loop ($class, $name, $sends_due = undef) {
   return;
 }
 
-sub loop_sends_due ($class) {
+sub loop_sends_due($class) {
   return any { $_->() } map { $Loops{$_} } sort keys %Loops;
 }
 
@@ -108,30 +108,30 @@ sub loop_sends_due ($class) {
 # whenever the next log comes; a worker may wait long for its next
 # request. Where a loop sends what is due while it waits, logs and
 # metrics fill their batches (Spec: telemetry/logs/#buffering).
-sub unit_of_work_ended ($self) {
+sub unit_of_work_ended($self) {
   $self->send_buffered if !$self->loop_sends_due;
   return;
 }
 
 # Seconds until a loop checks again what is due, at most $max: batches
 # must not wait longer than batch_flush_interval
-sub check_interval ($self, $max) {
+sub check_interval($self, $max) {
   return min($max, $self->batch_flush_interval);
 }
 
 # Returns whether anything was due
-sub send_due ($self) {
+sub send_due($self) {
   my @due = grep { $_->is_due } map { $self->get($_) } _NAMES;
   $self->_send($_) for @due;
   return !!@due;
 }
 
-sub send_all ($self) {
+sub send_all($self) {
   $self->_send($self->get($_), all => !!1) for _NAMES;
   return;
 }
 
-sub _send ($self, $buffer, %args) {
+sub _send($self, $buffer, %args) {
   my $sender = $self->sender;
   for my $batch ($buffer->take_batches(%args)) {
     my @items = $batch->{items}->@*;
@@ -140,9 +140,10 @@ sub _send ($self, $buffer, %args) {
       sub ($error) {
         my %types = map { ($_->type => 1) } @items;
         logger->error(
-          "Sending buffered @{[ sort keys %types ]} failed: $error");
+          "Sending buffered @{[ sort keys %types ]} failed: $error",
+        );
         $sender->record_lost_item(INTERNAL_SDK_ERROR, $_) for @items;
-      }
+      },
     );
   }
   return;

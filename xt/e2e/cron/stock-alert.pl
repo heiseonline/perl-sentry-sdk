@@ -11,6 +11,7 @@ Sentry::SDK->set_transaction_name('stock-alert');
 
 check_stock('BOOK-1', 2);
 
-sub check_stock ($sku, $quantity) {
-  Sentry::SDK->capture_message("stock of $sku low: $quantity left", 'warning') if $quantity < 5;
+sub check_stock($sku, $quantity) {
+  Sentry::SDK->capture_message("stock of $sku low: $quantity left", 'warning')
+    if $quantity < 5;
 }
