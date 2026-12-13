@@ -4,7 +4,8 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation::Cache qw(
   byte_size cache_outcome cache_span_context host_and_port network_peer ttl
 );
-use Sentry::Instrumentation::Local qw(local_value);
+use Sentry::Internal::Reentrancy qw(enter);
+use Sentry::Internal::Try qw(try_catch);
 use Storable ();
 
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
@@ -20,19 +21,19 @@ my %OP = (
 );
 
 # Methods returning the new value, undef if there was none
-my %COUNTER = map { $_ => 1 } qw(incr decr);
+my %COUNTER = map { $_ => true } qw(incr decr);
 
 # Methods storing their second argument
-my %STORES_VALUE = map { $_ => 1 } qw(set add replace append prepend);
+my %STORES_VALUE = map { $_ => true } qw(set add replace append prepend);
 
 # Methods whose third argument is the expiry
-my %EXPIRES = map { $_ => 1 } qw(set add replace);
+my %EXPIRES = map { $_ => true } qw(set add replace);
 
 # Memcached takes expiry times beyond 30 days as Unix time
 use constant _MAX_RELATIVE_EXPIRY => 30 * 24 * 60 * 60;
 
 # Set while an operation is recorded: get calls get_multi
-our $In_operation; ## no critic (Variables::ProhibitPackageVars)
+our $In_operation = false; ## no critic (Variables::ProhibitPackageVars)
 
 sub origin($self) {
   'auto.cache.memcached';
@@ -42,8 +43,9 @@ sub install($self) {
   for my $method (sort keys %OP) {
     $self->patch('Cache::Memcached', 'Cache::Memcached', $method, {
       before => sub ($integration, $context, $memd, @args) {
-        return if $In_operation;
+        my $nested = enter(\$In_operation) // return;
         return $integration->_start(
+          $nested,
           $integration->instrumentation($context),
           $method,
           $memd,
@@ -57,14 +59,13 @@ sub install($self) {
 
       # Cache::Memcached returns one value in any context. Called in void
       # context, its result still tells whether there was a hit or a write.
-      scalar_in_void => 1,
+      scalar_in_void => true,
     });
   }
   return;
 }
 
-sub _start($self, $instrumentation, $method, $memd, $args) {
-  my $nested = local_value(\$In_operation, 1);
+sub _start($self, $nested, $instrumentation, $method, $memd, $args) {
   my $span_context = _span_context(
     $instrumentation->scrubber,
     $method,
@@ -154,8 +155,7 @@ sub _stored_size(@values) {
 }
 
 sub _frozen($value) {
-  local $@; ## no critic (Variables::RequireInitializationForLocalVars)
-  return eval { Storable::nfreeze($value) } // $value;
+  return try_catch(sub { Storable::nfreeze($value) }, sub ($) { $value });
 }
 
 # As the client sends it, a whole number: 0 never expires, a negative one

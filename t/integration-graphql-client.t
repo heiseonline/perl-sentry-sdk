@@ -19,7 +19,7 @@ use Sentry::Internal::Process ();
 use Sentry::Client;
 use Sentry::Integration::GraphQLClient;
 use Sentry::Integration::HttpTiny;
-use Sentry::Internal::JSON qw(encode_json true);
+use Sentry::Internal::JSON qw(encode_json json_true);
 use Scalar::Util qw(weaken);
 use Sentry::Scope;
 use Sentry::Test::Clock;
@@ -365,7 +365,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
     my $app_error = {
       type => 'Error',
       value => 'app failed',
-      mechanism => { type => 'generic', handled => true },
+      mechanism => { type => 'generic', handled => json_true },
     };
 
     it 'creates no event; errors of its unit of work get it as context' => sub {
@@ -413,7 +413,10 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       my $graphql_error = {
         type => 'GraphQLClientError',
         value => 'GraphQL request failed: query GetUser',
-        mechanism => { type => 'auto.graphql.graphql_client', handled => true },
+        mechanism => {
+          type => 'auto.graphql.graphql_client',
+          handled => json_true,
+        },
       };
 
       it 'captures an event of its own' => sub {
@@ -446,7 +449,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
               },
             ],
             ['GetUser', 'query', '200'],
-            true,
+            json_true,
           ];
       };
 
@@ -729,7 +732,10 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
               value =>
                 'HTTP Client Error with status code: 503 from ' .
                 ($other->url('') =~ s{/\z}{}r),
-              mechanism => { type => 'auto.http.http_tiny', handled => true },
+              mechanism => {
+                type => 'auto.http.http_tiny',
+                handled => json_true,
+              },
             },
             request => { method => 'GET', url => $other->url('/other') },
             response => {
@@ -838,7 +844,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
               exception => {
                 type => 'GraphQL::Client::Error',
                 value => 'no such user',
-                mechanism => { type => 'generic', handled => true },
+                mechanism => { type => 'generic', handled => json_true },
               },
               request => undef,
               response => undef,

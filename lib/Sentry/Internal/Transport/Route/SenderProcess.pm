@@ -19,19 +19,19 @@ use Sentry::Internal::Type qw(instance_of);
 # many workers would each pay the 15 to 25 MB of a sender process. Not
 # Mojo::IOLoop, which sends in the background itself.
 use constant _BY_DEFAULT => {
-  map { ($_ => 1) }
+  map { ($_ => true) }
     Sentry::Internal::Runtime::FASTCGI,
     Sentry::Internal::Runtime::PSGI,
 };
 
 has connection => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Transport::Connection'),
 );
 
 # The options of the same name (see Sentry::SDK)
 has 'background_sender';
-has $_ => (required => 1)
+has $_ => (required => true)
   for qw(shutdown_timeout transport_queue_size batch_flush_interval);
 
 # What the sender process needs to send alike (see
@@ -64,8 +64,8 @@ has _key => (
 
 # Whether this process sends in a sender process
 sub is_wanted($self) {
-  my $server = Sentry::Internal::Runtime->server // return !!0;
-  return !!0 if !($self->background_sender // _BY_DEFAULT->{$server});
+  my $server = Sentry::Internal::Runtime->server // return false;
+  return false if !($self->background_sender // _BY_DEFAULT->{$server});
   return _host()->is_supported;
 }
 
@@ -89,7 +89,7 @@ sub adopt($self, $routes) {
 
 # One not made yet would be usable
 sub is_open($self, $routes) {
-  return !!0 if !$self->is_wanted;
+  return false if !$self->is_wanted;
   my $process = _host()->existing($self->_key);
   return !$process || $process->is_usable;
 }
@@ -151,11 +151,11 @@ sub waiting_logs($self) {
 # minute (see Sentry::Internal::Transport::SenderProcess::Main), also while
 # this process waits for requests
 sub aggregates_sessions($self) {
-  return !!1;
+  return true;
 }
 
 sub is_healthy($self) {
-  my $process = $self->existing or return !!1;
+  my $process = $self->existing or return true;
   return $process->is_healthy;
 }
 

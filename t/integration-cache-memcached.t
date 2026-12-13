@@ -9,7 +9,7 @@ use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::CacheMemcached;
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
@@ -91,41 +91,41 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
         'cache.put',
         'a',
         'cache.key' => ['a'],
-        'cache.write' => true,
+        'cache.write' => json_true,
         'cache.item_size' => 5,
       ),
       $cache->(
         'cache.put',
         'b',
         'cache.key' => ['b'],
-        'cache.write' => true,
+        'cache.write' => json_true,
         'cache.item_size' => 3,
       ),
       $cache->(
         'cache.get',
         'a',
         'cache.key' => ['a'],
-        'cache.hit' => true,
+        'cache.hit' => json_true,
         'cache.item_size' => 5,
       ),
       $cache->(
         'cache.get',
         'nope',
         'cache.key' => ['nope'],
-        'cache.hit' => false,
+        'cache.hit' => json_false,
       ),
       $cache->(
         'cache.get',
         'a, b, nope',
         'cache.key' => ['a', 'b', 'nope'],
-        'cache.hit' => true,
+        'cache.hit' => json_true,
         'cache.item_size' => 8,
       ),
       $cache->(
         'cache.get',
         'nope',
         'cache.key' => ['nope'],
-        'cache.hit' => false,
+        'cache.hit' => json_false,
       ),
     ];
   };
@@ -152,24 +152,24 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
     is_deeply [$spans->(), breadcrumbs()],
       [
         [
-          $write->('cache.put', 'a', true, 'cache.item_size' => 1),
-          $write->('cache.put', 'a', false, 'cache.item_size' => 1),
-          $write->('cache.put', 'nope', false, 'cache.item_size' => 1),
-          $write->('cache.put', 'a', true),
-          $write->('cache.put', 'nope', false),
-          $write->('cache.remove', 'a', true),
-          $write->('cache.remove', 'a', false),
-          $cache->('cache.flush', 'flush_all', 'cache.write' => true),
+          $write->('cache.put', 'a', json_true, 'cache.item_size' => 1),
+          $write->('cache.put', 'a', json_false, 'cache.item_size' => 1),
+          $write->('cache.put', 'nope', json_false, 'cache.item_size' => 1),
+          $write->('cache.put', 'a', json_true),
+          $write->('cache.put', 'nope', json_false),
+          $write->('cache.remove', 'a', json_true),
+          $write->('cache.remove', 'a', json_false),
+          $cache->('cache.flush', 'flush_all', 'cache.write' => json_true),
         ],
         [
-          $breadcrumb->('add a', 'cache.write' => true),
-          $breadcrumb->('add a', 'cache.write' => false),
-          $breadcrumb->('replace nope', 'cache.write' => false),
-          $breadcrumb->('incr a', 'cache.write' => true),
-          $breadcrumb->('decr nope', 'cache.write' => false),
-          $breadcrumb->('delete a', 'cache.write' => true),
-          $breadcrumb->('remove a', 'cache.write' => false),
-          $breadcrumb->('flush_all', 'cache.write' => true),
+          $breadcrumb->('add a', 'cache.write' => json_true),
+          $breadcrumb->('add a', 'cache.write' => json_false),
+          $breadcrumb->('replace nope', 'cache.write' => json_false),
+          $breadcrumb->('incr a', 'cache.write' => json_true),
+          $breadcrumb->('decr nope', 'cache.write' => json_false),
+          $breadcrumb->('delete a', 'cache.write' => json_true),
+          $breadcrumb->('remove a', 'cache.write' => json_false),
+          $breadcrumb->('flush_all', 'cache.write' => json_true),
         ],
       ];
   };
@@ -187,24 +187,24 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
         'cache.put',
         'hashed',
         'cache.key' => ['hashed'],
-        'cache.write' => true,
+        'cache.write' => json_true,
         'cache.item_size' => $size,
       ),
       $cache->(
         'cache.get',
         'hashed',
         'cache.key' => ['hashed'],
-        'cache.hit' => true,
+        'cache.hit' => json_true,
         'cache.item_size' => $size,
       ),
       $cache->(
         'cache.get',
         'hashed, b',
         'cache.key' => ['hashed', 'b'],
-        'cache.hit' => true,
+        'cache.hit' => json_true,
         'cache.item_size' => $size,
       ),
-      $cache->('cache.flush', 'flush_all', 'cache.write' => true),
+      $cache->('cache.flush', 'flush_all', 'cache.write' => json_true),
     ];
   };
 
@@ -244,9 +244,9 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
     $memd->flush_all;
 
     is_deeply breadcrumbs(), [
-      $breadcrumb->('set a', 'cache.write' => true),
-      $breadcrumb->('get_multi a b', 'cache.hit' => true),
-      $breadcrumb->('flush_all', 'cache.write' => true),
+      $breadcrumb->('set a', 'cache.write' => json_true),
+      $breadcrumb->('get_multi a b', 'cache.hit' => json_true),
+      $breadcrumb->('flush_all', 'cache.write' => json_true),
     ];
   };
 
@@ -276,7 +276,7 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
 
     is_deeply attributes_of(sent_spans()->[0]), {
       'cache.key' => ['a'],
-      'cache.hit' => false,
+      'cache.hit' => json_false,
     };
   };
 

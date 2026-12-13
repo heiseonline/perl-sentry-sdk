@@ -62,11 +62,11 @@ sub stacktrace_options($self) {
 }
 
 sub should_propagate_trace($self, $url) {
-  !!0;
+  false;
 }
 
 sub is_sentry_url($self, $url) {
-  !!0;
+  false;
 }
 
 sub org_id($self) {
@@ -74,7 +74,7 @@ sub org_id($self) {
 }
 
 sub is_tracing_enabled($self) {
-  !!0;
+  false;
 }
 
 sub downsample_factor($self) {
@@ -106,7 +106,7 @@ sub send_buffered($self, @) {
 }
 
 sub send_due($self, @) {
-  !!0;
+  false;
 }
 
 sub disconnect($self) {

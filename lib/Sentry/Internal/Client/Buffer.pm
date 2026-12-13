@@ -17,8 +17,8 @@ use Sentry::Internal::Process ();
 
 # undef: no limit
 has max_items => (isa => POSITIVE_INTEGER);
-has interval => (required => 1, isa => POSITIVE_NUMBER);
-has sends_at_request_end => (default => !!1);
+has interval => (required => true, isa => POSITIVE_NUMBER);
+has sends_at_request_end => (default => true);
 
 has _count => (is => 'rw', default => 0);
 has _oldest => (is => 'rw'); # when the first item came
@@ -35,7 +35,7 @@ sub add($self, $item, $now = Sentry::Internal::Clock::monotonic()) {
 
 sub is_due($self, $now = Sentry::Internal::Clock::monotonic()) {
   $self->forget_parent;
-  my $oldest = $self->_oldest // return !!0;
+  my $oldest = $self->_oldest // return false;
   my $max = $self->max_items;
   return !!((defined $max && $self->_count >= $max) ||
     $now - $oldest >= $self->interval);
@@ -63,7 +63,7 @@ sub take_batches($self, %args) {
 # Whether $item goes to $sender (a Sentry::Internal::Client::Sender) as
 # soon as it comes, as its transport batches it itself
 sub hands_over_at_once($self, $sender, $item) {
-  return !!0;
+  return false;
 }
 
 # The content, kept by subclasses

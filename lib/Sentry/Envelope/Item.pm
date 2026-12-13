@@ -8,7 +8,7 @@ use Sentry::Internal::JSON qw(encode_json);
 
 # A string, as applications see it: a Sentry::Internal::ItemType given
 # becomes its value
-has type => (required => 1);
+has type => (required => true);
 
 # A data structure (serialized as JSON) or a byte string, e.g. an attachment
 has payload => (is => 'rw', default => sub { {} });

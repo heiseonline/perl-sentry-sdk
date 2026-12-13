@@ -6,7 +6,7 @@ use Sentry::DataScrubber;
 use Sentry::Instrumentation::Cache qw(
   byte_size cache_outcome cache_span_context host_and_port network_peer ttl
 );
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Test::Clock;
 
 my $scrubber = Sentry::DataScrubber->new;
@@ -127,9 +127,13 @@ describe 'Sentry::Instrumentation::Cache' => sub {
         { cache_outcome(write => undef) },
       ],
       [
-        { 'cache.hit' => true, 'cache.item_size' => 3 },
-        { 'cache.hit' => false },
-        { 'cache.write' => true, 'cache.item_size' => 0, 'cache.ttl' => 60 },
+        { 'cache.hit' => json_true, 'cache.item_size' => 3 },
+        { 'cache.hit' => json_false },
+        {
+          'cache.write' => json_true,
+          'cache.item_size' => 0,
+          'cache.ttl' => 60,
+        },
         {},
       ];
   };

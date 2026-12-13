@@ -23,7 +23,7 @@ use Sentry::Internal::Signal qw(is_skipped_running signal_handler);
 use Sentry::Internal::Try qw(try_catch);
 use Sentry::Instrumentation::Web::Request ();
 
-has capture_uncaught => (default => 1);
+has capture_uncaught => (default => true);
 
 # Spec: telemetry/errors/#mechanism-type-naming
 use constant _UNCAUGHT_MECHANISM => 'auto.perl.uncaught_exception';
@@ -50,17 +50,17 @@ Sentry::Internal::Exception->register_adapter(
   value => sub ($exception) {
     Sentry::Internal::Exception::without_place(
       $exception->message,
-      dot_optional => 1,
+      dot_optional => true,
     );
   },
 );
 
 # Set while an integration rethrows an exception it reported
-our $Rethrowing_reported = 0; ## no critic (Variables::ProhibitPackageVars)
+our $Rethrowing_reported = false; ## no critic (Variables::ProhibitPackageVars)
 
 # The first exception ending the program decides: compiling and END blocks
 # die again with messages of their own ("BEGIN failed--compilation aborted")
-my $Program_ends = 0;
+my $Program_ends = false;
 
 # Puts back the handler from before the SDK if one of ours is in effect
 Sentry::Internal::Process->register_test_reset(
@@ -71,7 +71,7 @@ Sentry::Internal::Process->register_test_reset(
     $SIG{__DIE__} = $Replaced ## no critic (Variables::RequireLocalizedPunctuationVars)
       if ref $current && $Ours{$current};
     undef $_ for $Handler, $Replaced;
-    $Program_ends = 0;
+    $Program_ends = false;
   },
 );
 
@@ -79,7 +79,7 @@ Sentry::Internal::Process->register_test_reset(
 # what precedes it, see register_rethrowing_sub
 my %Rethrowing_prefixes;
 
-sub setup_once($self) {
+sub install($self) {
   my $current = $SIG{__DIE__};
   $Replaced = $current if !(ref $current && $Ours{$current});
   $Handler = _handler_before($current);
@@ -123,7 +123,7 @@ sub _handler_before($previous) {
     weaken($handed_over = \$_[0]) if @_;
     goto &$previous_code;
   };
-  $Ours{$handler} = 1;
+  $Ours{$handler} = true;
   return $handler;
 }
 
@@ -141,12 +141,12 @@ sub _is_handed_over($code, $exception_ref) {
       package DB; ## no critic (Modules::ProhibitMultiplePackages)
       caller $level;
     };
-    return !!0 if !@frame;
+    return false if !@frame;
     next
       if $frame[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] ne $name ||
         !$frame[_CALLER_HAS_ARGS];
     ## no critic (Variables::ProhibitPackageVars)
-    return !!1 if @DB::args && \$DB::args[0] == $exception_ref;
+    return true if @DB::args && \$DB::args[0] == $exception_ref;
   }
 }
 
@@ -161,16 +161,14 @@ sub _is_mojolicious($code) {
 }
 
 sub _wrapping_by_mojolicious($code, $exception, @rest) {
-  my ($ok, $replacement);
-  {
-    local $@; ## no critic (Variables::RequireInitializationForLocalVars)
-    $ok = eval {
-      $code->($exception, @rest);
-      1;
-    };
-    $replacement = $@;
-  }
-  return if $ok;
+  my $replacement =
+    try_catch(
+      sub {
+        $code->($exception, @rest);
+        undef;
+      },
+      sub ($error) { $error },
+    ) // return;
 
   guarded(sub {
     Sentry::Internal::Stacktrace::Registry->record_wrapping(
@@ -242,7 +240,7 @@ sub _is_text_of($text, $exception, $die) {
   my $stringified = ref $exception
     ? try_catch(sub { "$exception" }, sub ($) { undef })
     : $exception;
-  return !!0 if !defined $stringified || rindex($text, $stringified, 0) != 0;
+  return false if !defined $stringified || rindex($text, $stringified, 0) != 0;
 
   my $place = substr $text, length $stringified;
   my ($file, $line) = $die->@[1, 2];
@@ -257,7 +255,7 @@ sub _is_text_of($text, $exception, $die) {
 # captures the exceptions it fails with learns about it while perl unwinds
 # (see Sentry::Internal::Guard), with the request's data: it captures this one, too
 sub _end_program($exception) {
-  $Program_ends = 1;
+  $Program_ends = true;
   Sentry::Internal::Process->dies;
   _capture_uncaught($exception)
     if !Sentry::Internal::Guard->hand_over_uncaught($exception);
@@ -314,7 +312,7 @@ sub _capture_uncaught($exception) {
   Sentry::Internal::Unhandled->capture(
     $exception,
     _UNCAUGHT_MECHANISM,
-    reported_anywhere => !!1,
+    reported_anywhere => true,
   );
   return;
 }
@@ -323,7 +321,7 @@ sub _capture_uncaught($exception) {
 # another one (e.g. CGI::Application's "Error executing run mode"): it
 # must not be reported again if it ends the program
 sub rethrow_reported($class, $exception) {
-  local $Rethrowing_reported = 1; ## no critic (Variables::ProhibitLocalVars)
+  local $Rethrowing_reported = true; ## no critic (Variables::ProhibitLocalVars)
   die $exception;
 }
 

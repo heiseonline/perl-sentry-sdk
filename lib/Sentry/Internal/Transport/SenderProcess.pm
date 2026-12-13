@@ -21,6 +21,7 @@ use Sentry::Internal::Transport::SenderProcess::Frame qw(
   frame parse_ready READ_END read_frames READ_NOTHING_YET READ_SOME READY
   SESSIONS take_frames THROTTLED_FOR
 );
+use Sentry::Internal::Try qw(try_catch);
 use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
 
 # Spec: foundations/transport/#background-sending. A process serving
@@ -77,7 +78,7 @@ has _socket => (is => 'rw');
 
 # By Sentry::Internal::Clock::system_monotonic
 has _started_at => (is => 'rw');
-has _ready => (is => 'rw', default => 0);
+has _ready => (is => 'rw', default => false);
 has _child => (is => 'rw'); # its pid, once ready
 has _in => (is => 'rw', default => '');
 
@@ -134,9 +135,9 @@ sub pump($self) {
 # is full, else the caller sends the envelope itself.
 sub send($self, $envelope) {
   $self->_poll;
-  return !!0 if !$self->is_usable;
-  return !!0 if !$self->_socket && !$self->_start;
-  return !!0 if $self->_inflight->@* >= $self->queue_size;
+  return false if !$self->is_usable;
+  return false if !$self->_socket && !$self->_start;
+  return false if $self->_inflight->@* >= $self->queue_size;
 
   my $number = $self->_handed + 1;
   $self->_handed($number);
@@ -147,7 +148,7 @@ sub send($self, $envelope) {
   ];
   push $self->_out->@*, frame(ENVELOPE, $envelope->serialize);
   $self->_write;
-  return !!1;
+  return true;
 }
 
 # An envelope of request session counts only, which the sender counts on
@@ -156,12 +157,12 @@ sub send($self, $envelope) {
 # it took it.
 sub send_sessions($self, $envelope) {
   $self->_poll;
-  return !!0 if !$self->is_usable;
-  return !!0 if !$self->_socket && !$self->_start;
+  return false if !$self->is_usable;
+  return false if !$self->_socket && !$self->_start;
   push $self->_early_sessions->@*, $envelope if !$self->_ready;
   push $self->_out->@*, frame(SESSIONS, $envelope->serialize);
   $self->_write;
-  return !!1;
+  return true;
 }
 
 # The logs in the envelopes handed over and not yet done, also those the
@@ -175,8 +176,8 @@ sub logs($self) {
 # again at most every _RESTART_INTERVAL seconds; until then, the caller
 # sends.
 sub is_usable($self) {
-  return !!0 if $self->failed;
-  return !!1 if $self->_socket;
+  return false if $self->failed;
+  return true if $self->_socket;
   return (
     !defined $self->_started_at ||
     Sentry::Internal::Clock::system_monotonic() >=
@@ -205,7 +206,7 @@ sub pending($self) {
 # For tests: waits up to $timeout seconds until the sender tells something
 # or ends, which is left to be read. Returns whether it did.
 sub wait_readable($self, $timeout) {
-  my $socket = $self->_socket or return !!0;
+  my $socket = $self->_socket or return false;
   return !!IO::Select->new($socket)->can_read($timeout);
 }
 
@@ -215,7 +216,7 @@ sub wait_readable($self, $timeout) {
 # not running leaves the sending to the caller.
 sub is_healthy($self) {
   $self->_poll;
-  return !!1 if !$self->_socket;
+  return true if !$self->_socket;
   return (
     $self->_inflight->@* < $self->queue_size &&
     !$self->_out->@* &&
@@ -363,11 +364,11 @@ sub _start($self) {
   $self->_socket($mine)->_started_at(
     Sentry::Internal::Clock::system_monotonic(),
   );
-  $self->_ready(0)->_child(undef)->_in('');
+  $self->_ready(false)->_child(undef)->_in('');
   $self->_handed(0)->_throttled_until(0)->_early_sessions([]);
   $self->_out([frame(CONFIG, config_payload($self->config))])->_offset(0);
   logger->log("Started the sender process for $$", __PACKAGE__);
-  return 1;
+  return true;
 }
 
 # In the first child, which exits at once, so that its child, the sender,
@@ -378,10 +379,10 @@ sub _run_detached($mine, $theirs, $worker_mask, $environment, @command) {
 
   # Whatever dies here must not return into the worker's code: this copy
   # would serve its request a second time
-  eval {
-    _exec($mine, $theirs, $worker_mask, $environment, @command);
-    1;
-  } or POSIX::_exit(_EXEC_FAILED);
+  try_catch(
+    sub { _exec($mine, $theirs, $worker_mask, $environment, @command) },
+    sub ($) { undef },
+  );
   POSIX::_exit(_EXEC_FAILED);
 }
 
@@ -430,7 +431,7 @@ sub _open_fds() {
 sub _fail($self, $reason) {
   logger->warn("$reason; sending without sender process", __PACKAGE__);
   $self->failed($reason);
-  return 0;
+  return false;
 }
 
 # What the sender tells, by message type
@@ -477,7 +478,7 @@ sub _poll($self) {
 sub _greet($self, $ready) {
   my $declined = declined_because($ready);
   return $self->_give_up($declined) if defined $declined;
-  return $self->_ready(1)->_child($ready->{pid})->_early_sessions([]);
+  return $self->_ready(true)->_child($ready->{pid})->_early_sessions([]);
 }
 
 sub _done($self, $number) {

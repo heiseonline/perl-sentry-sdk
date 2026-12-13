@@ -94,7 +94,7 @@ sub can_do(@methods) {
 
 # One of the strings
 sub one_of(@words) {
-  my %known = map { ($_ => !!1) } @words;
+  my %known = map { ($_ => true) } @words;
   my $expected = join ', ', @words;
   return sub ($value) {
     die "not one of $expected\n" if ref $value || !$known{$value};
@@ -115,7 +115,7 @@ Sentry::Internal::Type - Internal: validators of attributes and options
   use Sentry::Internal::Type qw(CODE POSITIVE_NUMBER instance_of);
 
   has timeout => (isa => POSITIVE_NUMBER, default => 2);
-  has dsn     => (required => 1, isa => instance_of('Sentry::DSN'));
+  has dsn     => (required => true, isa => instance_of('Sentry::DSN'));
 
 =head1 DESCRIPTION
 

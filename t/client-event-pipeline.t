@@ -8,7 +8,7 @@ use Local::IncomingTrace qw(HEAD_PUBLIC_KEY);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Internal::Client::EventPipeline;
-use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::JSON qw(json_true);
 use Sentry::Internal::Logger;
 use Sentry::Scope;
 use Sentry::Internal::Tracing::PropagationContext;
@@ -256,7 +256,11 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
         $transport->events_sent->[0]{exception}{values}[0]{mechanism},
         \@processed,
       ],
-      [1, { type => 'generic', handled => true, synthetic => true }, []];
+      [
+        1,
+        { type => 'generic', handled => json_true, synthetic => json_true },
+        [],
+      ];
   };
 
   it 'counts a step that dies as failure of the SDK, naming it' => sub {

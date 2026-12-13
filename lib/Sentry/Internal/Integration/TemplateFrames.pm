@@ -73,7 +73,7 @@ sub template_file($name, $path = undef) {
 # The file the engine rendered, as its API tells
 sub rendered_template_file($name, $path) {
   my $file = template_file($name, $path);
-  $file->rendered(1);
+  $file->rendered(true);
   return $file;
 }
 

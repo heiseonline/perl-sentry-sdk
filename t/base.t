@@ -448,14 +448,40 @@ subtest 'clean_namespace' => sub {
       $object->name,
       (
         map { !!My::Clean->can($_) } qw(
-          blessed reftype has own name LIMIT alias
+          blessed reftype has true false own name LIMIT alias
         )
       ),
       $My::Clean::reftype,
       \@My::Clean::blessed,
     ],
-    ['My::Clean 3', 'x', !!0, !!0, !!0, !!1, !!1, !!1, !!1, 'kept', ['kept']],
+    [
+      'My::Clean 3',
+      'x',
+      !!0,
+      !!0,
+      !!0,
+      !!0,
+      !!0,
+      !!1,
+      !!1,
+      !!1,
+      !!1,
+      'kept',
+      ['kept'],
+    ],
     'removes imports and has; keeps own subs, constants, aliases made on purpose and variables';
+};
+
+subtest 'true and false' => sub {
+  no warnings; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  is_deeply
+    [
+      true,
+      false,
+      map { !defined &builtin::is_bool || builtin::is_bool($_) } true, false,
+    ],
+    [!!1, !!0, !!1, !!1],
+    "perl's booleans, which perls from 5.36 on know as such";
 };
 
 done_testing;

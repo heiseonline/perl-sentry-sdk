@@ -8,6 +8,7 @@ use List::Util qw(any);
 use mro ();
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Process ();
+use Sentry::Internal::Reentrancy qw(enter);
 use Scalar::Util qw(set_prototype);
 use Sub::Util qw(set_subname);
 use Sentry::Internal::Try qw(try_catch);
@@ -20,10 +21,10 @@ Sentry::Internal::Base::hide_from_dbix_class_carp(__PACKAGE__);
 our @EXPORT_OK = qw(around when_loaded);
 
 my %Pending; # module file => [callbacks]
-my %Loading; # module file => 1 while the hook loads it itself
+my %Loading; # module file => true while the hook loads it itself
 my %Original; # "Package::method" => original code ref
-my %Inherited; # "Package::method" => 1, wrapped where it was inherited
-my %Wrapped; # "Package::method owner" => 1
+my %Inherited; # "Package::method" => true, wrapped where it was inherited
+my %Wrapped; # "Package::method owner" => true
 my %Imported; # "Package::function" => original, copies of wrapped ones
 my $Hook_installed;
 
@@ -81,9 +82,9 @@ sub around($package, $method, $wrapper, $owner = '', %options) {
   my $found = $package->can($method) or
     die "Cannot patch $name: no such method\n";
   my $inherited = !_own_code($package, $method);
-  $Inherited{$name} = 1 if $inherited && !$Original{$name};
+  $Inherited{$name} = true if $inherited && !$Original{$name};
   $Original{$name} //= $found;
-  $Wrapped{"$name $owner"} = 1;
+  $Wrapped{"$name $owner"} = true;
   push @CARP_NOT, $package unless any { $_ eq $package } @CARP_NOT;
 
   # The wrapper of an inherited method shadows the parent's: what the parent
@@ -95,7 +96,7 @@ sub around($package, $method, $wrapper, $owner = '', %options) {
   # makes perl warn about the mismatch
   my $code = _in_package(
     $package,
-    B::svref_2object($found)->XSUB && ($options{relocate_messages} // 1)
+    B::svref_2object($found)->XSUB && ($options{relocate_messages} // true)
       ? _from_statement($wrapper, $orig)
       : sub { $wrapper->($orig, @_) },
     $options{records} && ($orig, $options{records}),
@@ -335,12 +336,12 @@ sub _install_hook() {
 }
 
 sub _inc_hook($hook, $file) {
-  return if !$Pending{$file} || $Loading{$file};
+  return if !$Pending{$file};
 
   # Load the module through the rest of @INC, then patch it. Errors of the
   # module itself propagate to the application's require.
   {
-    local $Loading{$file} = 1; ## no critic (Variables::ProhibitLocalVars)
+    my $loading = enter(\$Loading{$file}) // return;
     require $file;
   }
   _run_callbacks($file);

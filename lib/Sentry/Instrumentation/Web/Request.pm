@@ -44,8 +44,8 @@ has _root_span => (
 );
 has _session => (is => 'ro'); # none if none started, see ::Session
 
-has failed => (is => 'ro', default => !!0);
-has finished => (is => 'ro', default => !!0);
+has failed => (is => 'ro', default => false);
+has finished => (is => 'ro', default => false);
 
 # Of servers that read the HTTP status from the CGI header the application
 # prints (CGI, FastCGI): the status a nested adapter falls back to
@@ -69,7 +69,7 @@ sub _call_context($self) {
 }
 
 # Began without client: its trace and id are read once init gives it one
-has _awaits_client => (is => 'ro', default => !!0);
+has _awaits_client => (is => 'ro', default => false);
 
 sub data($self) {
   $self->_capture->data;
@@ -117,8 +117,8 @@ sub begin($class, %args) {
   # sending back for the rest of the process
   return Sentry::Instrumentation::Web::Request::Handle->new(
     request => $self,
-    owner => !!1,
-    ($args{hold} // 1)
+    owner => true,
+    ($args{hold} // true)
       ? (_hold => Sentry::Internal::Transport::Queue->hold)
       : (),
   );
@@ -169,7 +169,7 @@ sub _begin($self, $args) {
   if ($has_client) {
     $self->_read_trace_and_id;
   } else {
-    $self->{_awaits_client} = !!1;
+    $self->{_awaits_client} = true;
   }
 
   # Events of a request whose span is not recorded get its name, too
@@ -211,7 +211,7 @@ Sentry::Internal::Client::Hooks->on_every_client(
 sub _adopt_client() {
   my $self = __PACKAGE__->current or return;
   return if !$self->_awaits_client;
-  $self->{_awaits_client} = !!0;
+  $self->{_awaits_client} = false;
   my $isolation = $self->_isolation or return;
   guarded(sub {
     $self->_read_trace_and_id;
@@ -255,7 +255,7 @@ sub is_localhost($self) {
 # OpenTelemetry's semantic conventions (which don't upper-case). None is
 # GET, as in CGI.
 use constant _KNOWN_METHODS => {
-  map { ($_ => 1) } qw(GET HEAD POST PUT DELETE CONNECT OPTIONS TRACE PATCH),
+  map { ($_ => true) } qw(GET HEAD POST PUT DELETE CONNECT OPTIONS TRACE PATCH),
 };
 
 # The name of a request: method and route, run mode or path. Public as
@@ -293,7 +293,7 @@ sub _rename($self, $name, $source) {
   my $current = Sentry::Internal::TransactionSource->parse(
     $isolation->transaction_source,
   );
-  return !!0 if $current && $current->outranks($source);
+  return false if $current && $current->outranks($source);
   $isolation->adopt_transaction_name(_parameterize($name, $source), $source);
   return !!$self->_root_span->set_name($isolation->transaction_name, $source);
 }
@@ -329,7 +329,7 @@ sub drop_span($self) {
 
 # A failed request ends with status error, whatever its HTTP status
 sub fail($self) {
-  $self->{failed} = !!1;
+  $self->{failed} = true;
   return $self;
 }
 
@@ -337,7 +337,7 @@ sub fail($self) {
 # the adapter that began the request calls it, through its handle.
 sub finish($self, $http_status = undef) {
   return $self if $self->finished;
-  $self->{finished} = !!1;
+  $self->{finished} = true;
   my $context = $self->_call_context;
   $self->{_session}->end($context) if $self->{_session};
 

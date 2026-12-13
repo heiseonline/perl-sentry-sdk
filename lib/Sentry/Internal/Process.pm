@@ -48,10 +48,10 @@ my @Values;
 
 # Returns whether the process was found forked just now: once per child
 sub detect_fork($class) {
-  return !!0 if $Pid == $$;
+  return false if $Pid == $$;
   ($Pid, $Id) = ($$, $Id + 1);
   _forget($Resets, 'After the fork');
-  return !!1;
+  return true;
 }
 
 # Forgets the module state of the program, as if it had just started: what
@@ -90,10 +90,10 @@ sub _forget($resets, $when) {
 # Set by the die handler once an exception no eval catches ends the
 # process: an unhandled one captured from then on crashed its session (see
 # Sentry::Internal::ReleaseHealth::Session). Never unset: the process does not survive it.
-my $Dying = !!0;
+my $Dying = false;
 
 sub dies($class) {
-  $Dying = !!1;
+  $Dying = true;
   return;
 }
 

@@ -146,7 +146,7 @@ has _routes => (
 
 # For tests: the sender process this transport hands envelopes to now;
 # $make: also one not made yet, as for an envelope to send (not started)
-sub sender_process($self, $make = !!0) {
+sub sender_process($self, $make = false) {
   my $routes = $self->_routes;
   my $route = $routes->sender_process;
   return $make ? $route->adopt($routes) : $route->existing;
@@ -168,13 +168,13 @@ sub throttled_until($self) {
 # during a request do not count: how many a request captures says nothing
 # about Sentry.
 sub is_healthy($self) {
-  return !!1 if !$self->dsn;
-  return !!0 if $self->throttled_until > Sentry::Internal::Clock::monotonic();
+  return true if !$self->dsn;
+  return false if $self->throttled_until > Sentry::Internal::Clock::monotonic();
   return $self->_routes->is_healthy;
 }
 
 sub aggregates_sessions($self) {
-  return !!0 if !$self->dsn;
+  return false if !$self->dsn;
   return $self->_routes->aggregates_sessions;
 }
 

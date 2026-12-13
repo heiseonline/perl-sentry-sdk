@@ -83,11 +83,11 @@ use constant _NAME => qr/\A(?:[A-Za-z][a-z]{3,}[_-])+\z/;
 use constant _MAX_NAME_PIECES => 8;
 
 sub _is_identifier ($segment) {
-  return !!1 if $segment =~ /\A\d+\z/ || $segment =~ _UUID;
-  return !!0 if $segment !~ /\d/;
-  return !!1
+  return true if $segment =~ /\A\d+\z/ || $segment =~ _UUID;
+  return false if $segment !~ /\d/;
+  return true
     if length $segment >= _MIN_HEX_ID && $segment =~ /\A[[:xdigit:]]+\z/;
-  return !!0 if _is_slug($segment);
+  return false if _is_slug($segment);
   return length $segment >= _MIN_TOKEN && $segment =~ /\A[\w~.%=+-]+\z/;
 }
 
@@ -101,7 +101,7 @@ sub _is_identifier ($segment) {
 use constant _MAX_PAIRS_PER_SWITCH => 3;
 
 sub _looks_random ($token) {
-  return !!0
+  return false
     if length $token < _MIN_SHORT_TOKEN || $token !~ /\A[A-Za-z0-9_-]+\z/;
   my $switches =()= $token =~ m{
       (?<=[a-z])(?=[A-Z0-9])
@@ -148,7 +148,7 @@ sub _is_token_after ($prefix, $token) {
 # and digits within a piece
 sub _is_slug ($segment) {
   my @pieces = split /-/, $segment, -1;
-  return !!0 if any { !/\A(?:[a-z]+|\d+)\z/ } @pieces;
+  return false if any { !/\A(?:[a-z]+|\d+)\z/ } @pieces;
   return _MIN_SLUG_WORDS <= grep {/\A[a-z]{2,}\z/} @pieces;
 }
 
@@ -158,8 +158,8 @@ sub _is_slug ($segment) {
 # "logs-2024.12.07" are lower case)
 sub _is_joined_token (@parts) {
   my $joined = join '', @parts;
-  return !!0 if length $joined < _MIN_TOKEN || $joined !~ /\A[\w~.%+:;,=|-]+\z/;
-  return !!0 if !any { /[[:upper:]]/ && /[[:lower:]]/ && /\d/ } @parts;
+  return false if length $joined < _MIN_TOKEN || $joined !~ /\A[\w~.%+:;,=|-]+\z/;
+  return false if !any { /[[:upper:]]/ && /[[:lower:]]/ && /\d/ } @parts;
   return !any { /\A[[:alpha:]]+\z/ || _is_slug($_) } @parts;
 }
 

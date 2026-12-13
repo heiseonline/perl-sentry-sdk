@@ -57,13 +57,13 @@ sub logs($class) {
 # Returns false if the queue is full
 sub add($class, $routes, $envelope, $limit) {
   Sentry::Internal::Process->detect_fork;
-  return 0 if @Queued >= $limit;
+  return false if @Queued >= $limit;
   push @Queued, [
     $routes,
     $envelope,
     Sentry::Internal::Transport::Protocol->logs_in($envelope),
   ];
-  return 1;
+  return true;
 }
 
 # Called by Sentry::Internal::Transport::Queue::Hold. Waiting for Sentry after the

@@ -26,7 +26,7 @@ our @EXPORT_OK = qw(legacy_insights_attributes);
 # before_send_span), as Sentry would.
 
 # Its query is no SQL: its collection names what it reads
-my %NOT_SQL = map { ($_ => 1) } qw(mongodb elasticsearch redis ldap);
+my %NOT_SQL = map { ($_ => true) } qw(mongodb elasticsearch redis ldap);
 
 # The attributes of a span to add (where missing) for its $attributes
 sub legacy_insights_attributes($attributes) {

@@ -8,7 +8,7 @@ use Sentry::Internal::Type qw(instance_of);
 # it is neither held back nor bound to the deadline of a flush.
 
 has delivery => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Transport::Delivery'),
 );
 
@@ -22,7 +22,7 @@ sub offer($self, $envelope, $routes) {
 }
 
 sub posts($self) {
-  return !!1;
+  return true;
 }
 
 sub post($self, $envelope, $routes, $deadline = undef) {

@@ -7,7 +7,10 @@ use Sentry::Internal::Client::ExceptionEvent ();
 use Sentry::Internal::ReportedExceptions ();
 use Sentry::Scope ();
 
-use constant _OPTIONS => { reported_anywhere => 1, capture_site_stack => 1 };
+use constant _OPTIONS => {
+  reported_anywhere => true,
+  capture_site_stack => true,
+};
 
 # The way integrations capture an error the application did not handle
 # (https://develop.sentry.dev/sdk/telemetry/errors/#exception-mechanism):
@@ -28,15 +31,15 @@ sub capture($class, $exception, $type, %options) {
     $options{reported_anywhere} ? undef : $isolation,
   );
 
-  my $hint = { mechanism => { type => $type, handled => !!0 } };
+  my $hint = { mechanism => { type => $type, handled => false } };
   my $scope = Sentry::Scope->get_current_scope;
   return $scope->capture_exception($exception, $hint)
-    if $options{capture_site_stack} // 1;
+    if $options{capture_site_stack} // true;
 
   # By the client of these scopes, which captures it
   my $event = Sentry::Internal::Client::ExceptionEvent->new(
     core => Sentry::Internal::Client::Cores->of(Sentry::Scope->get_client),
-    capture_site_stack => 0,
+    capture_site_stack => false,
   )->event($exception, $hint);
   Sentry::Internal::ReportedExceptions->mark($exception, $isolation);
   return $scope->capture_event($event, {

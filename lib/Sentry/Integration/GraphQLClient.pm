@@ -7,7 +7,7 @@ use Sentry::Internal::GraphQL::Document ();
 use Sentry::Instrumentation qw(guarded);
 use Sentry::Instrumentation::HttpClient ();
 use Sentry::Instrumentation::HttpClient::FailedRequests ();
-use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::JSON qw(json_true);
 use Sentry::Internal::URL ();
 use Sentry::Internal::Value qw(deep_copy);
 use Sentry::Scope ();
@@ -53,7 +53,7 @@ sub install($self) {
         $outcome->value,
       );
     },
-    scalar_in_void => 1,
+    scalar_in_void => true,
   });
   return;
 }
@@ -126,7 +126,7 @@ sub _request(
     take_breadcrumb => sub ($breadcrumb) { $$http_breadcrumb = $breadcrumb },
 
     # Its own event covers it, whatever the status
-    records_failure => 0,
+    records_failure => false,
   };
   return $request;
 }
@@ -254,7 +254,7 @@ sub _status($request) {
 # Recorded by the HTTP client without status: a timeout, a refused
 # connection. Unknown without an HTTP client integration.
 sub _got_no_response($request) {
-  my $http = ${$request->{http_breadcrumb}} or return !!0;
+  my $http = ${$request->{http_breadcrumb}} or return false;
   return !defined $http->{data}{'http.response.status_code'};
 }
 
@@ -287,7 +287,7 @@ sub _capture($client, $request, $response, $graphql, $data) {
     $failure,
     sub {
       my $stacktrace = $context->core->current_stacktrace;
-      $stacktrace->snapshot(!!1);
+      $stacktrace->snapshot(true);
       Sentry::Scope->get_current_scope->capture_event_by(
         $context->client,
         {
@@ -299,7 +299,7 @@ sub _capture($client, $request, $response, $graphql, $data) {
                 value => $message,
                 mechanism => {
                   type => $instrumentation->origin,
-                  handled => true,
+                  handled => json_true,
                 },
                 stacktrace => $stacktrace,
               },

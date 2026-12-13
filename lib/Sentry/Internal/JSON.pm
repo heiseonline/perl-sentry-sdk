@@ -6,7 +6,7 @@ use overload ();
 use Scalar::Util qw(blessed looks_like_number refaddr);
 use Sentry::Internal::Try qw(try_catch);
 
-our @EXPORT_OK = qw(decode_json encode_json false true);
+our @EXPORT_OK = qw(decode_json encode_json json_false json_true);
 
 # Cpanel::JSON::XS is optional and much faster; 3.0201 is the first with
 # JSON::PP's booleans (JSON::PP::Boolean objects), which both codecs encode
@@ -18,22 +18,24 @@ our @EXPORT_OK = qw(decode_json encode_json false true);
 my ($Codec, $True, $False);
 
 BEGIN {
-  my $class = eval {
-    require Cpanel::JSON::XS;
-    Cpanel::JSON::XS->VERSION('3.0201');
-  }
-    ? 'Cpanel::JSON::XS'
-    : do {
+  my $class = try_catch(
+    sub {
+      require Cpanel::JSON::XS;
+      Cpanel::JSON::XS->VERSION('3.0201');
+      'Cpanel::JSON::XS';
+    },
+    sub ($) {
       require JSON::PP;
       'JSON::PP';
-    };
+    },
+  );
   $Codec = $class->new;
   $Codec->$_(1) for qw(utf8 canonical allow_nonref);
   ($True, $False) = ($Codec->decode('true'), $Codec->decode('false'));
 }
 
-use constant true => $True;
-use constant false => $False;
+use constant json_true => $True;
+use constant json_false => $False;
 
 # Both codecs die beyond 512 levels
 use constant _MAX_DEPTH => 500;
@@ -41,7 +43,8 @@ use constant _MAX_DEPTH => 500;
 sub encode_json($data) {
   my $jsonable = _jsonable($data, _MAX_DEPTH, {});
 
-  # A failure is the SDK's own, for no handler of the application
+  # A failure is the SDK's own, for no handler of the application. eval,
+  # not try_catch: it runs for every payload.
   local ($@, $SIG{__DIE__}); ## no critic (Variables::RequireInitializationForLocalVars)
   my $json;
   return $json if eval {
@@ -84,7 +87,7 @@ sub _jsonable($value, $depth, $ancestors) {
 
   my $address = refaddr $value;
   return undef if $ancestors->{$address};
-  local $ancestors->{$address} = 1; ## no critic (Variables::ProhibitLocalVars)
+  local $ancestors->{$address} = true; ## no critic (Variables::ProhibitLocalVars)
 
   if (blessed $value) {
     return $value if $value->isa('JSON::PP::Boolean');
@@ -99,7 +102,7 @@ sub _jsonable($value, $depth, $ancestors) {
 
   return _hash($value, $depth - 1, $ancestors) if $type eq 'HASH';
   return _array($value, $depth - 1, $ancestors) if $type eq 'ARRAY';
-  return $$value ? true : false if $type eq 'SCALAR';
+  return $$value ? json_true : json_false if $type eq 'SCALAR';
   return "$value";
 }
 
@@ -230,9 +233,9 @@ Sentry::Internal::JSON - Internal: JSON for the SDK's payloads
 
 =head1 SYNOPSIS
 
-  use Sentry::Internal::JSON qw(decode_json encode_json false true);
+  use Sentry::Internal::JSON qw(decode_json encode_json json_false json_true);
 
-  my $bytes = encode_json({ handled => false });
+  my $bytes = encode_json({ handled => json_false });
 
 =head1 DESCRIPTION
 
@@ -247,7 +250,7 @@ die messages of code without C<use utf8>) are taken as UTF-8 if they are
 valid UTF-8, otherwise as Latin-1; keys too. Characters that are no Unicode
 scalar values become U+FFFD.
 Both codecs give the same JSON, apart from the formatting of floating point
-numbers. C<true> and C<false> are L<JSON::PP::Boolean>
+numbers. C<json_true> and C<json_false> are L<JSON::PP::Boolean>
 values, which both decode JSON booleans to.
 
 =cut

@@ -156,18 +156,18 @@ sub _logging_failure($what, $code) {
   );
 
   sub _held_back($options) {
-    return !!0
+    return false
       if $options->transport ||
         !$options->is_test_run ||
         $options->parsed_dsn->is_on_loopback;
     if (!$logged && logger->is_logging) {
-      $logged = 1;
+      $logged = true;
       logger->log(
         'Sentry::SDK sends nothing: tests run (HARNESS_ACTIVE)' .
           ' and the DSN is not on this host; send_in_tests sends all the same',
       );
     }
-    return !!1;
+    return true;
   }
 }
 

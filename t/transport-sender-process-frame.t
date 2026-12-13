@@ -106,6 +106,12 @@ describe 'Sentry::Internal::Transport::SenderProcess::Frame' => sub {
       is_deeply [map { parse_ready($_) } 'pid 4242', '[1]'], [{}, {}];
     };
 
+    it 'leaves $@ of its caller as it was when it cannot read it' => sub {
+      local $@ = "the caller's\n";
+      parse_ready('pid 4242');
+      is $@, "the caller's\n";
+    };
+
     it 'is read back from what the sender tells' => sub {
       is_deeply
         [

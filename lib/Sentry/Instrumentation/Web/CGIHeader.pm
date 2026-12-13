@@ -7,11 +7,11 @@ use Sentry::Internal::HttpStatus qw(FOUND OK);
 # status of their response: it is in the CGI header the application prints,
 # e.g. a Status header of its own
 
-has ended => (is => 'rw', default => !!0); # its end was printed
+has ended => (is => 'rw', default => false); # its end was printed
 has http_status => (is => 'rw'); # once complete
 
 has _header => (is => 'rw', default => '');
-has _complete => (is => 'rw', default => !!0);
+has _complete => (is => 'rw', default => false);
 
 # Beyond that, the output is no CGI header this understands
 use constant _MAX_HEADER => 8_192;
@@ -25,16 +25,16 @@ use constant _STATUS_LINES => (
 # Returns whether the header is complete: its end was printed, or what was
 # printed is no header
 sub add_output($self, $output) {
-  return !!1 if $self->_complete;
+  return true if $self->_complete;
 
   my $header = $self->{_header} .= $output;
   if ($header =~ /\A(.*?)\r?\n\r?\n/s) {
-    $self->ended(!!1)->http_status(_http_status($1));
+    $self->ended(true)->http_status(_http_status($1));
   } elsif (length $header <= _MAX_HEADER) {
-    return !!0;
+    return false;
   }
-  $self->_complete(!!1)->_header('');
-  return !!1;
+  $self->_complete(true)->_header('');
+  return true;
 }
 
 # As CGI defines it: Status, or a redirect to another site, or 200. A

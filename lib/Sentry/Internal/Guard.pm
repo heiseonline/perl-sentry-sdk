@@ -33,7 +33,7 @@ our ($Thrown, $Catching_height);
 # Whether a guard capturing its block's exception is on the stack: the die
 # handler leaves an exception ending the program to it. Package variable for
 # local.
-our $Captures_uncaught = 0; ## no critic (Variables::ProhibitPackageVars)
+our $Captures_uncaught = false; ## no critic (Variables::ProhibitPackageVars)
 
 # $on_unwind->($failed, $error, @arguments) runs if the guard goes away
 # before dismiss, e.g. when perl unwinds its block: with the exception, if
@@ -150,7 +150,7 @@ sub call($class, $code, $on_unwind, $on_return = undef) {
 # the exception of a run mode for CGI::Application's "Error executing run
 # mode"): code catching and rethrowing it must not report it again.
 sub capturing($class, $code, $on_unwind, $on_return = undef) {
-  local $Captures_uncaught = 1; ## no critic (Variables::ProhibitLocalVars)
+  local $Captures_uncaught = true; ## no critic (Variables::ProhibitLocalVars)
   return $class->call(
     $code,
     sub ($failed, $error, @) {

@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::JSON qw(json_true);
 use Sentry::Internal::Tracing::IgnoreSpans ();
 
 # Spec: telemetry/spans/#filtering
@@ -50,7 +50,10 @@ describe 'Sentry::Internal::Tracing::IgnoreSpans' => sub {
           { attributes => { x => { a => 1 } } },
           { attributes => { x => '' } },
           { attributes => { x => ['a', undef] } },
-          ['ok', { attributes => { x => true, y => [1, true], z => \1 } }],
+          [
+            'ok',
+            { attributes => { x => json_true, y => [1, json_true], z => \1 } },
+          ],
       ],
       [
         "not a string or regex\n",
@@ -118,7 +121,7 @@ describe 'Sentry::Internal::Tracing::IgnoreSpans' => sub {
         attribute(42, '42'),
         attribute(42, '1420'),
         attribute('42', 42),
-        attribute(true, true),
+        attribute(json_true, json_true),
       ],
       [!!1, !!1, !!1, !!0, !!0, !!0, !!1];
   };

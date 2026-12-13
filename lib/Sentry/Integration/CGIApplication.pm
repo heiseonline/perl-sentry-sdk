@@ -149,8 +149,8 @@ sub instrument_for_plugin($class, $cb) {
 }
 
 sub _is_active() {
-  return 0 if __PACKAGE__->is_disabled;
-  return 1 if $Before_request;
+  return false if __PACKAGE__->is_disabled;
+  return true if $Before_request;
   return !!Sentry::Scope->get_client->get_integration(__PACKAGE__);
 }
 
@@ -181,7 +181,7 @@ sub _traced_per_request($, $, $, $outcome) {
         "Not tracing the creation of applications: $error",
         __PACKAGE__,
       );
-      return !!0;
+      return false;
     },
   );
   my $served = Plack::Middleware::SentrySDK->wrap($app);
@@ -472,7 +472,7 @@ sub _error($c, $error) {
 # error_mode has answered: what dies from here on is a failure of its own
 sub _postrun($c, @) {
   my $state = $c->{+__PACKAGE__} or return;
-  $state->{answered} = 1;
+  $state->{answered} = true;
   return;
 }
 
@@ -539,7 +539,7 @@ sub _end_failed_request($c, $state, $error) {
 # Elsewhere the exception leaves run and the server answers 500. Run modes
 # the application chose (start_mode, prerun_mode) are its own errors.
 sub _lacks_run_mode($c, $state, $error) {
-  my $requested = $state->{requested_run_mode} // return !!0;
+  my $requested = $state->{requested_run_mode} // return false;
   return (
     Sentry::Internal::Integration::CGIApplication::Dispatch->dispatched(
       $Runs,

@@ -39,7 +39,7 @@ sub record_client($self, $class, $methods) {
         server => sub { _connect_data(@args) },
         failed => sub ($client = undef) { !$client },
         connected => \&_server_data,
-        breadcrumb => !!1,
+        breadcrumb => true,
       );
     },
     after => \&_record,

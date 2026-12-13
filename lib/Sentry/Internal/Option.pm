@@ -26,18 +26,18 @@ use constant TOPICS => (
   'Sending',
 );
 
-has name => (required => 1, isa => STRING);
+has name => (required => true, isa => STRING);
 
 # A validator (see Sentry::Internal::Type): the value to keep, or dies
 # with what the option takes
-has validator => (required => 1, isa => CODE);
+has validator => (required => true, isa => CODE);
 
 # Whether the validator also gets all options given, to check the value
 # against others
-has with_options => (isa => FLAG, default => !!0);
+has with_options => (isa => FLAG, default => false);
 
 # Code the application gives: a hook or a sampler
-has callback => (isa => FLAG, default => !!0);
+has callback => (isa => FLAG, default => false);
 
 # A constant, or code returning it, called for every Sentry::Options made
 # without a value
@@ -51,11 +51,11 @@ has default => (
 
 # Read from the environment variable SENTRY_<NAME> if not given, as it
 # is or turned into a value by env_parser, e.g. a list of names
-has env => (isa => FLAG, default => !!0);
+has env => (isa => FLAG, default => false);
 has env_parser => (isa => CODE);
 
 # Taken by the transport (see Sentry::Transport::Http->from_options)
-has transport => (isa => FLAG, default => !!0);
+has transport => (isa => FLAG, default => false);
 
 # Where the reference documents it (see TOPICS), under the heading named
 # doc, which some options share; none for the SDK's own options

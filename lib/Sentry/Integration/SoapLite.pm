@@ -80,7 +80,7 @@ sub _span_context($instrumentation, $soap, $method) {
 # A fault the server answered with, or a failed transport (its fault
 # handler may return anything)
 sub _failed($soap, $result) {
-  return !!1 if blessed $result && $result->isa('SOAP::SOM') && $result->fault;
+  return true if blessed $result && $result->isa('SOAP::SOM') && $result->fault;
   my $transport = $soap->transport;
   return !!($transport && !$transport->is_success);
 }

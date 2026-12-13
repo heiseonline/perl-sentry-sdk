@@ -13,7 +13,7 @@ use Sentry::Internal::Type qw(POSITIVE_INTEGER);
 # that held them back.
 
 # The option transport_queue_size
-has queue_size => (required => 1, isa => POSITIVE_INTEGER);
+has queue_size => (required => true, isa => POSITIVE_INTEGER);
 
 sub _queue() {
   require Sentry::Internal::Transport::Queue;

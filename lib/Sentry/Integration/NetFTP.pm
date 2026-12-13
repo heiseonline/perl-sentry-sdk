@@ -28,17 +28,17 @@ sub install($self) {
   $self->record_client('Net::FTP', {
     (
       map {
-        ($_ => { describe => \&_describe_path, breadcrumb => !!1 })
+        ($_ => { describe => \&_describe_path, breadcrumb => true })
       } _PATH_METHODS
     ),
     (
       map {
-        ($_ => { describe => \&_describe_store, breadcrumb => !!1 })
+        ($_ => { describe => \&_describe_store, breadcrumb => true })
       } _STORE_METHODS
     ),
 
     # Never the credentials, nor the user
-    (map { ($_ => { breadcrumb => !!1 }) } qw(cdup login quit)),
+    (map { ($_ => { breadcrumb => true }) } qw(cdup login quit)),
   });
   return;
 }

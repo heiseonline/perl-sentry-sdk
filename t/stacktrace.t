@@ -10,7 +10,7 @@ use File::Temp qw(tempdir);
 use Fixture::Stacktrace ();
 use Sentry::Internal::AtExit;
 use Sentry::Internal::Guard;
-use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json json_false json_true);
 use Sentry::Scope;
 use Sentry::Internal::Stacktrace;
 use Sentry::Internal::Stacktrace::TemplateFile;
@@ -811,7 +811,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         ),
         [
           {
-            in_app => true,
+            in_app => json_true,
             abs_path => "$dir/shop/index.tt",
             filename => 'shop/index.tt',
             lineno => 2,
@@ -843,7 +843,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
       is_deeply \@frames, [
         [
           {
-            in_app => true,
+            in_app => json_true,
             filename => 'index.tmpl',
             module => 'index.tmpl',
             lineno => 1,
@@ -852,7 +852,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         ],
         [
           {
-            in_app => true,
+            in_app => json_true,
             filename => 'index.tmpl',
             module => 'index.tmpl',
           },
@@ -918,14 +918,14 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           ['main', '/app/script', 9, 'Lib::Http::get'],
         ),
         [
-          { %$script, lineno => 9, in_app => true },
+          { %$script, lineno => 9, in_app => json_true },
           {
             filename => '(eval)',
             abs_path => '(eval 7)',
             lineno => 2,
             module => 'Lib::Http',
             function => 'Lib::Http::get',
-            in_app => false,
+            in_app => json_false,
           },
         ];
     };
@@ -951,7 +951,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           lineno => 20,
           module => 'Method::Generate::Accessor::_Generated',
           function => 'Lib::Cursor::result',
-          in_app => false,
+          in_app => json_false,
         };
     };
 
@@ -965,18 +965,18 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           ['main', '/app/script', 4, '(eval)', 0, undef, 'render_page()'],
         ),
         [
-          { %$script, lineno => 4, in_app => true },
+          { %$script, lineno => 4, in_app => json_true },
           {
             filename => '(eval)',
             abs_path => '(eval 5)',
             lineno => 1,
-            in_app => true,
+            in_app => json_true,
           },
           {
             %$script,
             lineno => 9,
             function => 'main::render_page',
-            in_app => true,
+            in_app => json_true,
           },
           {
             filename => 'Lib/Tpl.pm',
@@ -985,7 +985,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
             lineno => 30,
             module => 'Lib::Tpl',
             function => 'Lib::Tpl::render',
-            in_app => false,
+            in_app => json_false,
           },
           {
             filename => '(eval)',
@@ -993,7 +993,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
             lineno => 1,
             module => 'Lib::Tpl',
             function => 'Lib::Tpl::render',
-            in_app => false,
+            in_app => json_false,
           },
         ];
     };
@@ -1006,14 +1006,14 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           ['main', '/app/script', 9, 'Lib::Gen::run'],
         ),
         [
-          { %$script, lineno => 9, in_app => true },
+          { %$script, lineno => 9, in_app => json_true },
           {
             filename => '(eval)[/perl/lib/Lib/Gen.pm:12]',
             abs_path => '(eval 8)[/perl/lib/Lib/Gen.pm:12]',
             lineno => 1,
             module => 'Lib::Gen',
             function => 'Lib::Gen::run',
-            in_app => false,
+            in_app => json_false,
           },
         ];
     };
@@ -1035,7 +1035,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           lineno => 7,
           module => 'Lib::Template::Doc',
           function => 'Lib::Template::Doc::process',
-          in_app => true,
+          in_app => json_true,
         };
     };
 
@@ -1059,7 +1059,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         filename => '(eval)',
         abs_path => '(eval 9)',
         lineno => 1,
-        in_app => true,
+        in_app => json_true,
       };
     };
   };
@@ -1080,7 +1080,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           ['main', '/app/script', 9, 'My::Shape::area'],
         ),
         [
-          { %$script, lineno => 9, in_app => true },
+          { %$script, lineno => 9, in_app => json_true },
           {
             filename => 'lib/My/Shape.pm',
             abs_path => '/app/lib/My/Shape.pm',
@@ -1088,7 +1088,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
             lineno => 7,
             module => 'My::Shape',
             function => 'My::Shape::area',
-            in_app => true,
+            in_app => json_true,
           },
         ];
     };
@@ -1111,7 +1111,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           lineno => 30,
           module => 'Lib::Shape',
           function => 'Lib::Shape::new',
-          in_app => false,
+          in_app => json_false,
         };
     };
 
@@ -1133,7 +1133,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           lineno => 5,
           module => 'My::Shape',
           function => 'My::Shape::id',
-          in_app => true,
+          in_app => json_true,
         };
     };
 
@@ -1152,7 +1152,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
             abs_path => '/app/lib/My/Shape.pm',
             %$no_source,
             lineno => 5,
-            in_app => true,
+            in_app => json_true,
           },
         ];
     };
@@ -1175,7 +1175,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           lineno => 4,
           module => 'My::Shape',
           function => 'My::Shape::width',
-          in_app => true,
+          in_app => json_true,
         };
     };
 
@@ -1203,7 +1203,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           lineno => 3,
           module => 'Moose::Meta::Role::__ANON__::SERIAL',
           function => 'Moose::Meta::Role::__ANON__::SERIAL::run',
-          in_app => true,
+          in_app => json_true,
         };
     };
 
@@ -1229,7 +1229,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           lineno => 3,
           module => 'Eval::Closure::Sandbox',
           function => 'Eval::Closure::Sandbox::__ANON__',
-          in_app => false,
+          in_app => json_false,
         };
     };
 
@@ -1253,7 +1253,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
           lineno => 5,
           module => 'Eval::TypeTiny::Sandbox',
           function => 'Eval::TypeTiny::Sandbox::__ANON__',
-          in_app => false,
+          in_app => json_false,
         };
     };
   };

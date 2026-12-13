@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Internal::JSON qw(false);
+use Sentry::Internal::JSON qw(json_false);
 use Sentry::Internal::Process ();
 use Sentry::Internal::Unhandled;
 use Sentry::Scope;
@@ -47,7 +47,7 @@ describe 'Sentry::Internal::Unhandled' => sub {
         [!!1, !!0, !!1, !!0],
         [
           ({
-            mechanism => { type => 'auto.test', handled => false },
+            mechanism => { type => 'auto.test', handled => json_false },
             stack => !!1,
           }) x 2,
         ],
@@ -87,11 +87,11 @@ describe 'Sentry::Internal::Unhandled' => sub {
 
     is_deeply sent($sentry), [
       {
-        mechanism => { type => 'auto.test', handled => false },
+        mechanism => { type => 'auto.test', handled => json_false },
         stack => !!0,
       },
       {
-        mechanism => { type => 'auto.test', handled => false },
+        mechanism => { type => 'auto.test', handled => json_false },
         stack => !!1,
       },
     ];

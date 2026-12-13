@@ -27,7 +27,7 @@ sub install($self) {
     ),
 
     # The server accepted (or refused) the message
-    dataend => { breadcrumb => !!1 },
+    dataend => { breadcrumb => true },
   });
   return;
 }

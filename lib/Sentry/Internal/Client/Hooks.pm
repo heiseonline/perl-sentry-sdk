@@ -22,7 +22,7 @@ use constant {
   CLOSE => 'close',
 };
 
-use constant _EVENTS => { map { ($_ => !!1) } AFTER_INIT, FLUSH, CLOSE };
+use constant _EVENTS => { map { ($_ => true) } AFTER_INIT, FLUSH, CLOSE };
 
 # The hooks every client gets, registered by code that waits for clients
 # yet to be made (e.g. a request begun without one): event => [name, code]

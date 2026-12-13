@@ -24,7 +24,7 @@ use Sentry::Internal::Try qw(try_catch);
 
 has denylist => (is => 'lazy', default => sub { [] });
 has pii_denylist => (is => 'lazy', default => sub { [] });
-has send_default_pii => (default => 0);
+has send_default_pii => (default => false);
 has max_request_body_size => (default => 'medium');
 
 # What scrubs events under these options: the option event_scrubber (false
@@ -79,7 +79,7 @@ sub is_sensitive($self, $name) {
 }
 
 sub _is_sensitive($self, $name) {
-  return 1 if is_credential($name);
+  return true if is_credential($name);
   my $squashed = squashed($name);
   return (any { ref $_ ? $name =~ $_ : $_ eq $squashed } $self->_denylist->@*)
     ? 1
@@ -269,7 +269,7 @@ sub key($self, $key) {
 # Extensions that tell the kind of file and nothing about its content:
 # any other suffix (".janedoe", ".2024") may be part of the name
 use constant _FILE_EXTENSIONS => {
-  map { ($_ => 1) } qw(
+  map { ($_ => true) } qw(
     7z avif bmp bz2 csv doc docx eml eps gif gz heic heif htm html ico ics jpeg
     jpg js json log md mp3 mp4 odp ods odt pdf png ppt pptx psd rar rtf svg tar
     tgz tif tiff tsv txt wav webp xls xlsx xml xz yaml yml zip zst
@@ -331,7 +331,7 @@ sub _oauth_code_name($names) {
   return 'code' if is_oauth_flow($names);
   return '$code'
     if exists $names->{'$code'} &&
-      is_oauth_flow({ map { (_bare_name($_) => 1) } keys $names->%* });
+      is_oauth_flow({ map { (_bare_name($_) => true) } keys $names->%* });
   return undef;
 }
 
@@ -408,7 +408,7 @@ sub _scrubbed($self, $data, $scrubbed_value, $ancestors) {
 
   my $address = refaddr $data;
   return Sentry::Internal::Normalizer::CIRCULAR if $ancestors->{$address};
-  local $ancestors->{$address} = 1; ## no critic (Variables::ProhibitLocalVars)
+  local $ancestors->{$address} = true; ## no critic (Variables::ProhibitLocalVars)
 
   return $self->_scrubbed_list($data, $scrubbed_value, $ancestors)
     if $type eq 'ARRAY';

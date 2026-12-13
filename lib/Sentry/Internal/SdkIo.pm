@@ -7,13 +7,13 @@ our @EXPORT_OK = qw(as_sdk_io is_sdk_io);
 
 # Dynamically scoped, so that it covers what the delivery calls
 ## no critic (Variables::ProhibitPackageVars)
-our $Sdk_io = 0;
+our $Sdk_io = false;
 ## use critic
 
 # HTTP::Tiny catches its failures with eval: the application's $@ (e.g.
 # while it flushes in its error handling) stays as it was
 sub as_sdk_io($cb) {
-  local $Sdk_io = 1; ## no critic (Variables::ProhibitLocalVars)
+  local $Sdk_io = true; ## no critic (Variables::ProhibitLocalVars)
   local $@ = $@;
   return $cb->();
 }

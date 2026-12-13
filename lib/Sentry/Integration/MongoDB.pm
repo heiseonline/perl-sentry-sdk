@@ -27,22 +27,22 @@ sub instrumentation_class($class) {
 
 # Command fields shown also parameterized: names of collections and
 # indexes, options
-my %SAFE_FIELDS = map { ($_ => 1) } qw(
+my %SAFE_FIELDS = map { ($_ => true) } qw(
   insert ordered find limit singleBatch aggregate createIndexes indexes delete
   findAndModify renameCollection to drop
 );
 
 # Documents whose fields are shown, but not their values
-my %DOCUMENT_FIELDS = map { ($_ => 1) } qw(filter query update);
+my %DOCUMENT_FIELDS = map { ($_ => true) } qw(filter query update);
 
 # Fields of the protocol, no part of the command
-my %PROTOCOL_FIELDS = map { ($_ => 1) } qw($db $clusterTime $signature);
+my %PROTOCOL_FIELDS = map { ($_ => true) } qw($db $clusterTime $signature);
 
 # Commands of the driver itself, not of the application: the handshake
 # and heartbeats of server monitoring (hello, isMaster in any case), and
 # authentication. The command monitoring spec keeps them from listeners;
 # this driver does not.
-my %DRIVER_COMMANDS = map { ($_ => 1) } qw(
+my %DRIVER_COMMANDS = map { ($_ => true) } qw(
   hello ismaster authenticate saslstart saslcontinue getnonce
 );
 
@@ -60,7 +60,7 @@ my %COLLECTION_FIELD = (
 );
 
 # Stages whose argument is a number of documents, no value of the data
-my %SAFE_STAGES = map { ($_ => 1) } qw($limit $skip);
+my %SAFE_STAGES = map { ($_ => true) } qw($limit $skip);
 
 use constant {
   _MASKED => '"?"',

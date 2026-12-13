@@ -28,7 +28,7 @@ sub _read($self) {
   return $self->{_request} = try_catch(
     sub { _read_request($self->cgi) },
     sub ($error) {
-      $self->{_read_failed} = !!1;
+      $self->{_read_failed} = true;
       $self->{_read_error} = $error;
       return undef;
     },

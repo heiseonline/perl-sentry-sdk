@@ -41,17 +41,17 @@ use Sentry::Internal::Try qw(try_catch);
 
 # The client's options (Sentry::Options), its Sentry::Internal::Client::Sender,
 # Sentry::Internal::ReleaseHealth and integrations
-has options => (required => 1, isa => instance_of('Sentry::Options'));
+has options => (required => true, isa => instance_of('Sentry::Options'));
 has sender => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Client::Sender'),
 );
 has release_health => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::ReleaseHealth'),
 );
 has integrations => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Client::Integrations'),
 );
 
@@ -441,8 +441,10 @@ sub _attachment($given) {
 
 sub _default_contexts() {
   state $os = do {
-    local $@; ## no critic (Variables::RequireInitializationForLocalVars)
-    my ($name, undef, $version) = eval { POSIX::uname() };
+    my ($name, undef, $version) = try_catch(
+      sub { POSIX::uname() },
+      sub ($) { () },
+    );
     +{ name => $name // $^O, version => $version };
   };
 

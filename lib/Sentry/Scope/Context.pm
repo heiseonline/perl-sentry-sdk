@@ -109,7 +109,7 @@ sub _check($context) {
 # the block in effect, or inside one that was left: leaving the block
 # restores the context before it, which this token would overwrite.
 sub Sentry::Scope::Context::Token::restore($token) {
-  return !!0 if $token->{restored};
+  return false if $token->{restored};
 
   my @ended;
   my $frame = $Frame;
@@ -118,8 +118,8 @@ sub Sentry::Scope::Context::Token::restore($token) {
     if ($entered == $token) {
       $Frame = $token->{previous};
       # Restored tokens hold no frames: those may hold large scopes
-      %$_ = (restored => !!1) for @ended;
-      return !!1;
+      %$_ = (restored => true) for @ended;
+      return true;
     }
     $frame = $entered->{previous};
   }
@@ -129,7 +129,7 @@ sub Sentry::Scope::Context::Token::restore($token) {
       ' or in one that was left',
     __PACKAGE__,
   );
-  return !!0;
+  return false;
 }
 
 # Puts the first context in effect; loaded here as well for code using

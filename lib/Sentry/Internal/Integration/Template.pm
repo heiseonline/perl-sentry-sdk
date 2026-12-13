@@ -55,7 +55,7 @@ sub start_template($self, $instrumentation, $span_context) {
   my %state = (instrumentation => $instrumentation);
   return \%state if !$instrumentation->tracing;
   $state{included} = $In_template;
-  $state{rendering} = local_value(\$In_template, 1);
+  $state{rendering} = local_value(\$In_template, true);
   $state{span} = $instrumentation->start_active_span($span_context);
   return \%state;
 }
@@ -79,11 +79,11 @@ sub in_template_span($self, $instrumentation, $span_context, $code) {
   return $code->(undef) if !$instrumentation->tracing;
 
   my $is_included = $In_template;
-  my $returned = !!0;
+  my $returned = false;
   return $instrumentation->in_active_span(
     $span_context,
     sub ($span) {
-      local $In_template = 1; ## no critic (Variables::ProhibitLocalVars)
+      local $In_template = true; ## no critic (Variables::ProhibitLocalVars)
       my $want = wantarray;
       my @result;
       if ($want) {
@@ -93,7 +93,7 @@ sub in_template_span($self, $instrumentation, $span_context, $code) {
       } else {
         $code->($span);
       }
-      $returned = !!1;
+      $returned = true;
       return $want ? @result : $result[0];
     },
     sub ($span, $error, @) {

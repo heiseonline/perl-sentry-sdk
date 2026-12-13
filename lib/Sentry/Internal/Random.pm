@@ -4,6 +4,7 @@ use Sentry::Internal::Base;
 use Exporter qw(import);
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Process ();
+use Sentry::Internal::Try qw(try_catch);
 
 our @EXPORT_OK = qw(random random_bytes);
 
@@ -13,11 +14,11 @@ use constant _STAT_RDEV => 6;
 # Forked workers must not repeat the sequence of their parent (and with it
 # its sampling decisions). Only in a child, and only when the SDK draws:
 # reseeding earlier would destroy an srand() of the application.
-my $Reseed = 0;
+my $Reseed = false;
 Sentry::Internal::Process->register_reset(
   Sentry::Internal::Process::RESET_RUNTIME,
   __PACKAGE__,
-  sub { $Reseed = 1 },
+  sub { $Reseed = true },
 
   # A program just started has nothing to reseed; a child that did not draw
   # yet keeps its reseed
@@ -28,7 +29,7 @@ sub random() {
   Sentry::Internal::Process->detect_fork;
   if ($Reseed) {
     srand();
-    $Reseed = 0;
+    $Reseed = false;
   }
   return rand;
 }
@@ -75,20 +76,19 @@ sub random_bytes($length) {
   sub with_device($other, $code) {
     my @saved = ($path, $urandom, $device);
     ($path, $urandom) = ($other, undef);
-    my @result;
-    my $ok = eval {
-      @result = $code->();
-      1;
-    };
-    my $error = $@;
+    my @failure;
+    my @result = try_catch($code, sub ($error) {
+      @failure = ($error);
+      ();
+    });
     ($path, $urandom, $device) = @saved;
-    die $error if !$ok;
+    die $failure[0] if @failure;
     return wantarray ? @result : $result[-1];
   }
 }
 
 sub _is_device($handle, $device) {
-  return !!0 if !defined fileno $handle;
+  return false if !defined fileno $handle;
   my @stat = stat $handle;
   return @stat && -c _ && $stat[_STAT_RDEV] == $device;
 }

@@ -100,7 +100,7 @@ sub _fragment($scrubber, $fragment, $query) {
 
 # The query of a parsed URL, sensitive parameters filtered
 sub query($scrubber, $parsed) {
-  my %names = map { ($_ => 1) } $parsed->query_names;
+  my %names = map { ($_ => true) } $parsed->query_names;
   return $parsed->map_query_pairs(
     _query_pair($scrubber, is_oauth_flow(\%names)),
   );

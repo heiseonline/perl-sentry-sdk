@@ -5,7 +5,8 @@ use Sentry::Instrumentation qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
 use Exporter qw(import);
-use Sentry::Instrumentation::Local qw(local_elements local_value);
+use Sentry::Instrumentation::Local qw(local_elements);
+use Sentry::Internal::Reentrancy qw(enter);
 use Sentry::Internal::CallContext ();
 use Sentry::Internal::Phases ();
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
@@ -37,18 +38,18 @@ use constant {
   _WORD => qr/(?:[^\s'"\\]|\\.|'[^']*'?|"(?:[^"\\]|\\.)*"?)+/s,
 
   # Options of user and password (curl, wget and others)
-  _USER => { u => 1, user => 1 },
+  _USER => { u => true, user => true },
 
   # curl's short --cookie: cookies as name=value, else a file to read them
   # from
-  _COOKIE => { b => 1 },
+  _COOKIE => { b => true },
 
   # Switches by GNU convention, taking no value even if named like a
   # credential: wget --no-cookies URL, --keep-session-cookies URL
   _SWITCH => qr/\A(?:no|keep|enable|disable|with|without|ignore|skip)-/,
 
   # Headers carrying credentials that is_sensitive does not recognize
-  _PII_HEADERS => { cookie => 1, 'set-cookie' => 1 },
+  _PII_HEADERS => { cookie => true, 'set-cookie' => true },
   _OPEN3_FORKED => '-',
 
   # Of caller's list: $^H, ${^WARNING_BITS} and %^H follow each other
@@ -67,7 +68,7 @@ sub origins($self) {
 
 # Set while a command runs that is recorded as a whole (IPC::Cmd): the
 # process it starts through IPC::Open3 gets no second span
-our $In_command; ## no critic (Variables::ProhibitPackageVars)
+our $In_command = false; ## no critic (Variables::ProhibitPackageVars)
 
 # An override of readpipe that was there before this one, which this one
 # calls instead of perl's
@@ -96,19 +97,17 @@ sub _override_readpipe() {
   return;
 }
 
-# Installed once, when loaded: installed again, it would call an override
-# the application installed later, which may call this one
-sub setup_once($self) {
+# The override of readpipe stays the one installed when loaded: installed
+# again, it would call an override the application installed later, which
+# may call this one
+sub install($self) {
   $Recording = Sentry::Internal::Phases->new(
     __PACKAGE__,
     __PACKAGE__ . ' readpipe',
     _phases(sub ($command, @) { (_ORIGIN_READPIPE, [$command], \&_status) }),
   );
   $self->activate;
-  return $self->SUPER::setup_once;
-}
 
-sub install($self) {
   # open2 and open3 both start the process here, whenever the application
   # imported them. open3 assigns the handles it creates to its arguments,
   # the caller's variables: they go as given.
@@ -154,9 +153,10 @@ sub _status(@) {
 sub _phases($command) {
   return {
     before => sub ($integration, $context, @args) {
-      return if $In_command;
+      my $nested = enter(\$In_command) // return;
       my ($origin, $words, $outcome) = $command->(@args) or return;
       return $integration->_start(
+        $nested,
         $integration->instrumentation($context),
         $origin,
         $words,
@@ -240,8 +240,7 @@ sub _current() {
 # The span of a command: the process it starts continues its trace (see
 # _trace_env), and gets no second span (IPC::Cmd starting it through
 # IPC::Open3)
-sub _start($self, $instrumentation, $origin, $command, $outcome) {
-  my $nested = local_value(\$In_command, 1);
+sub _start($self, $nested, $instrumentation, $origin, $command, $outcome) {
   my $description = command_description($instrumentation->scrubber, $command);
   my $span = $instrumentation->start_span({
     op => _OP,
@@ -476,10 +475,6 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
-
-=head2 setup_once
-
-See L<Sentry::Integration::Base/"setup_once">.
 
 =head1 FUNCTIONS
 

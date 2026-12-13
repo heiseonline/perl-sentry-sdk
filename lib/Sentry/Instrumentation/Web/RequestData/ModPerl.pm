@@ -34,7 +34,7 @@ sub headers($self) {
       : ref $old eq 'ARRAY'
         ? [$old->@*, $value]
         : [$old, $value];
-    return 1;
+    return true;
   });
   return \%headers;
 }
@@ -58,7 +58,7 @@ sub env($self) {
 # CGI reads %ENV, which mod_perl sets for the response phase only: the
 # request's root span ends in the cleanup phase
 sub outlives_frameworks($self) {
-  return 1;
+  return true;
 }
 
 # Called once the request's root span has ended. Events captured afterwards get no

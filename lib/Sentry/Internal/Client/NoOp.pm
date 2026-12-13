@@ -8,7 +8,7 @@ use Sentry::Options ();
 # a client: nothing. Neither is the other.
 
 sub is_active($self) {
-  !!0;
+  false;
 }
 
 # The defaults: a disabled SDK records nothing the options would limit
@@ -58,11 +58,11 @@ sub capture_session($self, @) {
 }
 
 sub flush($self, $timeout = undef) {
-  !!1;
+  true;
 }
 
 sub close($self, $timeout = undef) {
-  !!1;
+  true;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

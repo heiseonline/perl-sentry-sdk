@@ -39,7 +39,7 @@ use constant _ADAPTER_HOOKS => qw(type value frames cause);
 sub register_adapter($package, $class, %hooks) {
   croak 'register_adapter needs a class name'
     if !defined $class || ref $class || $class eq '';
-  my %known = map { ($_ => 1) } _ADAPTER_HOOKS;
+  my %known = map { ($_ => true) } _ADAPTER_HOOKS;
   for my $hook (sort keys %hooks) {
     croak "Unknown hook $hook of the adapter of $class" if !$known{$hook};
     croak "The hook $hook of the adapter of $class is no code reference"
@@ -228,7 +228,7 @@ use constant _CALL_FIELDS => (1, 2, _CALLED);
 sub _missing_throw($self, $own) {
   my $recorded = $self->_recorded_frames or return undef;
   my %class_code =
-    map { ($_ => 1) } mro::get_linear_isa(blessed $self->reported)->@*;
+    map { ($_ => true) } mro::get_linear_isa(blessed $self->reported)->@*;
   my @from_throw = $recorded->@*;
   shift @from_throw while @from_throw && $class_code{$from_throw[0][0] // ''};
 
@@ -296,7 +296,7 @@ sub _has_cause($cause) {
 # cause chains may be cyclic or arbitrarily long.
 sub chain($self) {
   my @chain = ($self);
-  my %seen = (_identity($self->thrown) => 1);
+  my %seen = (_identity($self->thrown) => true);
 
   while (@chain < _MAX_CHAIN_LENGTH) {
     my $cause = $chain[-1]->cause or last;
@@ -336,17 +336,17 @@ sub _message($object) {
 # regexes like /.* called at .* line \d+/, which backtrack quadratically.
 sub _strip_stack_trace($message) {
   my @kept;
-  my $in_trace = 0;
+  my $in_trace = false;
   for my $line (split /\n/, substr($message, 0, _MAX_MESSAGE_LENGTH)) {
     if (_is_trace_start($line)) {
-      $in_trace = 1;
+      $in_trace = true;
       next;
     }
 
     next if _is_propagated($line);
     my $is_call = _is_call($line);
     next if $is_call && ($in_trace || $line =~ /\A\t/);
-    $in_trace = 0;
+    $in_trace = false;
     push @kept, $line;
   }
 

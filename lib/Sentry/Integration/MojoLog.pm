@@ -48,7 +48,7 @@ sub _patch_level($self, $mojo_level) {
         parts => $parts,
         logged => $logged,
         lazy => sub (@callback_args) {
-          $$logged = 1;
+          $$logged = true;
           return $parts->@* = $callback->(@callback_args);
         },
       };

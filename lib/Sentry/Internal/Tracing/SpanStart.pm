@@ -31,7 +31,7 @@ sub start($scope, $options, $client = Sentry::Scope->get_client) {
   my $parent = exists $options{parent_span}
     ? delete $options{parent_span}
     : $scope->span // Sentry::Scope->get_active_span;
-  my $active = delete $options{active} // !!1;
+  my $active = delete $options{active} // true;
   my $links = delete $options{links} // [];
   my $name = delete $options{name} // '';
   my $attributes = { (delete $options{attributes} // {})->%* };
@@ -142,7 +142,7 @@ sub _root_span($client, $name, $attributes, %internal) {
     %root,
     name => $name,
     reason => $reason,
-    propagated_sampled => defined $reason ? !!0 : undef,
+    propagated_sampled => defined $reason ? false : undef,
   );
 }
 

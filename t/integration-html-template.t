@@ -298,7 +298,7 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
 
     it 'have the source of the template file around the line' => sub {
       is_deeply template_frame_of_render(filename => 'syntax.tmpl'), {
-        in_app => Sentry::Internal::JSON::true,
+        in_app => Sentry::Internal::JSON::json_true,
         abs_path => "$path/syntax.tmpl",
         filename => 'syntax.tmpl',
         module => 'syntax.tmpl',
@@ -318,7 +318,7 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
       chdir $cwd or die $!;
 
       is_deeply $frame, {
-        in_app => Sentry::Internal::JSON::true,
+        in_app => Sentry::Internal::JSON::json_true,
         filename => 'unclosed.tmpl',
         module => 'unclosed.tmpl',
       };
@@ -332,7 +332,7 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
           case_sensitive => 1,
         ),
         {
-          in_app => Sentry::Internal::JSON::true,
+          in_app => Sentry::Internal::JSON::json_true,
           abs_path => "$path/secret.conf",
           filename => 'secret.conf',
           module => 'secret.conf',

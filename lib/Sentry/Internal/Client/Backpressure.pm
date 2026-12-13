@@ -47,7 +47,7 @@ sub _is_healthy($self) {
         "Checking the transport's health failed: $error",
         __PACKAGE__,
       );
-      return !!1;
+      return true;
     },
   );
 }

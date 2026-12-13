@@ -20,13 +20,13 @@ sub _misused($as) {
 # [is_ok, value or reason, detail], read-only: results are shared, e.g.
 # frozen in constants
 sub ok($class, $value) {
-  return _frozen(bless [!!1, $value], _class($class, 'ok'));
+  return _frozen(bless [true, $value], _class($class, 'ok'));
 }
 
 sub fail($class, $reason, $detail = undef) {
   croak 'A reason of Sentry::Result is a non-empty string, e.g. a constant'
     if !defined $reason || ref $reason || !length $reason;
-  return _frozen(bless [!!0, $reason, $detail], _class($class, 'fail'));
+  return _frozen(bless [false, $reason, $detail], _class($class, 'fail'));
 }
 
 sub _frozen($self) {

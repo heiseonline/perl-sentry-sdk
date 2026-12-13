@@ -56,14 +56,14 @@ sub _read_source($file, $is_template) {
 
 # Scripts often have no extension, but a shebang line
 sub _is_source($file, $is_template) {
-  return 0 if !-f $file || !-r _ || -s _ > _MAX_FILE_SIZE;
-  return 1 if $is_template || $file =~ _SOURCE_FILE;
-  return 0 if $file =~ m{\.[^/]*\z};
+  return false if !-f $file || !-r _ || -s _ > _MAX_FILE_SIZE;
+  return true if $is_template || $file =~ _SOURCE_FILE;
+  return false if $file =~ m{\.[^/]*\z};
 
-  open my $handle, '<:raw', $file or return 0;
+  open my $handle, '<:raw', $file or return false;
   my $start;
   my $read = read $handle, $start, _MAX_SHEBANG_LENGTH;
-  close $handle or return 0;
+  close $handle or return false;
   return !!$read && $start =~ /\A#![^\n]*\bperl/;
 }
 

@@ -31,7 +31,7 @@ my $Steps = Sentry::Internal::Steps->new(kind => 'exit step');
 # Whether the steps run: the application has ended, its callbacks must not
 # run anymore (e.g. those of an event loop the SDK runs to finish sending)
 ## no critic (Variables::ProhibitPackageVars)
-our $Exiting = 0;
+our $Exiting = false;
 ## use critic
 
 # A step of the same name replaces the one registered before
@@ -57,7 +57,7 @@ sub run($class) {
   # before the copy is taken
   local ($?, $!, $@); ## no critic (Variables::RequireInitializationForLocalVars)
 
-  local $Exiting = 1; ## no critic (Variables::ProhibitLocalVars)
+  local $Exiting = true; ## no critic (Variables::ProhibitLocalVars)
 
   # Every process that exits runs the steps, also a forked child: each step
   # leaves what belongs to another process alone (see Sentry::Internal::Process)

@@ -8,11 +8,11 @@ use Sentry::Internal::Base -base;
 
 # Whether the application waits for the requests it posts: the retries
 # pause less where it does (see Sentry::Internal::Transport::Retry)
-has waited => (is => 'rw', default => !!1);
+has waited => (is => 'rw', default => true);
 
 # Whether it takes requests now. Never dies.
 sub is_usable($self) {
-  return !!1;
+  return true;
 }
 
 # Returns true if it took the request: it then calls $request->respond
@@ -26,12 +26,12 @@ sub send($self, $request) {
 # Waits until the requests taken have their responses, until $deadline (a
 # Sentry::Internal::Deadline). Returns whether they have.
 sub flush($self, $deadline) {
-  return !!1;
+  return true;
 }
 
 # Whether as many requests are pending as it takes
 sub is_full($self) {
-  return !!0;
+  return false;
 }
 
 # Closes the connections it keeps for the next request

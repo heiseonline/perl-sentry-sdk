@@ -45,7 +45,7 @@ fieldhash my %Runner;
 sub install($self) {
   $self->patch('IO::Async::Loop', 'IO::Async::Loop', '__new', {
     after => \&_patching_loop_class,
-    scalar_in_void => 1,
+    scalar_in_void => true,
   });
   Sentry::Instrumentation::Patcher::when_loaded('IO::Async::Loop' => sub {
     my $loop = $IO::Async::Loop::ONE_TRUE_LOOP;
@@ -61,7 +61,7 @@ sub install($self) {
     before => \&_notifier_creator,
     arguments => \&_with_bound_parameters,
     after => \&_new_notifier,
-    scalar_in_void => 1,
+    scalar_in_void => true,
   });
   $self->patch(
     'IO::Async::Notifier',
@@ -188,7 +188,7 @@ sub _called_by_application(@) {
   while (my ($package, $file) = caller $level++) {
     return $package !~ _LIBRARY if !_is_sdk_file($file);
   }
-  return !!0;
+  return false;
 }
 
 # Created by the application, also through constructors of IO::Async's
@@ -202,13 +202,13 @@ sub _created_by_application() {
   my $level = 1;
   my $library_call;
   while (my ($package, $file, undef, $sub) = caller $level++) {
-    return !!0 if $library_call && $sub !~ /::new(?:_\w+)?\z/;
-    $library_call = 0;
+    return false if $library_call && $sub !~ /::new(?:_\w+)?\z/;
+    $library_call = false;
     next if _is_sdk_file($file);
-    return !!1 if $package !~ _LIBRARY;
-    $library_call = 1;
+    return true if $package !~ _LIBRARY;
+    $library_call = true;
   }
-  return !!0;
+  return false;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

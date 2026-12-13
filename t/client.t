@@ -10,7 +10,7 @@ use Local::Mock qw(stub);
 use Local::Options qw(with_options);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Internal::Client::Cores ();
-use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json json_false json_true);
 use Sentry::Internal::Logger;
 use URI;
 use POSIX ();
@@ -203,8 +203,8 @@ describe 'Sentry::Client' => sub {
             value => 'hello',
             mechanism => {
               type => 'generic',
-              handled => true,
-              synthetic => true,
+              handled => json_true,
+              synthetic => json_true,
             },
           },
           $ABS_FIXTURE,
@@ -336,7 +336,7 @@ describe 'Sentry::Client' => sub {
         {
           type => 'Error',
           value => 'boom',
-          mechanism => { type => 'generic', handled => true },
+          mechanism => { type => 'generic', handled => json_true },
         },
       ];
     };
@@ -349,7 +349,7 @@ describe 'Sentry::Client' => sub {
           type => 'My::Chained',
           module => 'My::Chained',
           value => 'oops',
-          mechanism => { type => 'generic', handled => true },
+          mechanism => { type => 'generic', handled => json_true },
         },
       ];
     };
@@ -361,7 +361,7 @@ describe 'Sentry::Client' => sub {
 
       is_deeply sent_values($transport)->[0]{mechanism}, {
         type => 'mojolicious',
-        handled => false,
+        handled => json_false,
       };
     };
 
@@ -381,7 +381,7 @@ describe 'Sentry::Client' => sub {
           value => 'root',
           mechanism => {
             type => 'chained',
-            handled => false,
+            handled => json_false,
             source => 'cause',
             exception_id => 1,
             parent_id => 0,
@@ -391,7 +391,11 @@ describe 'Sentry::Client' => sub {
           type => 'My::Chained',
           module => 'My::Chained',
           value => 'top',
-          mechanism => { type => 'cgi', handled => false, exception_id => 0 },
+          mechanism => {
+            type => 'cgi',
+            handled => json_false,
+            exception_id => 0,
+          },
         },
       ];
     };
@@ -417,7 +421,7 @@ describe 'Sentry::Client' => sub {
           type => 'My::Chained',
           module => 'My::Chained',
           value => 'oops',
-          mechanism => { type => 'generic', handled => true },
+          mechanism => { type => 'generic', handled => json_true },
         },
       ];
     };
@@ -455,7 +459,7 @@ describe 'Sentry::Client' => sub {
         ($_->{module} // 'script' => $_->{in_app})
       } sent_exceptions($transport)->[0]{stacktrace}{frames}->@*;
 
-      is_deeply [@in_app{qw(script Local::Spec)}], [false, true];
+      is_deeply [@in_app{qw(script Local::Spec)}], [json_false, json_true];
     };
 
     it 'locates application files by the project root' => sub {
@@ -479,7 +483,7 @@ describe 'Sentry::Client' => sub {
           value =>
             qq[{\n  "code" => 42,\n  "deep" => {\n    "a" => {\n] .
             qq[      "b" => "HASH(...)"\n    }\n  }\n}\n],
-          mechanism => { type => 'generic', handled => true },
+          mechanism => { type => 'generic', handled => json_true },
         },
       ];
     };
@@ -1340,7 +1344,7 @@ describe 'Sentry::Client' => sub {
       my $scope = Sentry::Scope->new(tags => {
         count => 3,
         flag => \$flag,
-        bool => false,
+        bool => json_false,
         url => URI->new('https://example.com'),
         long => 'x' x 201,
         missing => undef,

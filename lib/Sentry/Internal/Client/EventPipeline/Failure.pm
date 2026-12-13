@@ -4,8 +4,8 @@ use Sentry::Internal::Base -base;
 # Who failed with what, the detail of an event dropped as callback_error or
 # internal_sdk_error: the log names the processor or hook, not only the
 # step
-has culprit => (required => 1);
-has error => (required => 1);
+has culprit => (required => true);
+has error => (required => true);
 
 1;
 

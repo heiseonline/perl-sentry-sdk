@@ -5,7 +5,7 @@ use Local::Spec;
 use Local::Capture qw(stderr_of);
 use Sentry::DSN;
 use Sentry::Internal::Event;
-use Sentry::Internal::JSON qw(encode_json false true);
+use Sentry::Internal::JSON qw(encode_json json_false json_true);
 use Sentry::Internal::Stacktrace;
 
 {
@@ -28,7 +28,11 @@ my %sdk = (name => 'sentry.perl', version => '2.0.0');
 sub synthetic($value) {
   return {
     value => $value,
-    mechanism => { type => 'generic', handled => true, synthetic => true },
+    mechanism => {
+      type => 'generic',
+      handled => json_true,
+      synthetic => json_true,
+    },
   };
 }
 
@@ -335,7 +339,7 @@ describe 'Sentry::Internal::Event::Error' => sub {
     my $cause = { type => 'Cause' };
     my $captured = {
       type => 'Error',
-      mechanism => { type => 'generic', handled => false },
+      mechanism => { type => 'generic', handled => json_false },
     };
     my @events = map { Sentry::Internal::Event->from_hash($_) }
       { exception => [$cause, $captured] },

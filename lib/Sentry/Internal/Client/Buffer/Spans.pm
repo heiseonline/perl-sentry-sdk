@@ -26,11 +26,11 @@ use constant {
   MAX_BYTES => Sentry::Internal::Tracing::SpanSize::MAX_BYTES,
 };
 
-has sends_at_request_end => (default => !!0);
+has sends_at_request_end => (default => false);
 
 # Required. Called with a root span at sending: the dynamic sampling
 # context of its trace, frozen as late as possible
-has sampling_context_of => (required => 1, isa => CODE);
+has sampling_context_of => (required => true, isa => CODE);
 
 # trace id => { spans => [{ payload, root, segment_name, bytes }], bytes }
 has _traces => (is => 'rw', default => sub { {} });

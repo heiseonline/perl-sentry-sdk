@@ -26,7 +26,7 @@ has connection => (
 );
 
 # Seconds a request may take as a whole (option http_timeout)
-has timeout => (required => 1, isa => POSITIVE_NUMBER);
+has timeout => (required => true, isa => POSITIVE_NUMBER);
 
 # Called with the seconds to pause between attempts instead of sleeping,
 # e.g. by the sender process to read from its worker meanwhile. Returns a
@@ -115,10 +115,10 @@ sub send($self, $request) {
       __PACKAGE__,
     );
     my ($paused, $until) = try_catch(
-      sub { (!!1, scalar $self->pause_before_retry($pause)) },
+      sub { (true, scalar $self->pause_before_retry($pause)) },
       sub ($error) {
         logger->error("Pausing before a retry failed: $error", __PACKAGE__);
-        return !!0;
+        return false;
       },
     );
     last if !$paused;
@@ -127,7 +127,7 @@ sub send($self, $request) {
     $response = $self->_post($request);
   }
   $request->respond($response);
-  return !!1;
+  return true;
 }
 
 sub _post($self, $request) {
@@ -211,12 +211,12 @@ sub _response($response) {
     my $error = $response->{content};
     return Sentry::Internal::Transport::Response->new(
       error => $error,
-      sdk_error => !!1,
-      misconfigured => !!1,
+      sdk_error => true,
+      misconfigured => true,
     ) if $error =~ _MISCONFIGURED;
     return Sentry::Internal::Transport::Response->new(
       error => $error,
-      sdk_error => !!1,
+      sdk_error => true,
     ) if $error =~ _ENVELOPE_ERROR;
     return Sentry::Internal::Transport::Response->new(
       error => $error,

@@ -91,7 +91,7 @@ my @Default_classes = pairkeys @Defaults;
 my %Instruments = @Defaults;
 
 sub _always() {
-  !!1;
+  true;
 }
 
 my %Installed;
@@ -143,8 +143,8 @@ sub modules($package, $class) {
 # Whether the default integration $class has something to instrument in
 # this process now
 sub is_due($package, $class) {
-  my $instruments = $Instruments{$class} // return !!0;
-  return !!0 if exists $Unloadable{$class};
+  my $instruments = $Instruments{$class} // return false;
+  return false if exists $Unloadable{$class};
   return ref $instruments eq 'CODE'
     ? $instruments->()
     : any { $INC{_module_file($_)} } $instruments->@*;

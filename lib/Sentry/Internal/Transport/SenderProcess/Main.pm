@@ -64,7 +64,7 @@ has _socket_ended => (is => 'rw');
 # Until when (monotonic), as told the worker
 has _throttled => (is => 'rw', default => 0);
 
-has _declined => (is => 'rw', default => !!0); # its worker, sharing no protocol
+has _declined => (is => 'rw', default => false); # its worker, sharing no protocol
 
 # Counts of request sessions not yet sent, since when (monotonic), and the
 # headers (dsn, sdk) of the envelope they came in
@@ -185,7 +185,10 @@ sub _next($self) {
 # Parsed once; one that cannot be parsed fails when sent
 sub _has_event($message) {
   $message->{envelope} //=
-    eval { Sentry::Envelope->parse($message->{payload}) } // 0;
+    try_catch(
+      sub { Sentry::Envelope->parse($message->{payload}) },
+      sub ($) { undef },
+    ) // false;
   return $message->{envelope} && $message->{envelope}->has_event;
 }
 
@@ -208,7 +211,7 @@ sub _sessions_due_at($self) {
 }
 
 sub _sessions_are_due($self) {
-  my $due_at = $self->_sessions_due_at // return !!0;
+  my $due_at = $self->_sessions_due_at // return false;
   return $due_at <= Sentry::Internal::Clock::monotonic();
 }
 
@@ -360,7 +363,7 @@ sub _handle($self, $message) {
     my @ours = $self->protocols;
     my $protocol = agreed_protocol(\@ours, $theirs);
     if (!defined $protocol) {
-      $self->_declined(!!1);
+      $self->_declined(true);
 
       # A worker of protocol 0 would take any ready for its own: it learns
       # from the end of the socket
@@ -421,7 +424,7 @@ sub _tell_throttling($self) {
 sub _configure($self, $config) {
   weaken(my $weak = $self);
   my $delivery = Sentry::Internal::Transport::Delivery::HttpTiny->new(
-    waited => !!0,
+    waited => false,
     timeout => $config->{http_timeout},
     on_pause => sub ($seconds) { $weak->pause($seconds) },
     connection => Sentry::Internal::Transport::Connection->new(

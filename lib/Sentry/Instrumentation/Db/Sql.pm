@@ -116,14 +116,14 @@ sub _parameterize($sql, $tokens) {
 }
 
 # Words after which only a table, column or alias may stand
-my %NAME_AFTER = map { ($_ => 1) } qw(FROM JOIN INTO UPDATE TABLE AS);
+my %NAME_AFTER = map { ($_ => true) } qw(FROM JOIN INTO UPDATE TABLE AS);
 
 # The context of a double-quoted token of SQLite: the token before
 # (uppercase words, NAME for a name, VALUE for a value), whether it is in
 # the column list of INSERT or in the SET of UPDATE, whether it follows the
 # table of INSERT INTO
 sub _parameterize_sqlite($sql) {
-  my %context = (before => '', columns => !!0, set => !!0, into => !!0);
+  my %context = (before => '', columns => false, set => false, into => false);
   return $sql =~ s{$TOKENS{sqlite}}{
     _sqlite_token(\%context, {%+})
   }gre;
@@ -143,10 +143,10 @@ sub _sqlite_token($context, $token) {
   }
 
   my $previous = $context->{before};
-  $context->{set} = !!1 if $before eq 'SET';
-  $context->{set} = !!0 if $before eq 'WHERE';
+  $context->{set} = true if $before eq 'SET';
+  $context->{set} = false if $before eq 'WHERE';
   $context->{columns} = $context->{into} if $before eq '(';
-  $context->{columns} = !!0 if $before eq ')';
+  $context->{columns} = false if $before eq ')';
 
   # INTO, the table (qualified or not)
   $context->{into} =
@@ -161,7 +161,7 @@ sub _sqlite_token($context, $token) {
 # column list of INSERT or as the column a SET assigns. Unterminated, it
 # hides the rest.
 sub _sqlite_name($context, $quoted, $token) {
-  return !!0 if $quoted !~ /\A"(?:[^"\\]++|"")*+"\z/;
+  return false if $quoted !~ /\A"(?:[^"\\]++|"")*+"\z/;
   my $before = $context->{before};
   return (
     defined $token->{dot} ||
@@ -187,7 +187,7 @@ my %TRANSACTION = (
 );
 
 # Verbs naming what a statement does; others (e.g. WITH) do not
-my %VERBS = map { ($_ => 1) } qw(
+my %VERBS = map { ($_ => true) } qw(
   SELECT INSERT UPDATE DELETE REPLACE MERGE CALL CREATE ALTER DROP TRUNCATE
 );
 
@@ -226,25 +226,25 @@ my $TABLE_TOKEN = qr{
 }x;
 
 my %TABLE_BEFORE =
-  map { ($_ => 1) } qw(FROM JOIN STRAIGHT_JOIN INTO UPDATE TABLE USING);
+  map { ($_ => true) } qw(FROM JOIN STRAIGHT_JOIN INTO UPDATE TABLE USING);
 
 # Followed by a comma list of tables
-my %TABLE_LIST = map { ($_ => 1) } qw(FROM TABLE USING);
+my %TABLE_LIST = map { ($_ => true) } qw(FROM TABLE USING);
 
 # FROM and UPDATE that name no table
-my %NOT_TABLE_AFTER = (FROM => { DISTINCT => 1 }, UPDATE => {
-  map { ($_ => 1) } qw(KEY FOR DO),
+my %NOT_TABLE_AFTER = (FROM => { DISTINCT => true }, UPDATE => {
+  map { ($_ => true) } qw(KEY FOR DO),
 });
 
-my %TABLE_MODIFIERS = map { ($_ => 1) } qw(
+my %TABLE_MODIFIERS = map { ($_ => true) } qw(
   ONLY IF NOT EXISTS LATERAL LOW_PRIORITY HIGH_PRIORITY DELAYED IGNORE QUICK
 );
 
 # Parentheses holding a query
-my %SUBQUERY = (SELECT => !!1, WITH => !!1);
+my %SUBQUERY = (SELECT => true, WITH => true);
 
 # Words that are no table or alias
-my %NOT_NAME = map { ($_ => 1) } qw(
+my %NOT_NAME = map { ($_ => true) } qw(
   WHERE JOIN STRAIGHT_JOIN INNER LEFT RIGHT FULL CROSS NATURAL OUTER ON USING
   GROUP ORDER LIMIT HAVING UNION EXCEPT INTERSECT WINDOW FOR SET VALUES
   RETURNING OFFSET FETCH LOCK WITH SELECT DEFAULT
@@ -275,11 +275,11 @@ sub _parenthesis($state, $token, $next) {
   if ($token eq '(') {
     my $tables = $state->{expected} && $state->{previous} ne 'USING';
     push $levels->@*, { function => !$tables && !$SUBQUERY{uc($next // '')} };
-    $state->@{qw(expected alias)} = ($tables, !!0);
+    $state->@{qw(expected alias)} = ($tables, false);
     return;
   }
   my $closed = $levels->@* > 1 ? pop $levels->@* : $levels->[-1];
-  $state->@{qw(expected alias)} = (!!0, !$closed->{function});
+  $state->@{qw(expected alias)} = (false, !$closed->{function});
   return;
 }
 
@@ -296,23 +296,23 @@ sub _table_token($state, $token, $tokens) {
       shift $tokens->@*;
       $table = _unquoted(shift $tokens->@*);
     }
-    $state->{tables}{lc $table} = !!1;
-    $state->@{qw(expected alias)} = (!!0, !!1);
+    $state->{tables}{lc $table} = true;
+    $state->@{qw(expected alias)} = (false, true);
     return;
   }
   return if $state->{alias} && $keyword eq 'AS';
 
   my $level = $state->{levels}[-1];
-  my ($expected, $alias) = (!!0, !!0);
+  my ($expected, $alias) = (false, false);
   if ($token eq ',') {
     $expected = $level->{list};
   } elsif (
     $TABLE_BEFORE{$keyword} && !$NOT_TABLE_AFTER{$keyword}{$state->{previous}}
   ) {
-    $expected = !!1;
+    $expected = true;
     $level->{list} = $TABLE_LIST{$keyword};
   } elsif (!($state->{alias} && _is_name($token)) && $token =~ /\A\w/) {
-    $level->{list} = !!0;
+    $level->{list} = false;
   }
   $state->@{qw(expected alias)} = ($expected, $alias);
   return;

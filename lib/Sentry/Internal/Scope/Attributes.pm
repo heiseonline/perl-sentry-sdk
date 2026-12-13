@@ -52,7 +52,7 @@ sub _copy($value, $ancestors, $left) {
   }
 
   # Only ancestors make a cycle: siblings may share a reference
-  local $ancestors->{$address} = 1; ## no critic (Variables::ProhibitLocalVars)
+  local $ancestors->{$address} = true; ## no critic (Variables::ProhibitLocalVars)
   return [map { _copy($_, $ancestors, $left) } $value->@*] if $type eq 'ARRAY';
   return {
     map { ($_ => _copy($value->{$_}, $ancestors, $left)) } keys $value->%*,

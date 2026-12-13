@@ -23,7 +23,7 @@ sub origin($self) {
 # Of templates from text, in HTML::Template's errors
 use constant _FAKE_PATH => '/fake/path/for/non/file/template';
 
-has fix_stacktrace => (default => 1);
+has fix_stacktrace => (default => true);
 
 # Set while HTML::Template renders a TMPL_LOOP: it renders each row with
 # output() of a template of its own, which must not get a span per row.
@@ -53,7 +53,7 @@ sub install($self) {
   $self->patch('HTML::Template', 'HTML::Template', 'output', {
     before => sub ($integration, $context, $template, @) {
       my $is_row = $In_loop;
-      my $state = { row => local_value(\$In_loop, 0) };
+      my $state = { row => local_value(\$In_loop, false) };
       return $state if $is_row;
       $state->{template} = $integration->start_template(
         $integration->instrumentation($context),
@@ -68,7 +68,7 @@ sub install($self) {
   });
 
   $self->patch('HTML::Template', 'HTML::Template::LOOP', 'output', {
-    before => sub ($integration, $context, @) { local_value(\$In_loop, 1) },
+    before => sub ($integration, $context, @) { local_value(\$In_loop, true) },
   });
 
   return;

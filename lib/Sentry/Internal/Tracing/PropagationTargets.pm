@@ -10,7 +10,7 @@ use List::Util qw(any);
 has 'targets';
 
 sub matches($self, $url) {
-  my $targets = $self->targets // return !!1;
+  my $targets = $self->targets // return true;
   return !!any { ref $_ ? $url =~ $_ : index($url, $_) >= 0 } $targets->@*;
 }
 

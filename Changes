@@ -99,6 +99,9 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Sentry::Test->run cleared $@ of its caller and ran the case with an
+      empty $@; it now leaves $@ as it was, also for the case.
+
     - The caller of CGI::Application's run and of FCGI's Accept, and a
       PSGI server closing the body of a Mojolicious response, saw $! and
       $? changed by the SDK (e.g. EAGAIN of the sender process's socket)

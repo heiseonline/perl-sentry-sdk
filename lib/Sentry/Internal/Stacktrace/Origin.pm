@@ -64,8 +64,8 @@ use constant _MAX_REMEMBERED_FILES => 1000;
 
 # Modules named by in_app_include/in_app_exclude override the location
 sub is_in_app($self, $module, $filename) {
-  return 1 if _has_module_prefix($module, $self->in_app_include);
-  return 0 if _has_module_prefix($module, $self->in_app_exclude);
+  return true if _has_module_prefix($module, $self->in_app_include);
+  return false if _has_module_prefix($module, $self->in_app_exclude);
   return $self->_file($filename)->{in_app};
 }
 
@@ -73,8 +73,8 @@ sub is_in_app($self, $module, $filename) {
 # (a template root apart from the code, shared by several checkouts): the
 # project root does not tell. Only those shipped in a library are not.
 sub is_template_in_app($self, $name, $file) {
-  return !!1 if _has_module_prefix($name, $self->in_app_include);
-  return !!0 if _has_module_prefix($name, $self->in_app_exclude);
+  return true if _has_module_prefix($name, $self->in_app_include);
+  return false if _has_module_prefix($name, $self->in_app_exclude);
   return !defined $file || !defined $self->_file($file)->{library_dir};
 }
 
@@ -185,7 +185,7 @@ sub is_at_or_below($self, $filename, $path) {
   if (File::Spec->file_name_is_absolute($path)) {
     $dir = _path($path);
   } else {
-    my $root = $self->_root // return !!0;
+    my $root = $self->_root // return false;
     $dir = _path(File::Spec->catdir($root, $path));
   }
   return !!$self->_below(_path(_abs($filename)), $dir)->@*;
@@ -207,13 +207,13 @@ sub _detect_library_dirs() {
     !ref && m{(?:^|/)lib/perl5(?:/|$)|/(?:site|vendor)_perl(?:/|$)}
   } @INC;
 
-  my %unique = map { (_path(_abs($_)) => 1) } @config, @local;
+  my %unique = map { (_path(_abs($_)) => true) } @config, @local;
   my @longest_first = sort { length $b <=> length $a } keys %unique;
   return @longest_first;
 }
 
 sub _has_module_prefix($module, $prefixes) {
-  return 0 if !defined $module;
+  return false if !defined $module;
   return any { $module eq $_ || index($module, "${_}::") == 0 } $prefixes->@*;
 }
 

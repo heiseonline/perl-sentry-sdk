@@ -4,7 +4,7 @@ use Sentry::Internal::Base 'Sentry::Internal::Event';
 use List::Util qw(any);
 use Sentry::Internal::Grouping ();
 use Sentry::Internal::ItemType ();
-use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::JSON qw(json_true);
 
 # An error or a message: an event item
 # (https://develop.sentry.dev/sdk/telemetry/errors/), with the exceptions,
@@ -88,7 +88,11 @@ sub with_synthetic_exception($self, $stacktrace) {
     {
       value => $self->message_text,
       stacktrace => $stacktrace,
-      mechanism => { type => 'generic', handled => true, synthetic => true },
+      mechanism => {
+        type => 'generic',
+        handled => json_true,
+        synthetic => json_true,
+      },
     },
   ]);
 }

@@ -44,7 +44,7 @@ sub install($self) {
 
     # http_get, http_post and http_head call it by name, the application
     # also by the copy it imported
-    imported => 1,
+    imported => true,
   );
   return;
 }
@@ -116,7 +116,7 @@ sub _unrecorded($integration, $context, $state, $outcome) {
 # trace headers, by which the request is found. The response arrives later:
 # the request keeps the instrumentation of its call.
 sub _start($http, $method, $url, $headers) {
-  my $recorded = $http->request(uc $method, $url, asynchronous => 1);
+  my $recorded = $http->request(uc $method, $url, asynchronous => true);
   my $parent = $http->parent_span;
   my $span =
     $parent &&
@@ -183,7 +183,7 @@ sub _cancel_with($request, $guard) {
 # a cancelled request without one
 sub _record($request, $headers = undef, $response = undef) {
   return if $request->{done};
-  $request->{done} = !!1;
+  $request->{done} = true;
   delete $On_cancel{$request->{guard}} if $request->{guard};
 
   my ($span, $recorded) = $request->@{qw(span recorded)};

@@ -12,7 +12,7 @@ use Sentry::Instrumentation::HttpClient::Request ();
 use Sentry::Internal::TransactionSource ();
 use Sentry::Internal::URL ();
 use Sentry::Instrumentation::Web::Request ();
-use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::JSON qw(json_true);
 use Sentry::Options ();
 use Sentry::Scope ();
 use Sentry::SDK ();
@@ -530,8 +530,8 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
           {
             type => 'HTTPClientError',
             value => $row->{value},
-            mechanism => { type => 'auto.http.test', handled => true },
-            stacktrace => { frames => anything(), snapshot => true },
+            mechanism => { type => 'auto.http.test', handled => json_true },
+            stacktrace => { frames => anything(), snapshot => json_true },
           },
         ],
       };
@@ -554,7 +554,7 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
           {
             type => 'HTTPClientError',
             value => 'HTTP Client Error with status code: 502 from https://example.com',
-            mechanism => { type => 'auto.http.test', handled => true },
+            mechanism => { type => 'auto.http.test', handled => json_true },
           },
         ],
       };
@@ -752,8 +752,8 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
               {
                 type => 'HTTPClientError',
                 value => 'HTTP Client Error with status code: 503 from https://api.example.com',
-                mechanism => { type => 'auto.http.test', handled => true },
-                stacktrace => { frames => anything(), snapshot => true },
+                mechanism => { type => 'auto.http.test', handled => json_true },
+                stacktrace => { frames => anything(), snapshot => json_true },
               },
             ],
           },

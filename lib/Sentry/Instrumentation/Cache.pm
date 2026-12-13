@@ -6,7 +6,7 @@ use Exporter qw(import);
 use List::Util qw(any);
 use POSIX qw(ceil);
 use Sentry::Internal::Clock ();
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Internal::Parameterize qw(parameterize_key);
 
 our @EXPORT_OK = qw(
@@ -15,10 +15,10 @@ our @EXPORT_OK = qw(
 
 # The attributes of cache_outcome, and whether they are booleans
 my %OUTCOME = (
-  hit => ['cache.hit', !!1],
-  write => ['cache.write', !!1],
-  item_size => ['cache.item_size', !!0],
-  ttl => ['cache.ttl', !!0],
+  hit => ['cache.hit', true],
+  write => ['cache.write', true],
+  item_size => ['cache.item_size', false],
+  ttl => ['cache.ttl', false],
 );
 
 # Spans of cache operations as Sentry's Caches insight reads them, see
@@ -45,7 +45,7 @@ sub cache_outcome(%outcome) {
 
 sub _attribute($name, $is_boolean, $value) {
   return ($name => $value) if !$is_boolean;
-  return ($name => $value ? true : false);
+  return ($name => $value ? json_true : json_false);
 }
 
 # The size of the values as stored, in bytes. Unknown (undef) if one is a

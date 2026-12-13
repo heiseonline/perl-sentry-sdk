@@ -12,7 +12,7 @@ Sentry::Internal::Stacktrace->register_frame_filter(
 # call close on body objects once they have written them
 has [qw(body on_close)];
 has _index => (is => 'rw', default => 0);
-has _closed => (is => 'rw', default => 0);
+has _closed => (is => 'rw', default => false);
 
 sub getline($self) {
   my $body = $self->body;
@@ -26,7 +26,7 @@ sub getline($self) {
 
 sub close($self) {
   return if $self->_closed;
-  $self->_closed(1);
+  $self->_closed(true);
   $self->body->close if ref $self->body ne 'ARRAY';
   $self->on_close->();
   return;

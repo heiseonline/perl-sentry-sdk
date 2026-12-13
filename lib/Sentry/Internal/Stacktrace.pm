@@ -12,7 +12,7 @@ use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::Stacktrace::Frame ();
 use Sentry::Internal::Stacktrace::Origin ();
 use Sentry::Internal::Process ();
-use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::JSON qw(json_true);
 
 # Indexes in caller() layout: [package, filename, line, subroutine, hasargs,
 # wantarray, evaltext, is_require]. Also used by other modules handling
@@ -65,7 +65,7 @@ sub register_frame_filter($package, $name, %how) {
 my %Template_packages;
 
 sub register_template_package($package, $name) {
-  $Template_packages{$name} = 1;
+  $Template_packages{$name} = true;
   return;
 }
 
@@ -74,9 +74,9 @@ sub register_template_package($package, $name) {
 # catch blocks from frames of its own (see Sentry::Internal::Stacktrace::Registry),
 # Moose's method modifiers wrap the methods they modify (see _function)
 __PACKAGE__->register_frame_filter($_->@*)
-  for ['Carp', kind => HELPER_CODE, dies => 1],
-    ['CGI::Carp', kind => HELPER_CODE, dies => 1],
-    ['Try::Tiny', kind => HELPER_CODE, catches => 1],
+  for ['Carp', kind => HELPER_CODE, dies => true],
+    ['CGI::Carp', kind => HELPER_CODE, dies => true],
+    ['Try::Tiny', kind => HELPER_CODE, catches => true],
     ['Class::MOP', kind => HELPER_CODE];
 
 # Where the SDK's modules were loaded from: an application may have modules
@@ -134,7 +134,7 @@ sub is_sdk_call($package, $frame) {
 sub _calls_sdk_api($frame) {
   my ($package, $name) =
     ($frame->[CALLER_SUBROUTINE] // '') =~ /\A(Sentry::.+)::([^:]+)\z/s or
-    return !!0;
+    return false;
   return (
     $name ne '__ANON__' &&
     $package !~ /\ASentry::Integration::/ &&
@@ -278,7 +278,7 @@ has caller_frames => (is => 'lazy', default => sub { [] });
 has origin => (is => 'lazy', default => sub {
   Sentry::Internal::Stacktrace::Origin->new;
 });
-has include_source_context => (default => 1);
+has include_source_context => (default => true);
 
 # Paths (see Sentry::Internal::Stacktrace::Origin->is_at_or_below) and regexes of
 # files whose source is not sent
@@ -294,7 +294,7 @@ has local_variables => (is => 'rw');
 
 # https://develop.sentry.dev/sdk/foundations/transport/event-payloads/stacktrace/:
 # the stack of a capture, not of an error (e.g. of a failed HTTP request)
-has snapshot => (is => 'rw', default => !!0);
+has snapshot => (is => 'rw', default => false);
 
 # Frames of the stack traces exception objects bring may name another
 # package than that of the code (e.g. the one of the called subroutine):
@@ -330,7 +330,7 @@ has frame_filter => (
       map { $INC{$_} } grep { __PACKAGE__->is_sdk_module($_) } keys %INC,
     );
     ($paths, $built_for) = (
-      { map { ($origin->abs_path($_) => 1) } @files },
+      { map { ($origin->abs_path($_) => true) } @files },
       $state,
     );
     return $paths;
@@ -607,7 +607,7 @@ sub _declaration_location($self, $file, $line, $class) {
 }
 
 sub _includes_source_of($self, $abs_path) {
-  return !!0 if !$self->include_source_context;
+  return false if !$self->include_source_context;
   my $origin = $self->origin;
   return !any {
     ref $_ ? $abs_path =~ $_ : $origin->is_at_or_below($abs_path, $_)
@@ -667,7 +667,7 @@ sub _is_sandbox_in_app($origin, $package, $module) {
 # any file perl names relatively, the application's.
 sub _is_eval_in_app($origin, $package, $file, $function, $enclosing) {
   return $origin->is_in_app($package, $file) if length $file;
-  return !!1 if defined $package && $Template_packages{$package};
+  return true if defined $package && $Template_packages{$package};
   for my $owner (
     grep { defined && $_ ne 'main' } $package, _package_of($function),
   ) {
@@ -675,7 +675,7 @@ sub _is_eval_in_app($origin, $package, $file, $function, $enclosing) {
     return $origin->is_in_app($owner, $loaded)
       if defined $loaded && !ref $loaded;
   }
-  return $enclosing // !!1;
+  return $enclosing // true;
 }
 
 sub _is_eval_block($caller_frame) {
@@ -765,7 +765,7 @@ sub _package_of($function) {
 sub to_payload($self) {
   return {
     frames => [map { $_->to_payload } $self->frames->@*],
-    $self->snapshot ? (snapshot => true) : (),
+    $self->snapshot ? (snapshot => json_true) : (),
   };
 }
 

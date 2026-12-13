@@ -21,7 +21,7 @@ sub item_type($self) {
 
 # https://develop.sentry.dev/sdk/telemetry/feedbacks/#capture-feedback
 use constant _FIELDS => {
-  map { ($_ => 1) } qw(
+  map { ($_ => true) } qw(
     message contact_email name url associated_event_id replay_id
   ),
 };

@@ -5,6 +5,7 @@ use Hash::Util::FieldHash qw(fieldhash);
 use Sentry::Instrumentation qw(guarded);
 use Sentry::Internal::JSON qw(decode_json);
 use Sentry::Internal::SpanStatus ();
+use Sentry::Internal::Try qw(try_catch);
 
 sub origin($self) {
   'auto.http.net_apns_simple';
@@ -26,7 +27,7 @@ sub install($self) {
     before => \&_new_notification,
     arguments => \&_with_response_callback,
     after => \&_prepared,
-    scalar_in_void => 1,
+    scalar_in_void => true,
   });
   $self->patch('Net::APNS::Simple', 'Net::APNS::Simple', notify => {
     before => \&_sending,
@@ -117,7 +118,7 @@ sub _finish($notification, $headers = [], $body = undef, @) {
     my $status = $header{':status'};
     my $reason =
       defined $body && length $body
-        ? eval { decode_json($body)->{reason} }
+        ? try_catch(sub { decode_json($body)->{reason} }, sub ($) { undef })
         : undef;
 
     my $http = $notification->{http};

@@ -52,7 +52,7 @@ sub call($self, $env) {
   # Mounted twice (e.g. by the application and by the server's
   # configuration), the outer one serves the request
   return $self->app->($env) if $env->{+__PACKAGE__};
-  $env->{+__PACKAGE__} = 1;
+  $env->{+__PACKAGE__} = true;
 
   return Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
     my ($request, $response);
@@ -158,7 +158,7 @@ sub _release_after_response($env, $request) {
   push $env->{'psgix.cleanup.handlers'}->@*, sub (@) {
     guarded_callback(sub { $request->release });
   };
-  return 1;
+  return true;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

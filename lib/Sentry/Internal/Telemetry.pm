@@ -6,9 +6,10 @@ use Sentry::Internal::Attributes qw(typed_attributes);
 use Sentry::Internal::Clock ();
 use Sentry::Envelope::Item ();
 use Sentry::Internal::Hook qw(call_hook);
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Normalizer ();
+use Sentry::Internal::Reentrancy qw(enter);
 use Sentry::Scope ();
 use Sentry::Internal::Scope::Attributes ();
 use Sentry::Internal::Transport::ClientReports qw(
@@ -23,7 +24,7 @@ use Sentry::Internal::Value qw(is_finite_number);
 
 # The client's options (read-only), its Sentry::Internal::Client::Sender and
 # Sentry::Internal::Client::Scheduler
-has options => (required => 1, isa => instance_of('Sentry::Options'));
+has options => (required => true, isa => instance_of('Sentry::Options'));
 has sender => (isa => instance_of('Sentry::Internal::Client::Sender'));
 has scheduler => (isa => instance_of('Sentry::Internal::Client::Scheduler'));
 
@@ -44,7 +45,7 @@ use constant _SEVERITY_NUMBERS => {
 };
 
 use constant _METRIC_TYPES => {
-  map { ($_ => 1) } qw(counter gauge distribution),
+  map { ($_ => true) } qw(counter gauge distribution),
 };
 
 use constant _HOOK => {
@@ -135,7 +136,9 @@ sub _default_attributes($self, $scope) {
     'sentry.sdk.version' => $sdk->{version},
     'sentry.environment' => $options->environment,
     'sentry.release' => $options->release,
-    'sentry.is_localhost' => $request && $request->is_localhost ? true : false,
+    'sentry.is_localhost' => $request && $request->is_localhost
+      ? json_true
+      : json_false,
     'server.address' => $options->server_name,
     'user.id' => defined $user->{id} ? "$user->{id}" : undef,
     'user.name' => $user->{username},
@@ -172,14 +175,14 @@ sub _normalized($options, $attributes) {
 # is dropped. A metric recorded in before_send_log is
 # no recursion and is sent.
 sub _buffer($self, $type, $telemetry) {
-  my $in_hook = $self->_in_hook;
   my $hook_name = _HOOK->{$type};
-  if ($in_hook->{$type}) {
-    logger->log("Dropping a $type captured in $hook_name");
-    return $self->_record_lost(IGNORED, $type, $telemetry);
-  }
   if (my $hook = $self->options->$hook_name) {
-    local $in_hook->{$type} = !!1; ## no critic (Variables::ProhibitLocalVars)
+    my $in_hook =
+      enter(\$self->_in_hook->{$type}) //
+      do {
+        logger->log("Dropping a $type captured in $hook_name");
+        return $self->_record_lost(IGNORED, $type, $telemetry);
+      };
     my $returned = call_hook($hook_name, $hook, $telemetry, {}, 'it');
     return $self->_discard($returned->reason, $type, $telemetry)
       if !$returned->is_ok;

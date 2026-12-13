@@ -9,13 +9,13 @@ use Sentry::Internal::Type qw(instance_of);
 # over, held back or dropped it. The last, Inline, takes everything.
 
 has protocol => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Transport::Protocol'),
 );
 
 # Whether it takes envelopes now. $routes: the routes asking.
 sub is_open($self, $routes) {
-  return !!1;
+  return true;
 }
 
 # TAKEN, or DECLINED for the next route to take it. Asked only while open.
@@ -26,7 +26,7 @@ sub offer($self, $envelope, $routes) {
 # Whether it posts the requests itself, i.e. sends without holding back or
 # handing over (see post)
 sub posts($self) {
-  return !!0;
+  return false;
 }
 
 # For those that post: sends the envelope, the request ending by $deadline
@@ -47,12 +47,12 @@ sub waiting_logs($self) {
 }
 
 sub aggregates_sessions($self) {
-  return !!0;
+  return false;
 }
 
 # Spec: telemetry/traces/backpressure/#conditions
 sub is_healthy($self) {
-  return !!1;
+  return true;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

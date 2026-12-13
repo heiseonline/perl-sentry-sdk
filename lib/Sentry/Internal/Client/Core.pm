@@ -37,10 +37,10 @@ sub _dsn($self) {
 
 # The public Sentry::Client of this core, held weakly: it holds the core.
 # The integrations' hooks get it.
-has client => (required => 1);
+has client => (required => true);
 
 # Given to new: what the client derives from them is built once
-has _options => (required => 1, isa => instance_of('Sentry::Options'));
+has _options => (required => true, isa => instance_of('Sentry::Options'));
 has transport => (
   is => 'lazy',
   default => sub ($self) {
@@ -50,7 +50,7 @@ has transport => (
       : $options->transport_class->from_options($options);
   },
 );
-has _closed => (is => 'rw', default => !!0);
+has _closed => (is => 'rw', default => false);
 
 # Read-only: defaults are added once their module is loaded, see
 # Sentry::Internal::Client::Integrations
@@ -208,7 +208,7 @@ sub should_propagate_trace($self, $url) {
 }
 
 sub is_sentry_url($self, $url) {
-  my $dsn = $self->_dsn or return !!0;
+  my $dsn = $self->_dsn or return false;
   return $dsn->is_endpoint($url);
 }
 
@@ -308,7 +308,7 @@ sub capture_message(
 ) {
   my $event = $self->event_from_message($message, $level, $hint);
 
-  return $self->_capture_event($event, $hint, $scope, message => 1);
+  return $self->_capture_event($event, $hint, $scope, message => true);
 }
 
 sub capture_event($self, $event, $hint = undef, $scope = undef) {
@@ -502,7 +502,7 @@ sub close($self, $timeout = undef) {
   local $@ = $@;
   $self->end_application_session;
   my $flushed = $self->flush($timeout);
-  $self->_closed(!!1);
+  $self->_closed(true);
   $self->hooks->emit(Sentry::Internal::Client::Hooks::CLOSE);
   return $flushed;
 }

@@ -36,7 +36,7 @@ sub _capture($type, $name = undef, $value = undef, $options = {}, @extra) {
     $options = {};
   }
   my %options = $options->%*;
-  my %known = map { ($_ => 1) } _OPTIONS;
+  my %known = map { ($_ => true) } _OPTIONS;
   if (my @unknown = sort grep { !$known{$_} } keys %options) {
     logger->warn("Sentry::Metrics: ignoring unknown options @unknown");
     delete @options{@unknown};

@@ -8,7 +8,7 @@ use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::Redis;
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
@@ -142,7 +142,7 @@ for my $client (@clients) {
               'session:*',
               {
                 'cache.key' => ['session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60'],
-                'cache.hit' => false,
+                'cache.hit' => json_false,
                 'db.query.text' => $session,
                 %$peer,
               },
@@ -369,7 +369,7 @@ for my $client (@clients) {
               'cache.put',
               ['cache:a'],
               q{SET 'cache:a' [Filtered]},
-              'cache.write' => true,
+              'cache.write' => json_true,
               'cache.item_size' => 5,
             )->@*,
             [
@@ -387,7 +387,7 @@ for my $client (@clients) {
               'cache.put',
               ['cache:b'],
               q{SETEX 'cache:b' [Filtered] [Filtered]},
-              'cache.write' => true,
+              'cache.write' => json_true,
               'cache.item_size' => 2,
               'cache.ttl' => 60,
             )->@*,
@@ -406,7 +406,7 @@ for my $client (@clients) {
               'cache.get',
               ['cache:a'],
               q{GET 'cache:a'},
-              'cache.hit' => true,
+              'cache.hit' => json_true,
               'cache.item_size' => 5,
             )->@*,
             [['db.query', q{GET 'cache:a'}, $db->(q{GET 'cache:a'}), 'ok', []]],
@@ -416,7 +416,7 @@ for my $client (@clients) {
               'cache.get',
               ['cache:c'],
               q{GET 'cache:c'},
-              'cache.hit' => false,
+              'cache.hit' => json_false,
             )->@*,
             [['db.query', q{GET 'cache:c'}, $db->(q{GET 'cache:c'}), 'ok', []]],
           ],
@@ -425,7 +425,7 @@ for my $client (@clients) {
               'cache.get',
               ['cache:a', 'cache:c'],
               q{MGET 'cache:a' [Filtered]},
-              'cache.hit' => true,
+              'cache.hit' => json_true,
               'cache.item_size' => 5,
             )->@*,
             [
@@ -443,7 +443,7 @@ for my $client (@clients) {
               'cache.remove',
               ['cache:a', 'cache:c'],
               q{DEL 'cache:a' [Filtered]},
-              'cache.write' => true,
+              'cache.write' => json_true,
             )->@*,
             [
               [
@@ -460,7 +460,7 @@ for my $client (@clients) {
               'cache.remove',
               ['cache:c'],
               q{DEL 'cache:c'},
-              'cache.write' => false,
+              'cache.write' => json_false,
             )->@*,
             [['db.query', q{DEL 'cache:c'}, $db->(q{DEL 'cache:c'}), 'ok', []]],
           ],
@@ -489,7 +489,7 @@ for my $client (@clients) {
         $redis->set('cache:a', 2, 'NX');
 
         is_deeply [map { $_->{attributes}{'cache.write'} } children($span)],
-          [true, false];
+          [json_true, json_false];
       };
 
       it 'records nothing about the cache for failed commands' => sub {
@@ -523,7 +523,7 @@ for my $client (@clients) {
         $redis->set('cache:a', 1, 'NX', 'GET');
 
         is_deeply [map { $_->{attributes}{'cache.write'} } children($span)],
-          [true, undef];
+          [json_true, undef];
       };
 
       it 'records non-blocking commands' => sub {
@@ -547,7 +547,7 @@ for my $client (@clients) {
           ],
           [
             ['cache.put', undef, 'db.query', ('auto.db.redis') x 2],
-            ['cache.get', true, 'db.query', ('auto.db.redis') x 2],
+            ['cache.get', json_true, 'db.query', ('auto.db.redis') x 2],
           ];
       };
     };

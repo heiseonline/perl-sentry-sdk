@@ -4,18 +4,18 @@ use Sentry::Internal::Base -base;
 use Sentry::Internal::Deadline ();
 
 # An envelope ready to be posted, for the HTTP client sending it
-has url => (required => 1);
+has url => (required => true);
 has headers => (is => 'lazy', default => sub { {} });
-has body => (required => 1);
+has body => (required => true);
 
 # Sentry::Envelope; what is lost if the request fails
-has envelope => (required => 1);
+has envelope => (required => true);
 
 # For log messages, e.g. the event id
 has description => (default => '');
 
 # Called with a Sentry::Internal::Transport::Response and the request
-has on_response => (required => 1);
+has on_response => (required => true);
 
 # A Sentry::Internal::Deadline the request must be done by, if earlier than the
 # delivery's timeout allows (flush, shutdown_timeout)
@@ -45,7 +45,7 @@ sub attempt_deadline($self, $timeout, $waited) {
 # For the deliveries, once the pause before a retry is over: whether it may
 # still be sent (see Sentry::Internal::Transport::Retry's allows)
 sub may_retry($self) {
-  my $retry = $self->retry // return !!0;
+  my $retry = $self->retry // return false;
   return !!$retry->allows->();
 }
 

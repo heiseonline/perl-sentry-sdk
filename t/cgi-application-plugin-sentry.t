@@ -12,7 +12,7 @@ use Mock::Sentry::Transport::HTTP;
 use File::Temp ();
 use POSIX ();
 use Sentry::Internal::Client::Cores ();
-use Sentry::Internal::JSON qw(false);
+use Sentry::Internal::JSON qw(json_false);
 use Scalar::Util qw(refaddr weaken);
 use Sentry::Client;
 use Sentry::Internal::AtExit ();
@@ -1160,7 +1160,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       # A JSON boolean: as which value it compares depends on the JSON module
       is_deeply thrown_exception(events->[0])->{mechanism}, {
         $mechanism->%*,
-        handled => false,
+        handled => json_false,
       };
     };
 

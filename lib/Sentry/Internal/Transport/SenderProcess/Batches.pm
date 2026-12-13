@@ -19,7 +19,7 @@ use Sentry::Internal::Try qw(try_catch);
 use constant _MAX_ITEMS => 100;
 
 # The option batch_flush_interval of the worker
-has interval => (is => 'rw', required => 1);
+has interval => (is => 'rw', required => true);
 
 # By item type: { items => [[the number of the envelope it came in, the
 # item]...], since => when the oldest came (monotonic), headers => the dsn
@@ -101,7 +101,7 @@ sub take_due($self, $now = Sentry::Internal::Clock::monotonic()) {
 }
 
 sub take_all($self) {
-  return $self->_take(sub ($) { !!1 });
+  return $self->_take(sub ($) { true });
 }
 
 sub is_empty($self) {

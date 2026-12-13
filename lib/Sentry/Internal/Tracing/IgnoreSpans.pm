@@ -109,7 +109,7 @@ sub matches($self, $name, $attributes = {}) {
 }
 
 sub _matches_filter($filter, $name, $attributes) {
-  return !!0
+  return false
     if exists $filter->{name} && !_matches_text($filter->{name}, $name);
   my $expected = $filter->{attributes};
   return !!all {
@@ -119,7 +119,7 @@ sub _matches_filter($filter, $name, $attributes) {
 }
 
 sub _matches_text($pattern, $text) {
-  return !!0 if !defined $text;
+  return false if !defined $text;
   return ref $pattern eq 'Regexp'
     ? !!($text =~ $pattern)
     : index($text, $pattern) >= 0;
@@ -128,12 +128,12 @@ sub _matches_text($pattern, $text) {
 # A string or regex matches string values as text; other patterns match
 # values of their type (as sent) and value: 42 matches 42, not "42"
 sub _matches_value($expected, $value) {
-  return !!0 if !defined $value;
+  return false if !defined $value;
   if (ref $expected eq 'ARRAY') {
-    return !!0 if ref $value ne 'ARRAY' || $expected->@* != $value->@*;
+    return false if ref $value ne 'ARRAY' || $expected->@* != $value->@*;
     return !!all { _equals($expected->[$_], $value->[$_]) } 0 .. $expected->$#*;
   }
-  return !!0 if ref $value eq 'ARRAY';
+  return false if ref $value eq 'ARRAY';
   return _equals($expected, $value)
     if ref $expected ne 'Regexp' &&
       typed_attribute($expected)->{type} ne 'string';
@@ -145,7 +145,7 @@ sub _matches_value($expected, $value) {
 }
 
 sub _equals($expected, $value) {
-  return !!0 if !defined $value || ref $expected eq 'Regexp';
+  return false if !defined $value || ref $expected eq 'Regexp';
   my ($wanted, $typed) = map { typed_attribute($_) } $expected, $value;
   return (
     $wanted->{type} eq $typed->{type} &&

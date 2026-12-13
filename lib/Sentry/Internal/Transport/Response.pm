@@ -18,18 +18,18 @@ use constant {
 # transient whether it may be gone a moment later (only the delivery knows
 # its client's errors).
 has [qw(status error rate_limits retry_after)];
-has transient => (default => !!0);
+has transient => (default => false);
 
 # The request failed in the SDK or its HTTP client, e.g. without the TLS
 # modules: nothing happened on the way to Sentry
-has sdk_error => (default => !!0);
+has sdk_error => (default => false);
 
 # ... and so will every request, until the configuration is fixed
-has misconfigured => (default => !!0);
+has misconfigured => (default => false);
 
 # A network error that says nothing about Sentry, so that sending goes on:
 # e.g. a timeout in an event loop the application may have blocked
-has inconclusive => (default => !!0);
+has inconclusive => (default => false);
 
 sub new($class, @args) {
   my $self = $class->SUPER::new(@args);
@@ -48,7 +48,7 @@ sub _scrub($error) {
 }
 
 sub is_success($self) {
-  my $status = $self->status // return 0;
+  my $status = $self->status // return false;
   return $status >= FIRST_SUCCESS && $status < FIRST_REDIRECTION;
 }
 

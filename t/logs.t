@@ -10,7 +10,7 @@ use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::Internal::DataCategory ();
 use Sentry::Internal::ItemType;
-use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json json_false json_true);
 use JSON::PP ();
 use POSIX ();
 use Sentry::SDK;
@@ -63,7 +63,7 @@ sub attributes(%attributes) {
     'sentry.environment' => 'production',
     'sentry.release' => '1.0',
     'server.address' => hostname(),
-    'sentry.is_localhost' => { type => 'boolean', value => false },
+    'sentry.is_localhost' => { type => 'boolean', value => json_false },
   );
   my %all = (%defaults, %attributes);
   return {
@@ -139,14 +139,16 @@ describe 'Sentry::SDK->logger' => sub {
           'sentry.message.parameter.0' => { type => 'integer', value => 42 },
           'sentry.message.parameter.1' => 'jane',
           ratio => { type => 'double', value => 0.5 },
-          flag => { type => 'boolean', value => true },
+          flag => { type => 'boolean', value => json_true },
           ids => { type => 'array', value => [1, 2] },
           mixed => '[1,"a"]',
           nested => '{"a":1}',
           text => '42',
           float => { type => 'double', value => 1 },
           huge => '18446744073709551615',
-          native => $] >= 5.036 ? { type => 'boolean', value => true } : '1',
+          native => $] >= 5.036
+            ? { type => 'boolean', value => json_true }
+            : '1',
         ),
       },
     ];
@@ -264,8 +266,8 @@ describe 'Sentry::SDK->logger' => sub {
 
     is_deeply [map { $_->{attributes}{'sentry.is_localhost'} } sent_logs->@*],
       [
-        { type => 'boolean', value => true },
-        { type => 'boolean', value => false },
+        { type => 'boolean', value => json_true },
+        { type => 'boolean', value => json_false },
       ];
   };
 
@@ -354,7 +356,7 @@ describe 'Sentry::SDK->logger' => sub {
         'sentry.message.template' => 'Fetched %s',
         'sentry.message.parameter.0' => 'https://jane:pw@example.com/',
         endpoint => 'https://jane:pw@example.com/',
-        flag => { type => 'boolean', value => true },
+        flag => { type => 'boolean', value => json_true },
       );
   };
 

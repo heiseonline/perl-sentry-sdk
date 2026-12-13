@@ -6,7 +6,7 @@ use Sentry::Internal::Base -base;
 
 # The Sentry::Internal::Client::Core capturing it. process_event of the
 # integrations gets its client.
-has core => (required => 1);
+has core => (required => true);
 
 # A copy of the hint given: steps add to it (the attachments, the data of
 # processors), the caller's hash stays as it is
@@ -17,7 +17,7 @@ has hint => (is => 'lazy', default => sub { {} });
 has scope => (is => 'rw');
 
 # Captured by capture_message, see Sentry::Internal::ReleaseHealth::Session/record_event
-has is_message => (default => !!0);
+has is_message => (default => false);
 
 # The envelope items of the session update the step session made (a
 # crash), sent with the event, or alone if sampling drops it

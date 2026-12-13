@@ -248,7 +248,7 @@ sub _is_rethrow($exception, $original, $rethrown) {
 sub _is_rethrow_further_out($original, $rethrown) {
   my @original = _callers($original);
   my @outer = _callers($rethrown);
-  return !!0 if @outer >= @original;
+  return false if @outer >= @original;
 
   my $offset = @original - @outer;
   return all { _is_same_place($outer[$_], $original[$offset + $_]) } 0 ..
@@ -264,17 +264,18 @@ sub _is_rethrow_further_out($original, $rethrown) {
 # same message there, or in a sibling function, is no rethrow.
 sub _is_rethrow_from_catch_block($exception, $original, $rethrown) {
   my (undef, @rethrowing) = $rethrown->@*;
-  my $catch_block = _catch_block_index(\@rethrowing) // return !!0;
+  my $catch_block = _catch_block_index(\@rethrowing) // return false;
   my @outer = @rethrowing[$catch_block + 1 .. $#rethrowing];
 
   my (undef, @callers) = $original->@*;
   my $in_try_call = @callers - @outer - 1;
-  return !!0 if $in_try_call < 0 || !_is_catching_eval($callers[$in_try_call]);
+  return false
+    if $in_try_call < 0 || !_is_catching_eval($callers[$in_try_call]);
   my @try_call = @callers[$in_try_call + 1 .. $#callers];
-  return !!0
+  return false
     if any { _location($outer[$_]) ne _location($try_call[$_]) } 0 .. $#outer;
 
-  my $handed = _live_arguments($rethrowing[$catch_block]) // return !!0;
+  my $handed = _live_arguments($rethrowing[$catch_block]) // return false;
   return _is_same($handed->[0], $exception);
 }
 

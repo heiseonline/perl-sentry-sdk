@@ -14,7 +14,7 @@ use Sentry::Internal::TransactionSource;
 use Sentry::Internal::Transport::ClientReports qw(BEFORE_SEND);
 use Sentry::Scope;
 use Sentry::Scope::Context;
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::SDK;
 use Sentry::Test;
 use Sentry::Test::Clock;
@@ -321,7 +321,7 @@ describe 'Sentry::Test' => sub {
           [
             {
               sid => Sentry::Test::Ids->session_id(1),
-              init => true,
+              init => json_true,
               started => '2026-01-01T00:00:00.000Z',
               timestamp => '2026-01-01T00:00:03.000Z',
               duration => 3,
@@ -428,6 +428,12 @@ describe 'Sentry::Test' => sub {
           [map { $_->{body} } $sentry->transport->logs->@*],
         ],
         [[['hello', { case => 1 }]], ['held by the client']];
+    };
+
+    it 'leaves $@ of its caller as it was' => sub {
+      local $@ = "the caller's\n";
+      Sentry::Test->run({}, sub ($) { die "the case's\n" if !$@ });
+      is $@, "the caller's\n";
     };
 
     describe 'the scopes before the case' => sub {

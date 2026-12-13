@@ -22,7 +22,7 @@ use overload '""' => sub ($self, @) { $self->to_string },
 # own
 
 # All zeros is invalid in the W3C trace context: "no trace"
-use constant ZERO_IS_VALID => !!0;
+use constant ZERO_IS_VALID => false;
 
 # Where ids come from: random bytes, unless a test made them reproducible
 # with use_source. Held weakly, like the source of Sentry::Internal::Clock.

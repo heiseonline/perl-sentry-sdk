@@ -46,7 +46,7 @@ sub _made($class, $sampled, $cause, $sample_rate, $method) {
 
 sub UNTRACED() {
   state $untraced = __PACKAGE__->of(
-    !!0,
+    false,
     Sentry::Internal::Tracing::SamplingCause::TRACING_DISABLED,
   );
   return $untraced;

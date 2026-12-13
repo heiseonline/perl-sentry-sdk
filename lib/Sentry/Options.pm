@@ -15,6 +15,7 @@ use Sentry::Internal::Process ();
 use Sentry::Internal::Release ();
 use Sentry::Internal::StatusCodes ();
 use Sentry::Internal::Tracing::IgnoreSpans ();
+use Sentry::Internal::Try qw(try_catch);
 use Sentry::Transport ();
 use Sys::Hostname ();
 use Sentry::Internal::Option ();
@@ -63,32 +64,36 @@ sub _declare($topic, @declarations) {
 
 _declare(
   'Basics',
-  dsn => { validator => \&_dsn, env => !!1 },
-  release => { validator => \&_release, env => !!1 },
+  dsn => { validator => \&_dsn, env => true },
+  release => { validator => \&_release, env => true },
   environment => {
     validator => \&_environment,
-    env => !!1,
+    env => true,
     default => 'production',
   },
-  dist => { validator => STRING, env => !!1 },
-  server_name => { validator => STRING, env => !!1, default => \&_hostname },
+  dist => { validator => STRING, env => true },
+  server_name => { validator => STRING, env => true, default => \&_hostname },
 
   # SENTRY_DEBUG is the logger's, which takes contexts, too
   debug => { validator => FLAG },
-  auto_session_tracking => { validator => FLAG, default => !!1 },
-  send_in_tests => { validator => FLAG, env => !!1, env_parser => \&_env_flag },
+  auto_session_tracking => { validator => FLAG, default => true },
+  send_in_tests => {
+    validator => FLAG,
+    env => true,
+    env_parser => \&_env_flag,
+  },
 );
 
 _declare(
   'Errors',
-  sample_rate => { validator => RATE, env => !!1, default => 1 },
-  before_send => { validator => CODE, callback => !!1 },
+  sample_rate => { validator => RATE, env => true, default => 1 },
+  before_send => { validator => CODE, callback => true },
   ignore_errors => { validator => \&_patterns, default => sub { [] } },
-  attach_stacktrace => { validator => FLAG, default => !!0 },
-  include_source_context => { validator => FLAG, default => !!1 },
+  attach_stacktrace => { validator => FLAG, default => false },
+  include_source_context => { validator => FLAG, default => true },
   source_context_exclude => { validator => \&_patterns },
-  group_by_context_line => { validator => FLAG, default => !!1 },
-  include_local_variables => { validator => FLAG, default => !!1 },
+  group_by_context_line => { validator => FLAG, default => true },
+  include_local_variables => { validator => FLAG, default => true },
   project_root => { validator => STRING, default => sub { Cwd::getcwd() } },
   in_app_include => {
     validator => \&_strings,
@@ -98,17 +103,17 @@ _declare(
     validator => \&_strings,
     doc => 'in_app_include, in_app_exclude',
   },
-  before_breadcrumb => { validator => CODE, callback => !!1 },
+  before_breadcrumb => { validator => CODE, callback => true },
   max_breadcrumbs => {
     validator => NON_NEGATIVE_INTEGER,
-    env => !!1,
+    env => true,
     default => 100,
   },
   max_attachment_size => {
     validator => POSITIVE_INTEGER,
     default => _MAX_ATTACHMENT_SIZE,
   },
-  capture_failed_requests => { validator => FLAG, default => !!1 },
+  capture_failed_requests => { validator => FLAG, default => true },
 
   # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors
   failed_request_status_codes => {
@@ -120,16 +125,16 @@ _declare(
 
 _declare(
   'Tracing',
-  traces_sample_rate => { validator => RATE, env => !!1 },
-  traces_sampler => { validator => CODE, callback => !!1 },
-  before_send_span => { validator => CODE, callback => !!1 },
+  traces_sample_rate => { validator => RATE, env => true },
+  traces_sampler => { validator => CODE, callback => true },
+  before_send_span => { validator => CODE, callback => true },
   ignore_spans => { validator => \&_span_patterns, default => sub { [] } },
-  trace_health_checks => { validator => FLAG, default => !!0 },
+  trace_health_checks => { validator => FLAG, default => false },
   trace_ignore_status_codes => {
     validator => \&_status_codes,
     default => sub { [] },
   },
-  trace_options_requests => { validator => FLAG, default => !!0 },
+  trace_options_requests => { validator => FLAG, default => false },
   template_span_min_duration_ms => {
     validator => NON_NEGATIVE_NUMBER,
     default => 1,
@@ -139,7 +144,7 @@ _declare(
   # https://develop.sentry.dev/sdk/telemetry/traces/#dbquerysourcethresholdms
   enable_db_query_source => {
     validator => FLAG,
-    default => !!1,
+    default => true,
     doc => 'enable_db_query_source, db_query_source_threshold_ms',
   },
   db_query_source_threshold_ms => {
@@ -152,7 +157,7 @@ _declare(
   # the same threshold as for database queries
   enable_http_request_source => {
     validator => FLAG,
-    default => !!1,
+    default => true,
     doc => 'enable_http_request_source, http_request_source_threshold_ms',
   },
   http_request_source_threshold_ms => {
@@ -161,44 +166,44 @@ _declare(
     doc => 'enable_http_request_source, http_request_source_threshold_ms',
   },
   trace_propagation_targets => { validator => \&_patterns },
-  propagate_traceparent => { validator => FLAG, default => !!0 },
+  propagate_traceparent => { validator => FLAG, default => false },
   org_id => { validator => \&_org_id },
   strict_trace_continuation => { validator => FLAG },
-  trust_incoming_sampling => { validator => FLAG, default => !!1 },
+  trust_incoming_sampling => { validator => FLAG, default => true },
 
   # https://develop.sentry.dev/sdk/telemetry/traces/backpressure/#configuration
-  enable_backpressure_handling => { validator => FLAG, default => !!1 },
+  enable_backpressure_handling => { validator => FLAG, default => true },
 );
 
 _declare(
   'Logs and metrics',
   enable_logs => {
     validator => \&_logging_integrations,
-    with_options => !!1,
-    env => !!1,
+    with_options => true,
+    env => true,
     env_parser => \&_env_logging_integrations,
     default => sub { [] },
   },
-  before_send_log => { validator => CODE, callback => !!1 },
-  before_send_metric => { validator => CODE, callback => !!1 },
+  before_send_log => { validator => CODE, callback => true },
+  before_send_metric => { validator => CODE, callback => true },
   batch_flush_interval => {
     validator => \&_batch_flush_interval,
     default => 5,
-    transport => !!1,
+    transport => true,
   },
   context_tags => { validator => \&_strings, default => sub { [] } },
 );
 
 _declare('User feedback', before_send_feedback => {
   validator => CODE,
-  callback => !!1,
+  callback => true,
 });
 
 _declare(
   'Privacy',
   send_default_pii => {
     validator => FLAG,
-    env => !!1,
+    env => true,
     env_parser => \&_env_flag,
   },
   denylist => { validator => \&_patterns },
@@ -228,52 +233,52 @@ _declare(
 _declare(
   'Integrations',
   integrations => { validator => \&_integrations },
-  default_integrations => { validator => FLAG, default => !!1 },
+  default_integrations => { validator => FLAG, default => true },
   disabled_integrations => { validator => \&_integration_classes },
 );
 
 _declare(
   'Sending',
   transport => { validator => \&_transport },
-  background_sender => { validator => FLAG, transport => !!1 },
+  background_sender => { validator => FLAG, transport => true },
   http_timeout => {
     validator => POSITIVE_NUMBER,
     default => 2,
-    transport => !!1,
+    transport => true,
   },
   shutdown_timeout => {
     validator => NON_NEGATIVE_NUMBER,
     default => 2,
-    transport => !!1,
+    transport => true,
   },
   transport_queue_size => {
     validator => POSITIVE_INTEGER,
     default => 100,
-    transport => !!1,
+    transport => true,
   },
 
   # gzip's levels; 0 means no compression
   transport_compression_level => {
     validator => GZIP_LEVEL,
     default => 6,
-    transport => !!1,
+    transport => true,
   },
   send_client_reports => {
     validator => FLAG,
-    default => !!1,
-    transport => !!1,
+    default => true,
+    transport => true,
   },
   http_proxy => {
     validator => STRING,
-    transport => !!1,
+    transport => true,
     doc => 'http_proxy, https_proxy',
   },
   https_proxy => {
     validator => STRING,
-    transport => !!1,
+    transport => true,
     doc => 'http_proxy, https_proxy',
   },
-  ca_certs => { validator => \&_readable_file, transport => !!1 },
+  ca_certs => { validator => \&_readable_file, transport => true },
 );
 
 # The SDK's own: the sdk metadata init sets
@@ -501,7 +506,7 @@ sub transport_settings($self) {
 
 # hostname() dies if it finds no name, which must not break init
 sub _hostname() {
-  return eval { Sys::Hostname::hostname() };
+  return try_catch(sub { Sys::Hostname::hostname() }, sub ($) { undef });
 }
 
 # The logging integrations whose messages become Sentry logs (see
@@ -516,7 +521,7 @@ use constant LOGGING_INTEGRATIONS => qw(Log4perl MojoLog);
 sub _logging_integrations($value, $given = {}) {
   my @names = (LOGGING_INTEGRATIONS, _own_logging_integrations($given));
   my $valid = "a list of logging integrations (@{[ join ', ', @names ]})";
-  my %known = map { ($_ => 1) } @names;
+  my %known = map { ($_ => true) } @names;
   if (ref $value ne 'ARRAY') {
     my $flag = Sentry::Env::flag($value);
     return [] if defined $flag && !$flag;
@@ -580,9 +585,9 @@ sub _hash($value) {
 
 sub _has_cycle($value, $ancestors) {
   my $type = blessed $value ? '' : ref $value;
-  return !!0 if $type ne 'HASH' && $type ne 'ARRAY';
-  return !!1 if $ancestors->{refaddr $value};
-  my %path = ($ancestors->%*, refaddr $value => 1);
+  return false if $type ne 'HASH' && $type ne 'ARRAY';
+  return true if $ancestors->{refaddr $value};
+  my %path = ($ancestors->%*, refaddr $value => true);
   return !!any { _has_cycle($_, \%path) } $type eq 'HASH'
     ? values $value->%*
     : $value->@*;

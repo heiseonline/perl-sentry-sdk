@@ -23,7 +23,7 @@ sub origin($self) {
   'auto.template.mojo_template';
 }
 
-has fix_stacktrace => (default => 1);
+has fix_stacktrace => (default => true);
 
 # Of templates not named by the application
 use constant _DEFAULT_NAME => 'template';
@@ -95,7 +95,7 @@ sub install($self) {
     },
     after => \&_render_done,
     finally => \&_end_render,
-    scalar_in_void => 1,
+    scalar_in_void => true,
   });
 
   # What renders templates compiled before, e.g. those the renderer cached
@@ -113,7 +113,7 @@ sub install($self) {
     },
     after => \&_render_done,
     finally => \&_end_render,
-    scalar_in_void => 1,
+    scalar_in_void => true,
   });
 
   # Frames are named when stack traces are built: those of exceptions, and

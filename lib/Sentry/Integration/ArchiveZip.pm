@@ -1,7 +1,7 @@
 package Sentry::Integration::ArchiveZip;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation::Local qw(local_value);
+use Sentry::Internal::Reentrancy qw(enter);
 use Sentry::Internal::SpanStatus ();
 
 sub origin($self) {
@@ -32,7 +32,7 @@ use constant _ARCHIVE_METHODS => {
 # Methods call each other (writeToFileNamed writeToFileHandle, extractTree
 # extractToFileNamed per member): only the outermost gets a span
 ## no critic (Variables::ProhibitPackageVars)
-our $In_operation = 0;
+our $In_operation = false;
 ## use critic
 
 sub install($self) {
@@ -65,8 +65,7 @@ sub install($self) {
 sub _phases($operation) {
   return {
     before => sub ($integration, $context, @args) {
-      return if $In_operation;
-      my $nested = local_value(\$In_operation, 1);
+      my $nested = enter(\$In_operation) // return;
       my $instrumentation = $integration->instrumentation($context);
       my ($op, $file) = $operation->(@args);
       my $name = $instrumentation->scrubber->file_name($file);
@@ -94,7 +93,7 @@ sub _phases($operation) {
     finally => sub ($integration, $context, $state, $outcome) {
       $state->{instrumentation}->end_span($state->{span}, $outcome);
     },
-    scalar_in_void => 1,
+    scalar_in_void => true,
   };
 }
 

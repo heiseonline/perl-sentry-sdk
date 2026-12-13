@@ -75,8 +75,8 @@ sub span_data($class, @fields) {
 # is the parameterized query, which is never scrubbed:
 # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk
 sub query_text($self, $parameterized, $query) {
-  return ($parameterized, !!1) if !$self->context->options->send_default_pii;
-  return (ref $query eq 'CODE' ? $query->() : $query, !!0);
+  return ($parameterized, true) if !$self->context->options->send_default_pii;
+  return (ref $query eq 'CODE' ? $query->() : $query, false);
 }
 
 # https://conventions.sentry.dev/attributes/db/#db-query-parameter-key:
