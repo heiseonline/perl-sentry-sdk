@@ -283,6 +283,38 @@ describe 'Data an integration collects' => sub {
   };
 };
 
+# Normalized when an integration records them and again when the span is
+# sent: what the first cut must stay as it was
+describe 'Attributes of spans cut to normalize_max_breadth' => sub {
+  before each => sub {
+    Sentry::SDK->init({
+      dsn                   => 'https://key@example.com/1',
+      default_integrations  => 0,
+      traces_sample_rate    => 1,
+      normalize_max_breadth => 2,
+    });
+    Sentry::Test->start;
+  };
+
+  after each => sub { Sentry::Test->stop };
+
+  it 'keep the first keys' => sub {
+    my $instrumentation = Sentry::Instrumentation->new(origin => 'auto.test');
+    my $root            = start_root_span();
+    $instrumentation->in_span(
+      { op => 'remote' },
+      sub ($span) {
+        $instrumentation->set_attributes($span,
+          { headers => { a => 1, b => 2, c => 3 } });
+      }
+    );
+    $root->end;
+
+    is_deeply attributes_of(sent_spans()->[0]),
+      { headers => '{"...":"[MaxProperties ~]","a":1,"b":2}' };
+  };
+};
+
 # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk:
 # the SDK must not scrub a parameterized form
 describe 'Parameterized forms an integration collects' => sub {

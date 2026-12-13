@@ -34,7 +34,27 @@ use constant false => $False;
 use constant _MAX_DEPTH => 500;
 
 sub encode_json ($data) {
-  return $Codec->encode(_jsonable($data, _MAX_DEPTH, {}));
+  my $jsonable = _jsonable($data, _MAX_DEPTH, {});
+
+  # A failure is the SDK's own, for no handler of the application
+  local ($@, $SIG{__DIE__});    ## no critic (Variables::RequireInitializationForLocalVars)
+  my $json;
+  return $json if eval { $json = $Codec->encode($jsonable); 1 };
+  return $Codec->encode(_globs_as_strings($jsonable));
+}
+
+# Globs (*STDERR, e.g. of a PSGI environment) pass _jsonable as the ASCII
+# text they stringify to, which Cpanel::JSON::XS refuses. Looking for them
+# in every value would slow down every payload: only a failed encoding
+# does.
+sub _globs_as_strings ($value) {
+  no warnings 'recursion';      ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  my $type = ref $value;
+  return ref \$value eq 'GLOB' ? "$value" : $value  if !$type;
+  return [map { _globs_as_strings($_) } $value->@*] if $type eq 'ARRAY';
+  return { map { ($_ => _globs_as_strings($value->{$_})) } keys $value->%* }
+    if $type eq 'HASH';
+  return $value;
 }
 
 # Text that needs no look at its characters
@@ -207,7 +227,7 @@ Internal. Encodes to and decodes from UTF-8 bytes with L<Cpanel::JSON::XS>
 3.0201 or newer if it is installed, else with the core module L<JSON::PP>.
 Keys are sorted. Like L<Mojo::JSON>, encoding never fails on data: objects
 become their C<TO_JSON> data or their string, references to scalars
-booleans, other references, infinity and NaN strings, and cycles and data
+booleans, other references, globs, infinity and NaN strings, and cycles and data
 nested deeper than 500 levels C<null>.
 Strings without Perl's UTF-8 flag (bytes, e.g. from CGI parameters, DBI or
 die messages of code without C<use utf8>) are taken as UTF-8 if they are

@@ -22,8 +22,9 @@ use constant _MAX_LOGGED_HEADER => 100;
 # Without a cap, a broken proxy's header would silence the SDK for good.
 use constant _MAX_RETRY_AFTER => 3600;
 
-# Sentry may send fractions of a second
-use constant _SECONDS => qr/\A\d+(?:\.\d+)?\z/;
+# Sentry may send fractions of a second. ASCII digits: \d also matches
+# those of other scripts, which are no numbers to perl.
+use constant _SECONDS => qr/\A[0-9]+(?:\.[0-9]+)?\z/;
 
 use constant _MONTH_INDEX => do {
   my @months = qw(jan feb mar apr may jun jul aug sep oct nov dec);
@@ -99,8 +100,8 @@ sub _retry_after ($value) {
 # "Sun, 06 Nov 1994 08:49:37 GMT"
 sub _http_date ($value) {
   my ($day, $month, $year, $hour, $minute, $second)
-    = $value =~ /\A\s*\w{3},\s+(\d\d)\s+(\w{3})\s+(\d{4})\s+
-      (\d\d):(\d\d):(\d\d)\s+GMT\s*\z/x
+    = $value =~ /\A\s*\w{3},\s+([0-9]{2})\s+(\w{3})\s+([0-9]{4})\s+
+      ([0-9]{2}):([0-9]{2}):([0-9]{2})\s+GMT\s*\z/x
     or return undef;
   my $index = _MONTH_INDEX->{ lc $month } // return undef;
 

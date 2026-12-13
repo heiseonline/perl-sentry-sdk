@@ -44,12 +44,13 @@ has _budget_left =>
 use constant MAX_EVENT_NODES => 100_000;
 
 # What replaces a reference to an ancestor, lists and hashes left out, and
-# what ends those cut to max_breadth
+# what ends those cut to max_breadth (under its key in hashes)
 use constant {
   CIRCULAR       => '[Circular ~]',
   LEFT_OUT_ARRAY => '[Array]',
   LEFT_OUT_HASH  => '[Object]',
   CUT            => '[MaxProperties ~]',
+  CUT_KEY        => '...',
 };
 
 # For the parts of one event
@@ -145,18 +146,37 @@ sub _object ($context, $object, $depth, $is_bounded) {
 
   my ($data, $failed)
     = try_catch(sub { (scalar $object->TO_JSON, 0) }, sub ($) { (undef, 1) });
-  return $failed ? _string($object) : _normalize($context, $data, $depth);
+  return $failed
+    ? truncate(_string($object), $context->{max_value_length})
+    : _normalize($context, $data, $depth);
 }
 
 sub _hash ($context, $hash, $depth, $is_bounded) {
   return LEFT_OUT_HASH
     if $depth <= 0 || is_iterated($hash) || ($is_bounded && tied $hash->%*);
 
-  my ($keys, $more) = first_keys($hash, $context->{max_breadth}, $is_bounded);
+  # A hash cut before (span attributes are normalized when set and when
+  # sent): its marker key, which sorts before most keys, must not take a
+  # key's place
+  my $max     = $context->{max_breadth};
+  my $was_cut = _was_cut($hash);
+  my ($keys, $more) = first_keys($hash, $max + $was_cut, $is_bounded);
+  if ($was_cut) {
+    my @keys = grep { $_ ne CUT_KEY } $keys->@*;
+    ($keys, $more) = ([@keys > $max ? @keys[0 .. $max - 1] : @keys], !!1);
+  }
   my %normalized
     = map { ($_ => _normalize($context, $hash->{$_}, $depth - 1)) } $keys->@*;
-  $normalized{'...'} = CUT if $more;
+  $normalized{ +CUT_KEY } = CUT if $more;
   return \%normalized;
+}
+
+# Without reading a key the hash lacks: restricted hashes (Hash::Util,
+# fields) die on it
+sub _was_cut ($hash) {
+  return !!0 if !exists $hash->{ +CUT_KEY };
+  my $marker = $hash->{ +CUT_KEY };
+  return defined $marker && !ref $marker && $marker eq CUT;
 }
 
 sub _array ($context, $array, $depth, $is_bounded) {

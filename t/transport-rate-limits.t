@@ -92,6 +92,15 @@ describe 'Sentry::Internal::Transport::RateLimits' => sub {
     is_deeply until_of($limits, qw(error transaction)), [10, 0];
   };
 
+  # Perl's \d matches digits of other scripts, which are no number
+  it 'reads seconds of ASCII digits only' => sub {
+    my $limits = limits_after(200,
+      'X-Sentry-Rate-Limits' =>
+        "\x{661}\x{662}:error:org, 10:transaction:org");
+
+    is_deeply until_of($limits, qw(error transaction)), [0, 10];
+  };
+
   # Linear time: t/linear-work.t
   it 'reads entries with long runs of spaces' => sub {
     is_deeply until_of(

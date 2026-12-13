@@ -39,6 +39,7 @@ my $payload = {
   object    => bless({}, 'My::Id'),
   objects   => [bless({}, 'My::Named'), bless([], 'My::Failing'), version->declare('1.2.3')],
   cycle     => $cycle,
+  glob      => *STDERR,
   undefined => undef,
   nested    => { b => [{}], a => {} },
 };
@@ -61,7 +62,7 @@ PERL
 subtest 'encoding does not depend on Cpanel::JSON::XS' => sub {
   my $expected
     = '{"booleans":[true,false,true,false,true,false],"cycle":[null],'
-    . '"infinite":["Inf","-Inf"],'
+    . '"glob":"*main::STDERR","infinite":["Inf","-Inf"],'
     . qq{"invalid":{"\xef\xbf\xbd":["a\xef\xbf\xbdb","\xef\xbf\xbd","\xef\xbf\xbd"]},}
     . '"nested":{"a":{},"b":[{}]},'
     . '"numbers":[1,-2,0.5,1700000000.12346,42],"object":"abc",'

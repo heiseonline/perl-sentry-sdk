@@ -17,10 +17,13 @@ sub truncate ($string, $max = 0) {
 
   return $string if length $string <= $max;
 
-  # UTF-8 bytes (see Sentry::Internal::JSON) are cut between characters
+  # UTF-8 bytes (see Sentry::Internal::JSON) are cut between characters.
+  # Other bytes are Latin-1, and stay so as characters: a cut may leave
+  # bytes that are valid UTF-8.
   if (!utf8::is_utf8($string) && $string =~ /[\x80-\xff]/) {
     my $decoded = $string;
-    $string = $decoded if utf8::decode($decoded);
+    if (utf8::decode($decoded)) { $string = $decoded }
+    else                        { utf8::upgrade($string) }
     return $string if length $string <= $max;
   }
 

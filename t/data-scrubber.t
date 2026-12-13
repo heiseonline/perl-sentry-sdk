@@ -49,6 +49,7 @@ describe 'Sentry::DataScrubber' => sub {
         cookie_header raw_cookie cookie_jar cookie_key set_cookie
         cookie_header_value cookie_data cookie_raw cookie_content cookie_hash
         cookies_raw cookie2 cookie_1 sessioncookie cookiejar accept_cookies
+        pass2 pwd1 PIN2 otp1 session2 xHubSignature256
       );
       my @not_sensitive = qw(
         author authority session_count signature_version X-Amz-SignedHeaders

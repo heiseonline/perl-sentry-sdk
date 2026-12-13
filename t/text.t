@@ -27,6 +27,13 @@ it 'truncate() counts the characters of UTF-8 bytes' => sub {
     ["\x{e4}\x{f6}...", "\xe4\xf6..."];
 };
 
+# Cut off, the invalid part would no longer tell Latin-1 from UTF-8
+it 'truncate() keeps Latin-1 bytes Latin-1' => sub {
+  my $cut = truncate("\xc3\xa4\xc3\xb6\xff\xff\xff\xff", 5);
+
+  is encode_json([$cut]), qq{["\xc3\x83\xc2\xa4..."]};
+};
+
 it 'truncate() keeps numbers' => sub {
   my @numbers = (1234567890, 0.123456789);
   is encode_json([map { truncate($_, 5) } @numbers]),
