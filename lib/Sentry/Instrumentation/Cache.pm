@@ -1,13 +1,25 @@
 package Sentry::Instrumentation::Cache;
 use Sentry::Internal::Base;
 
+use Carp                           qw(croak);
 use Exporter                       qw(import);
 use List::Util                     qw(any);
 use POSIX                          qw(ceil);
 use Sentry::Internal::Clock        ();
+use Sentry::Internal::JSON         qw(false true);
 use Sentry::Internal::Parameterize qw(parameterize_key);
 
-our @EXPORT_OK = qw(byte_size cache_span_context host_and_port ttl);
+our @EXPORT_OK = qw(
+  byte_size cache_outcome cache_span_context host_and_port network_peer ttl
+);
+
+# The attributes of cache_outcome, and whether they are booleans
+my %OUTCOME = (
+  hit       => ['cache.hit',       !!1],
+  write     => ['cache.write',     !!1],
+  item_size => ['cache.item_size', !!0],
+  ttl       => ['cache.ttl',       !!0],
+);
 
 # Spans of cache operations as Sentry's Caches insight reads them, see
 # https://develop.sentry.dev/sdk/telemetry/traces/modules/caches/. Ids in
@@ -19,6 +31,21 @@ sub cache_span_context ($scrubber, $op, $keys, %data) {
     description => join(', ', map { parameterize_key($_) } $keys->@*),
     data        => { (@keys ? ('cache.key' => \@keys) : ()), %data },
   };
+}
+
+# What a cache operation did, as attributes; undef stands for unknown and
+# is left out
+sub cache_outcome (%outcome) {
+  my @unknown = sort grep { !$OUTCOME{$_} } keys %outcome;
+  croak "Unknown cache outcome: @unknown" if @unknown;
+  return
+    map { _attribute($OUTCOME{$_}->@*, $outcome{$_}) }
+    sort grep { defined $outcome{$_} } keys %outcome;
+}
+
+sub _attribute ($name, $is_boolean, $value) {
+  return ($name => $value) if !$is_boolean;
+  return ($name => $value ? true : false);
 }
 
 # The size of the values as stored, in bytes. Unknown (undef) if one is a
@@ -55,6 +82,13 @@ sub host_and_port ($server) {
   return ($host, 0+ $port);
 }
 
+# The cache server as network peer, nothing if its address is no host and
+# port (see host_and_port)
+sub network_peer ($server) {
+  my ($host, $port) = host_and_port($server) or return ();
+  return ('network.peer.address' => $host, 'network.peer.port' => $port);
+}
+
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
@@ -80,13 +114,24 @@ L<Sentry::Instrumentation/"STABILITY">.
   my $span_context = cache_span_context(
     $instrumentation->scrubber,
     'cache.get', ['user:1', 'user:2'],
-    'network.peer.address' => 'cache.example.com'
+    network_peer('cache.example.com:11211')
   );
 
 The span context of a cache operation: the keys as C<cache.key>,
 scrubbed by the scrubber given (see L<Sentry::DataScrubber/"key">) and,
 with ids and tokens always replaced by C<*>, as description; plus the given
 data.
+
+=head2 cache_outcome
+
+  $instrumentation->set_attributes($span,
+    { cache_outcome(hit => !!@values, item_size => byte_size(@values)) });
+
+What the operation did, as the attributes of the
+L<Caches module|https://develop.sentry.dev/sdk/telemetry/traces/modules/caches/>:
+C<hit> (C<cache.hit>) and C<write> (C<cache.write>) as booleans,
+C<item_size> (C<cache.item_size>) and C<ttl> (C<cache.ttl>) as given.
+What is C<undef> is unknown and left out; other names die.
 
 =head2 byte_size
 
@@ -107,5 +152,12 @@ rounded up, 0 if it is past.
   my ($host, $port) = host_and_port('cache.example.com:11211');
 
 The host and port of a server address, nothing for other addresses.
+
+=head2 network_peer
+
+  my %data = network_peer('cache.example.com:11211');
+
+C<network.peer.address> and C<network.peer.port> of a server address,
+nothing for other addresses (e.g. a Unix socket).
 
 =cut

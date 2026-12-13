@@ -179,6 +179,10 @@ Revision history for Sentry-SDK
     - An integration whose setup dies is turned off with a warning; init
       and the other integrations go on. init died before.
 
+    - Sentry::Instrumentation::Cache gives cache integrations
+      cache_outcome and network_peer for the attributes Sentry's Caches
+      module reads.
+
     - Sentry::SDK::Version holds the version of the SDK without loading
       it, for tools.
 

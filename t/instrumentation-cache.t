@@ -4,7 +4,8 @@ use Local::Spec;
 
 use Sentry::DataScrubber;
 use Sentry::Instrumentation::Cache
-  qw(byte_size cache_span_context host_and_port ttl);
+  qw(byte_size cache_outcome cache_span_context host_and_port network_peer ttl);
+use Sentry::Internal::JSON qw(false true);
 use Sentry::Test::Clock;
 
 my $scrubber = Sentry::DataScrubber->new;
@@ -82,6 +83,44 @@ describe 'Sentry::Instrumentation::Cache' => sub {
       [host_and_port(['cache.example.com:11211', 2])],
       ],
       [['cache.example.com', 11211], ['::1', 6379], [], [], [], []];
+  };
+
+  it 'names the server of network addresses only as network peer' => sub {
+    is_deeply [
+      { network_peer('cache.example.com:11211') },
+      { network_peer('[::1]:6379') },
+      { network_peer('/var/run/redis.sock') },
+      { network_peer(undef) },
+      ],
+      [
+        {
+          'network.peer.address' => 'cache.example.com',
+          'network.peer.port'    => 11211
+        },
+        { 'network.peer.address' => '::1', 'network.peer.port' => 6379 },
+        {},
+        {}
+      ];
+  };
+
+  it 'names the outcome of operations, leaving out what is unknown' => sub {
+    is_deeply [
+      { cache_outcome(hit   => !!1, item_size => 3) },
+      { cache_outcome(hit   => !!0, item_size => undef) },
+      { cache_outcome(write => 1,   item_size => 0, ttl => 60) },
+      { cache_outcome(write => undef) },
+      ],
+      [
+        { 'cache.hit'   => true, 'cache.item_size' => 3 },
+        { 'cache.hit'   => false },
+        { 'cache.write' => true, 'cache.item_size' => 0, 'cache.ttl' => 60 },
+        {},
+      ];
+  };
+
+  it 'dies on outcomes it does not know' => sub {
+    is_deeply [eval { cache_outcome(hits => 1) } // $@ =~ s/ at .*//sr],
+      ["Unknown cache outcome: hits"];
   };
 };
 
