@@ -31,7 +31,7 @@ my $infinity = 9**9**9;
 my $cycle = [];
 push @$cycle, $cycle;
 my $payload = {
-  booleans  => [Sentry::Internal::JSON::true(), Sentry::Internal::JSON::false(), \1, \0, \'yes', \''],
+  booleans  => [Sentry::Internal::JSON::json_true(), Sentry::Internal::JSON::json_false(), \1, \0, \'yes', \''],
   numbers   => [1, -2, 0.5, 1700000000.123456, $used_as_number],
   infinite  => [$infinity, -$infinity],
   strings   => ['42', "caf\x{e9}", "\x{1F600}", "a\n\"b\"/", $numeric_string],
