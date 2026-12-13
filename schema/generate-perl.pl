@@ -134,10 +134,16 @@ use constant ENVELOPE_HEADERS => $envelope_perl;
 1;
 PERL
 
-# As perlier --check expects the module
-my $result = Perlier->for_file(MODULE)->format_source($code, MODULE);
+# As perlier --check expects the module. Verifying compiles it, and it uses
+# the SDK's lib/, which the command line always searches.
+my $result = Perlier->for_file(MODULE, inc => [
+  "$FindBin::RealBin/../lib",
+])->format_source($code, MODULE);
 die 'perlier refused ' . MODULE . ': ' . $result->reason . "\n"
   if $result->is_refused;
+if (my @kept = $result->kept) {
+  die map { "perlier left lines $_->[1]-$_->[2] as written: $_->[0]\n" } @kept;
+}
 my $formatted = $result->output;
 
 if (grep { $_ eq '--check' } @ARGV) {

@@ -4,6 +4,10 @@
 # Into local/, as CI does: the pins must not downgrade the tools of other
 # projects.
 set -e
+# perlier reads .perlierignore from the working directory, and
+# PERLIER_PRINT_WIDTH would override the width of .editorconfig
+cd "$(dirname "$0")"
+unset PERLIER_PRINT_WIDTH
 
 cpanm -nq -L local --installdeps --with-develop .
 PERL5LIB=local/lib/perl5 local/bin/perlier --write .

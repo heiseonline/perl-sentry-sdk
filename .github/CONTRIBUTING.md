@@ -7,10 +7,15 @@ The code is formatted with [`perlier`](https://metacpan.org/dist/Perlier)
 `perlier --check .`. Format before committing:
 
 ```sh
-perlier --write .
+./format-all
 ```
 
-`./format-all` installs the pinned version into `local/` and runs it.
+It installs the pinned version into `local/` and runs `perlier --write .`
+from the repository's root. Running perlier yourself, use version 1.2.0,
+start it in the root (it reads `.perlierignore` from the working
+directory) and leave `PERLIER_PRINT_WIDTH` unset (it overrides the width of
+`.editorconfig`).
+
 Commits that only reformat are listed in `.git-blame-ignore-revs`; to have
 `git blame` skip them:
 
