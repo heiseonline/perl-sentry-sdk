@@ -53,9 +53,10 @@ sub merged ($class, @scopes) {
     $data{$_} //= $scope->$_ for qw(request session);
   }
 
-  # Logs take it by the thousand: none if there is nothing
+  # Logs take it by the thousand: none if there is nothing. Blessed, not
+  # checked by new: every event of a request merges one.
   return undef if !defined $data{request} && !defined $data{session};
-  return $class->new(%data);
+  return bless { is_started => !!0, %data }, $class;
 }
 
 1;

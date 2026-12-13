@@ -37,11 +37,13 @@ sub propagation_context ($self) {
     // Sentry::Internal::Tracing::PropagationContext->new;
 }
 
+# Blessed, not checked by new: every request continuing a trace sets one
 sub with_propagation_context ($self, $context) {
-  return ref($self)->new(
+  return bless {
     _context => $context,
     defined $self->{owner} ? (owner => Sentry::Internal::Process->id) : (),
-  );
+    },
+    ref $self;
 }
 
 # Without the trace, but the owner: the next one read is new
