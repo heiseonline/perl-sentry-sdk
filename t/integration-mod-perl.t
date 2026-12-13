@@ -11,8 +11,9 @@ use Apache2::ServerRec;
 use Apache2::ServerUtil;
 use APR::Table;
 use CGI;
+use Errno          ();
 use Local::Capture qw(capture stderr_of);
-use Local::Mock    qw(stub);
+use Local::Mock    qw(stub wrap);
 use Local::ModPerl qw(serve);
 use Sentry::Internal::Runtime;
 use Sentry::SDK;
@@ -203,6 +204,31 @@ describe 'Sentry::Integration::ModPerl' => sub {
     }
 
     is_deeply \@sent_by_then, [['request 1'], ['request 1', 'request 2']];
+  };
+
+  # httpd and the cleanups after the SDK's see what the cleanups before
+  # left, not what sending left
+  it 'leaves $! and $? alone when it sends as the request ends' => sub {
+    wrap(
+      'Sentry::Transport::Memory',
+      'send_envelope',
+      sub ($send, @args) {
+        $send->(@args);
+        ($!, $?) = (Errno::EAGAIN(), 512);
+      }
+    );
+    serve(
+      request(),
+      sub ($r) {
+        Sentry::SDK->logger->info('sent as the request ends');
+        $r->pool->cleanup_register(
+          sub ($) { ($!, $?) = (Errno::ENOENT(), 256) });
+      }
+    );
+    my @after = (0+ $!, $?);
+
+    is_deeply [\@after, [map { $_->{body} } $transport->logs->@*]],
+      [[Errno::ENOENT(), 256], ['sent as the request ends']];
   };
 
   it 'gives traces_sampler the request' => sub {

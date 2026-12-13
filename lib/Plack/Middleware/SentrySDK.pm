@@ -12,7 +12,7 @@ use Sentry::Scope::Context                         ();
 use Sentry::SDK                                    ();
 use Sentry::Internal::Stacktrace                   ();
 use Sentry::Internal::Unhandled                    ();
-use Sentry::Instrumentation                        qw(guarded);
+use Sentry::Instrumentation                        qw(guarded guarded_callback);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
 use Sentry::Internal::TransactionSource            ();
@@ -120,7 +120,7 @@ sub _responded ($env, $request, $res) {
     $res->[2] = Sentry::Internal::Plack::Body->new(
       body     => $res->[2],
       on_close => sub {
-        guarded(sub { $request->release });
+        guarded_callback(sub { $request->release });
       },
     );
     return;
@@ -128,7 +128,7 @@ sub _responded ($env, $request, $res) {
 
   # A writer: release when the application closes it
   return sub ($chunk) {
-    guarded(sub { $request->release }) if !defined $chunk;
+    guarded_callback(sub { $request->release }) if !defined $chunk;
     return $chunk;
   };
 }
@@ -154,7 +154,7 @@ sub _set_content_length ($env, $res) {
 sub _release_after_response ($env, $request) {
   return undef if !$env->{'psgix.cleanup'};
   push $env->{'psgix.cleanup.handlers'}->@*, sub (@) {
-    guarded(sub { $request->release });
+    guarded_callback(sub { $request->release });
   };
   return 1;
 }

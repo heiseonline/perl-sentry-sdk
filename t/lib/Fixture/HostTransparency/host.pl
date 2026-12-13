@@ -23,6 +23,12 @@
 #   sender       $!, $? and $@ after the calls of a FastCGI worker, whose
 #                events go to its sender process, which a second init
 #                with the same options takes over
+#   plack-close, plack-cleanup  $! and $? of a PSGI server after it closed
+#                the body, or ran the cleanup handlers, of a request the
+#                middleware sends the events of then
+#   callback-release  the same after guarded_callback releases a request,
+#                as integrations do in a cleanup of the server (mod_perl's
+#                in t/integration-mod-perl.t)
 use strict;
 use warnings;
 use DBI;
@@ -56,7 +62,7 @@ if ($with_sdk) {
   ($!, $@) = (2, "earlier\n");    # e.g. a failed open, before init
   %options = (
     release => 'my-app@1',
-    $scenario =~ /\A(?:end-sees|monitor|span-block|sender)/
+    $scenario =~ /\A(?:end-sees|monitor|span-block|sender|plack|callback)/
     ? (
       dsn                => "http://key\@127.0.0.1:$port/1",
       shutdown_timeout   => 1,
@@ -119,6 +125,59 @@ if ($scenario eq 'sender') {
     $seen{$name} = [0+ $!, $?, $@];
   }
   print $json->encode(\%seen);
+  exit;
+}
+
+# The server sets them and looks again after its step
+if (my ($step) = $scenario =~ /\Aplack-(close|cleanup)\z/) {
+  require Plack::Middleware::SentrySDK if $with_sdk;
+  my $app = sub {
+    Sentry::SDK->capture_message('in the request') if $with_sdk;
+    return [200, [], ['ok']];
+  };
+  $app = Plack::Middleware::SentrySDK->wrap($app) if $with_sdk;
+  my $env = {
+    REQUEST_METHOD    => 'GET',
+    PATH_INFO         => '/',
+    SERVER_NAME       => 'localhost',
+    SERVER_PORT       => 80,
+    'psgi.url_scheme' => 'http',
+    $step eq 'cleanup'
+    ? ('psgix.cleanup' => 1, 'psgix.cleanup.handlers' => [])
+    : (),
+  };
+  my $body = $app->($env)->[2];
+  ($!, $?) = (5, 256);
+  if ($step eq 'close') {
+    $body->close if ref $body ne 'ARRAY';
+  } else {
+    $_->($env) for $env->{'psgix.cleanup.handlers'}->@*;
+  }
+  print $json->encode({ seen => [0+ $!, $?] });
+  exit;
+}
+
+if ($scenario eq 'callback-release') {
+  my $release = sub { };
+  if ($with_sdk) {
+    require Sentry::Instrumentation;
+    require Sentry::Instrumentation::Web::Request;
+    require Sentry::Internal::Runtime;
+    Sentry::Internal::Runtime->serves_requests('mod_perl');
+    my $request;
+    Sentry::Instrumentation::Web::Request->in_scopes(sub {
+      $request = Sentry::Instrumentation::Web::Request->begin(name => 'GET /');
+      Sentry::SDK->capture_message('in the request');
+      $request->finish(200);
+    });
+    $release
+      = sub {
+      Sentry::Instrumentation::guarded_callback(sub { $request->release });
+      };
+  }
+  ($!, $?) = (5, 256);
+  $release->();
+  print $json->encode({ seen => [0+ $!, $?] });
   exit;
 }
 

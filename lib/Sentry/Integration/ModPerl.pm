@@ -11,7 +11,7 @@ use Sentry::Internal::ReportedExceptions   ();
 use Sentry::Internal::Unhandled            ();
 use Sentry::Internal::Stacktrace::Registry ();
 use Sentry::Internal::Try                  qw(try_catch);
-use Sentry::Instrumentation                qw(guarded);
+use Sentry::Instrumentation                qw(guarded guarded_callback);
 use Sentry::Instrumentation::Web::Request  qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::ModPerl ();
 use Sentry::Internal::TransactionSource                ();
@@ -207,8 +207,13 @@ sub _start ($r) {
   return;
 }
 
+# Apache and the cleanups after this one see $! and $? as without it
 sub _cleanup ($args) {
-  my ($r, $state) = $args->@*;
+  guarded_callback(sub { _end_request($args->@*) });
+  return;
+}
+
+sub _end_request ($r, $state) {
   my $request = $state->{request};
 
   guarded(sub { _finish($r, $request) }) if $request;

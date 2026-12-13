@@ -6,7 +6,7 @@ use Errno                        ();
 use File::Spec                   ();
 use Fixture::Instrumentation     ();
 use Fixture::AtGlobalDestruction qw(output_at_global_destruction);
-use Local::Capture               qw(debug_log_of);
+use Local::Capture               qw(debug_log_of stderr_of);
 use Local::Recorded              qw(attributes_of sent_spans start_root_span);
 use Local::Scopes                qw(fresh_scopes);
 use Sentry::Client               ();
@@ -65,6 +65,38 @@ describe 'guarded() in global destruction' => sub {
   it 'runs nothing' => sub {
     is output_at_global_destruction(
       q{Sentry::Instrumentation::guarded(sub { print "ran\n" })}), '';
+  };
+};
+
+describe 'guarded_callback()' => sub {
+  # E.g. a server checking $! after it closed the body, which sends
+  it "leaves \$!, \$? and \$@ to its caller, as the code saw them" => sub {
+    ($!, $?, $@) = (Errno::ENOENT(), 256, "around\n");
+    my @seen;
+    my $result = Sentry::Instrumentation::guarded_callback(sub {
+      @seen = (0+ $!, $?, $@);
+      ($!, $?, $@) = (Errno::EAGAIN(), 512, "inside\n");
+      return 'done';
+    });
+
+    is_deeply [$result, \@seen, [0+ $!, $?, $@]],
+      [
+        'done',
+        [Errno::ENOENT(), 256, "around\n"],
+        [Errno::ENOENT(), 256, "around\n"]
+      ];
+  };
+
+  it 'leaves them also when the code dies' => sub {
+    my @after;
+    stderr_of {
+      ($!, $?) = (Errno::ENOENT(), 256);
+      Sentry::Instrumentation::guarded_callback(
+        sub { ($!, $?) = (1, 1); die "x\n" });
+      @after = (0+ $!, $?);
+    };
+
+    is_deeply \@after, [Errno::ENOENT(), 256];
   };
 };
 
