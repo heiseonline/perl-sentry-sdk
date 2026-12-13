@@ -12,7 +12,7 @@ use Sentry::Internal::Stacktrace ();
 # Copied per event, as event processors and before_send may change it.
 my ($Modules, $Unversioned, $Loaded) = ({}, [], -1);
 
-sub setup_once($self) {
+sub install($self) {
   $self->activate;
   return;
 }
@@ -90,7 +90,7 @@ C<< disabled_integrations => ['Sentry::Integration::Modules'] >>.
 
 =head1 METHODS
 
-=head2 setup_once, process_event
+=head2 install, process_event
 
 See L<Sentry::Integration::Base>.
 

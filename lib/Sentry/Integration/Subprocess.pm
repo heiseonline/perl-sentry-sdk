@@ -96,19 +96,17 @@ sub _override_readpipe() {
   return;
 }
 
-# Installed once, when loaded: installed again, it would call an override
-# the application installed later, which may call this one
-sub setup_once($self) {
+# The override of readpipe stays the one installed when loaded: installed
+# again, it would call an override the application installed later, which
+# may call this one
+sub install($self) {
   $Recording = Sentry::Internal::Phases->new(
     __PACKAGE__,
     __PACKAGE__ . ' readpipe',
     _phases(sub ($command, @) { (_ORIGIN_READPIPE, [$command], \&_status) }),
   );
   $self->activate;
-  return $self->SUPER::setup_once;
-}
 
-sub install($self) {
   # open2 and open3 both start the process here, whenever the application
   # imported them. open3 assigns the handles it creates to its arguments,
   # the caller's variables: they go as given.
@@ -476,10 +474,6 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
-
-=head2 setup_once
-
-See L<Sentry::Integration::Base/"setup_once">.
 
 =head1 FUNCTIONS
 

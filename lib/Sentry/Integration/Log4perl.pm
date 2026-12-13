@@ -43,7 +43,7 @@ use constant _TRACING_CALLS => {
   logconfess => [FATAL => 'Log::Log4perl::Logger::confess'], # imported from Carp
 };
 
-sub setup_once($self) {
+sub install($self) {
   my $class = ref $self;
   my $appender = bless {
     on_log => \&_on_log,
@@ -285,9 +285,9 @@ See L<Sentry::Integration::Logging/"ATTRIBUTES">.
 
 The C<sentry.origin> of its Sentry logs, C<auto.log.log4perl>.
 
-=head2 setup_once
+=head2 install
 
-See L<Sentry::Integration::Base/"setup_once">.
+See L<Sentry::Integration::Base/"install">.
 
 =head2 compatibility
 

@@ -24,7 +24,7 @@ sub origin($self) {
   'manual';
 }
 
-sub setup_once($self) {
+sub install($self) {
   return;
 }
 
@@ -182,7 +182,7 @@ The function specs of the option.
 
 Wraps the functions not wrapped yet, for every client.
 
-=head2 setup_once, origin
+=head2 install, origin
 
 See L<Sentry::Integration::Base>.
 

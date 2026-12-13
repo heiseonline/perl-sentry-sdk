@@ -79,7 +79,7 @@ Sentry::Internal::Process->register_test_reset(
 # what precedes it, see register_rethrowing_sub
 my %Rethrowing_prefixes;
 
-sub setup_once($self) {
+sub install($self) {
   my $current = $SIG{__DIE__};
   $Replaced = $current if !(ref $current && $Ours{$current});
   $Handler = _handler_before($current);

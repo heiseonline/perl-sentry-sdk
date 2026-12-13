@@ -55,7 +55,7 @@ sub origin($self) {
 # is enough. A phase handler on the server starts the request as early as
 # possible, a cleanup of the request's pool ends it after the response has
 # been sent.
-sub setup_once($self) {
+sub install($self) {
   return if !Sentry::Internal::Runtime->is_mod_perl2;
 
   my $check = _load_api();
