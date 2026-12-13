@@ -3,16 +3,16 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use Carp                                   ();
-use List::Util                             qw(any);
-use Scalar::Util                           qw(blessed);
-use Sentry::Internal::CallContext          ();
-use Sentry::Internal::Exception            ();
-use Sentry::Internal::Logger               qw(logger);
-use Sentry::Scope                          ();
-use Sentry::Severity                       ();
-use Sentry::Internal::Severity             ();
-use Sentry::Internal::ReportedExceptions   ();
+use Carp ();
+use List::Util qw(any);
+use Scalar::Util qw(blessed);
+use Sentry::Internal::CallContext ();
+use Sentry::Internal::Exception ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Scope ();
+use Sentry::Severity ();
+use Sentry::Internal::Severity ();
+use Sentry::Internal::ReportedExceptions ();
 use Sentry::Internal::Stacktrace::Registry ();
 
 has level => (default => Sentry::Severity::INFO);
@@ -30,22 +30,22 @@ my %Ignored;
 
 # Set while a message is recorded: whatever the SDK logs meanwhile (e.g. a
 # before_send logging through the application's logger) is not recorded
-our $Recording = 0;    ## no critic (Variables::ProhibitPackageVars)
+our $Recording = 0; ## no critic (Variables::ProhibitPackageVars)
 
-sub ignore_logger ($class, $pattern) {
-  my $regex = join '.*', map {quotemeta} split /\*/, $pattern, -1;
+sub ignore_logger($class, $pattern) {
+  my $regex = join '.*', map { quotemeta } split /\*/, $pattern, -1;
   $Ignored{$pattern} = qr/\A$regex\z/;
   return;
 }
 
-sub unignore_logger ($class, $pattern) {
+sub unignore_logger($class, $pattern) {
   delete $Ignored{$pattern};
   return;
 }
 
 # A misspelt threshold (e.g. Mojo::Log's "warn") would silently record
 # nothing
-sub new ($class, @args) {
+sub new($class, @args) {
   my $self = $class->SUPER::new(@args);
   for my $option (qw(level event_level logs_level)) {
     my $threshold = $self->$option;
@@ -53,7 +53,7 @@ sub new ($class, @args) {
       if !defined $threshold || Sentry::Internal::Severity->parse($threshold);
     my @severities = map { $_->value } Sentry::Internal::Severity->all;
     logger->warn(
-      qq{$class: $option "$threshold" is no severity (@severities), recording none}
+      qq{$class: $option "$threshold" is no severity (@severities), recording none},
     );
   }
   return $self;
@@ -62,35 +62,41 @@ sub new ($class, @args) {
 # Spec: telemetry/logs/#auto-emitted-logs (an opt-in per integration). A
 # subclass is named like the integration it is based on, an application's
 # own integration by its class.
-sub setup ($self, $client) {
-  $self->_logs_enabled(any { $self->isa(/::/ ? $_ : "Sentry::Integration::$_") }
-      $client->get_options->enable_logs->@*);
+sub setup($self, $client) {
+  $self->_logs_enabled(
+    any {
+      $self->isa(/::/ ? $_ : "Sentry::Integration::$_")
+    } $client->get_options->enable_logs->@*,
+  );
   return;
 }
 
 # Whether a message of $severity would be recorded: logging integrations
 # ask before they do any work for a message
-sub wants ($self, $severity) {
+sub wants($self, $severity) {
   $severity = Sentry::Internal::Severity->parse($severity) // return 0;
-  return !!(_reaches($severity, $self->event_level)
-    || ($self->breadcrumbs && _reaches($severity, $self->level))
-    || $self->_sends_log($severity));
+  return !!(_reaches($severity, $self->event_level) ||
+    ($self->breadcrumbs && _reaches($severity, $self->level)) ||
+    $self->_sends_log($severity));
 }
 
 # What the application logs becomes Sentry logs only if it opted in: they
 # count against a quota. Spec: telemetry/logs/#auto-emitted-logs
-sub _sends_log ($self, $severity) {
+sub _sends_log($self, $severity) {
   return !!($self->_logs_enabled && _reaches($severity, $self->logs_level));
 }
 
 # Unknown thresholds, like undef, are never reached
-sub _reaches ($severity, $threshold) {
+sub _reaches($severity, $threshold) {
   $threshold = Sentry::Internal::Severity->parse($threshold) // return !!0;
   return $severity->reaches($threshold);
 }
 
-use constant _RECORD_OPTIONS =>
-  { breadcrumb_only => 1, stack => 1, context => 1 };
+use constant _RECORD_OPTIONS => {
+  breadcrumb_only => 1,
+  stack => 1,
+  context => 1,
+};
 
 # Records a message the application's logger wrote: an event from
 # event_level on, then a breadcrumb from level on.
@@ -99,7 +105,7 @@ use constant _RECORD_OPTIONS =>
 # message, and that exception is the event; stack, the lines of a stack
 # trace the logger wrote with the message; context, of the call (see
 # Sentry::Integration::Base/patch), resolved now if not given.
-sub record ($self, $logger, $severity, $parts, $separator, %options) {
+sub record($self, $logger, $severity, $parts, $separator, %options) {
   my @unknown = sort grep { !_RECORD_OPTIONS->{$_} } keys %options;
   Carp::croak "Unknown options of record: @unknown" if @unknown;
 
@@ -109,84 +115,105 @@ sub record ($self, $logger, $severity, $parts, $separator, %options) {
 
   # Capturing must not change what the application checks after logging,
   # e.g. `open ... or do { $log->error(...); die "...: $!" }`
-  local ($!, $?);          ## no critic (Variables::RequireInitializationForLocalVars)
-  local $Recording = 1;    ## no critic (Variables::ProhibitLocalVars)
+  local ($!, $?); ## no critic (Variables::RequireInitializationForLocalVars)
+  local $Recording = 1; ## no critic (Variables::ProhibitLocalVars)
   guarded(sub {
-    my $instrumentation = $self->instrumentation($options{context}
-        // Sentry::Internal::CallContext->current);
-    my $message = _without_trailing_newlines(join $separator,
-      map { $_ // '' } $parts->@*);
+    my $instrumentation = $self->instrumentation(
+      $options{context} // Sentry::Internal::CallContext->current,
+    );
+    my $message = _without_trailing_newlines(
+      join $separator, map { $_ // '' } $parts->@*,
+    );
     # A copy each below: hooks may change one (before_send ...)
     my $stack = $options{stack};
-    $self->_capture($instrumentation, $logger, $severity, $message, $parts,
-      $stack)
-      if !$options{breadcrumb_only} && _reaches($severity, $self->event_level);
+    $self->_capture(
+      $instrumentation,
+      $logger,
+      $severity,
+      $message,
+      $parts,
+      $stack,
+    ) if !$options{breadcrumb_only} && _reaches($severity, $self->event_level);
     $instrumentation->add_breadcrumb({
-      type     => 'log',
-      level    => $severity->value,
+      type => 'log',
+      level => $severity->value,
       category => $logger,
-      message  => $message,
+      message => $message,
       $stack ? (data => { stack => [$stack->@*] }) : (),
-    })
-      if $self->breadcrumbs && _reaches($severity, $self->level);
-    $self->_send_log($instrumentation->scrubber,
-      $logger, $severity, $message, $stack)
-      if $self->_sends_log($severity);
+    }) if $self->breadcrumbs && _reaches($severity, $self->level);
+    $self->_send_log(
+      $instrumentation->scrubber,
+      $logger,
+      $severity,
+      $message,
+      $stack,
+    ) if $self->_sends_log($severity);
   });
   return;
 }
 
 # https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes. What
 # the application logged is collected: scrubbed like the message of events.
-sub _send_log ($self, $scrubber, $logger, $severity, $message, $stack) {
+sub _send_log($self, $scrubber, $logger, $severity, $message, $stack) {
   Sentry::Scope->get_current_scope->capture_log({
-    level      => $severity->log_level,
-    body       => $scrubber->text($message),
+    level => $severity->log_level,
+    body => $scrubber->text($message),
     attributes => {
       $stack
-      ? ('code.stacktrace' => $scrubber->text(join "\n", $stack->@*))
-      : (),
-      'logger.name'   => $logger,
-      'sentry.origin' => $self->origin
+        ? ('code.stacktrace' => $scrubber->text(join "\n", $stack->@*))
+        : (),
+      'logger.name' => $logger,
+      'sentry.origin' => $self->origin,
     },
   });
   return;
 }
 
-sub _without_trailing_newlines ($message) {
+sub _without_trailing_newlines($message) {
   return ($message // '') =~ s/\n+\z//r;
 }
 
 # A message carrying an exception is reported as that exception, unless it
 # has been captured already (e.g. by a framework integration, which logs
 # it, too)
-sub _capture ($self, $instrumentation, $logger, $severity, $message, $parts,
-  $stack) {
+sub _capture(
+  $self,
+  $instrumentation,
+  $logger,
+  $severity,
+  $message,
+  $parts,
+  $stack,
+) {
   my ($exception, $reported) = _carried_exception($parts);
   return if $reported;
 
-  my $event
-    = defined $exception
-    ? $instrumentation->context->core->event_from_exception($exception,
-      { mechanism => { type => $self->origin, handled => !!1 } })
+  my $event = defined $exception
+    ? $instrumentation
+      ->context
+      ->core
+      ->event_from_exception($exception, {
+        mechanism => { type => $self->origin, handled => !!1 },
+      })
     : {};
-  Sentry::Internal::ReportedExceptions->mark($exception,
-    Sentry::Scope->get_isolation_scope)
-    if defined $exception;
+  Sentry::Internal::ReportedExceptions->mark(
+    $exception,
+    Sentry::Scope->get_isolation_scope,
+  ) if defined $exception;
 
   my $scrubber = $instrumentation->scrubber;
   Sentry::Scope->get_current_scope->capture_event_by(
     $instrumentation->context->client,
     {
       $event->%*,
-      level    => $severity->value,
-      logger   => $logger,
+      level => $severity->value,
+      logger => $logger,
       logentry => { message => $scrubber->text($message) },
       $stack
-      ? (extra => { stack => [map { $scrubber->text($_) } $stack->@*] })
-      : (),
+        ? (extra => { stack => [map { $scrubber->text($_) } $stack->@*] })
+        : (),
     },
-    { defined $exception ? (original_exception => $exception) : () }
+    { defined $exception ? (original_exception => $exception) : () },
   );
   return;
 }
@@ -195,13 +222,15 @@ sub _capture ($self, $instrumentation, $logger, $severity, $message, $parts,
 # an object with a stack trace or one thrown recently, or a string ending
 # with the message of an exception thrown recently ("Failed: $@"). Other
 # objects (e.g. a response logged with its error) are no exceptions.
-sub _carried_exception ($parts) {
-  for my $part (grep {defined} $parts->@*) {
+sub _carried_exception($parts) {
+  for my $part (grep { defined } $parts->@*) {
     if (!ref $part) {
-      my $thrown
-        = Sentry::Internal::Stacktrace::Registry->message_ending($part) // next;
-      return ($thrown,
-        Sentry::Internal::ReportedExceptions->was_captured($thrown));
+      my $thrown =
+        Sentry::Internal::Stacktrace::Registry->message_ending($part) // next;
+      return (
+        $thrown,
+        Sentry::Internal::ReportedExceptions->was_captured($thrown),
+      );
     }
     if (!blessed $part) {
       next if !Sentry::Internal::Stacktrace::Registry->knows($part);
@@ -212,13 +241,13 @@ sub _carried_exception ($parts) {
     # Mojo::Exception
     my $text = $part->can('message') && $part->message;
     return ($part, 1)
-      if Sentry::Internal::ReportedExceptions->was_captured($part)
-      || ( defined $text
-        && !ref $text
-        && Sentry::Internal::ReportedExceptions->was_captured($text));
+      if Sentry::Internal::ReportedExceptions->was_captured($part) ||
+        (defined $text &&
+          !ref $text &&
+          Sentry::Internal::ReportedExceptions->was_captured($text));
     return ($part, 0)
-      if Sentry::Internal::Stacktrace::Registry->knows($part)
-      || Sentry::Internal::Exception->new(thrown => $part)->caller_frames;
+      if Sentry::Internal::Stacktrace::Registry->knows($part) ||
+        Sentry::Internal::Exception->new(thrown => $part)->caller_frames;
   }
   return;
 }

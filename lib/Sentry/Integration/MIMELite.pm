@@ -6,51 +6,48 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 use Sentry::Internal::SpanStatus ();
-use Sentry::Severity             ();
+use Sentry::Severity ();
 
-sub origin ($self) {'auto.mail.mime_lite'}
+sub origin($self) {
+  'auto.mail.mime_lite';
+}
 
 # What send() dispatches to, by the name of the transport
 use constant _TRANSPORTS => qw(sendmail smtp smtp_simple sub testfile);
 
-sub install ($self) {
+sub install($self) {
   for my $transport (_TRANSPORTS) {
-    $self->patch(
-      'MIME::Lite',
-      'MIME::Lite',
-      "send_by_$transport",
-      {
-        # The SMTP commands of the transport are children
-        before => sub ($integration, $context, @) {
-          my $instrumentation = $integration->instrumentation($context);
-          return {
-            instrumentation => $instrumentation,
-            transport       => $transport,
-            span            => $instrumentation->start_active_span(
-              { op => 'mail.send', description => $transport }
-            ),
-          };
-        },
-        after   => \&_record,
-        finally => sub ($integration, $context, $state, $outcome) {
-          $state->{instrumentation}->end_span($state->{span}, $outcome);
-        },
-      }
-    );
+    $self->patch('MIME::Lite', 'MIME::Lite', "send_by_$transport", {
+      # The SMTP commands of the transport are children
+      before => sub ($integration, $context, @) {
+        my $instrumentation = $integration->instrumentation($context);
+        return {
+          instrumentation => $instrumentation,
+          transport => $transport,
+          span => $instrumentation->start_active_span({
+            op => 'mail.send',
+            description => $transport,
+          }),
+        };
+      },
+      after => \&_record,
+      finally => sub ($integration, $context, $state, $outcome) {
+        $state->{instrumentation}->end_span($state->{span}, $outcome);
+      },
+    });
   }
   return;
 }
 
-sub _record ($self, $context, $state, $outcome) {
+sub _record($self, $context, $state, $outcome) {
   my ($instrumentation, $span) = $state->@{qw(instrumentation span)};
   my $ok = $outcome->has_returned && $outcome->value;
   $span->set_status(Sentry::Internal::SpanStatus->from_failed(!$ok)) if $span;
   $instrumentation->add_breadcrumb({
     category => 'mail',
-    message  => "sent by $state->{transport}",
+    message => "sent by $state->{transport}",
     $ok ? () : (level => Sentry::Severity::ERROR),
-  })
-    if $self->breadcrumbs;
+  }) if $self->breadcrumbs;
   return;
 }
 

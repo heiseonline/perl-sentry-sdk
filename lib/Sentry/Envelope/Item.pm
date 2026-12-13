@@ -1,10 +1,10 @@
 package Sentry::Envelope::Item;
 use Sentry::Internal::Base -base;
 
-use Scalar::Util                   qw(blessed);
+use Scalar::Util qw(blessed);
 use Sentry::Internal::DataCategory ();
-use Sentry::Internal::ItemType     ();
-use Sentry::Internal::JSON         qw(encode_json);
+use Sentry::Internal::ItemType ();
+use Sentry::Internal::JSON qw(encode_json);
 
 # A string, as applications see it: a Sentry::Internal::ItemType given
 # becomes its value
@@ -16,7 +16,7 @@ has payload => (is => 'rw', default => sub { {} });
 # Additional item headers, e.g. filename and content_type of an attachment
 has headers => (is => 'lazy', default => sub { {} });
 
-sub new ($class, @args) {
+sub new($class, @args) {
   my $self = $class->SUPER::new(@args);
   $self->{type} = $self->{type}->value if blessed $self->{type};
   return $self;
@@ -28,13 +28,13 @@ sub new ($class, @args) {
 # Relay would take those of the server.
 use constant MAX_SPANS => 1000;
 
-sub for_spans ($class, $spans) {
+sub for_spans($class, $spans) {
   die "Too many spans for one item\n" if $spans->@* > MAX_SPANS;
   return $class->new(
-    type    => Sentry::Internal::ItemType::SPAN,
+    type => Sentry::Internal::ItemType::SPAN,
     headers => {
       content_type => 'application/vnd.sentry.items.span.v2+json',
-      item_count   => scalar $spans->@*,
+      item_count => scalar $spans->@*,
     },
     payload => { version => 2, items => $spans },
   );
@@ -42,47 +42,47 @@ sub for_spans ($class, $spans) {
 
 # The item of a batch of logs or metrics, see
 # https://develop.sentry.dev/sdk/telemetry/logs/#log-envelope-item
-sub for_batch ($class, $type, $items) {
+sub for_batch($class, $type, $items) {
   my $batch_type = Sentry::Internal::ItemType->parse($type);
   die "No batch item type $type\n" if !$batch_type || !$batch_type->is_batch;
   return $class->new(
-    type    => $batch_type,
+    type => $batch_type,
     headers => {
       content_type => $batch_type->batch_content_type,
-      item_count   => scalar $items->@*
+      item_count => scalar $items->@*,
     },
     payload => { version => 2, items => $items },
   );
 }
 
 # undef for types the SDK does not know
-sub item_type ($self) {
+sub item_type($self) {
   return Sentry::Internal::ItemType->parse($self->type);
 }
 
-sub has_type ($self, $type) {
+sub has_type($self, $type) {
   return $self->type eq $type->value;
 }
 
-sub data_category ($self) {
+sub data_category($self) {
   my $type = $self->item_type;
   return $type ? $type->category : Sentry::Internal::DataCategory::DEFAULT;
 }
 
-sub category ($self) {
+sub category($self) {
   return $self->data_category->value;
 }
 
 # What a discarded item counts as in client reports: spans and batches
 # count what they hold, batches their size as well, attachments their size
-sub quantities ($self) {
-  my $type     = $self->item_type;
+sub quantities($self) {
+  my $type = $self->item_type;
   my $category = $self->data_category;
   return [$category, $self->headers->{item_count} // 0]
     if $self->has_type(Sentry::Internal::ItemType::SPAN);
   if ($type && $type->is_batch) {
     return (
-      [$category,            $self->headers->{item_count} // 0],
+      [$category, $self->headers->{item_count} // 0],
       [$type->byte_category, length $self->_bytes],
     );
   }
@@ -93,15 +93,18 @@ sub quantities ($self) {
   return [$category, 1];
 }
 
-sub _bytes ($self) {
+sub _bytes($self) {
   my $payload = $self->payload;
   return ref $payload ? encode_json($payload) : $payload;
 }
 
-sub serialize ($self) {
-  my $bytes  = $self->_bytes;
-  my $header = encode_json(
-    { $self->headers->%*, type => $self->type, length => length $bytes });
+sub serialize($self) {
+  my $bytes = $self->_bytes;
+  my $header = encode_json({
+    $self->headers->%*,
+    type => $self->type,
+    length => length $bytes,
+  });
 
   return "$header\n$bytes";
 }

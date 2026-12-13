@@ -1,19 +1,20 @@
 package Sentry::Internal::Id;
 use Sentry::Internal::Base;
 
-use Carp                     qw(croak);
-use Scalar::Util             qw(blessed weaken);
+use Carp qw(croak);
+use Scalar::Util qw(blessed weaken);
 use Sentry::Internal::Random qw(random_bytes);
 
 # Ids end up in headers and JSON, where they must be plain hex strings. An
 # id of another kind is never equal; as numbers, long hex strings would be.
-use overload
-  '""' => sub ($self, @) { $self->to_string },
+use overload '""' => sub ($self, @) { $self->to_string },
   eq => sub ($self, $other, @) {
-    return (!blessed $other || ref $other eq ref $self)
-    && $self->to_string eq "$other";
+    return (
+      (!blessed $other || ref $other eq ref $self) &&
+      $self->to_string eq "$other"
+    );
   },
-  '=='     => sub (@) { croak 'Ids are compared with eq' },
+  '==' => sub (@) { croak 'Ids are compared with eq' },
   fallback => 1;
 
 # Subclasses define BYTES, the length of the id, and KIND, what it
@@ -27,48 +28,49 @@ use constant ZERO_IS_VALID => !!0;
 # with use_source. Held weakly, like the source of Sentry::Internal::Clock.
 my $Source;
 
-sub source () {
+sub source() {
   return $Source;
 }
 
-sub use_source ($source) {
+sub use_source($source) {
   my $previous = $Source;
   $Source = $source;
   weaken $Source if ref $Source;
   return $previous;
 }
 
-sub generate ($class) {
+sub generate($class) {
   my ($kind, $length) = ($class->KIND, $class->BYTES);
   return $class->from_bytes(
-    $Source ? $Source->id_bytes($kind, $length) : random_bytes($length));
+    $Source ? $Source->id_bytes($kind, $length) : random_bytes($length),
+  );
 }
 
-sub from_bytes ($class, $bytes) {
+sub from_bytes($class, $bytes) {
   croak "$class needs @{[ $class->BYTES ]} bytes, not @{[ length $bytes ]}"
     if length $bytes != $class->BYTES;
   return $class->_new(unpack 'H*', $bytes);
 }
 
 # Lenient about case, strict about everything else
-sub parse ($class, $string) {
+sub parse($class, $string) {
   return $string if blessed $string && ref $string eq $class;
-  return undef   if !defined $string || ref $string;
+  return undef if !defined $string || ref $string;
   my $digits = 2 * $class->BYTES;
   return undef if $string !~ /\A[0-9a-fA-F]{$digits}\z/;
   return undef if !$class->ZERO_IS_VALID && $string !~ /[^0]/;
   return $class->_new(lc $string);
 }
 
-sub to_string ($self) {
+sub to_string($self) {
   return $self->{value};
 }
 
-sub TO_JSON ($self) {
+sub TO_JSON($self) {
   return $self->to_string;
 }
 
-sub _new ($class, $value) {
+sub _new($class, $value) {
   return bless { value => $value }, $class;
 }
 

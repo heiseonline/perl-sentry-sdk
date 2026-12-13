@@ -9,18 +9,32 @@ use Sentry::Internal::Tracing::HealthChecks qw(is_health_check);
 describe 'Sentry::Internal::Tracing::HealthChecks' => sub {
   it 'matches the names of health checks' => sub {
     my @names = (
-      'GET /healthcheck',    'GET /api/HealthCheck/db', 'GET /health-check',
-      'GET /heartbeat.json', 'GET /health',             'GET /api/health/',
-      'HEAD /HEALTH',        'GET /healthy',            'GET /healthz',
-      'GET /status/health_check', 'GET /_health',       'GET /[_health]',
-      'GET /live', 'GET /livez/', 'GET /ready', 'GET /readyz', 'GET /ping',
+      'GET /healthcheck',
+      'GET /api/HealthCheck/db',
+      'GET /health-check',
+      'GET /heartbeat.json',
+      'GET /health',
+      'GET /api/health/',
+      'HEAD /HEALTH',
+      'GET /healthy',
+      'GET /healthz',
+      'GET /status/health_check',
+      'GET /_health',
+      'GET /[_health]',
+      'GET /live',
+      'GET /livez/',
+      'GET /ready',
+      'GET /readyz',
+      'GET /ping',
       'GET /up',
 
       # Not always one: Sentry's filter drops it as well
       'GET /sign/up',
 
-      'GET /actuator/health',  'GET /actuator/health/db',
-      'GET /manage/health/db', 'healthcheck',
+      'GET /actuator/health',
+      'GET /actuator/health/db',
+      'GET /manage/health/db',
+      'healthcheck',
     );
 
     is_deeply [grep { !is_health_check($_) } @names], [];

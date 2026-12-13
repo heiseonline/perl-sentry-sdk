@@ -1,21 +1,21 @@
 package Sentry::Instrumentation;
 use Sentry::Internal::Base -base;
 
-use Exporter                                   qw(import);
-use List::Util                                 qw(first);
-use Scalar::Util                               qw(weaken);
-use Sentry::Internal::CallContext              ();
-use Sentry::Internal::Guard                    ();
-use Sentry::Internal::Logger                   qw(logger);
-use Sentry::Internal::Normalizer               ();
-use Sentry::Scope                              ();
-use Sentry::Internal::Stacktrace               ();
-use Sentry::Internal::Tracing::SpanStart       ();
+use Exporter qw(import);
+use List::Util qw(first);
+use Scalar::Util qw(weaken);
+use Sentry::Internal::CallContext ();
+use Sentry::Internal::Guard ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Normalizer ();
+use Sentry::Scope ();
+use Sentry::Internal::Stacktrace ();
+use Sentry::Internal::Tracing::SpanStart ();
 use Sentry::Internal::Transport::ClientReports qw(NO_PARENT_SPAN);
-use Sentry::Internal::Try                      qw(try_catch);
-use Sentry::Internal::DataCategory             ();
-use Sentry::Internal::SpanStatus               ();
-use Sentry::Internal::Process                  ();
+use Sentry::Internal::Try qw(try_catch);
+use Sentry::Internal::DataCategory ();
+use Sentry::Internal::SpanStatus ();
+use Sentry::Internal::Process ();
 
 # Its frames sit between the application and the code it calls: carp,
 # croak and DBIx::Class report the application's frames, as without the SDK
@@ -25,20 +25,20 @@ Sentry::Internal::Base::hide_from_dbix_class_carp(__PACKAGE__);
 our @EXPORT_OK = qw(guarded guarded_callback run_in_span);
 
 # Of the integration recording with it (see Sentry::Integration::Base)
-has origin      => (default => 'auto');
-has tracing     => (default => !!1);
+has origin => (default => 'auto');
+has tracing => (default => !!1);
 has breadcrumbs => (default => !!1);
 
 # The context it is bound to (see for_call), whose client's options apply;
 # unbound, the one in effect when asked
-sub context ($self) {
+sub context($self) {
   return Sentry::Internal::CallContext->current if !$self->{_bound};
   return $self->{_context} // Sentry::Internal::CallContext->of_no_client;
 }
 
 # A copy recording the calls of $context: the integration's
 # instrumentation is shared by the clients using it
-sub for_call ($self, $context) {
+sub for_call($self, $context) {
   my $bound = bless { %$self, _bound => !!1, _context => $context }, ref $self;
 
   # The context keeps what it bound (see Sentry::Internal::CallContext)
@@ -49,15 +49,12 @@ sub for_call ($self, $context) {
 # Runs SDK code on behalf of the application: an error is logged, not thrown.
 # Not in global destruction: perl may have destroyed the SDK's objects
 # already, and callbacks of the application's objects still run.
-sub guarded ($code) {
+sub guarded($code) {
   return undef if ${^GLOBAL_PHASE} eq 'DESTRUCT';
-  return try_catch(
-    $code,
-    sub ($error) {
-      logger->error("Sentry::SDK failed: $error");
-      return undef;
-    }
-  );
+  return try_catch($code, sub ($error) {
+    logger->error("Sentry::SDK failed: $error");
+    return undef;
+  });
 }
 
 # For SDK code a server or the application calls back, e.g. when it closes
@@ -65,8 +62,8 @@ sub guarded ($code) {
 # as it may check them after its call. Not every guarded code does this:
 # reading $! costs a strerror, and the SDK's API and wrappers keep them
 # already. Copied first: local would clear them.
-sub guarded_callback ($code) {
-  my @caller = (0+ $!, $?);
+sub guarded_callback($code) {
+  my @caller = (0 + $!, $?);
   local ($!, $?) = @caller;
   return guarded($code);
 }
@@ -75,23 +72,26 @@ sub guarded_callback ($code) {
 # instrumented call outside of any span gets none, which the client report
 # counts as no_parent_span, $spans of them. Not if there would be none
 # anyway.
-sub parent_span ($self, $spans = 1) {
+sub parent_span($self, $spans = 1) {
   return $self->_parent_span_of({}, $spans);
 }
 
-sub _parent_span_of ($self, $span_context, $spans = 1) {
+sub _parent_span_of($self, $span_context, $spans = 1) {
   return undef if !$self->tracing;
   return guarded(sub { $self->_active_parent($span_context, $spans) });
 }
 
 # Unguarded, for the phases of a wrapper, which run in an eval anyway
-sub _active_parent ($self, $span_context, $spans = 1) {
+sub _active_parent($self, $span_context, $spans = 1) {
   my $parent = Sentry::Scope->get_active_span;
   return $parent if $parent;
   my $core = $self->context->core;
   return undef if !$core->is_tracing_enabled;
-  $core->record_lost_event(NO_PARENT_SPAN,
-    Sentry::Internal::DataCategory::SPAN, $spans);
+  $core->record_lost_event(
+    NO_PARENT_SPAN,
+    Sentry::Internal::DataCategory::SPAN,
+    $spans,
+  );
   $self->_report_no_parent($span_context);
   return undef;
 }
@@ -103,35 +103,36 @@ sub _active_parent ($self, $span_context, $spans = 1) {
   my %reported;
   Sentry::Internal::Process->register_test_reset(
     Sentry::Internal::Process::RESET_WARNINGS,
-    __PACKAGE__, sub { %reported = () });
+    __PACKAGE__,
+    sub { %reported = () },
+  );
 
-  sub _report_no_parent ($self, $span_context) {
-    my ($op, $origin)
-      = ref $span_context eq 'HASH'
-      ? ($span_context->{op}, $span_context->{origin})
-      : ();
+  sub _report_no_parent($self, $span_context) {
+    my ($op, $origin) =
+      ref $span_context eq 'HASH'
+        ? ($span_context->{op}, $span_context->{origin})
+        : ();
     $origin //= $self->origin;
     my $key = join "\0", $origin, $op // '';
     return if $reported{$key} || !logger->is_logging(__PACKAGE__);
     $reported{$key} = 1;
 
     my @frames = $self->_frames_inner_first(
-      Sentry::Internal::Stacktrace->frames_from_caller);
+      Sentry::Internal::Stacktrace->frames_from_caller,
+    );
     my $frame = _application_frame(@frames) // $frames[0];
     logger->log(
-      'No parent span for '
-        . (defined $op ? "op $op (origin $origin)" : "origin $origin")
-        . (
-          $frame
-          ? ' at '
-          . $frame->filename
-          . ' line '
-          . ($frame->line // '?')
-          . (defined $frame->function ? ' in ' . $frame->function : '')
-          : ''
-        )
-        . ': its spans are dropped; start a root span around such work',
-      __PACKAGE__
+      'No parent span for ' .
+        (defined $op ? "op $op (origin $origin)" : "origin $origin") .
+        ($frame
+          ? ' at ' .
+            $frame->filename .
+            ' line ' .
+            ($frame->line // '?') .
+            (defined $frame->function ? ' in ' . $frame->function : '')
+          : '') .
+        ': its spans are dropped; start a root span around such work',
+      __PACKAGE__,
     );
     return;
   }
@@ -142,53 +143,71 @@ sub _active_parent ($self, $span_context, $spans = 1) {
 # error if $code dies; the exception passes unchanged.
 # $on_finish->($span, $error, @result) records breadcrumbs and response data.
 # Failures of the SDK are logged and never reach the application.
-sub in_span ($self, $span_context, $code, $on_finish = undef) {
-  return $self->in_child_span($self->_parent_span_of($span_context),
-    $span_context, $code, $on_finish);
+sub in_span($self, $span_context, $code, $on_finish = undef) {
+  return $self->in_child_span(
+    $self->_parent_span_of($span_context),
+    $span_context,
+    $code,
+    $on_finish,
+  );
 }
 
 # Like in_span, with the span active while $code runs: spans and errors of
 # what it calls (e.g. the requests of a transport, nested templates) belong
 # to it. An active span forks the current scope itself.
-sub in_active_span ($self, $span_context, $code, $on_finish = undef) {
-  return $self->_in_span($self->_parent_span_of($span_context),
-    $span_context, !!1, $code, $on_finish);
+sub in_active_span($self, $span_context, $code, $on_finish = undef) {
+  return $self->_in_span(
+    $self->_parent_span_of($span_context),
+    $span_context,
+    !!1,
+    $code,
+    $on_finish,
+  );
 }
 
 # Like in_span, with the span a child of $parent (if any) instead of the
 # current span, e.g. to nest spans of one call
-sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
+sub in_child_span($self, $parent, $span_context, $code, $on_finish = undef) {
   return $self->_in_span($parent, $span_context, !!0, $code, $on_finish);
 }
 
 # Both: active, a child of $parent
-sub in_active_child_span ($self, $parent, $span_context, $code,
-  $on_finish = undef) {
+sub in_active_child_span(
+  $self,
+  $parent,
+  $span_context,
+  $code,
+  $on_finish = undef,
+) {
   return $self->_in_span($parent, $span_context, !!1, $code, $on_finish);
 }
 
-sub _in_span ($self, $parent, $span_context, $active, $code, $on_finish) {
-  my $span
-    = $parent
-    && $self->tracing
-    && guarded(sub { $self->_start_span($parent, $span_context, $active) });
+sub _in_span($self, $parent, $span_context, $active, $code, $on_finish) {
+  my $span =
+    $parent &&
+    $self->tracing &&
+    guarded(sub { $self->_start_span($parent, $span_context, $active) });
   return run_in_span($span, $code, $on_finish);
 }
 
 # Calls $code->($span) in the caller's context and finishes $span (if any)
 # as in_span does, also for a span the application started
-sub run_in_span ($span, $code, $on_finish = undef) {
-
+sub run_in_span($span, $code, $on_finish = undef) {
   # Finishes the span while perl unwinds, without catching the exception:
   # a rethrow would call the application's die handler once more
-  my $guard = ($span || $on_finish)
-    && Sentry::Internal::Guard->new(\&_unwound, $span, $on_finish);
+  my $guard =
+    ($span || $on_finish) &&
+    Sentry::Internal::Guard->new(\&_unwound, $span, $on_finish);
 
   my $want = wantarray;
   my @result;
-  if    ($want)         { @result = $code->($span) }
-  elsif (defined $want) { $result[0] = $code->($span) }
-  else                  { $code->($span) }
+  if ($want) {
+    @result = $code->($span);
+  } elsif (defined $want) {
+    $result[0] = $code->($span);
+  } else {
+    $code->($span);
+  }
   return $want ? @result : $result[0] if !$guard;
   $guard->dismiss;
 
@@ -211,24 +230,24 @@ sub run_in_span ($span, $code, $on_finish = undef) {
 # Parameterized forms (e.g. a query with its literals as ?) are attributes
 # set as they are:
 # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk
-sub start_span ($self, $span_context) {
+sub start_span($self, $span_context) {
   return undef if !$self->tracing;
   my $parent = $self->_active_parent($span_context) or return undef;
   return $self->_start_span($parent, $span_context, !!0);
 }
 
-sub start_active_span ($self, $span_context) {
+sub start_active_span($self, $span_context) {
   return undef if !$self->tracing;
   my $parent = $self->_active_parent($span_context) or return undef;
   return $self->_start_span($parent, $span_context, !!1);
 }
 
-sub start_child_span ($self, $parent, $span_context) {
+sub start_child_span($self, $parent, $span_context) {
   return undef if !$parent || !$self->tracing;
   return $self->_start_span($parent, $span_context, !!0);
 }
 
-sub start_active_child_span ($self, $parent, $span_context) {
+sub start_active_child_span($self, $parent, $span_context) {
   return undef if !$parent || !$self->tracing;
   return $self->_start_span($parent, $span_context, !!1);
 }
@@ -236,7 +255,7 @@ sub start_active_child_span ($self, $parent, $span_context) {
 # Ends $span (if any) as the call of $outcome (a
 # Sentry::Instrumentation::Outcome) ended: with status error if it failed
 # and nothing set another status
-sub end_span ($self, $span, $outcome) {
+sub end_span($self, $span, $outcome) {
   return if !$span;
   $span->set_status(Sentry::Internal::SpanStatus::ERROR)
     if $outcome->has_failed && !$span->has_status;
@@ -244,18 +263,22 @@ sub end_span ($self, $span, $outcome) {
   return;
 }
 
-sub _start_span ($self, $parent, $span_context, $active) {
+sub _start_span($self, $parent, $span_context, $active) {
   my $scope = Sentry::Scope->get_current_scope;
 
   # A span of a parent not recorded is not either (e.g. of a trace sampled
   # out): nothing of the call needs describing
-  return Sentry::Internal::Tracing::SpanStart::start_unrecorded($scope,
-    $parent, $active, $self->context->client)
-    if !Sentry::Internal::Tracing::SpanStart::standing_parent($parent)
-    ->is_recording;
+  return Sentry::Internal::Tracing::SpanStart::start_unrecorded(
+    $scope,
+    $parent,
+    $active,
+    $self->context->client,
+  ) if !Sentry::Internal::Tracing::SpanStart::standing_parent(
+    $parent,
+  )->is_recording;
 
   $span_context = $span_context->() if ref $span_context eq 'CODE';
-  my $data       = $span_context->{data} // {};
+  my $data = $span_context->{data} // {};
   my %attributes = (
     $self->scrubbed_attributes($data)->%*,
     ($span_context->{parameterized} // {})->%*,
@@ -265,20 +288,20 @@ sub _start_span ($self, $parent, $span_context, $active) {
   return Sentry::Internal::Tracing::SpanStart::start(
     $scope,
     {
-      name        => $span_context->{description} // $span_context->{op} // '',
+      name => $span_context->{description} // $span_context->{op} // '',
       parent_span => $parent,
-      active      => $active,
-      attributes  => \%attributes,
+      active => $active,
+      attributes => \%attributes,
     },
-    $self->context->client
+    $self->context->client,
   );
 }
 
-sub _unwound ($failed, $error, $span, $on_finish) {
+sub _unwound($failed, $error, $span, $on_finish) {
   return _finish($span, $on_finish, $failed, $error);
 }
 
-sub _finish ($span, $on_finish, $failed, $error, @result) {
+sub _finish($span, $on_finish, $failed, $error, @result) {
   guarded(sub { $on_finish->($span, $error, @result) }) if $on_finish;
   guarded(sub {
     $span->set_status(Sentry::Internal::SpanStatus::ERROR)
@@ -290,7 +313,7 @@ sub _finish ($span, $on_finish, $failed, $error, @result) {
 
 # Attributes found while or after the call ran (e.g. of its response),
 # scrubbed. Does nothing without span.
-sub set_attributes ($self, $span, $attributes) {
+sub set_attributes($self, $span, $attributes) {
   return if !$span || !$span->is_recording;
   $span->set_attributes($self->scrubbed_attributes($attributes));
   return;
@@ -300,10 +323,10 @@ sub set_attributes ($self, $span, $attributes) {
 # what integrations collect is scrubbed when they record it, what the
 # application sets is sent as it set it. Like the extra data of events:
 # normalized first (no cycles, objects as their string or TO_JSON data).
-sub scrubbed_attributes ($self, $attributes) {
-  my $normalized
-    = Sentry::Internal::Normalizer->for_attributes($self->context->options)
-    ->normalize_attributes($attributes);
+sub scrubbed_attributes($self, $attributes) {
+  my $normalized = Sentry::Internal::Normalizer->for_attributes(
+    $self->context->options,
+  )->normalize_attributes($attributes);
   return $self->scrubber->event_data($normalized);
 }
 
@@ -311,28 +334,32 @@ sub scrubbed_attributes ($self, $attributes) {
 # Sentry::SDK->add_breadcrumb. Their message and data are scrubbed, but
 # for the parameterized ones in { parameterized => { message, data } }.
 # Does nothing if the integration records no breadcrumbs.
-sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
+sub add_breadcrumb($self, $breadcrumb, $hint = undef) {
   return if !$self->breadcrumbs;
 
   # None while the call's client is not active, as the spec says
   my $context = $self->context;
   return if !$context->client->is_active;
 
-  my %breadcrumb    = $breadcrumb->%*;
+  my %breadcrumb = $breadcrumb->%*;
   my $parameterized = delete $breadcrumb{parameterized} // {};
-  my $scrubbed      = $self->scrubber->breadcrumb(\%breadcrumb);
+  my $scrubbed = $self->scrubber->breadcrumb(\%breadcrumb);
   if ($parameterized->%*) {
     $scrubbed = { $scrubbed->%* };
     $scrubbed->{message} = $parameterized->{message}
       if exists $parameterized->{message};
-    $scrubbed->{data}
-      = { ($scrubbed->{data} // {})->%*, $parameterized->{data}->%* }
-      if $parameterized->{data};
+    $scrubbed->{data} = {
+      ($scrubbed->{data} // {})->%*,
+      $parameterized->{data}->%*,
+    } if $parameterized->{data};
   }
   # By the options of the call's client (before_breadcrumb,
   # max_breadcrumbs), even if a later part of it runs under another
-  Sentry::Scope->get_isolation_scope->breadcrumb_buffer->add($scrubbed, $hint,
-    $context->options);
+  Sentry::Scope->get_isolation_scope->breadcrumb_buffer->add(
+    $scrubbed,
+    $hint,
+    $context->options,
+  );
   return;
 }
 
@@ -340,20 +367,20 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
 # denylist, pii_denylist, send_default_pii and max_request_body_size, with
 # the session cookie of the request served and @sensitive_names. The option
 # event_scrubber is for what the application sets on events.
-sub scrubber ($self, @sensitive_names) {
+sub scrubber($self, @sensitive_names) {
   return $self->context->scrubber(@sensitive_names);
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource and
 # #enablehttprequestsource: the same attributes, the function's name fully
 # qualified, so that it holds the package
-sub add_code_source ($self, $span, $caller_frames) {
-  my $frame = _application_frame($self->_frames_inner_first($caller_frames))
-    or return;
+sub add_code_source($self, $span, $caller_frames) {
+  my $frame = _application_frame($self->_frames_inner_first($caller_frames)) or
+    return;
 
   my %source = (
-    'code.file.path'     => $frame->filename,
-    'code.line.number'   => $frame->line,
+    'code.file.path' => $frame->filename,
+    'code.line.number' => $frame->line,
     'code.function.name' => $frame->function,
   );
   $span->set_attribute($_ => $source{$_})
@@ -362,10 +389,11 @@ sub add_code_source ($self, $span, $caller_frames) {
 }
 
 # The frames of a stack trace, without the SDK's
-sub _frames_inner_first ($self, $caller_frames) {
+sub _frames_inner_first($self, $caller_frames) {
   my $stacktrace = Sentry::Internal::Stacktrace->new(
     caller_frames => $caller_frames,
-    $self->context->core->stacktrace_options, include_source_context => 0
+    $self->context->core->stacktrace_options,
+    include_source_context => 0,
   );
   return reverse $stacktrace->frames->@*;
 }
@@ -374,7 +402,7 @@ sub _frames_inner_first ($self, $caller_frames) {
 # the application's (see Sentry::Internal::Stacktrace::Origin), also that
 # of libraries such as HTTP::Tiny, whose get and friends are made with one:
 # it names no file to go to.
-sub _application_frame (@frames) {
+sub _application_frame(@frames) {
   return first { $_->in_app && $_->filename !~ /\A\(eval [0-9]+\)\z/ } @frames;
 }
 

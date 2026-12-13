@@ -1,29 +1,29 @@
 package Sentry::Integration::ModPerl;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use List::Util                             qw(any);
-use Sentry::Internal::HttpStatus           qw(FIRST_SERVER_ERROR);
-use Sentry::Internal::Integration          ();
-use Sentry::Internal::Logger               qw(logger);
-use Sentry::Internal::Runtime              qw(MOD_PERL);
-use Sentry::Scope                          ();
-use Sentry::Scope::Context                 ();
-use Sentry::Internal::ReportedExceptions   ();
-use Sentry::Internal::Unhandled            ();
+use List::Util qw(any);
+use Sentry::Internal::HttpStatus qw(FIRST_SERVER_ERROR);
+use Sentry::Internal::Integration ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Runtime qw(MOD_PERL);
+use Sentry::Scope ();
+use Sentry::Scope::Context ();
+use Sentry::Internal::ReportedExceptions ();
+use Sentry::Internal::Unhandled ();
 use Sentry::Internal::Stacktrace::Registry ();
-use Sentry::Result                         ();
-use Sentry::Internal::Try                  qw(try_catch);
-use Sentry::Instrumentation                qw(guarded guarded_callback);
-use Sentry::Instrumentation::Web::Request  qw(http_transaction_name);
+use Sentry::Result ();
+use Sentry::Internal::Try qw(try_catch);
+use Sentry::Instrumentation qw(guarded guarded_callback);
+use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::ModPerl ();
-use Sentry::Internal::TransactionSource                ();
-use Sentry::Severity                                   ();
+use Sentry::Internal::TransactionSource ();
+use Sentry::Severity ();
 
 use constant _AMBIGUOUS_INTERPRETER =>
-  'Sentry::Integration::ModPerl does not know which servers this Perl'
-  . ' interpreter serves, as virtual hosts have PerlOptions +Parent: add'
-  . ' "PerlPostReadRequestHandler Sentry::Integration::ModPerl" to them, or'
-  . ' initialize the SDK in a <Perl> section';
+  'Sentry::Integration::ModPerl does not know which servers this Perl' .
+  ' interpreter serves, as virtual hosts have PerlOptions +Parent: add' .
+  ' "PerlPostReadRequestHandler Sentry::Integration::ModPerl" to them, or' .
+  ' initialize the SDK in a <Perl> section';
 # The handlers of SetHandler running Perl code as response handler
 use constant _PERL_HANDLERS => { 'perl-script' => 1, modperl => 1 };
 # The modules of mod_perl's API the integration calls; part of mod_perl,
@@ -36,14 +36,18 @@ use constant _API_MODULES => qw(
 
 # A SENTRY_DSN set for the server only reaches Perl through PerlPassEnv or
 # PerlSetEnv; without, init would silently send nothing
-sub missing_dsn_hint ($self) {
+sub missing_dsn_hint($self) {
   return undef if !Sentry::Internal::Runtime->is_mod_perl2;
-  return 'mod_perl hides the environment from Perl, pass SENTRY_DSN with'
-    . ' "PerlPassEnv SENTRY_DSN"';
+  return (
+    'mod_perl hides the environment from Perl, pass SENTRY_DSN with' .
+    ' "PerlPassEnv SENTRY_DSN"'
+  );
 }
 
 # Of its root spans and the exceptions it captures
-sub origin ($self) {'auto.http.mod_perl'}
+sub origin($self) {
+  'auto.http.mod_perl';
+}
 
 # Every request of the server gets its own scopes and root span, whatever
 # handles it (ModPerl::Registry or PerlRun scripts, handlers of any kind),
@@ -51,7 +55,7 @@ sub origin ($self) {'auto.http.mod_perl'}
 # is enough. A phase handler on the server starts the request as early as
 # possible, a cleanup of the request's pool ends it after the response has
 # been sent.
-sub setup_once ($self) {
+sub setup_once($self) {
   return if !Sentry::Internal::Runtime->is_mod_perl2;
 
   my $check = _load_api();
@@ -60,9 +64,10 @@ sub setup_once ($self) {
   # Also the parent process of the workers, which serves no request
   Sentry::Internal::Runtime->runs_web_application;
 
-  logger->warn('Sentry::Integration::ModPerl supports only the prefork MPM;'
-      . ' threaded MPMs are untested')
-    if Apache2::MPM->is_threaded;
+  logger->warn(
+    'Sentry::Integration::ModPerl supports only the prefork MPM;' .
+      ' threaded MPMs are untested',
+  ) if Apache2::MPM->is_threaded;
 
   # By name, which each interpreter resolves itself: virtual hosts with an
   # interpreter of their own may inherit the handler. Started at most once
@@ -76,7 +81,7 @@ sub setup_once ($self) {
   # stick to the process's scopes, which the following requests start from.
   # mod_perl tells the request with GlobalRequest, the default of SetHandler
   # perl-script.
-  my $r = try_catch(sub { Apache2::RequestUtil->request }, sub ($) {undef});
+  my $r = try_catch(sub { Apache2::RequestUtil->request }, sub ($) { undef });
   _post_read_request($r) if $r;
   return;
 }
@@ -90,7 +95,7 @@ sub setup_once ($self) {
 # interpreter of their own (PerlOptions +Parent): mod_perl does not tell
 # which interpreter runs the file, and a handler pushed from another
 # interpreter fails every request of the server.
-sub _servers () {
+sub _servers() {
   my $section = Apache2::PerlSections->server;
   return $section if $section;
 
@@ -108,7 +113,7 @@ sub _servers () {
 }
 
 # Whether a server names the handler in its configuration
-sub _configured () {
+sub _configured() {
   my $server = Apache2::ServerUtil->server;
   while ($server) {
     my $handlers = $server->get_handlers('PerlPostReadRequestHandler');
@@ -118,27 +123,32 @@ sub _configured () {
   return 0;
 }
 
-sub _is_handler ($handler) {
+sub _is_handler($handler) {
   return $handler == \&handler if ref $handler eq 'CODE';
   return $handler eq __PACKAGE__ || $handler eq __PACKAGE__ . '::handler';
 }
 
 # For PerlPostReadRequestHandler Sentry::Integration::ModPerl, where the
 # SDK cannot register itself (see the documentation)
-sub handler ($r) {
+sub handler($r) {
   return _post_read_request($r);
 }
 
 # Whether mod_perl's API is there: Sentry::Integration::Base::COMPATIBLE,
 # or a failed Sentry::Result
-sub _load_api () {
+sub _load_api() {
   for my $module (_API_MODULES) {
     my $unloadable = try_catch(
-      sub { require(($module =~ s{::}{/}gr) . '.pm'); undef },
+      sub {
+        require (($module =~ s{::}{/}gr) . '.pm');
+        undef;
+      },
       sub ($error) {
-        Sentry::Result->fail(Sentry::Internal::Integration::UNLOADABLE,
-          "$module: $error");
-      }
+        Sentry::Result->fail(
+          Sentry::Internal::Integration::UNLOADABLE,
+          "$module: $error",
+        );
+      },
     );
     return $unloadable if defined $unloadable;
   }
@@ -148,48 +158,51 @@ sub _load_api () {
     ['Apache2::ServerUtil', qw(server)],
     [
       'Apache2::ServerRec',
-      qw(next is_virtual is_perl_option_enabled get_handlers)
+      qw(next is_virtual is_perl_option_enabled get_handlers),
     ],
-    ['Apache2::MPM',          qw(is_threaded)],
+    ['Apache2::MPM', qw(is_threaded)],
     ['Apache2::PerlSections', qw(server)],
     [
       'Apache2::RequestRec',
-      qw(method unparsed_uri args headers_in status connection notes
-        construct_url pnotes pool is_initial_req next handler)
+      qw(
+        method unparsed_uri args headers_in status connection notes
+        construct_url pnotes pool is_initial_req next handler
+      ),
     ],
     ['Apache2::RequestUtil', qw(request)],
-    ['Apache2::Connection',  qw(aborted)],
-    ['APR::Table',           qw(get do)],
-    ['APR::Pool',            qw(cleanup_register)],
+    ['Apache2::Connection', qw(aborted)],
+    ['APR::Table', qw(get do)],
+    ['APR::Pool', qw(cleanup_register)],
   );
 }
 
-sub _post_read_request ($r) {
+sub _post_read_request($r) {
   guarded(sub { _start($r) })
-    if $r->is_initial_req
-    && !_is_dummy_connection($r)
-    && !$r->pnotes(__PACKAGE__)
-    && Sentry::Scope->get_client->get_integration(__PACKAGE__)
-    && !__PACKAGE__->is_disabled;
+    if $r->is_initial_req &&
+      !_is_dummy_connection($r) &&
+      !$r->pnotes(__PACKAGE__) &&
+      Sentry::Scope->get_client->get_integration(__PACKAGE__) &&
+      !__PACKAGE__->is_disabled;
   return Apache2::Const::DECLINED();
 }
 
 # Apache's parent wakes its children with requests of its own (at graceful
 # restarts and stops, and when it reaps idle ones): no one's request, so no
 # root span and no session
-sub _is_dummy_connection ($r) {
-  return
-       $r->method eq 'OPTIONS'
-    && ($r->unparsed_uri // '') eq '*'
-    && (scalar $r->headers_in->get('User-Agent') // '')
-    =~ /\(internal dummy connection\)\z/;
+sub _is_dummy_connection($r) {
+  return (
+    $r->method eq 'OPTIONS' &&
+    ($r->unparsed_uri // '') eq '*' &&
+    (scalar $r->headers_in->get('User-Agent') // '') =~
+      /\(internal dummy connection\)\z/
+  );
 }
 
 # The phases of a request are separate calls, so no block can localize the
 # scopes: they are set here and restored in a cleanup of the request's pool,
 # which runs however the request ends. A PerlCleanupHandler pushed here would
 # replace those the configuration has for the request's location.
-sub _start ($r) {
+sub _start($r) {
   my $state = {};
   $r->pnotes(__PACKAGE__, 1);
   $r->pool->cleanup_register(\&_cleanup, [$r, $state]);
@@ -200,15 +213,18 @@ sub _start ($r) {
   $context->isolation->start_unit_of_work(request => undef);
   $state->{token} = Sentry::Scope::Context->enter($context);
 
-  my $data = $state->{data}
-    = Sentry::Instrumentation::Web::RequestData::ModPerl->new(r => $r);
+  my $data =
+    $state->{data} = Sentry::Instrumentation::Web::RequestData::ModPerl->new(
+      r => $r,
+    );
   # Forking a threaded process is not safe
   Sentry::Internal::Runtime->serves_requests(MOD_PERL)
     if !Apache2::MPM->is_threaded;
   $state->{request} = Sentry::Instrumentation::Web::Request->begin(
     data => $data,
     name => http_transaction_name(
-      $r->method, (split /\?/, $r->unparsed_uri // '/')[0]
+      $r->method,
+      (split /\?/, $r->unparsed_uri // '/')[0],
     ),
     source => Sentry::Internal::TransactionSource::URL,
     origin => __PACKAGE__->origin,
@@ -217,16 +233,16 @@ sub _start ($r) {
 }
 
 # Apache and the cleanups after this one see $! and $? as without it
-sub _cleanup ($args) {
+sub _cleanup($args) {
   guarded_callback(sub { _end_request($args->@*) });
   return;
 }
 
-sub _end_request ($r, $state) {
+sub _end_request($r, $state) {
   my $request = $state->{request};
 
   guarded(sub { _finish($r, $request) }) if $request;
-  $state->{data}->detach                 if $state->{data};
+  $state->{data}->detach if $state->{data};
 
   # An adopted request may have been started in a block of the application
   # (with_isolation_scope), which restored the scopes when it ended: then
@@ -240,7 +256,7 @@ sub _end_request ($r, $state) {
 
 # Internal redirects (e.g. $r->internal_redirect, ErrorDocument) end in the
 # last request of the chain, which has the status sent
-sub _finish ($r, $request) {
+sub _finish($r, $request) {
   my $last = $r;
   $last = $last->next while $last->next;
   my $status = $last->status;
@@ -248,8 +264,8 @@ sub _finish ($r, $request) {
   if ($r->connection->aborted) {
     Sentry::Scope->get_isolation_scope->add_breadcrumb({
       category => 'http',
-      level    => Sentry::Severity::INFO,
-      message  => 'The client closed the connection',
+      level => Sentry::Severity::INFO,
+      message => 'The client closed the connection',
     });
   } elsif ($status >= FIRST_SERVER_ERROR && !$request->failed) {
     _capture_handler_error($last, $r, $request);
@@ -262,7 +278,7 @@ sub _finish ($r, $request) {
 # mod_perl and ModPerl::Registry log the exception a handler died with and
 # keep its message in the notes; the exception itself is gone. Applications
 # instrumented on their own (e.g. CGI::Application) failed the request.
-sub _capture_handler_error ($last, $r, $request) {
+sub _capture_handler_error($last, $r, $request) {
   my $error = _unreported_error($last) // _unreported_error($r) // return;
   Sentry::Internal::Unhandled->capture($error, __PACKAGE__->origin);
   $request->fail;
@@ -276,7 +292,7 @@ sub _capture_handler_error ($last, $r, $request) {
 # application captured already (`capture_exception($@); die $@`) is not
 # reported twice. Without the die handler, which records the dies, the
 # error of a response handler of mod_perl counts.
-sub _unreported_error ($r) {
+sub _unreported_error($r) {
   my $error = $r->notes->get('error-notes') // return undef;
 
   # ModPerl::Registry leaves a comma behind its message
@@ -285,9 +301,9 @@ sub _unreported_error ($r) {
 
   my $thrown = Sentry::Internal::Stacktrace::Registry->message_ending($error);
   return undef
-    if defined $thrown
-    && Sentry::Internal::ReportedExceptions->was_captured($thrown);
-  return $thrown // (_PERL_HANDLERS->{ $r->handler // '' } ? $error : undef);
+    if defined $thrown &&
+      Sentry::Internal::ReportedExceptions->was_captured($thrown);
+  return $thrown // (_PERL_HANDLERS->{$r->handler // ''} ? $error : undef);
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

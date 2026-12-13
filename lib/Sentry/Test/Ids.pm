@@ -1,24 +1,25 @@
 package Sentry::Test::Ids;
 use Sentry::Internal::Base;
 
-use Carp                          qw(croak);
-use Sentry::Internal::Id          ();
+use Carp qw(croak);
+use Sentry::Internal::Id ();
 use Sentry::Internal::Id::CheckIn ();
-use Sentry::Internal::Id::Event   ();
+use Sentry::Internal::Id::Event ();
 use Sentry::Internal::Id::Session ();
-use Sentry::Internal::Id::Span    ();
-use Sentry::Internal::Id::Trace   ();
+use Sentry::Internal::Id::Span ();
+use Sentry::Internal::Id::Trace ();
 
 # The ids the SDK makes; an unknown kind would count on its own
 use constant _ID_CLASSES => (
-  Sentry::Internal::Id::Event::,   Sentry::Internal::Id::CheckIn::,
-  Sentry::Internal::Id::Session::, Sentry::Internal::Id::Trace::,
+  Sentry::Internal::Id::Event::,
+  Sentry::Internal::Id::CheckIn::,
+  Sentry::Internal::Id::Session::,
+  Sentry::Internal::Id::Trace::,
   Sentry::Internal::Id::Span::,
 );
-use constant _MAX => 2**32 - 1;
+use constant _MAX => 2 ** 32 - 1;
 
-sub sequential ($class) {
-
+sub sequential($class) {
   # Freed at once, the ids would be random again before the test ran
   croak 'Keep the object sequential returns: freed, ids are random again'
     if !defined wantarray;
@@ -30,7 +31,7 @@ sub sequential ($class) {
 }
 
 # Called by Sentry::Internal::Id for each id: the next number of its kind
-sub id_bytes ($self, $kind, $length) {
+sub id_bytes($self, $kind, $length) {
   state $known = { map { ($_->KIND => 1) } _ID_CLASSES };
   croak "Unknown kind of id: $kind" if !$known->{$kind};
   my $n = ++$self->{counts}{$kind};
@@ -38,48 +39,48 @@ sub id_bytes ($self, $kind, $length) {
   return _bytes($n, $length);
 }
 
-sub restore ($self) {
+sub restore($self) {
   Sentry::Internal::Id::use_source(undef) if $self->is_active;
   return;
 }
 
-sub is_active ($self) {
+sub is_active($self) {
   my $source = Sentry::Internal::Id::source();
   return !!($source && $source == $self);
 }
 
 # The ids the SDK makes while sequential, to compare with
-sub event_id ($class, $n) {
+sub event_id($class, $n) {
   return _id(Sentry::Internal::Id::Event::, $n)->to_string;
 }
 
-sub check_in_id ($class, $n) {
+sub check_in_id($class, $n) {
   return _id(Sentry::Internal::Id::CheckIn::, $n)->to_string;
 }
 
-sub session_id ($class, $n) {
+sub session_id($class, $n) {
   return _id(Sentry::Internal::Id::Session::, $n)->to_uuid;
 }
 
-sub trace_id ($class, $n) {
+sub trace_id($class, $n) {
   return _id(Sentry::Internal::Id::Trace::, $n)->to_string;
 }
 
-sub span_id ($class, $n) {
+sub span_id($class, $n) {
   return _id(Sentry::Internal::Id::Span::, $n)->to_string;
 }
 
-sub _id ($id_class, $n) {
+sub _id($id_class, $n) {
   return $id_class->from_bytes(_bytes(_number($n), $id_class->BYTES));
 }
 
 # $n big-endian in the last bytes: readable, and clear of the version bits
 # of UUIDs
-sub _bytes ($n, $length) {
+sub _bytes($n, $length) {
   return substr(("\0" x $length) . pack('N', $n), -$length);
 }
 
-sub _number ($n) {
+sub _number($n) {
   croak "Ids count from 1, not '@{[ $n // 'undef' ]}'"
     if !defined $n || $n !~ /\A[1-9][0-9]*\z/ || $n > _MAX;
   return $n;

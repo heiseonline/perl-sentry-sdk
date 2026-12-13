@@ -3,10 +3,10 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::FakeServer;
-use Local::Match    qw(is_matching string_matching);
-use Local::Mock     qw(spy);
+use Local::Match qw(is_matching string_matching);
+use Local::Mock qw(spy);
 use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
-use Local::Scopes   qw(fresh_scopes);
+use Local::Scopes qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::CacheMemcached;
 use Sentry::Internal::JSON qw(false true);
@@ -15,15 +15,17 @@ use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 use Storable ();
 
-use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
+use constant EPOCH => 1_767_225_600; # 2026-01-01T00:00:00Z
 
-plan skip_all => 'Cache::Memcached not installed'
-  if !eval { require Cache::Memcached; 1 };
+plan skip_all => 'Cache::Memcached not installed' if !eval {
+  require Cache::Memcached;
+  1;
+};
 
 my $server = Local::FakeServer->memcached;
-my $peer   = {
+my $peer = {
   'network.peer.address' => '127.0.0.1',
-  'network.peer.port'    => $server->port,
+  'network.peer.port' => $server->port,
 };
 
 Sentry::Integration::CacheMemcached->new->setup_once;
@@ -34,14 +36,16 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
 
   before each => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
-    fresh_scopes(Sentry::Client->new(
-      options => {
+    fresh_scopes(
+      Sentry::Client->new(options => {
         traces_sample_rate => 1,
-        transport          => Sentry::Transport::Memory->new
-      }
-    ));
-    $memd = Cache::Memcached->new(servers => [$server->address],
-      namespace => 'app:');
+        transport => Sentry::Transport::Memory->new,
+      }),
+    );
+    $memd = Cache::Memcached->new(
+      servers => [$server->address],
+      namespace => 'app:',
+    );
     $memd->flush_all;
     Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
     $span = start_root_span();
@@ -51,10 +55,14 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
 
   my $spans = sub {
     return [
-      map { [
-        $_->{attributes}{'sentry.op'}, $_->{name},
-        attributes_of($_),             $_->{status}
-      ] } sent_spans()->@*
+      map {
+        [
+          $_->{attributes}{'sentry.op'},
+          $_->{name},
+          attributes_of($_),
+          $_->{status},
+        ]
+      } sent_spans()->@*,
     ];
   };
   my $cache = sub ($op, $name, %attributes) {
@@ -63,10 +71,10 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
   my $breadcrumb = sub ($message, %data) {
     return {
       timestamp => EPOCH,
-      type      => 'query',
-      category  => 'memcached',
-      message   => $message,
-      data      => \%data,
+      type => 'query',
+      category => 'memcached',
+      message => $message,
+      data => \%data,
     };
   };
 
@@ -78,43 +86,48 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
     $memd->get_multi('a', 'b', 'nope');
     $memd->get_multi('nope');
 
-    is_deeply $spans->(),
-      [
-        $cache->(
-          'cache.put', 'a',
-          'cache.key'       => ['a'],
-          'cache.write'     => true,
-          'cache.item_size' => 5
-        ),
-        $cache->(
-          'cache.put', 'b',
-          'cache.key'       => ['b'],
-          'cache.write'     => true,
-          'cache.item_size' => 3
-        ),
-        $cache->(
-          'cache.get', 'a',
-          'cache.key'       => ['a'],
-          'cache.hit'       => true,
-          'cache.item_size' => 5
-        ),
-        $cache->(
-          'cache.get', 'nope',
-          'cache.key' => ['nope'],
-          'cache.hit' => false
-        ),
-        $cache->(
-          'cache.get', 'a, b, nope',
-          'cache.key'       => ['a', 'b', 'nope'],
-          'cache.hit'       => true,
-          'cache.item_size' => 8
-        ),
-        $cache->(
-          'cache.get', 'nope',
-          'cache.key' => ['nope'],
-          'cache.hit' => false
-        ),
-      ];
+    is_deeply $spans->(), [
+      $cache->(
+        'cache.put',
+        'a',
+        'cache.key' => ['a'],
+        'cache.write' => true,
+        'cache.item_size' => 5,
+      ),
+      $cache->(
+        'cache.put',
+        'b',
+        'cache.key' => ['b'],
+        'cache.write' => true,
+        'cache.item_size' => 3,
+      ),
+      $cache->(
+        'cache.get',
+        'a',
+        'cache.key' => ['a'],
+        'cache.hit' => true,
+        'cache.item_size' => 5,
+      ),
+      $cache->(
+        'cache.get',
+        'nope',
+        'cache.key' => ['nope'],
+        'cache.hit' => false,
+      ),
+      $cache->(
+        'cache.get',
+        'a, b, nope',
+        'cache.key' => ['a', 'b', 'nope'],
+        'cache.hit' => true,
+        'cache.item_size' => 8,
+      ),
+      $cache->(
+        'cache.get',
+        'nope',
+        'cache.key' => ['nope'],
+        'cache.hit' => false,
+      ),
+    ];
   };
 
   it 'records whether writes happened' => sub {
@@ -129,34 +142,35 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
 
     my $write = sub ($op, $key, $written, %data) {
       return $cache->(
-        $op, $key,
-        'cache.key'   => [$key],
+        $op,
+        $key,
+        'cache.key' => [$key],
         'cache.write' => $written,
-        %data
+        %data,
       );
     };
     is_deeply [$spans->(), breadcrumbs()],
       [
         [
-          $write->('cache.put',    'a',    true,  'cache.item_size' => 1),
-          $write->('cache.put',    'a',    false, 'cache.item_size' => 1),
-          $write->('cache.put',    'nope', false, 'cache.item_size' => 1),
-          $write->('cache.put',    'a',    true),
-          $write->('cache.put',    'nope', false),
-          $write->('cache.remove', 'a',    true),
-          $write->('cache.remove', 'a',    false),
+          $write->('cache.put', 'a', true, 'cache.item_size' => 1),
+          $write->('cache.put', 'a', false, 'cache.item_size' => 1),
+          $write->('cache.put', 'nope', false, 'cache.item_size' => 1),
+          $write->('cache.put', 'a', true),
+          $write->('cache.put', 'nope', false),
+          $write->('cache.remove', 'a', true),
+          $write->('cache.remove', 'a', false),
           $cache->('cache.flush', 'flush_all', 'cache.write' => true),
         ],
         [
-          $breadcrumb->('add a',        'cache.write' => true),
-          $breadcrumb->('add a',        'cache.write' => false),
+          $breadcrumb->('add a', 'cache.write' => true),
+          $breadcrumb->('add a', 'cache.write' => false),
           $breadcrumb->('replace nope', 'cache.write' => false),
-          $breadcrumb->('incr a',       'cache.write' => true),
-          $breadcrumb->('decr nope',    'cache.write' => false),
-          $breadcrumb->('delete a',     'cache.write' => true),
-          $breadcrumb->('remove a',     'cache.write' => false),
-          $breadcrumb->('flush_all',    'cache.write' => true),
-        ]
+          $breadcrumb->('incr a', 'cache.write' => true),
+          $breadcrumb->('decr nope', 'cache.write' => false),
+          $breadcrumb->('delete a', 'cache.write' => true),
+          $breadcrumb->('remove a', 'cache.write' => false),
+          $breadcrumb->('flush_all', 'cache.write' => true),
+        ],
       ];
   };
 
@@ -168,28 +182,30 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
     $memd->get_multi('hashed', 'b');
     $memd->flush_all;
 
-    is_deeply $spans->(),
-      [
-        $cache->(
-          'cache.put', 'hashed',
-          'cache.key'       => ['hashed'],
-          'cache.write'     => true,
-          'cache.item_size' => $size
-        ),
-        $cache->(
-          'cache.get', 'hashed',
-          'cache.key'       => ['hashed'],
-          'cache.hit'       => true,
-          'cache.item_size' => $size
-        ),
-        $cache->(
-          'cache.get', 'hashed, b',
-          'cache.key'       => ['hashed', 'b'],
-          'cache.hit'       => true,
-          'cache.item_size' => $size
-        ),
-        $cache->('cache.flush', 'flush_all', 'cache.write' => true),
-      ];
+    is_deeply $spans->(), [
+      $cache->(
+        'cache.put',
+        'hashed',
+        'cache.key' => ['hashed'],
+        'cache.write' => true,
+        'cache.item_size' => $size,
+      ),
+      $cache->(
+        'cache.get',
+        'hashed',
+        'cache.key' => ['hashed'],
+        'cache.hit' => true,
+        'cache.item_size' => $size,
+      ),
+      $cache->(
+        'cache.get',
+        'hashed, b',
+        'cache.key' => ['hashed', 'b'],
+        'cache.hit' => true,
+        'cache.item_size' => $size,
+      ),
+      $cache->('cache.flush', 'flush_all', 'cache.write' => true),
+    ];
   };
 
   # https://getsentry.github.io/sentry-conventions/attributes/cache/#cache-ttl:
@@ -208,12 +224,17 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
   };
 
   it 'records nothing about the cache for failed operations' => sub {
-    my $error = eval { $memd->append('a', {}); 1 } ? undef : $@;
+    my $error = eval {
+      $memd->append('a', {});
+      1;
+    }
+      ? undef
+      : $@;
 
     is_matching [$error, $spans->()],
       [
         string_matching(qr/\Aappend or prepend cannot take a reference/),
-        [['cache.put', 'a', { 'cache.key' => ['a'], %$peer }, 'error']]
+        [['cache.put', 'a', { 'cache.key' => ['a'], %$peer }, 'error']],
       ];
   };
 
@@ -222,20 +243,22 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
     $memd->get_multi('a', 'b');
     $memd->flush_all;
 
-    is_deeply breadcrumbs(),
-      [
-        $breadcrumb->('set a',         'cache.write' => true),
-        $breadcrumb->('get_multi a b', 'cache.hit'   => true),
-        $breadcrumb->('flush_all',     'cache.write' => true),
-      ];
+    is_deeply breadcrumbs(), [
+      $breadcrumb->('set a', 'cache.write' => true),
+      $breadcrumb->('get_multi a b', 'cache.hit' => true),
+      $breadcrumb->('flush_all', 'cache.write' => true),
+    ];
   };
 
   it 'keeps the results' => sub {
     $memd->set('a', 'hello');
 
-    is_deeply [
-      scalar $memd->get('a'),     [$memd->get('a')],
-      $memd->get_multi('a', 'b'), $memd->incr('nope'),
+    is_deeply
+      [
+        scalar $memd->get('a'),
+        [$memd->get('a')],
+        $memd->get_multi('a', 'b'),
+        $memd->incr('nope'),
       ],
       ['hello', ['hello'], { a => 'hello' }, undef];
   };
@@ -251,19 +274,21 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
       $memd->get('a');
     }
 
-    is_deeply attributes_of(sent_spans()->[0]),
-      { 'cache.key' => ['a'], 'cache.hit' => false };
+    is_deeply attributes_of(sent_spans()->[0]), {
+      'cache.key' => ['a'],
+      'cache.hit' => false,
+    };
   };
 
   # Freezing again costs as much as the client's own freezing
   it 'freezes references for their size only for recorded spans' => sub {
     my $freezes = sub ($sample_rate) {
-      fresh_scopes(Sentry::Client->new(
-        options => {
+      fresh_scopes(
+        Sentry::Client->new(options => {
           traces_sample_rate => $sample_rate,
-          transport          => Sentry::Transport::Memory->new
-        }
-      ));
+          transport => Sentry::Transport::Memory->new,
+        }),
+      );
       start_root_span();
       my $nfreeze = spy('Storable', 'nfreeze');
       $memd->set('a', { a => 1 });
@@ -283,12 +308,12 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
   };
 
   it 'is inactive when the client does not use it' => sub {
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      options => {
+    Sentry::Scope->get_global_scope->set_client(
+      Sentry::Client->new(options => {
         default_integrations => 0,
-        transport            => Sentry::Transport::Memory->new
-      }
-    ));
+        transport => Sentry::Transport::Memory->new,
+      }),
+    );
     $memd->get('a');
 
     is_deeply [$spans->(), breadcrumbs()], [[], []];

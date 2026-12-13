@@ -1,12 +1,12 @@
 package Sentry::Internal::Client::Backpressure;
 use Sentry::Internal::Base -base;
 
-use Sentry::Internal::Type    qw(instance_of);
-use List::Util                qw(min);
-use Sentry::Internal::Clock   ();
-use Sentry::Internal::Logger  qw(logger);
+use Sentry::Internal::Type qw(instance_of);
+use List::Util qw(min);
+use Sentry::Internal::Clock ();
+use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Process ();
-use Sentry::Internal::Try     qw(try_catch);
+use Sentry::Internal::Try qw(try_catch);
 
 # The health check monitor of backpressure handling, without a thread: the
 # transport's health is checked when the factor is asked for, i.e. when a
@@ -19,18 +19,18 @@ use Sentry::Internal::Try     qw(try_catch);
 
 use constant MAX_DOWNSAMPLE_FACTOR => 10;
 
-has transport => (isa     => instance_of('Sentry::Transport'));
-has interval  => (default => 10);                                 # seconds
+has transport => (isa => instance_of('Sentry::Transport'));
+has interval => (default => 10); # seconds
 
-has _factor     => (is => 'rw', default => 0);
-has _checked_at => (is => 'rw');                                  # monotonic
-has _owner      => (is => 'rw');    # see Sentry::Internal::Process->id
+has _factor => (is => 'rw', default => 0);
+has _checked_at => (is => 'rw'); # monotonic
+has _owner => (is => 'rw'); # see Sentry::Internal::Process->id
 
 # Sample rates are divided by 2 to the power of it
-sub downsample_factor ($self) {
+sub downsample_factor($self) {
   $self->_owner(Sentry::Internal::Process->id)->_factor(0)->_checked_at(undef)
     if !Sentry::Internal::Process->owns($self->_owner);
-  my $now        = Sentry::Internal::Clock::monotonic();
+  my $now = Sentry::Internal::Clock::monotonic();
   my $checked_at = $self->_checked_at;
   $self->_checked_at($now)->_adjust($self->_is_healthy)
     if !defined $checked_at || $now >= $checked_at + $self->interval;
@@ -39,30 +39,35 @@ sub downsample_factor ($self) {
 
 # A transport failing to tell is taken as healthy: backpressure handling
 # must not cost the application its traces by itself
-sub _is_healthy ($self) {
+sub _is_healthy($self) {
   return try_catch(
     sub { !!$self->transport->is_healthy },
     sub ($error) {
-      logger->error("Checking the transport's health failed: $error",
-        __PACKAGE__);
+      logger->error(
+        "Checking the transport's health failed: $error",
+        __PACKAGE__,
+      );
       return !!1;
-    }
+    },
   );
 }
 
-sub _adjust ($self, $healthy) {
+sub _adjust($self, $healthy) {
   my $factor = $self->_factor;
   if ($healthy) {
-    logger->log('Health check positive, reverting to normal sampling',
-      __PACKAGE__)
-      if $factor;
+    logger->log(
+      'Health check positive, reverting to normal sampling',
+      __PACKAGE__,
+    ) if $factor;
     $self->_factor(0);
     return;
   }
 
   $factor = min($factor + 1, MAX_DOWNSAMPLE_FACTOR);
-  logger->log("Health check negative, downsampling with a factor of $factor",
-    __PACKAGE__);
+  logger->log(
+    "Health check negative, downsampling with a factor of $factor",
+    __PACKAGE__,
+  );
   $self->_factor($factor);
   return;
 }

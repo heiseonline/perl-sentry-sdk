@@ -2,14 +2,14 @@ package Local::Fork;
 use Sentry::Internal::Base;
 
 use Exporter qw(import);
-use POSIX    ();
+use POSIX ();
 use Storable qw(nfreeze thaw);
 
 our @EXPORT_OK = qw(in_child);
 
 # Runs $code in a forked child and returns what it returned (plain data). The child leaves by POSIX::_exit: neither END blocks nor
 # the destructors of the parent's objects run in it.
-sub in_child ($code) {
+sub in_child($code) {
   pipe my $reader, my $writer or die "pipe: $!";
   my $pid = fork // die "fork: $!";
   if (!$pid) {
@@ -22,7 +22,10 @@ sub in_child ($code) {
   }
   close $writer;
   binmode $reader;
-  my $frozen = do { local $/; readline $reader };
+  my $frozen = do {
+    local $/;
+    readline $reader;
+  };
   close $reader;
   waitpid $pid, 0;
   my $result = thaw($frozen);

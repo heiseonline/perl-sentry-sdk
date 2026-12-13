@@ -3,8 +3,10 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 BEGIN {
-  eval { require Plack::Middleware::SentrySDK; 1 }
-    or Test::More::plan(skip_all => 'Plack is not installed');
+  eval {
+    require Plack::Middleware::SentrySDK;
+    1;
+  } or Test::More::plan(skip_all => 'Plack is not installed');
 }
 
 use CGI ();
@@ -16,18 +18,19 @@ use Sentry::Transport::Memory;
 # CGI::Application and DBI, each of which records a span around the next
 
 {
-
   package My::App;
   use Sentry::Internal::Base 'CGI::Application';
 
-  sub setup ($self) {
+  sub setup($self) {
     $self->start_mode('lookup');
     $self->run_modes([qw(lookup)]);
   }
 
-  sub lookup ($self) {
-    my $dbh = DBI->connect('dbi:SQLite::memory:', '', '',
-      { RaiseError => 1, PrintError => 0 });
+  sub lookup($self) {
+    my $dbh = DBI->connect('dbi:SQLite::memory:', '', '', {
+      RaiseError => 1,
+      PrintError => 0,
+    });
     $dbh->do('SELECT * FROM missing');
   }
 }
@@ -39,12 +42,12 @@ my $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
 });
 
 my $env = {
-  REQUEST_METHOD    => 'GET',
-  REQUEST_URI       => '/',
-  PATH_INFO         => '/',
-  QUERY_STRING      => '',
-  SERVER_NAME       => 'example.com',
-  SERVER_PORT       => 80,
+  REQUEST_METHOD => 'GET',
+  REQUEST_URI => '/',
+  PATH_INFO => '/',
+  QUERY_STRING => '',
+  SERVER_NAME => 'example.com',
+  SERVER_PORT => 80,
   'psgi.url_scheme' => 'http',
 };
 
@@ -57,22 +60,32 @@ describe 'An exception passing stacked integrations' => sub {
 
     @handled = ();
     local $SIG{__DIE__} = sub ($message) { push @handled, $message };
-    $error = eval { $app->({%$env}); 1 } ? undef : $@;
+    $error = eval {
+      $app->({ %$env });
+      1;
+    }
+      ? undef
+      : $@;
   };
 
   # DBI dies, CGI::Application dies with a message of its own
   it "runs the application's die handler once per die" => sub {
-    is_deeply [
-      [map {s/: .*//sr} @handled],
-      $error
-        =~ /\AError executing run mode 'lookup': DBD::SQLite::db do failed/
+    is_deeply
+      [
+        [map { s/: .*//sr } @handled],
+        $error =~
+          /\AError executing run mode 'lookup': DBD::SQLite::db do failed/,
       ],
       [['DBD::SQLite::db do failed', "Error executing run mode 'lookup'"], !!1];
   };
 
   it 'finishes the spans of every layer as failed' => sub {
-    is_deeply [map { [$_->{attributes}{'sentry.op'}{value}, $_->{status}] }
-        $transport->spans->@*],
+    is_deeply
+      [
+        map {
+          [$_->{attributes}{'sentry.op'}{value}, $_->{status}]
+        } $transport->spans->@*,
+      ],
       [['db', 'ok'], ['db', 'error'], ['http.server', 'error']];
   };
 };

@@ -1,10 +1,10 @@
 package Sentry::Internal::AtExit;
 use Sentry::Internal::Base;
 
-use Exporter                  qw(import);
-use Sentry::Internal::Logger  qw(logger);
+use Exporter qw(import);
+use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Process ();
-use Sentry::Internal::Steps   ();
+use Sentry::Internal::Steps ();
 
 # What the SDK and its integrations do when the process exits normally, in
 # one END block (Sentry::SDK's): perl runs END blocks in the reverse order
@@ -15,7 +15,6 @@ use Sentry::Internal::Steps   ();
 our @EXPORT_OK = qw(is_exiting);
 
 use constant {
-
   # Requests the process still serves end (CGI, FastCGI): their
   # spans are sent with the rest
   END_REQUESTS => 100,
@@ -36,38 +35,36 @@ our $Exiting = 0;
 ## use critic
 
 # A step of the same name replaces the one registered before
-sub register ($class, $priority, $name, $code) {
+sub register($class, $priority, $name, $code) {
   $Steps->register($priority, $name, $code);
   return;
 }
 
 # The names of the steps, in the order they run
-sub steps ($class) {
+sub steps($class) {
   return $Steps->names;
 }
 
-sub is_exiting () {
+sub is_exiting() {
   return $Exiting;
 }
 
 # A failing step must neither keep the others from running nor change the
 # exit status
-sub run ($class) {
+sub run($class) {
   # Restored when left, for END blocks run later and the exit status;
   # "local $? = $?" would end the process with 0, as local resets $?
   # before the copy is taken
-  local ($?, $!, $@);    ## no critic (Variables::RequireInitializationForLocalVars)
+  local ($?, $!, $@); ## no critic (Variables::RequireInitializationForLocalVars)
 
-  local $Exiting = 1;    ## no critic (Variables::ProhibitLocalVars)
+  local $Exiting = 1; ## no critic (Variables::ProhibitLocalVars)
 
   # Every process that exits runs the steps, also a forked child: each step
   # leaves what belongs to another process alone (see Sentry::Internal::Process)
   Sentry::Internal::Process->detect_fork;
-  $Steps->run(
-    sub ($name, $error) {
-      logger->error("At exit, $name failed: $error");
-    }
-  );
+  $Steps->run(sub ($name, $error) {
+    logger->error("At exit, $name failed: $error");
+  });
   return;
 }
 

@@ -5,17 +5,17 @@ use Exporter qw(import);
 
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#units
 use constant {
-  NANOSECOND  => 'nanosecond',
+  NANOSECOND => 'nanosecond',
   MICROSECOND => 'microsecond',
   MILLISECOND => 'millisecond',
-  SECOND      => 'second',
-  MINUTE      => 'minute',
-  HOUR        => 'hour',
-  DAY         => 'day',
-  WEEK        => 'week',
+  SECOND => 'second',
+  MINUTE => 'minute',
+  HOUR => 'hour',
+  DAY => 'day',
+  WEEK => 'week',
 
-  BIT      => 'bit',
-  BYTE     => 'byte',
+  BIT => 'bit',
+  BYTE => 'byte',
   KILOBYTE => 'kilobyte',
   KIBIBYTE => 'kibibyte',
   MEGABYTE => 'megabyte',
@@ -26,18 +26,21 @@ use constant {
   TEBIBYTE => 'tebibyte',
   PETABYTE => 'petabyte',
   PEBIBYTE => 'pebibyte',
-  EXABYTE  => 'exabyte',
+  EXABYTE => 'exabyte',
   EXBIBYTE => 'exbibyte',
 
-  RATIO   => 'ratio',
+  RATIO => 'ratio',
   PERCENT => 'percent',
 };
 
 our %EXPORT_TAGS = (
-  duration =>
-    [qw(NANOSECOND MICROSECOND MILLISECOND SECOND MINUTE HOUR DAY WEEK)],
-  information => [qw(BIT BYTE KILOBYTE KIBIBYTE MEGABYTE MEBIBYTE GIGABYTE
-    GIBIBYTE TERABYTE TEBIBYTE PETABYTE PEBIBYTE EXABYTE EXBIBYTE)],
+  duration => [qw(
+    NANOSECOND MICROSECOND MILLISECOND SECOND MINUTE HOUR DAY WEEK
+  )],
+  information => [qw(
+    BIT BYTE KILOBYTE KIBIBYTE MEGABYTE MEBIBYTE GIGABYTE GIBIBYTE TERABYTE
+    TEBIBYTE PETABYTE PEBIBYTE EXABYTE EXBIBYTE
+  )],
   fraction => [qw(RATIO PERCENT)],
 );
 our @EXPORT_OK = map { $EXPORT_TAGS{$_}->@* } qw(duration information fraction);

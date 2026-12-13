@@ -1,8 +1,8 @@
 package Sentry::Internal::Deadline;
 use Sentry::Internal::Base;
 
-use Carp                    qw(croak);
-use List::Util              qw(max reduce);
+use Carp qw(croak);
+use List::Util qw(max reduce);
 use Sentry::Internal::Clock ();
 use Sentry::Internal::Value qw(is_finite_number);
 
@@ -12,30 +12,30 @@ use Sentry::Internal::Value qw(is_finite_number);
 # test's frozen clock stopped would make the application wait for good.
 # Immutable; undef stands for no deadline where one is optional.
 
-sub after ($class, $seconds) {
-  return
-    bless({ at => Sentry::Internal::Clock::system_monotonic() }, $class)
-    ->extended_by($seconds);
+sub after($class, $seconds) {
+  return bless(
+    { at => Sentry::Internal::Clock::system_monotonic() },
+    $class,
+  )->extended_by($seconds);
 }
 
 # The deadline $seconds after this one
-sub extended_by ($self, $seconds) {
-  croak
-    "A deadline needs seconds of at least 0, not '@{[ $seconds // 'undef' ]}'"
+sub extended_by($self, $seconds) {
+  croak "A deadline needs seconds of at least 0, not '@{[ $seconds // 'undef' ]}'"
     if !is_finite_number($seconds) || $seconds < 0;
   return bless { at => $self->{at} + $seconds }, ref $self;
 }
 
 # The earliest of the deadlines given, undef if none is
-sub earliest ($class, @deadlines) {
-  return reduce { $a->{at} <= $b->{at} ? $a : $b } grep {defined} @deadlines;
+sub earliest($class, @deadlines) {
+  return reduce { $a->{at} <= $b->{at} ? $a : $b } grep { defined } @deadlines;
 }
 
-sub remaining ($self) {
+sub remaining($self) {
   return max 0, $self->{at} - Sentry::Internal::Clock::system_monotonic();
 }
 
-sub has_passed ($self) {
+sub has_passed($self) {
   return Sentry::Internal::Clock::system_monotonic() >= $self->{at};
 }
 

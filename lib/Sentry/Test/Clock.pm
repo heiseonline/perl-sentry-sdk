@@ -1,13 +1,12 @@
 package Sentry::Test::Clock;
 use Sentry::Internal::Base;
 
-use Carp                            qw(croak);
+use Carp qw(croak);
 use Sentry::Internal::Client::Cores ();
-use Sentry::Internal::Clock         ();
-use Sentry::Internal::Value         qw(is_finite_number);
+use Sentry::Internal::Clock ();
+use Sentry::Internal::Value qw(is_finite_number);
 
-sub freeze ($class, $epoch = Sentry::Internal::Clock::now()) {
-
+sub freeze($class, $epoch = Sentry::Internal::Clock::now()) {
   # Freed at once, it would unfreeze before the test ran
   croak 'Keep the clock freeze returns: freed, it unfreezes'
     if !defined wantarray;
@@ -18,44 +17,47 @@ sub freeze ($class, $epoch = Sentry::Internal::Clock::now()) {
 
   # Monotonic from 0: durations are the sum of the advances, without the
   # rounding a large real reading would add (59.9 + 0.1 would miss 60)
-  my $self = bless { now => 0+ $epoch, monotonic => 0 }, $class;
+  my $self = bless { now => 0 + $epoch, monotonic => 0 }, $class;
   Sentry::Internal::Clock::use_source($self);
   return $self;
 }
 
-sub now       ($self) { $self->{now} }
-sub monotonic ($self) { $self->{monotonic} }
+sub now($self) {
+  $self->{now};
+}
+sub monotonic($self) {
+  $self->{monotonic};
+}
 
-sub advance ($self, $seconds) {
-  croak
-    "advance needs a number of seconds of at least 0, not '@{[ $seconds // 'undef' ]}'"
+sub advance($self, $seconds) {
+  croak "advance needs a number of seconds of at least 0, not '@{[ $seconds // 'undef' ]}'"
     if !is_finite_number($seconds) || $seconds < 0;
-  $self->{now}       += $seconds;
+  $self->{now} += $seconds;
   $self->{monotonic} += $seconds;
   return $self;
 }
 
 # What setting the system's time does, e.g. NTP stepping it: the wall clock
 # jumps, also back, the monotonic one goes on
-sub set_wall_clock ($self, $epoch) {
+sub set_wall_clock($self, $epoch) {
   croak "set_wall_clock needs epoch seconds, not '@{[ $epoch // 'undef' ]}'"
     if !is_finite_number($epoch);
-  $self->{now} = 0+ $epoch;
+  $self->{now} = 0 + $epoch;
   return $self;
 }
 
 # What a server's loop does between requests: the client sends what has
 # waited long enough. Returns whether anything was due.
-sub run_due ($self) {
+sub run_due($self) {
   return Sentry::Internal::Client::Cores->current->send_due;
 }
 
-sub unfreeze ($self) {
+sub unfreeze($self) {
   Sentry::Internal::Clock::use_source(undef) if $self->is_frozen;
   return;
 }
 
-sub is_frozen ($self) {
+sub is_frozen($self) {
   my $source = Sentry::Internal::Clock::source();
   return !!($source && $source == $self);
 }

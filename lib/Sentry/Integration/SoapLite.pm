@@ -1,84 +1,85 @@
 package Sentry::Integration::SoapLite;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                 qw(blessed);
+use Scalar::Util qw(blessed);
 use Sentry::Internal::SpanStatus ();
 
 # Its wrappers sit between the application and SOAP::Lite: croak (e.g. of
 # the default on_fault) reports the application's line, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-sub origin ($self) {'auto.rpc.soap_lite'}
+sub origin($self) {
+  'auto.rpc.soap_lite';
+}
 
-sub install ($self) {
-
+sub install($self) {
   # Every call of a remote method, also those dispatched by AUTOLOAD
   # ($soap->getQuote) and autodispatch. call assigns the values of output
   # parameters to its arguments, the caller's variables: they go as given.
-  $self->patch(
-    'SOAP::Lite',
-    'SOAP::Lite',
-    'call',
-    {
-      before => sub ($integration, $context, $soap, $method = undef, @) {
-        my $instrumentation = $integration->instrumentation($context);
-        my $parent          = $instrumentation->parent_span or return;
+  $self->patch('SOAP::Lite', 'SOAP::Lite', 'call', {
+    before => sub ($integration, $context, $soap, $method = undef, @) {
+      my $instrumentation = $integration->instrumentation($context);
+      my $parent = $instrumentation->parent_span or return;
 
-        # The request of the transport (e.g. LWP::UserAgent's) is a child
-        return {
-          soap            => $soap,
-          instrumentation => $instrumentation,
-          span            => $instrumentation->start_active_child_span(
-            $parent, _span_context($instrumentation, $soap, $method)
-          ),
-        };
-      },
-      after => sub ($integration, $context, $state, $outcome) {
-        my $span = $state->{span};
-        $span->set_status(Sentry::Internal::SpanStatus::ERROR)
-          if $span
-          && $outcome->has_returned
-          && _failed($state->{soap}, $outcome->value);
-      },
-      finally => sub ($integration, $context, $state, $outcome) {
-        $state->{instrumentation}->end_span($state->{span}, $outcome);
-      },
-    }
-  );
+      # The request of the transport (e.g. LWP::UserAgent's) is a child
+      return {
+        soap => $soap,
+        instrumentation => $instrumentation,
+        span => $instrumentation->start_active_child_span(
+          $parent,
+          _span_context($instrumentation, $soap, $method),
+        ),
+      };
+    },
+    after => sub ($integration, $context, $state, $outcome) {
+      my $span = $state->{span};
+      $span->set_status(Sentry::Internal::SpanStatus::ERROR)
+        if $span &&
+          $outcome->has_returned &&
+          _failed($state->{soap}, $outcome->value);
+    },
+    finally => sub ($integration, $context, $state, $outcome) {
+      $state->{instrumentation}->end_span($state->{span}, $outcome);
+    },
+  });
 
   return;
 }
 
-sub compatibility ($self, $module) {
-  return Sentry::Integration::Base::requires_api(
-    ['SOAP::Lite', qw(endpoint proxy transport)]);
+sub compatibility($self, $module) {
+  return Sentry::Integration::Base::requires_api([
+    'SOAP::Lite',
+    qw(endpoint proxy transport),
+  ]);
 }
 
-sub _span_context ($instrumentation, $soap, $method) {
-  my $name
-    = blessed $method && $method->isa('SOAP::Data') ? $method->name : $method;
+sub _span_context($instrumentation, $soap, $method) {
+  my $name = blessed $method && $method->isa('SOAP::Data')
+    ? $method->name
+    : $method;
 
   # The endpoint of the call, if set, else the one of the proxy (client)
-  my $client   = $soap->proxy;
-  my $endpoint = $soap->endpoint // (blessed $client
-      && $client->can('endpoint') ? $client->endpoint : undef);
+  my $client = $soap->proxy;
+  my $endpoint =
+    $soap->endpoint //
+    (blessed $client && $client->can('endpoint') ? $client->endpoint : undef);
   my $scrubber = $instrumentation->scrubber;
   return {
-    op          => 'rpc',
+    op => 'rpc',
     description => $name,
-    data        => {
+    data => {
       'rpc.system.name' => 'soap',
       defined $name ? ('rpc.method' => $name) : (),
       defined $endpoint
-      ? ('url.full' => $scrubber->outgoing_url($endpoint)->to_string)
-      : (),
+        ? ('url.full' => $scrubber->outgoing_url($endpoint)->to_string)
+        : (),
     },
   };
 }
 
 # A fault the server answered with, or a failed transport (its fault
 # handler may return anything)
-sub _failed ($soap, $result) {
+sub _failed($soap, $result) {
   return !!1 if blessed $result && $result->isa('SOAP::SOM') && $result->fault;
   my $transport = $soap->transport;
   return !!($transport && !$transport->is_success);

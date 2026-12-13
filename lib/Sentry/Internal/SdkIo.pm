@@ -12,13 +12,13 @@ our $Sdk_io = 0;
 
 # HTTP::Tiny catches its failures with eval: the application's $@ (e.g.
 # while it flushes in its error handling) stays as it was
-sub as_sdk_io ($cb) {
-  local $Sdk_io = 1;    ## no critic (Variables::ProhibitLocalVars)
-  local $@      = $@;
+sub as_sdk_io($cb) {
+  local $Sdk_io = 1; ## no critic (Variables::ProhibitLocalVars)
+  local $@ = $@;
   return $cb->();
 }
 
-sub is_sdk_io () {
+sub is_sdk_io() {
   return $Sdk_io;
 }
 

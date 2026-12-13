@@ -1,11 +1,11 @@
 package Sentry::Internal::Guard;
 use Sentry::Internal::Base;
 
-use Scalar::Util                         qw(refaddr weaken);
-use Sentry::Internal::Logger             qw(logger);
-use Sentry::Scope                        ();
+use Scalar::Util qw(refaddr weaken);
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Scope ();
 use Sentry::Internal::ReportedExceptions ();
-use Sentry::Internal::Try                qw(try_catch);
+use Sentry::Internal::Try qw(try_catch);
 
 # Its frames sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -33,14 +33,14 @@ our ($Thrown, $Catching_height);
 # Whether a guard capturing its block's exception is on the stack: the die
 # handler leaves an exception ending the program to it. Package variable for
 # local.
-our $Captures_uncaught = 0;    ## no critic (Variables::ProhibitPackageVars)
+our $Captures_uncaught = 0; ## no critic (Variables::ProhibitPackageVars)
 
 # $on_unwind->($failed, $error, @arguments) runs if the guard goes away
 # before dismiss, e.g. when perl unwinds its block: with the exception, if
 # perl tells, or undef (e.g. exit with an error status). Not failed after
 # exit(0) and loop control leaving the block. Arguments instead of a
 # closure: guards are made for every instrumented call.
-sub new ($class, $on_unwind, @arguments) {
+sub new($class, $on_unwind, @arguments) {
   my $self = bless [$on_unwind, $@, $Dies, \@arguments], $class;
 
   # Without keeping an exception object alive
@@ -48,18 +48,18 @@ sub new ($class, $on_unwind, @arguments) {
   return $self;
 }
 
-sub dismiss ($self) {
+sub dismiss($self) {
   undef $self->[_ON_UNWIND];
   return;
 }
 
-sub DESTROY ($self) {
+sub DESTROY($self) {
   my $on_unwind = $self->[_ON_UNWIND] or return;
 
   # The SDK's objects may be gone
   return if ${^GLOBAL_PHASE} eq 'DESTRUCT';
 
-  my $error  = $self->_error;
+  my $error = $self->_error;
   my $failed = defined $error || $? != 0;
 
   # Perl ends the program with $! or $? as exit status. The exception is
@@ -67,20 +67,20 @@ sub DESTROY ($self) {
   # Hooks it runs see $@ as a destructor does without the SDK: the
   # exception perl unwinds with, or what the caller had.
   local $@ = $@;
-  local ($!, $?, $.);                                                 ## no critic (Variables::RequireInitializationForLocalVars)
-  local ($Thrown, $Catching_height) = ($Thrown, $Catching_height);    ## no critic (Variables::ProhibitLocalVars)
+  local ($!, $?, $.); ## no critic (Variables::RequireInitializationForLocalVars)
+  local ($Thrown, $Catching_height) = ($Thrown, $Catching_height); ## no critic (Variables::ProhibitLocalVars)
   my $arguments = $self->[_ARGUMENTS];
   try_catch(
     sub { $on_unwind->($failed, $error, $arguments->@*) },
-    sub ($e) { logger->error("Integration failed: $e") }
+    sub ($e) { logger->error("Integration failed: $e") },
   );
   return;
 }
 
 # The exception perl unwinds the guard's frame with
-sub _error ($self) {
+sub _error($self) {
   if ($Dies > $self->[_DIES] && defined $Catching_height) {
-    return $Thrown                                        if !$Catching_height;
+    return $Thrown if !$Catching_height;
     return $Catching_height < _height() ? $Thrown : undef if _is_errsv($Thrown);
   }
   return _thrown($self->[_ERRSV]);
@@ -91,16 +91,15 @@ sub _error ($self) {
 # DESTROY in
 use constant _DESTROY_FRAMES => 3;
 
-sub _height () {
+sub _height() {
   my $height = 0;
   $height++ while caller $height;
   return $height - _DESTROY_FRAMES;
 }
 
-sub _is_errsv ($exception) {
+sub _is_errsv($exception) {
   my $now = $@;
-  return
-      ref $exception
+  return ref $exception
     ? ref $now && refaddr $now == refaddr $exception
     : defined $exception && !ref $now && $now eq $exception;
 }
@@ -110,7 +109,7 @@ sub _is_errsv ($exception) {
 # when the guard was made. A block rethrowing that one (`die $@` of an
 # earlier eval of the caller), and an exit after an exception caught inside
 # are not told apart.
-sub _thrown ($before) {
+sub _thrown($before) {
   my $now = $@;
   return undef
     if !defined $now || (!ref $now && $now eq '') || _is_errsv($before);
@@ -120,20 +119,26 @@ sub _thrown ($before) {
 # Calls $code in the caller's context. If it fails, $on_unwind runs while
 # perl unwinds (see new), otherwise $on_return->(@result) before the result
 # is returned. The code's $!, $?, $@ and $. are what the caller gets.
-sub call ($class, $code, $on_unwind, $on_return = undef) {
-  my $want  = wantarray;
+sub call($class, $code, $on_unwind, $on_return = undef) {
+  my $want = wantarray;
   my $guard = $class->new($on_unwind);
   my @result;
-  if    ($want)         { @result = $code->() }
-  elsif (defined $want) { $result[0] = $code->() }
-  else                  { $code->() }
+  if ($want) {
+    @result = $code->();
+  } elsif (defined $want) {
+    $result[0] = $code->();
+  } else {
+    $code->();
+  }
   $guard->dismiss;
 
   if ($on_return) {
     my @code = ($!, $?, $@);
     local ($!, $?, $@, $.) = (@code, $.);
-    try_catch(sub { $on_return->(@result) },
-      sub ($e) { logger->error("Integration failed: $e") });
+    try_catch(
+      sub { $on_return->(@result) },
+      sub ($e) { logger->error("Integration failed: $e") },
+    );
   }
   return $want ? @result : $result[0];
 }
@@ -144,22 +149,23 @@ sub call ($class, $code, $on_unwind, $on_return = undef) {
 # reported, also if $on_unwind captured another one standing for it (e.g.
 # the exception of a run mode for CGI::Application's "Error executing run
 # mode"): code catching and rethrowing it must not report it again.
-sub capturing ($class, $code, $on_unwind, $on_return = undef) {
-  local $Captures_uncaught = 1;    ## no critic (Variables::ProhibitLocalVars)
+sub capturing($class, $code, $on_unwind, $on_return = undef) {
+  local $Captures_uncaught = 1; ## no critic (Variables::ProhibitLocalVars)
   return $class->call(
     $code,
     sub ($failed, $error, @) {
       $on_unwind->($failed, $error);
-      Sentry::Internal::ReportedExceptions->mark($error,
-        Sentry::Scope->get_isolation_scope)
-        if defined $error;
+      Sentry::Internal::ReportedExceptions->mark(
+        $error,
+        Sentry::Scope->get_isolation_scope,
+      ) if defined $error;
     },
-    $on_return
+    $on_return,
   );
 }
 
 # For the die handler, at every die
-sub thrown ($class, $exception, $catching_height) {
+sub thrown($class, $exception, $catching_height) {
   $Dies++;
   ($Thrown, $Catching_height) = ($exception, $catching_height);
 
@@ -170,7 +176,7 @@ sub thrown ($class, $exception, $catching_height) {
 
 # For the die handler: whether a guard on the stack captures the exception
 # ending the program, which it hands over as $exception
-sub hand_over_uncaught ($class, $exception) {
+sub hand_over_uncaught($class, $exception) {
   $Thrown = $exception;
   return $Captures_uncaught;
 }

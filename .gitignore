@@ -7,7 +7,6 @@ bak
 .last_cover_stats
 /MYMETA.*
 *.o
-*.pm.tdy
 *.bs
 
 # Devel::Cover

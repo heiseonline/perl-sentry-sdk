@@ -13,3 +13,7 @@ trim_trailing_whitespace = true
 
 [*.{js,json,yml}]
 indent_size = 2
+
+# perlier's line width (its default, made visible to editors)
+[*.{pm,pl,t,psgi,PL}]
+max_line_length = 80

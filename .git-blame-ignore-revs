@@ -15,3 +15,6 @@ c9773fe14414c22b39c411455b5e724db9248227
 c5e74032a1f03960817929b2845d377ed3550dbc
 # style: tidy all code with the project's .perltidyrc
 b277f60c65f4bda9b8d8728525bc0ce927064d02
+
+# style: lay out all code with perlier 1.2.0
+2740bbe06e7833357a5631da9e01e1a474468fd0

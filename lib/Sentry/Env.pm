@@ -9,9 +9,10 @@ use Scalar::Util qw(blessed);
 # before the first request. Loaded in a CGI request, HTTP_PROXY is the
 # client's Proxy header (httpoxy).
 my %Process = map { ($_ => $ENV{$_}) }
-  grep { (/\ASENTRY_/ || /_proxy\z/i) && !_is_client_proxy($_) } keys %ENV;
+  grep { (/\ASENTRY_/ || /_proxy\z/i) && !_is_client_proxy($_) }
+  keys %ENV;
 
-sub _is_client_proxy ($name) {
+sub _is_client_proxy($name) {
   return $name eq 'HTTP_PROXY' && exists $ENV{REQUEST_METHOD};
 }
 
@@ -19,7 +20,7 @@ sub _is_client_proxy ($name) {
 # turns a setting off (e.g. a web server's empty SENTRY_DSN for a host).
 # Deployments often define variables they don't use as empty strings: those
 # count as unset.
-sub get ($name) {
+sub get($name) {
   my $value = exists $ENV{$name} ? $ENV{$name} : $Process{$name};
   return defined $value && length $value ? $value : undef;
 }
@@ -35,13 +36,14 @@ use constant FLAG_WORDS => 'true/false, t/f, yes/no, y/n, on/off, 1/0';
 
 # A native boolean (false is ''), a JSON boolean or a flag word as boolean;
 # undef for anything else
-sub flag ($value) {
+sub flag($value) {
   return undef if !defined $value;
   if (ref $value) {
-    return blessed($value)
-      && $value->isa('JSON::PP::Boolean') ? !!$value : undef;
+    return blessed($value) && $value->isa('JSON::PP::Boolean')
+      ? !!$value
+      : undef;
   }
-  return length $value ? $FLAGS{ lc $value } : !!0;
+  return length $value ? $FLAGS{lc $value} : !!0;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

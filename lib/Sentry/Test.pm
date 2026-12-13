@@ -1,16 +1,17 @@
 package Sentry::Test;
 use Sentry::Internal::Base -base;
 
-use Carp                            qw(croak);
+use Carp qw(croak);
 use Sentry::Internal::Client::Cores ();
-use Sentry::Internal::Clock         ();
-use Sentry::Scope                   ();
-use Sentry::Scope::Context          ();
-use Sentry::SDK                     ();
-use Sentry::Transport::Memory       ();
+use Sentry::Internal::Clock ();
+use Sentry::Scope ();
+use Sentry::Scope::Context ();
+use Sentry::SDK ();
+use Sentry::Transport::Memory ();
 
-has transport =>
-  (is => 'lazy', default => sub { Sentry::Transport::Memory->new });
+has transport => (is => 'lazy', default => sub {
+  Sentry::Transport::Memory->new;
+});
 
 # The options of start win over those of every init, wherever the
 # application calls it; $Last_given are the options it gave last, to
@@ -25,11 +26,11 @@ our $Last_given = {};
 our $Wrapped_init;
 $Wrapped_init //= do {
   my $init = Sentry::SDK->can('init');
-  no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  no warnings 'redefine'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   *Sentry::SDK::init = sub {
     my ($package, $given, @rest) = @_;
     $Last_given = { ($given // {})->%* };
-    @_          = ($package, { $Last_given->%*, %Forced }, @rest);
+    @_ = ($package, { $Last_given->%*, %Forced }, @rest);
     goto &$init;
   };
 };
@@ -38,7 +39,7 @@ $Wrapped_init //= do {
 # Forcing the transport reaches inits still to come; initializing again
 # with what the application gave last covers one that already happened,
 # and creates a client if none did.
-sub start ($class, $options = {}) {
+sub start($class, $options = {}) {
   my $self = $class->new;
   %Forced = ($options->%*, transport => $self->transport);
   Sentry::SDK->init($Last_given);
@@ -46,7 +47,7 @@ sub start ($class, $options = {}) {
 }
 
 # Back to the application's own configuration, as without Sentry::Test
-sub stop ($class) {
+sub stop($class) {
   %Forced = ();
   Sentry::SDK->init($Last_given);
   return;
@@ -56,7 +57,7 @@ sub stop ($class) {
 # scopes it changed do not reach what follows. The scopes before are in
 # effect again afterwards; the client is the application's again only
 # after stop, which closes the case's.
-sub run ($class, $options, $cb) {
+sub run($class, $options, $cb) {
   croak 'run needs a hash of options and a code reference'
     if ref $options ne 'HASH' || ref $cb ne 'CODE';
 
@@ -65,8 +66,13 @@ sub run ($class, $options, $cb) {
   my $global = Sentry::Scope->get_global_scope;
   my $before = Sentry::Scope::Context->swap(Sentry::Scope::Context->active);
   _fresh_scopes();
-  my $self  = eval          { $class->start($options) };
-  my $ok    = $self && eval { $cb->($self); 1 };
+  my $self = eval { $class->start($options) };
+  my $ok =
+    $self &&
+    eval {
+      $cb->($self);
+      1;
+    };
   my $error = $@;
 
   # A failing clean-up must not hide why the case failed
@@ -79,14 +85,14 @@ sub run ($class, $options, $cb) {
     1;
   };
   die $error if !$ok;
-  die $@     if !$cleaned;
+  die $@ if !$cleaned;
   return $self;
 }
 
 # Fresh scopes, a new client and nothing captured. Initializing again
 # closes the client of the scopes before: what it held goes to the
 # transport, before clear.
-sub reset ($self) {
+sub reset($self) {
   _fresh_scopes();
   Sentry::SDK->init($Last_given);
   return $self->clear;
@@ -94,7 +100,7 @@ sub reset ($self) {
 
 # Fresh scopes in place of those in effect. The client stays, so that the
 # next init closes it.
-sub _fresh_scopes () {
+sub _fresh_scopes() {
   my $client = Sentry::Scope->get_global_scope->client;
   Sentry::Scope->reset_scopes;
   Sentry::Scope->get_global_scope->set_client($client);
@@ -102,58 +108,58 @@ sub _fresh_scopes () {
 }
 
 # A copy: what is sent later must not change what the test holds
-sub envelopes ($self) {
+sub envelopes($self) {
   return [$self->transport->envelopes->@*];
 }
 
-sub events ($self) {
+sub events($self) {
   return $self->transport->events;
 }
 
-sub spans ($self) {
+sub spans($self) {
   $self->_send_buffered('span');
   return $self->transport->spans;
 }
 
-sub root_spans ($self) {
+sub root_spans($self) {
   $self->_send_buffered('span');
   return $self->transport->root_spans;
 }
 
-sub last_root_span ($self) {
+sub last_root_span($self) {
   return $self->root_spans->[-1];
 }
 
-sub check_ins ($self) {
+sub check_ins($self) {
   return $self->transport->check_ins;
 }
 
 # The latest update of each, in the order of their first updates
-sub sessions ($self) {
+sub sessions($self) {
   $self->_send_buffered('sessions');
   my (@order, %latest);
   for my $update ($self->transport->sessions->@*) {
-    push @order, $update->{sid} if !$latest{ $update->{sid} };
-    $latest{ $update->{sid} } = $update;
+    push @order, $update->{sid} if !$latest{$update->{sid}};
+    $latest{$update->{sid}} = $update;
   }
   return [@latest{@order}];
 }
 
-sub session_aggregates ($self) {
+sub session_aggregates($self) {
   $self->_send_buffered('sessions');
   return $self->transport->session_aggregates;
 }
 
-sub feedback ($self) {
+sub feedback($self) {
   return $self->transport->feedback;
 }
 
-sub logs ($self) {
+sub logs($self) {
   $self->_send_buffered('log');
   return $self->transport->logs;
 }
 
-sub metrics ($self) {
+sub metrics($self) {
   $self->_send_buffered('trace_metric');
   return $self->transport->metrics;
 }
@@ -161,33 +167,33 @@ sub metrics ($self) {
 # Logs and metrics wait in the client for their batch. Only those of a
 # client sending here: after stop, the application's would go to Sentry.
 # Not while a test clock is frozen: then the test says when they are due.
-sub _send_buffered ($self, $type) {
+sub _send_buffered($self, $type) {
   return if Sentry::Internal::Clock::source();
-  my $core      = Sentry::Internal::Client::Cores->current;
+  my $core = Sentry::Internal::Client::Cores->current;
   my $transport = $core->transport;
   $core->send_buffered($type) if $transport && $transport == $self->transport;
   return;
 }
 
-sub attachments ($self, $event) {
+sub attachments($self, $event) {
   return $self->transport->attachments($event);
 }
 
-sub last_event ($self) {
+sub last_event($self) {
   return $self->events->[-1];
 }
 
 # The exception values of an event, as Sentry orders them: the one thrown
 # last, its causes before it. Without autovivifying the event.
-sub exceptions ($self, @event) {
+sub exceptions($self, @event) {
   return $self->transport->exceptions(@event ? $event[0] : $self->last_event);
 }
 
-sub discarded_events ($self) {
+sub discarded_events($self) {
   return $self->transport->discarded_events;
 }
 
-sub clear ($self) {
+sub clear($self) {
   $self->transport->clear;
   return $self;
 }

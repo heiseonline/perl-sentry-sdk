@@ -2,7 +2,7 @@ package Sentry::Client;
 use Sentry::Internal::Base -base;
 
 use Sentry::Internal::Client::Core ();
-use Sub::Util                      qw(set_subname);
+use Sub::Util qw(set_subname);
 
 # The public part of a client. Its state and work are those of its
 # Sentry::Internal::Client::Core, which the SDK's own code finds by the
@@ -10,36 +10,39 @@ use Sub::Util                      qw(set_subname);
 # internal method.
 
 # Arguments: those of Sentry::Internal::Client::Core
-sub new ($class, %args) {
+sub new($class, %args) {
   my $self = $class->SUPER::new;
-  my $core = $self->{_core}
-    = Sentry::Internal::Client::Core->new(%args, client => $self);
+  my $core =
+    $self->{_core} = Sentry::Internal::Client::Core->new(
+      %args,
+      client => $self,
+    );
 
   # Read by every instrumented call: without a detour through the core
   $self->{_options} = $core->get_options;
   return $self;
 }
 
-sub get_options ($self) { $self->{_options} }
+sub get_options($self) {
+  $self->{_options};
+}
 
 # The methods of its core, called by goto: on hot paths (every span, log
 # and instrumented call) a delegating frame with signature would cost as
 # much as the method itself. The core checks the arguments.
 for my $method (
   qw(is_active get_integration flush close),
-  map {"capture_$_"}
-  qw(message exception event feedback log metric span check_in session)
+  map { "capture_$_" } qw(
+    message exception event feedback log metric span check_in session
+  ),
 ) {
-  my $of_core = Sentry::Internal::Client::Core->can($method)
-    or die "Sentry::Internal::Client::Core has no $method\n";
-  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
-  *{$method} = set_subname(
-    __PACKAGE__ . "::$method",
-    sub {
-      unshift @_, shift->{_core};
-      goto &$of_core;
-    }
-  );
+  my $of_core = Sentry::Internal::Client::Core->can($method) or
+    die "Sentry::Internal::Client::Core has no $method\n";
+  no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  *{$method} = set_subname(__PACKAGE__ . "::$method", sub {
+    unshift @_, shift->{_core};
+    goto &$of_core;
+  });
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

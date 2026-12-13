@@ -33,22 +33,31 @@ Sentry::SDK->capture_message('second');
 exit 0;
 PERL
 
-sub run_application ($shutdown_timeout, $application = $Application) {
+sub run_application($shutdown_timeout, $application = $Application) {
   my $server = Sentry::Test::Server->start;
 
   # Without time to wait, nothing must depend on how fast Sentry answers
   $server->hold if !$shutdown_timeout;
 
-  open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC),
-    '-Mfeature=signatures', '-M-warnings=experimental::signatures', '-e',
-    "open STDERR, '>&', STDOUT or die; $application", $server->dsn,
-    $shutdown_timeout
-    or die "Cannot run perl: $!";
-  my $output = do { local $/ = undef; readline $child };
+  open my $child,
+    '-|',
+    $^X,
+    (map { "-I$_" } grep { !ref } @INC),
+    '-Mfeature=signatures',
+    '-M-warnings=experimental::signatures',
+    '-e',
+    "open STDERR, '>&', STDOUT or die; $application",
+    $server->dsn,
+    $shutdown_timeout or die "Cannot run perl: $!";
+  my $output = do {
+    local $/ = undef;
+    readline $child;
+  };
   close $child;
   my $exit_code = $? >> 8;
-  my @messages
-    = $shutdown_timeout ? map { $_->{message} } $server->events->@* : ();
+  my @messages = $shutdown_timeout
+    ? map { $_->{message} } $server->events->@*
+    : ();
 
   return [$exit_code, $output, \@messages];
 }
@@ -59,7 +68,8 @@ is_deeply run_application(0),
   [0, "[Sentry] WARNING: Not all events were sent before exit\n", []],
   'warns about events it could not send within shutdown_timeout';
 
-is_deeply run_application(5, $Worker), [0, '', [qw(first second)]],
+is_deeply run_application(5, $Worker),
+  [0, '', [qw(first second)]],
   'sends what a worker handed to its sender process at exit, quietly';
 
 done_testing;

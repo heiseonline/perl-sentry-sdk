@@ -5,31 +5,33 @@ use Sentry::Internal::Base -base;
 # worker would keep the source of every file that ever appeared in a stack
 # trace. max_size bounds the sum of the sizes given to set().
 has max_entries => (default => 100);
-has max_size    => (default => 10_000_000);
-has _cache      => (is      => 'lazy', default => sub { {} });
-has _keys       => (is      => 'lazy', default => sub { [] });
-has _sizes      => (is      => 'lazy', default => sub { {} });
-has _size       => (is      => 'rw',   default => 0);
+has max_size => (default => 10_000_000);
+has _cache => (is => 'lazy', default => sub { {} });
+has _keys => (is => 'lazy', default => sub { [] });
+has _sizes => (is => 'lazy', default => sub { {} });
+has _size => (is => 'rw', default => 0);
 
 my $Instance;
 
-sub get_instance ($package) {
+sub get_instance($package) {
   $Instance //= $package->new;
   return $Instance;
 }
 
 # Entries are evicted in the order they were first set. The entry just set
 # stays, even if it alone exceeds max_size.
-sub set ($self, $key, $value, $size = 0) {
+sub set($self, $key, $value, $size = 0) {
   my $keys = $self->_keys;
   push $keys->@*, $key if !exists $self->_cache->{$key};
   $self->_cache->{$key} = $value;
   $self->_size($self->_size - ($self->_sizes->{$key} // 0) + $size);
   $self->_sizes->{$key} = $size;
 
-  while ($keys->@* > 1
-    && ($keys->@* > $self->max_entries || $self->_size > $self->max_size)) {
-    my $index    = $keys->[0] eq $key ? 1 : 0;
+  while (
+    $keys->@* > 1 &&
+    ($keys->@* > $self->max_entries || $self->_size > $self->max_size)
+  ) {
+    my $index = $keys->[0] eq $key ? 1 : 0;
     my ($oldest) = splice $keys->@*, $index, 1;
     delete $self->_cache->{$oldest};
     $self->_size($self->_size - delete $self->_sizes->{$oldest});
@@ -38,12 +40,12 @@ sub set ($self, $key, $value, $size = 0) {
   return;
 }
 
-sub get ($self, $key) {
+sub get($self, $key) {
   return $self->_cache->{$key};
 }
 
 # `has` is the attribute declarator of Sentry::Internal::Base
-sub exists ($self, $key) {
+sub exists($self, $key) {
   return exists $self->_cache->{$key};
 }
 

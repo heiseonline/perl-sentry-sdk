@@ -4,17 +4,17 @@ use Sentry::Internal::Base 'Sentry::Internal::Enum';
 use Sentry::Internal::HttpStatus qw(FIRST_CLIENT_ERROR);
 
 use constant {
-  OK    => __PACKAGE__->instance('ok'),
+  OK => __PACKAGE__->instance('ok'),
   ERROR => __PACKAGE__->instance('error'),
 };
 
-sub from_failed ($class, $failed) {
+sub from_failed($class, $failed) {
   return $failed ? ERROR : OK;
 }
 
 # 4xx and 5xx responses are errors
 # Spec: foundations/client/integrations/http-client/#performance-spans
-sub from_http ($class, $http_status) {
+sub from_http($class, $http_status) {
   return $class->from_failed($http_status >= FIRST_CLIENT_ERROR);
 }
 

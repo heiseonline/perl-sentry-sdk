@@ -15,19 +15,24 @@ our @EXPORT_OK = qw(try_catch);
 # The code may be the application's (hooks, callbacks): it sees the $@ of
 # its caller, as it would without the SDK. The caller's $@ survives, as
 # with Try::Tiny.
-sub try_catch ($try, $catch) {
+sub try_catch($try, $catch) {
   my $context = wantarray;
   my ($failed, $error, @result);
   {
     local $@ = $@;
     my $errsv = $@;
-    $failed = !eval {
-      $@ = $errsv;    ## no critic (Variables::RequireLocalizedPunctuationVars)
-      if    ($context)         { @result = $try->() }
-      elsif (defined $context) { $result[0] = $try->() }
-      else                     { $try->() }
-      1;
-    };
+    $failed =
+      !eval {
+        $@ = $errsv; ## no critic (Variables::RequireLocalizedPunctuationVars)
+        if ($context) {
+          @result = $try->();
+        } elsif (defined $context) {
+          $result[0] = $try->();
+        } else {
+          $try->();
+        }
+        1;
+      };
     $error = $@;
   }
   return $catch->($error) if $failed;

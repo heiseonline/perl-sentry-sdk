@@ -1,9 +1,9 @@
 package Sentry::Scope::Context;
 use Sentry::Internal::Base;
 
-use Carp                     qw(croak);
-use List::Util               qw(any);
-use Scalar::Util             qw(blessed);
+use Carp qw(croak);
+use List::Util qw(any);
+use Scalar::Util qw(blessed);
 use Sentry::Internal::Logger qw(logger);
 
 # The callbacks of run and bind are the application's: croak and carp
@@ -14,19 +14,23 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 # is not part of it: it is the process's, and a callback bound before init
 # must see the client init gave it.
 
-sub new ($class, %scopes) {
+sub new($class, %scopes) {
   my @names = sort keys %scopes;
   croak 'Sentry::Scope::Context->new needs an isolation and a current scope'
-    if "@names" ne 'current isolation'
-    || any { !blessed $_ || !$_->isa('Sentry::Scope') } values %scopes;
-  return bless {%scopes}, $class;
+    if "@names" ne 'current isolation' ||
+      any { !blessed $_ || !$_->isa('Sentry::Scope') } values %scopes;
+  return bless { %scopes }, $class;
 }
 
-sub isolation ($self) { return $self->{isolation} }
-sub current   ($self) { return $self->{current} }
+sub isolation($self) {
+  return $self->{isolation};
+}
+sub current($self) {
+  return $self->{current};
+}
 
 # Clones of both: data set in the unit of work stays in it
-sub clone ($self) {
+sub clone($self) {
   return ref($self)->new(map { ($_ => $self->{$_}->clone) } keys $self->%*);
 }
 
@@ -38,16 +42,18 @@ sub clone ($self) {
 # end with it.
 our $Frame;
 
-sub active ($class) { return $Frame->{context} }
+sub active($class) {
+  return $Frame->{context};
+}
 
-sub run ($class, $context, $cb, @args) {
+sub run($class, $context, $cb, @args) {
   _check($context);
   local $Frame = { context => $context };
   return $cb->(@args);
 }
 
 # The active context needs no check per call
-sub bind ($class, $cb) {
+sub bind($class, $cb) {
   my $context = $Frame->{context};
   return sub {
     local $Frame = { context => $context };
@@ -58,7 +64,7 @@ sub bind ($class, $cb) {
 
 # For units of work no block can enclose, e.g. the phases of a request
 # served by mod_perl: in effect until the token is restored
-sub enter ($class, $context) {
+sub enter($class, $context) {
   _check($context);
   my $token = bless { previous => $Frame }, 'Sentry::Scope::Context::Token';
   $Frame = { context => $context, token => $token };
@@ -68,7 +74,7 @@ sub enter ($class, $context) {
 # Internal (Sentry::Scope->reset_scopes, FastCGI): puts $context in effect in
 # place of the active one. The tokens entered before still restore what
 # was in effect before them.
-sub replace ($class, $context) {
+sub replace($class, $context) {
   _check($context);
   my $previous = $Frame->{context};
   $Frame = { $Frame->%*, context => $context };
@@ -79,7 +85,7 @@ sub replace ($class, $context) {
 # Sentry::Integration::Coro): puts in effect a context, or what an earlier
 # swap returned, and returns what was in effect, with the blocks and tokens
 # it was in, for a later swap
-sub swap ($class, $state) {
+sub swap($class, $state) {
   my $saved = bless { frame => $Frame }, 'Sentry::Scope::Context::Saved';
   if (blessed $state && $state->isa('Sentry::Scope::Context::Saved')) {
     $Frame = $state->{frame};
@@ -90,7 +96,7 @@ sub swap ($class, $state) {
   return $saved;
 }
 
-sub _check ($context) {
+sub _check($context) {
   croak 'Not a Sentry::Scope::Context: ' . ($context // 'undef')
     if !blessed $context || !$context->isa(__PACKAGE__);
   return;
@@ -102,7 +108,7 @@ sub _check ($context) {
 # end with it. Not if it was restored before, or if it was entered outside
 # the block in effect, or inside one that was left: leaving the block
 # restores the context before it, which this token would overwrite.
-sub Sentry::Scope::Context::Token::restore ($token) {
+sub Sentry::Scope::Context::Token::restore($token) {
   return !!0 if $token->{restored};
 
   my @ended;
@@ -119,9 +125,9 @@ sub Sentry::Scope::Context::Token::restore ($token) {
   }
 
   logger->log(
-    'Scope context token not restored: entered outside the block in effect,'
-      . ' or in one that was left',
-    __PACKAGE__
+    'Scope context token not restored: entered outside the block in effect,' .
+      ' or in one that was left',
+    __PACKAGE__,
   );
   return !!0;
 }

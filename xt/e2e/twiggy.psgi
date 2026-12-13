@@ -19,27 +19,40 @@ our $stop = AE::signal TERM => sub { exit };
 
 # Waiter n reserves at the backend after (5 - n) / 5 seconds, the later
 # requests first, and answers once the backend has
-sub wait_for ($n, $run, $respond) {
-  my $span = Sentry::SDK->start_span({ name => "wait $n", attributes => { 'sentry.op' => 'function' }, active => !!0 });
+sub wait_for($n, $run, $respond) {
+  my $span = Sentry::SDK->start_span({
+    name => "wait $n",
+    attributes => { 'sentry.op' => 'function' },
+    active => !!0,
+  });
   my $timer;
   $timer = AE::timer 0.2 * (5 - $n), 0, sub {
     undef $timer;
     Sentry::SDK->set_tag(woken => $n);
-    http_get "http://backend:5000/reservations/$n", headers => { 'X-E2E-Run' => $run }, sub ($body, $headers) {
-      $span->end;
-      Sentry::SDK->capture_exception("waiter $n gave up\n") if $n == 3;
-      $respond->([200, ['Content-Type' => 'text/plain'], ["waiter $n: $headers->{Status}"]]);
-    };
+    http_get "http://backend:5000/reservations/$n",
+      headers => { 'X-E2E-Run' => $run },
+      sub ($body, $headers) {
+        $span->end;
+        Sentry::SDK->capture_exception("waiter $n gave up\n") if $n == 3;
+        $respond->([
+          200,
+          ['Content-Type' => 'text/plain'],
+          ["waiter $n: $headers->{Status}"],
+        ]);
+      };
   };
   return;
 }
 
 my $app = sub ($env) {
-  Sentry::SDK->set_tag(e2e_run => $env->{HTTP_X_E2E_RUN}) if $env->{HTTP_X_E2E_RUN};
-  my ($n) = $env->{PATH_INFO} =~ m{\A/waits/([1-4])\z}
-    or return [404, ['Content-Type' => 'text/plain'], ['not found']];
+  Sentry::SDK->set_tag(e2e_run => $env->{HTTP_X_E2E_RUN})
+    if $env->{HTTP_X_E2E_RUN};
+  my ($n) = $env->{PATH_INFO} =~ m{\A/waits/([1-4])\z} or
+    return [404, ['Content-Type' => 'text/plain'], ['not found']];
   Sentry::SDK->set_tag(waiter => $n);
-  return sub ($respond) { wait_for($n, $env->{HTTP_X_E2E_RUN} // '', $respond) };
+  return sub ($respond) {
+    wait_for($n, $env->{HTTP_X_E2E_RUN} // '', $respond);
+  };
 };
 
 builder {

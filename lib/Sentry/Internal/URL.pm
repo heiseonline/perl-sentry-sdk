@@ -6,78 +6,78 @@ use Sentry::Internal::Base -base;
 has [qw(scheme userinfo host port path query fragment)];
 
 # RFC 3986, appendix B
-use constant _URL_REFERENCE =>
-  qr{\A(?:([^:/?#]+):)?(?://([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:\#(.*))?\z}s;
+use constant _URL_REFERENCE => qr{\A(?:([^:/?#]+):)?(?://([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:\#(.*))?\z}s;
 
 # The last @ ends the user info, as in browsers; a bracketed host is an IPv6
 # address, whose colons are no port separators
 use constant _AUTHORITY => qr{\A(?:(.*)@)?(.*)\z}s;
 use constant _HOST_PORT => qr{\A(\[[^\]]*\]|[^:]*)(?::(\d*))?\z}s;
 
-sub parse ($class, $string) {
-  my ($scheme, $authority, $path, $query, $fragment)
-    = "$string" =~ _URL_REFERENCE;
+sub parse($class, $string) {
+  my ($scheme, $authority, $path, $query, $fragment) =
+    "$string" =~ _URL_REFERENCE;
 
-  my ($userinfo, $host_port)
-    = defined $authority ? $authority =~ _AUTHORITY : ();
+  my ($userinfo, $host_port) = defined $authority
+    ? $authority =~ _AUTHORITY
+    : ();
   my ($host, $port) = defined $host_port ? $host_port =~ _HOST_PORT : ();
 
   # Invalid, like a port that is no number: kept as is, not dropped
   $host //= $host_port;
 
   return $class->new(
-    scheme   => $scheme,
+    scheme => $scheme,
     userinfo => $userinfo,
-    host     => $host,
-    port     => (defined $port && length $port ? $port : undef),
-    path     => $path,
-    query    => $query,
+    host => $host,
+    port => (defined $port && length $port ? $port : undef),
+    path => $path,
+    query => $query,
     fragment => $fragment,
   );
 }
 
-sub clone ($self, %changes) {
+sub clone($self, %changes) {
   return ref($self)->new($self->%*, %changes);
 }
 
-sub protocol ($self) {
+sub protocol($self) {
   return lc($self->scheme // '');
 }
 
 # Ports of the schemes HTTP clients speak, where the URL names none
 use constant _DEFAULT_PORTS => { http => 80, https => 443 };
 
-sub default_port ($self) {
-  return _DEFAULT_PORTS->{ $self->protocol };
+sub default_port($self) {
+  return _DEFAULT_PORTS->{$self->protocol};
 }
 
 # scheme://host[:port], as one server has one however URLs name it: in
 # lower case, without user info and without the port of the scheme
-sub origin ($self) {
+sub origin($self) {
   my $port = $self->port;
   undef $port if defined $port && $port eq ($self->default_port // '');
   my ($scheme, $host) = ($self->scheme, $self->host);
   return ref($self)->new(
     scheme => defined $scheme ? lc $scheme : undef,
-    host   => defined $host   ? lc $host   : undef,
-    port   => $port,
+    host => defined $host ? lc $host : undef,
+    port => $port,
   )->to_string;
 }
 
-sub host_port ($self) {
+sub host_port($self) {
   my $host = $self->host // return undef;
   return defined $self->port ? "$host:" . $self->port : $host;
 }
 
-sub to_string ($self) {
+sub to_string($self) {
   my $string = defined $self->scheme ? $self->scheme . ':' : '';
   if (defined $self->host) {
     my $userinfo = $self->userinfo;
-    $string
-      .= '//' . (defined $userinfo ? "$userinfo@" : '') . $self->host_port;
+    $string .=
+      '//' . (defined $userinfo ? "$userinfo@" : '') . $self->host_port;
   }
   $string .= $self->path // '';
-  $string .= '?' . $self->query    if defined $self->query;
+  $string .= '?' . $self->query if defined $self->query;
   $string .= '#' . $self->fragment if defined $self->fragment;
   return $string;
 }
@@ -85,7 +85,7 @@ sub to_string ($self) {
 # The query with each pair replaced by what $code returns for the pair as
 # it is and its unescaped name. Pairs are separated by "&" or, as CGI.pm
 # writes them, ";"; the separators stay as they are.
-sub map_query_pairs ($self, $code) {
+sub map_query_pairs($self, $code) {
   my $query = $self->query;
   return undef if !defined $query;
 
@@ -98,16 +98,16 @@ sub map_query_pairs ($self, $code) {
 }
 
 # The unescaped names of the query's pairs
-sub query_names ($self) {
+sub query_names($self) {
   my $query = $self->query // return ();
   return map { _name_of($_) } split /[&;]/, $query, -1;
 }
 
-sub _name_of ($pair) {
+sub _name_of($pair) {
   return unescape($pair =~ s/=.*//sr =~ tr/+/ /r);
 }
 
-sub unescape ($string) {
+sub unescape($string) {
   return $string =~ s/%([0-9a-fA-F]{2})/chr hex $1/ger;
 }
 

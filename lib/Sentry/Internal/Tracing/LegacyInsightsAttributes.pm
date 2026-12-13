@@ -1,7 +1,7 @@
 package Sentry::Internal::Tracing::LegacyInsightsAttributes;
 use Sentry::Internal::Base;
 
-use Exporter                         qw(import);
+use Exporter qw(import);
 use Sentry::Instrumentation::Db::Sql qw(sql_tables);
 
 our @EXPORT_OK = qw(legacy_insights_attributes);
@@ -29,33 +29,33 @@ our @EXPORT_OK = qw(legacy_insights_attributes);
 my %NOT_SQL = map { ($_ => 1) } qw(mongodb elasticsearch redis ldap);
 
 # The attributes of a span to add (where missing) for its $attributes
-sub legacy_insights_attributes ($attributes) {
+sub legacy_insights_attributes($attributes) {
   my $status_code = $attributes->{'http.response.status_code'};
-  my $domain      = _db_domain($attributes);
+  my $domain = _db_domain($attributes);
   return (
     defined $status_code ? ('sentry.status_code' => "$status_code") : (),
-    defined $domain      ? ('sentry.domain'      => $domain)        : (),
+    defined $domain ? ('sentry.domain' => $domain) : (),
   );
 }
 
 # As Relay's span pipeline derives it (sql_tables_from_query, then
 # db.collection.name): the tables of SQL queries, else the collection,
 # between commas, e.g. ",customers,orders,"
-sub _db_domain ($attributes) {
+sub _db_domain($attributes) {
   my $system = $attributes->{'db.system.name'} // return undef;
-  my ($collection, $query)
-    = $attributes->@{qw(db.collection.name db.query.text)};
+  my ($collection, $query) =
+    $attributes->@{qw(db.collection.name db.query.text)};
   if (!$NOT_SQL{$system}) {
     my $tables = defined $query ? sql_tables($query, $system) : [];
     return _between_commas(join ',', $tables->@*) if $tables->@*;
-    $collection = lc $collection                  if defined $collection;
+    $collection = lc $collection if defined $collection;
   }
-  return
-    defined $collection
-    && length $collection ? _between_commas($collection) : undef;
+  return defined $collection && length $collection
+    ? _between_commas($collection)
+    : undef;
 }
 
-sub _between_commas ($names) {
+sub _between_commas($names) {
   return ($names =~ /\A,/ ? '' : ',') . $names . ($names =~ /,\z/ ? '' : ',');
 }
 

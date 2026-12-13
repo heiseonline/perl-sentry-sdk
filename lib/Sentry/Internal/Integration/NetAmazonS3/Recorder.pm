@@ -8,7 +8,7 @@ has 'handler';
 has 'on_response';
 
 # What Net::Amazon::S3 asks of its error handlers
-sub handle_error ($self, $response, @args) {
+sub handle_error($self, $response, @args) {
   $self->on_response->($response);
   return $self->handler->handle_error($response, @args);
 }

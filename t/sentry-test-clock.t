@@ -7,10 +7,15 @@ use Sentry::SDK;
 use Sentry::Test;
 use Sentry::Test::Clock;
 
-use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
+use constant EPOCH => 1_767_225_600; # 2026-01-01T00:00:00Z
 
-sub error_of ($code) {
-  return eval { $code->(); 1 } ? undef : $@ =~ s/ at \S+ line \d+\.\n\z//r;
+sub error_of($code) {
+  return eval {
+    $code->();
+    1;
+  }
+    ? undef
+    : $@ =~ s/ at \S+ line \d+\.\n\z//r;
 }
 
 describe 'Sentry::Test::Clock' => sub {
@@ -20,13 +25,11 @@ describe 'Sentry::Test::Clock' => sub {
     $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
   };
 
-  after all => sub {
-    Sentry::Test->stop;
-  };
+  after all => sub { Sentry::Test->stop };
 
   it 'stops the time of what the SDK sends, until advanced' => sub {
     my $clock = Sentry::Test::Clock->freeze(EPOCH);
-    my $root  = Sentry::SDK->start_span({ name => 'job' });
+    my $root = Sentry::SDK->start_span({ name => 'job' });
     Sentry::SDK->add_breadcrumb({ message => 'started' });
     $clock->advance(0.5);
     my $span = Sentry::SDK->start_span({ name => 'query' });
@@ -36,18 +39,20 @@ describe 'Sentry::Test::Clock' => sub {
     $root->end;
     my $event = $sentry->last_event;
 
-    is_deeply [
-      $event->{timestamp},
-      [map { $_->{timestamp} } $event->{breadcrumbs}{values}->@*],
+    is_deeply
       [
-        map { [$_->@{qw(name start_timestamp end_timestamp)}] }
-          $sentry->spans->@*
-      ],
+        $event->{timestamp},
+        [map { $_->{timestamp} } $event->{breadcrumbs}{values}->@*],
+        [
+          map {
+            [$_->@{qw(name start_timestamp end_timestamp)}]
+          } $sentry->spans->@*,
+        ],
       ],
       [
         EPOCH + 0.75,
         [EPOCH],
-        [['query', EPOCH + 0.5, EPOCH + 0.75], ['job', EPOCH, EPOCH + 0.75]]
+        [['query', EPOCH + 0.5, EPOCH + 0.75], ['job', EPOCH, EPOCH + 0.75]],
       ];
   };
 
@@ -55,12 +60,14 @@ describe 'Sentry::Test::Clock' => sub {
     my $clock = Sentry::Test::Clock->freeze(EPOCH);
     Sentry::SDK->logger->info('first');
     Sentry::SDK->metrics->count('jobs');
-    my $logs = $sentry;    # frozen: reading sends nothing
-    my @due  = ($clock->run_due, scalar $logs->logs->@*);
+    my $logs = $sentry; # frozen: reading sends nothing
+    my @due = ($clock->run_due, scalar $logs->logs->@*);
     $clock->advance(4.9);
     push @due, $clock->run_due, scalar $logs->logs->@*;
     $clock->advance(0.1);
-    push @due, $clock->run_due, [map { $_->{timestamp} } $logs->logs->@*],
+    push @due,
+      $clock->run_due,
+      [map { $_->{timestamp} } $logs->logs->@*],
       [map { $_->{timestamp} } $logs->metrics->@*];
 
     is_deeply \@due, [!!0, 0, !!0, 0, !!1, [EPOCH], [EPOCH]];
@@ -69,7 +76,7 @@ describe 'Sentry::Test::Clock' => sub {
   it 'measures check-ins exactly' => sub {
     my $clock = Sentry::Test::Clock->freeze;
     Sentry::SDK->monitor(nightly => sub { $clock->advance(90) });
-    Sentry::SDK->monitor(hourly  => sub { $clock->advance(0.3) });
+    Sentry::SDK->monitor(hourly => sub { $clock->advance(0.3) });
 
     is_deeply [map { $_->{duration} } $sentry->check_ins->@*],
       [undef, 90, undef, 0.3];
@@ -77,14 +84,19 @@ describe 'Sentry::Test::Clock' => sub {
 
   it 'stands still for the monotonic clock as well' => sub {
     my $clock = Sentry::Test::Clock->freeze(EPOCH);
-    my @times
-      = (Sentry::Internal::Clock::now(), Sentry::Internal::Clock::monotonic());
+    my @times = (
+      Sentry::Internal::Clock::now(),
+      Sentry::Internal::Clock::monotonic(),
+    );
     $clock->advance(2);
 
-    is_deeply [
-      @times,                               Sentry::Internal::Clock::now(),
-      Sentry::Internal::Clock::monotonic(), $clock->now,
-      $clock->monotonic
+    is_deeply
+      [
+        @times,
+        Sentry::Internal::Clock::now(),
+        Sentry::Internal::Clock::monotonic(),
+        $clock->now,
+        $clock->monotonic,
       ],
       [EPOCH, 0, EPOCH + 2, 2, EPOCH + 2, 2];
   };
@@ -92,32 +104,36 @@ describe 'Sentry::Test::Clock' => sub {
   # As NTP stepping the system's time back does
   it 'sets the wall clock alone' => sub {
     my $clock = Sentry::Test::Clock->freeze(EPOCH);
-    my $root  = Sentry::SDK->start_span({ name => 'job' });
+    my $root = Sentry::SDK->start_span({ name => 'job' });
     $clock->advance(2)->set_wall_clock(EPOCH - 3600);
     my $timestamp = Sentry::Internal::Clock::now();
     $root->end;
     my $sent = $sentry->last_root_span;
 
-    is_deeply [
-      $timestamp,
-      Sentry::Internal::Clock::monotonic(),
-      $sent->@{qw(start_timestamp end_timestamp)},
-      error_of(sub { $clock->set_wall_clock('yesterday') }),
+    is_deeply
+      [
+        $timestamp,
+        Sentry::Internal::Clock::monotonic(),
+        $sent->@{qw(start_timestamp end_timestamp)},
+        error_of(sub { $clock->set_wall_clock('yesterday') }),
       ],
       [
         EPOCH - 3600,
-        2, EPOCH, EPOCH + 2,
-        q{set_wall_clock needs epoch seconds, not 'yesterday'}
+        2,
+        EPOCH,
+        EPOCH + 2,
+        q{set_wall_clock needs epoch seconds, not 'yesterday'},
       ];
   };
 
   it 'runs again once unfrozen or freed' => sub {
-    my $clock  = Sentry::Test::Clock->freeze(EPOCH);
+    my $clock = Sentry::Test::Clock->freeze(EPOCH);
     my @frozen = ($clock->is_frozen, Sentry::Internal::Clock::now());
     $clock->unfreeze;
-    my @unfrozen
-      = ($clock->is_frozen, Sentry::Internal::Clock::now() > EPOCH);
-    { my $freed = Sentry::Test::Clock->freeze(EPOCH) }
+    my @unfrozen = ($clock->is_frozen, Sentry::Internal::Clock::now() > EPOCH);
+    {
+      my $freed = Sentry::Test::Clock->freeze(EPOCH);
+    }
     my $source = Sentry::Internal::Clock::source();
 
     is_deeply [@frozen, @unfrozen, $source], [!!1, EPOCH, !!0, !!1, undef];
@@ -131,11 +147,16 @@ describe 'Sentry::Test::Clock' => sub {
   };
 
   it 'refuses what would not work' => sub {
-    my $clock  = Sentry::Test::Clock->freeze(EPOCH);
-    my @errors = map { error_of($_) } sub { $clock->advance(-1) },
+    my $clock = Sentry::Test::Clock->freeze(EPOCH);
+    my @errors = map { error_of($_) }
+      sub { $clock->advance(-1) },
       sub { $clock->advance('soon') };
     $clock->unfreeze;
-    push @errors, error_of(sub { Sentry::Test::Clock->freeze; 1 });
+    push @errors,
+      error_of(sub {
+        Sentry::Test::Clock->freeze;
+        1;
+      });
 
     is_deeply [\@errors, $clock->now],
       [
@@ -144,21 +165,21 @@ describe 'Sentry::Test::Clock' => sub {
           q{advance needs a number of seconds of at least 0, not 'soon'},
           'Keep the clock freeze returns: freed, it unfreezes',
         ],
-        EPOCH
+        EPOCH,
       ];
   };
 
   it 'needs epoch seconds' => sub {
-    is_deeply [
-      map {
-        my $epoch = $_;
-        error_of(sub { my $clock = Sentry::Test::Clock->freeze($epoch) })
-      } 'tomorrow',
-      'inf'
+    is_deeply
+      [
+        map {
+          my $epoch = $_;
+          error_of(sub { my $clock = Sentry::Test::Clock->freeze($epoch) });
+        } 'tomorrow', 'inf',
       ],
       [
         q{freeze needs epoch seconds, not 'tomorrow'},
-        q{freeze needs epoch seconds, not 'inf'}
+        q{freeze needs epoch seconds, not 'inf'},
       ];
   };
 };

@@ -5,13 +5,13 @@ use Local::Spec;
 use DBI;
 use File::Spec ();
 use Fixture::DBI;
-use Local::Match    qw(is_matching timestamp);
-use Local::Mock     qw(spy);
-use Local::Client   qw(init_db_client);
-use Local::Mock     qw(spy);
+use Local::Match qw(is_matching timestamp);
+use Local::Mock qw(spy);
+use Local::Client qw(init_db_client);
+use Local::Mock qw(spy);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
-use Local::Scopes   qw(fresh_scopes);
-use Scalar::Util    qw(refaddr weaken);
+use Local::Scopes qw(fresh_scopes);
+use Scalar::Util qw(refaddr weaken);
 use Sentry::Internal::Client::Cores ();
 use Sentry::Scope;
 use Sentry::Integration::DBI;
@@ -23,17 +23,17 @@ use Sentry::Internal::Process ();
 Sentry::Integration::DBI->new->setup_once;
 
 # Mojolicious is optional
-my $Has_mojolicious = eval { require Mojo::Exception; 1 };
+my $Has_mojolicious = eval {
+  require Mojo::Exception;
+  1;
+};
 
 # Like Mojolicious's die handler, which wraps strings in Mojo::Exception
 # objects
-sub install_wrapping_handler () {
+sub install_wrapping_handler() {
   $SIG{__DIE__} = do {
-
-    package Mojolicious;    ## no critic (Modules::ProhibitMultiplePackages)
-    sub ($thrown) {
-      die ref $thrown ? $thrown : Mojo::Exception->new($thrown);
-    };
+    package Mojolicious; ## no critic (Modules::ProhibitMultiplePackages)
+    sub ($thrown) { die ref $thrown ? $thrown : Mojo::Exception->new($thrown) };
   };
   Sentry::Integration::DieHandler->new->setup_once;
 }
@@ -41,35 +41,37 @@ sub install_wrapping_handler () {
 my $INSERT = 'INSERT INTO users VALUES (?, ?)';
 
 # A client keeping the spans it sends
-sub init_client (%options) {
+sub init_client(%options) {
   init_db_client(
     traces_sample_rate => 1,
-    transport          => Sentry::Transport::Memory->new,
-    %options
+    transport => Sentry::Transport::Memory->new,
+    %options,
   );
   return;
 }
 
 # The spans sent but the root, in the order they ended
-sub children () {
+sub children() {
   return [grep { !$_->{is_segment} } sent_spans()->@*];
 }
 
 # Leaves out the spans sent so far
-sub forget_spans () {
+sub forget_spans() {
   sent_spans();
   Sentry::Internal::Client::Cores->current->transport->clear;
   return;
 }
 
-sub My::DBError::message ($self) { $self->{message} }
+sub My::DBError::message($self) {
+  $self->{message};
+}
 
 # A breadcrumb of a query, as the integration records it
-sub query_crumb ($message, %fields) {
+sub query_crumb($message, %fields) {
   return {
-    type      => 'query',
-    category  => 'query',
-    message   => $message,
+    type => 'query',
+    category => 'query',
+    message => $message,
     timestamp => timestamp(),
     %fields,
   };
@@ -80,8 +82,10 @@ describe 'Sentry::Integration::DBI' => sub {
   my $span;
 
   before each => sub {
-    $dbh = DBI->connect('dbi:SQLite::memory:', '', '',
-      { RaiseError => 1, PrintError => 0 });
+    $dbh = DBI->connect('dbi:SQLite::memory:', '', '', {
+      RaiseError => 1,
+      PrintError => 0,
+    });
     $dbh->do('CREATE TABLE users (name TEXT, password TEXT)');
 
     fresh_scopes();
@@ -93,8 +97,9 @@ describe 'Sentry::Integration::DBI' => sub {
     return [
       Sentry::Scope->get_isolation_scope->breadcrumbs,
       [
-        map { [$_->{attributes}{'sentry.op'}, $_->{name}, attributes_of($_)] }
-          children()->@*
+        map {
+          [$_->{attributes}{'sentry.op'}, $_->{name}, attributes_of($_)]
+        } children()->@*,
       ],
     ];
   };
@@ -109,81 +114,83 @@ describe 'Sentry::Integration::DBI' => sub {
   it 'records statements without bind values by default' => sub {
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
-    is_matching $recorded->(),
+    is_matching $recorded->(), [
+      [query_crumb($INSERT)],
       [
-        [query_crumb($INSERT)],
-        [[
-          'db', $INSERT,
+        [
+          'db',
+          $INSERT,
           {
-            'db.system.name'    => 'sqlite',
-            'db.driver.name'    => 'DBD::SQLite',
-            'db.namespace'      => ':memory:',
+            'db.system.name' => 'sqlite',
+            'db.driver.name' => 'DBD::SQLite',
+            'db.namespace' => ':memory:',
             'db.operation.name' => 'INSERT',
-            'db.query.text'     => $INSERT,
-            'sentry.domain'     => ',users,',
-          }
-        ]]
-      ];
+            'db.query.text' => $INSERT,
+            'sentry.domain' => ',users,',
+          },
+        ],
+      ],
+    ];
   };
 
   it 'records bind values with record_sql_params' => sub {
     init_client(record_sql_params => 1);
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
-    is_matching [
-      Sentry::Scope->get_isolation_scope->breadcrumbs,
-      attributes_of(children()->[0])
+    is_matching
+      [
+        Sentry::Scope->get_isolation_scope->breadcrumbs,
+        attributes_of(children()->[0]),
       ],
       [
         [
-          query_crumb(
-            $INSERT,
-            data => {
-              'db.query.parameter.0' => 'jane',
-              'db.query.parameter.1' => 'secret'
-            }
-          )
+          query_crumb($INSERT, data => {
+            'db.query.parameter.0' => 'jane',
+            'db.query.parameter.1' => 'secret',
+          }),
         ],
         {
-          'db.system.name'       => 'sqlite',
-          'db.driver.name'       => 'DBD::SQLite',
-          'db.namespace'         => ':memory:',
-          'db.operation.name'    => 'INSERT',
-          'db.query.text'        => $INSERT,
+          'db.system.name' => 'sqlite',
+          'db.driver.name' => 'DBD::SQLite',
+          'db.namespace' => ':memory:',
+          'db.operation.name' => 'INSERT',
+          'db.query.text' => $INSERT,
           'db.query.parameter.0' => 'jane',
           'db.query.parameter.1' => 'secret',
-          'sentry.domain'        => ',users,',
+          'sentry.domain' => ',users,',
         },
       ];
   };
 
   # https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/
   describe 'literals' => sub {
-    my $sql
-      = q{SELECT name FROM users WHERE name = 'jane' AND rowid IN (1, 2) -- admin};
-    my $parameterized
-      = 'SELECT name FROM users WHERE name = ? AND rowid IN (?, ?)';
+    my $sql =
+      q{SELECT name FROM users WHERE name = 'jane' AND rowid IN (1, 2) -- admin};
+    my $parameterized =
+      'SELECT name FROM users WHERE name = ? AND rowid IN (?, ?)';
     my $span = sub ($text) {
       return [
         'db',
         $parameterized,
         {
-          'db.system.name'            => 'sqlite',
-          'db.driver.name'            => 'DBD::SQLite',
-          'db.namespace'              => ':memory:',
-          'db.operation.name'         => 'SELECT',
-          'db.query.text'             => $text,
+          'db.system.name' => 'sqlite',
+          'db.driver.name' => 'DBD::SQLite',
+          'db.namespace' => ':memory:',
+          'db.operation.name' => 'SELECT',
+          'db.query.text' => $text,
           'db.response.returned_rows' => 0,
-          'sentry.domain'             => ',users,',
-        }
+          'sentry.domain' => ',users,',
+        },
       ];
     };
 
     it 'are replaced by ? without send_default_pii' => sub {
       my $rows = $dbh->selectall_arrayref($sql);
 
-      is_matching $recorded->(),
-        [[query_crumb($parameterized)], [$span->($parameterized)]];
+      is_matching $recorded->(), [
+        [query_crumb($parameterized)],
+        [$span->($parameterized)],
+      ];
     };
 
     it 'stay out of span names with send_default_pii' => sub {
@@ -196,12 +203,12 @@ describe 'Sentry::Integration::DBI' => sub {
     # Spec: foundations/data-scrubbing/#parameterization-in-the-sdk:
     # never scrubbed, unlike the statement as it is
     it 'leave the parameterized statement as it is' => sub {
-      my $named
-        = q{SELECT name AS `Basic dXNlcjpwYXNz` FROM users WHERE name = 'x'};
-      my $parameterized_named
-        = 'SELECT name AS `Basic dXNlcjpwYXNz` FROM users WHERE name = ?';
-      my $scrubbed
-        = q{SELECT name AS `Basic [Filtered]` FROM users WHERE name = 'x'};
+      my $named =
+        q{SELECT name AS `Basic dXNlcjpwYXNz` FROM users WHERE name = 'x'};
+      my $parameterized_named =
+        'SELECT name AS `Basic dXNlcjpwYXNz` FROM users WHERE name = ?';
+      my $scrubbed =
+        q{SELECT name AS `Basic [Filtered]` FROM users WHERE name = 'x'};
       my $texts = sub ($pii) {
         init_client(send_default_pii => $pii);
         Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
@@ -223,14 +230,13 @@ describe 'Sentry::Integration::DBI' => sub {
     };
   };
 
-  it 'records the bind values of selectall_hashref after its attributes' =>
-    sub {
-      init_client(record_sql_params => 1);
-      $dbh->selectall_hashref('SELECT ? AS k', 'k', {}, 42);
+  it 'records the bind values of selectall_hashref after its attributes' => sub {
+    init_client(record_sql_params => 1);
+    $dbh->selectall_hashref('SELECT ? AS k', 'k', {}, 42);
 
-      is_deeply [map { $_->{attributes}{'db.query.parameter.0'} }
-        children()->@*], [42];
-    };
+    is_deeply [map { $_->{attributes}{'db.query.parameter.0'} } children()->@*],
+      [42];
+  };
 
   it 'records one span for statements that run execute internally' => sub {
     $dbh->do($INSERT, undef, 'jane', 'secret');
@@ -254,39 +260,38 @@ describe 'Sentry::Integration::DBI' => sub {
       $@;
     };
 
-    is_deeply [
-      !!($error =~ /no such table/),
-      map { [$_->{status}, defined $_->{end_timestamp}] } children()->@*
+    is_deeply
+      [
+        !!($error =~ /no such table/),
+        map { [$_->{status}, defined $_->{end_timestamp}] } children()->@*,
       ],
       [!!1, ['error', 1]];
   };
 
   it 'passes the arguments of do and select* to the driver as given' => sub {
     my %calls = (
-      do                 => ['SELECT 1'],
+      do => ['SELECT 1'],
       selectall_arrayref => ['SELECT 1'],
-      selectall_hashref  => ['SELECT 1 AS k', 'k'],
+      selectall_hashref => ['SELECT 1 AS k', 'k'],
       selectcol_arrayref => ['SELECT 1'],
-      selectrow_array    => ['SELECT 1'],
+      selectrow_array => ['SELECT 1'],
       selectrow_arrayref => ['SELECT 1'],
-      selectrow_hashref  => ['SELECT 1'],
+      selectrow_hashref => ['SELECT 1'],
     );
     my %seen;
     for my $method (sort keys %calls) {
-
       # Where the driver's method is defined: DBI caches which method of
       # the driver's class it calls, a spy installed later in the subclass
       # would see no calls
       no strict 'refs';
-      my ($class)
-        = grep { defined &{"${_}::$method"} } qw(DBD::SQLite::db DBD::_::db);
+      my ($class) =
+        grep { defined &{"${_}::$method"} } qw(DBD::SQLite::db DBD::_::db);
       $seen{$method} = spy($class, $method);
       $dbh->$method($calls{$method}->@*);
     }
 
-    is_deeply {
-      map { ($_ => $seen{$_}->calls) } keys %seen
-    }, { map { ($_ => [[$dbh, $calls{$_}->@*]]) } keys %calls };
+    is_deeply { map { ($_ => $seen{$_}->calls) } keys %seen },
+      { map { ($_ => [[$dbh, $calls{$_}->@*]]) } keys %calls };
   };
 
   it 'leaves $@ of an earlier eval alone' => sub {
@@ -305,34 +310,40 @@ describe 'Sentry::Integration::DBI' => sub {
     my %sqlite = (
       'db.system.name' => 'sqlite',
       'db.driver.name' => 'DBD::SQLite',
-      'db.namespace'   => ':memory:',
+      'db.namespace' => ':memory:',
     );
     my $operation = sub ($sql) {
       return ['db', $sql, { %sqlite, 'db.operation.name' => $sql }];
     };
-    my $insert   = q{INSERT INTO users VALUES ('jane', 'secret')};
+    my $insert = q{INSERT INTO users VALUES ('jane', 'secret')};
     my $inserted = [
-      'db', $INSERT,
+      'db',
+      $INSERT,
       {
         %sqlite,
-        'db.query.text'     => $INSERT,
+        'db.query.text' => $INSERT,
         'db.operation.name' => 'INSERT',
-        'sentry.domain'     => ',users,',
-      }
+        'sentry.domain' => ',users,',
+      },
     ];
 
     # Of the spans: name, status and whether it ended
     my $outcome = sub {
-      [map { [$_->{name}, $_->{status}, defined $_->{end_timestamp}] }
-          children()->@*];
+      [
+        map {
+          [$_->{name}, $_->{status}, defined $_->{end_timestamp}]
+        } children()->@*,
+      ];
     };
 
     # A commit failing: a deferred foreign key violated
     my $violate_foreign_key = sub {
       $dbh->do('PRAGMA foreign_keys = ON');
       $dbh->do('CREATE TABLE teams (id INTEGER PRIMARY KEY)');
-      $dbh->do('CREATE TABLE posts (team INT REFERENCES teams (id)'
-          . ' DEFERRABLE INITIALLY DEFERRED)');
+      $dbh->do(
+        'CREATE TABLE posts (team INT REFERENCES teams (id)' .
+          ' DEFERRABLE INITIALLY DEFERRED)',
+      );
       $dbh->begin_work;
       $dbh->do('INSERT INTO posts VALUES (42)');
       forget_spans();
@@ -345,19 +356,23 @@ describe 'Sentry::Integration::DBI' => sub {
       $dbh->begin_work;
       $dbh->rollback;
 
-      is_matching $recorded->(),
+      is_matching $recorded->(), [
         [
-          [
-            map { query_crumb($_) } 'BEGIN', $INSERT,
-            'COMMIT',                        'BEGIN',
-            'ROLLBACK'
-          ],
-          [
-            $operation->('BEGIN'),  $inserted,
-            $operation->('COMMIT'), $operation->('BEGIN'),
-            $operation->('ROLLBACK'),
-          ]
-        ];
+          map { query_crumb($_) }
+            'BEGIN',
+            $INSERT,
+            'COMMIT',
+            'BEGIN',
+            'ROLLBACK',
+        ],
+        [
+          $operation->('BEGIN'),
+          $inserted,
+          $operation->('COMMIT'),
+          $operation->('BEGIN'),
+          $operation->('ROLLBACK'),
+        ],
+      ];
     };
 
     # https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/
@@ -372,18 +387,19 @@ describe 'Sentry::Integration::DBI' => sub {
         map {
           my ($sql, $name) = $_->@*;
           [
-            'db', $sql,
+            'db',
+            $sql,
             {
               %sqlite,
-              'db.query.text'     => $sql,
-              'db.operation.name' => $name
-            }
-          ]
+              'db.query.text' => $sql,
+              'db.operation.name' => $name,
+            },
+          ];
         } ['BEGIN', 'BEGIN'],
-        ['SAVEPOINT before_import',             'SAVEPOINT'],
-        ['ROLLBACK TO SAVEPOINT before_import', 'ROLLBACK TO SAVEPOINT'],
-        ['RELEASE before_import',               'RELEASE SAVEPOINT'],
-        ['COMMIT;',                             'COMMIT'],
+          ['SAVEPOINT before_import', 'SAVEPOINT'],
+          ['ROLLBACK TO SAVEPOINT before_import', 'ROLLBACK TO SAVEPOINT'],
+          ['RELEASE before_import', 'RELEASE SAVEPOINT'],
+          ['COMMIT;', 'COMMIT'],
       ];
     };
 
@@ -395,23 +411,33 @@ describe 'Sentry::Integration::DBI' => sub {
       $dbh->{AutoCommit} = 0;
       $dbh->{AutoCommit} = 1;
       $dbh->{AutoCommit} = 1;
-      { local $dbh->{AutoCommit} = 0 }
+      {
+        local $dbh->{AutoCommit} = 0;
+      }
 
-      is_deeply $recorded->()->[1],
-        [
-          $operation->('BEGIN'),    $inserted,
-          $operation->('ROLLBACK'), $operation->('COMMIT'),
-          $operation->('BEGIN'),    $operation->('COMMIT'),
-        ];
+      is_deeply $recorded->()->[1], [
+        $operation->('BEGIN'),
+        $inserted,
+        $operation->('ROLLBACK'),
+        $operation->('COMMIT'),
+        $operation->('BEGIN'),
+        $operation->('COMMIT'),
+      ];
     };
 
     it 'records nothing new for connections and commits without one' => sub {
       forget_spans();
-      local $SIG{__WARN__} = sub (@) { };
-      my $manual = DBI->connect('dbi:SQLite::memory:', '', '',
-        { AutoCommit => 0, RaiseError => 1, PrintError => 0 });
-      my $automatic = DBI->connect('dbi:SQLite::memory:', '', '',
-        { AutoCommit => 1, RaiseError => 1, PrintError => 0 });
+      local $SIG{__WARN__} = sub (@) {};
+      my $manual = DBI->connect('dbi:SQLite::memory:', '', '', {
+        AutoCommit => 0,
+        RaiseError => 1,
+        PrintError => 0,
+      });
+      my $automatic = DBI->connect('dbi:SQLite::memory:', '', '', {
+        AutoCommit => 1,
+        RaiseError => 1,
+        PrintError => 0,
+      });
       $automatic->commit;
       $automatic->rollback;
       $manual->commit;
@@ -422,7 +448,12 @@ describe 'Sentry::Integration::DBI' => sub {
 
     it 'marks a failing commit and rethrows' => sub {
       $violate_foreign_key->();
-      my $error = eval { $dbh->commit; 1 } ? undef : $@;
+      my $error = eval {
+        $dbh->commit;
+        1;
+      }
+        ? undef
+        : $@;
 
       is_deeply [!!($error =~ /FOREIGN KEY constraint failed/), $outcome->()],
         [!!1, [['COMMIT', 'error', 1]]];
@@ -458,7 +489,7 @@ describe 'Sentry::Integration::DBI' => sub {
     };
 
     it 'are those the select methods returned' => sub {
-      my $sql     = 'SELECT name, password FROM users';
+      my $sql = 'SELECT name, password FROM users';
       my @results = (
         scalar $dbh->selectall_arrayref($sql),
         scalar $dbh->selectall_hashref($sql, 'name'),
@@ -478,7 +509,7 @@ describe 'Sentry::Integration::DBI' => sub {
 
     # https://conventions.sentry.dev/attributes/db/#db-response-returned-rows
     it 'are integers' => sub {
-      my $sql     = 'SELECT name, password FROM users';
+      my $sql = 'SELECT name, password FROM users';
       my @results = (
         scalar $dbh->selectcol_arrayref($sql, { Columns => [1, 2] }),
         scalar $dbh->selectall_arrayref($sql),
@@ -489,12 +520,15 @@ describe 'Sentry::Integration::DBI' => sub {
 
       my $client = Sentry::Scope->get_client;
       Sentry::Internal::Client::Cores->of($client)->send_buffered('span');
-      is_deeply [map { $_->{attributes}{'db.response.returned_rows'} }
-        grep { !$_->{is_segment} }
-          Sentry::Internal::Client::Cores->of($client)->transport->spans->@*],
+      is_deeply
+        [
+          map { $_->{attributes}{'db.response.returned_rows'} }
+            grep { !$_->{is_segment} }
+            Sentry::Internal::Client::Cores->of($client)->transport->spans->@*,
+        ],
         [
           ({ type => 'integer', value => 2 }) x 3,
-          ({ type => 'integer', value => 1 }) x 2
+          ({ type => 'integer', value => 1 }) x 2,
         ];
     };
 
@@ -539,16 +573,15 @@ describe 'Sentry::Integration::DBI' => sub {
       init_client(enable_db_query_source => 1, %options);
       Fixture::DBI::anonymous_query()->($dbh, 'SELECT name FROM users');
       my %data = children()->[0]{attributes}->%*;
-      return { map { ($_ => $data{$_}) } grep {/^code\./} keys %data };
+      return { map { ($_ => $data{$_}) } grep { /^code\./ } keys %data };
     };
 
     it 'names the code that ran slow queries' => sub {
-      is_deeply $source->(db_query_source_threshold_ms => 0),
-        {
-          'code.file.path'     => File::Spec->abs2rel($INC{'Fixture/DBI.pm'}),
-          'code.line.number'   => 14,
-          'code.function.name' => 'Fixture::DBI::__ANON__',
-        };
+      is_deeply $source->(db_query_source_threshold_ms => 0), {
+        'code.file.path' => File::Spec->abs2rel($INC{'Fixture/DBI.pm'}),
+        'code.line.number' => 14,
+        'code.function.name' => 'Fixture::DBI::__ANON__',
+      };
     };
 
     # https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource
@@ -556,18 +589,16 @@ describe 'Sentry::Integration::DBI' => sub {
     # code.namespace held
     it 'names the function with its package, without code.namespace' => sub {
       init_client(
-        enable_db_query_source       => 1,
-        db_query_source_threshold_ms => 0
+        enable_db_query_source => 1,
+        db_query_source_threshold_ms => 0,
       );
       Fixture::DBI::user_names($dbh);
       my %data = children()->[0]{attributes}->%*;
 
-      is_deeply {
-        map { ($_ => $data{$_}) } grep {/^code\./} keys %data
-      },
+      is_deeply { map { ($_ => $data{$_}) } grep { /^code\./ } keys %data },
         {
-          'code.file.path'     => File::Spec->abs2rel($INC{'Fixture/DBI.pm'}),
-          'code.line.number'   => 9,
+          'code.file.path' => File::Spec->abs2rel($INC{'Fixture/DBI.pm'}),
+          'code.line.number' => 9,
           'code.function.name' => 'Fixture::DBI::user_names',
         };
     };
@@ -577,10 +608,11 @@ describe 'Sentry::Integration::DBI' => sub {
     };
 
     it 'can be disabled' => sub {
-      my ($data) = $source->(
-        db_query_source_threshold_ms => 0,
-        enable_db_query_source       => 0
-      );
+      my ($data) =
+        $source->(
+          db_query_source_threshold_ms => 0,
+          enable_db_query_source => 0,
+        );
 
       is_deeply $data, {};
     };
@@ -589,10 +621,14 @@ describe 'Sentry::Integration::DBI' => sub {
   describe 'connecting' => sub {
     my $spans = sub {
       [
-        map { [
-          $_->{attributes}{'sentry.op'}, $_->{name},
-          attributes_of($_),             $_->{status}
-        ] } children()->@*
+        map {
+          [
+            $_->{attributes}{'sentry.op'},
+            $_->{name},
+            attributes_of($_),
+            $_->{status},
+          ]
+        } children()->@*,
       ];
     };
 
@@ -600,40 +636,47 @@ describe 'Sentry::Integration::DBI' => sub {
       DBI->connect_cached('dbi:SQLite:dbname=:memory:', 'app', 'secret')
         for 1 .. 2;
 
-      is_deeply $spans->(),
-        [[
+      is_deeply $spans->(), [
+        [
           'db',
           'connect',
           {
             'db.system.name' => 'sqlite',
             'db.driver.name' => 'DBD::SQLite',
-            'db.namespace'   => ':memory:',
-            'db.user'        => 'app'
+            'db.namespace' => ':memory:',
+            'db.user' => 'app',
           },
-          'ok'
-        ]];
+          'ok',
+        ],
+      ];
     };
 
     it 'marks failed connections' => sub {
       my $error = eval {
-        DBI->connect('dbi:SQLite:dbname=/nonexistent/dir/x.db',
-          '', '', { RaiseError => 1, PrintError => 0 });
+        DBI->connect('dbi:SQLite:dbname=/nonexistent/dir/x.db', '', '', {
+          RaiseError => 1,
+          PrintError => 0,
+        });
         1;
-      } ? undef : $@;
+      }
+        ? undef
+        : $@;
 
       is_deeply [defined $error, $spans->()],
         [
           !!1,
-          [[
-            'db',
-            'connect',
-            {
-              'db.system.name' => 'sqlite',
-              'db.driver.name' => 'DBD::SQLite',
-              'db.namespace'   => '/nonexistent/dir/x.db'
-            },
-            'error'
-          ]]
+          [
+            [
+              'db',
+              'connect',
+              {
+                'db.system.name' => 'sqlite',
+                'db.driver.name' => 'DBD::SQLite',
+                'db.namespace' => '/nonexistent/dir/x.db',
+              },
+              'error',
+            ],
+          ],
         ];
     };
   };
@@ -643,26 +686,28 @@ describe 'Sentry::Integration::DBI' => sub {
       Sentry::Integration::DBI->handle_data({ Name => $source });
     };
 
-    is_deeply [
-      {
-        $data_of->(
-          'dbname=app;host=db.example.com;port=5432;password=secret;user=app')
-      },
-      { $data_of->('database=app;Server=db.example.com;pwd=secret') },
-      { $data_of->('/var/lib/app.db') },
-      { $data_of->('dbname=/var/lib/my app.db') },
-      { $data_of->('dbname=app host=db.example.com password=secret') },
-      { $data_of->('postgresql://app:secret@db.example.com/app') },
-      { $data_of->('dbname=postgresql://app:secret@db.example.com/app') },
-      { $data_of->('dbname=app;port=x5432') },
-      { $data_of->('PASSWORD=secret') },
-      { $data_of->('') },
+    is_deeply
+      [
+        {
+          $data_of->(
+            'dbname=app;host=db.example.com;port=5432;password=secret;user=app',
+          )
+        },
+        { $data_of->('database=app;Server=db.example.com;pwd=secret') },
+        { $data_of->('/var/lib/app.db') },
+        { $data_of->('dbname=/var/lib/my app.db') },
+        { $data_of->('dbname=app host=db.example.com password=secret') },
+        { $data_of->('postgresql://app:secret@db.example.com/app') },
+        { $data_of->('dbname=postgresql://app:secret@db.example.com/app') },
+        { $data_of->('dbname=app;port=x5432') },
+        { $data_of->('PASSWORD=secret') },
+        { $data_of->('') },
       ],
       [
         {
-          'db.namespace'   => 'app',
+          'db.namespace' => 'app',
           'server.address' => 'db.example.com',
-          'server.port'    => 5432
+          'server.port' => 5432,
         },
         { 'db.namespace' => 'app', 'server.address' => 'db.example.com' },
         { 'db.namespace' => '/var/lib/app.db' },
@@ -679,23 +724,24 @@ describe 'Sentry::Integration::DBI' => sub {
   # Linear time: t/linear-work.t
   it 'reads a data source with long runs of spaces' => sub {
     my $spaces = ' ' x 16384;
-    is_deeply +{
-      Sentry::Integration::DBI->handle_data(
-        { Name => "dbname=x${spaces}y host=db${spaces}z" }
-      )
-      },
+    is_deeply +
       {
-        'db.namespace'   => 'x' . (' ' x 16384) . 'y',
-        'server.address' => 'db' . (' ' x 16384) . 'z'
-      };
+        Sentry::Integration::DBI->handle_data({
+          Name => "dbname=x${spaces}y host=db${spaces}z",
+        })
+      }, {
+      'db.namespace' => 'x' . (' ' x 16384) . 'y',
+      'server.address' => 'db' . (' ' x 16384) . 'z',
+    };
   };
 
   it 'keeps the calling context' => sub {
     $dbh->do($INSERT, undef, 'jane', 'secret');
 
-    is_deeply [
-      [$dbh->selectrow_array('SELECT name, password FROM users')],
-      scalar $dbh->selectrow_array('SELECT name FROM users')
+    is_deeply
+      [
+        [$dbh->selectrow_array('SELECT name, password FROM users')],
+        scalar $dbh->selectrow_array('SELECT name FROM users'),
       ],
       [['jane', 'secret'], 'jane'];
   };
@@ -726,38 +772,44 @@ describe 'Sentry::Integration::DBI' => sub {
     # DBD::SQLite reports no SQLSTATE; let it report one, as e.g. DBD::Pg
     # and DBD::mysql do
     my $with_state = sub ($state) {
-      $dbh->{HandleSetErr} = sub { $_[3] = $state; return 0 };
+      $dbh->{HandleSetErr} = sub {
+        $_[3] = $state;
+        return 0;
+      };
     };
 
     my $reported = sub ($error) {
-      my ($exception)
-        = reverse
-        Sentry::Internal::Client::Cores->current->event_from_exception($error)
-        ->{exception}{values}->@*;
+      my ($exception) =
+        reverse Sentry::Internal::Client::Cores->current->event_from_exception(
+          $error,
+        )->{exception}{values}->@*;
       return [$exception->@{qw(type value)}];
     };
 
     my $duplicate = sub {
-      eval { Fixture::DBI::insert_duplicate($dbh); 1 } and die 'no error';
+      eval {
+        Fixture::DBI::insert_duplicate($dbh);
+        1;
+      } and die 'no error';
       return $@;
     };
 
     # The application gets the exception and the handle's error as before
     it 'is the SQLSTATE the driver reports' => sub {
       $with_state->('23000');
-      my $error  = $duplicate->();
+      my $error = $duplicate->();
       my @handle = ($dbh->err, $dbh->errstr, $dbh->state);
-      my @last   = ($DBI::err, $DBI::errstr, $DBI::state);
+      my @last = ($DBI::err, $DBI::errstr, $DBI::state);
 
       is_deeply [$error, \@handle, \@last, $reported->($error)],
         [
-            'DBD::SQLite::db do failed: UNIQUE constraint failed: ids.id at'
-          . " $file line 19.\n",
+          'DBD::SQLite::db do failed: UNIQUE constraint failed: ids.id at' .
+            " $file line 19.\n",
           ([19, 'UNIQUE constraint failed: ids.id', '23000']) x 2,
           [
             'DBI::Error[23000]',
-            'DBD::SQLite::db do failed: UNIQUE constraint failed: ids.id'
-          ]
+            'DBD::SQLite::db do failed: UNIQUE constraint failed: ids.id',
+          ],
         ];
     };
 
@@ -773,7 +825,12 @@ describe 'Sentry::Integration::DBI' => sub {
 
     # A copy, unlike $@ in a list
     my $error_of = sub ($code) {
-      return eval { $code->(); 1 } ? undef : $@;
+      return eval {
+        $code->();
+        1;
+      }
+        ? undef
+        : $@;
     };
 
     # $DBI::errstr is that of the handle used last, as without the SDK
@@ -786,21 +843,22 @@ describe 'Sentry::Integration::DBI' => sub {
         sub { $dbh->prepare('SELEKT 1') },
         sub { $dbh->selectrow_array('SELEKT 1') },
         sub {
-          DBI->connect('dbi:SQLite:dbname=/nonexistent/dir/app.db',
-            '', '', { RaiseError => 1, PrintError => 0 });
+          DBI->connect('dbi:SQLite:dbname=/nonexistent/dir/app.db', '', '', {
+            RaiseError => 1,
+            PrintError => 0,
+          });
         },
       ) {
         my $error = $error_of->($code);
         push @errors, [$reported->($error)->[0], $DBI::errstr];
       }
 
-      is_deeply \@errors,
-        [
-          ['DBI::Error[42000]',     'UNIQUE constraint failed: ids.id'],
-          ['DBI::Error[42000]',     'near "SELEKT": syntax error'],
-          ['DBI::Error[42000]',     'near "SELEKT": syntax error'],
-          ['DBI::Error[SQLite:14]', 'unable to open database file'],
-        ];
+      is_deeply \@errors, [
+        ['DBI::Error[42000]', 'UNIQUE constraint failed: ids.id'],
+        ['DBI::Error[42000]', 'near "SELEKT": syntax error'],
+        ['DBI::Error[42000]', 'near "SELEKT": syntax error'],
+        ['DBI::Error[SQLite:14]', 'unable to open database file'],
+      ];
     };
 
     it 'is the one of the string Mojolicious wrapped' => sub {
@@ -818,8 +876,10 @@ describe 'Sentry::Integration::DBI' => sub {
     it 'keeps no handle of a failed statement alive' => sub {
       my $inner;
       {
-        my $failing = DBI->connect('dbi:SQLite::memory:', '', '',
-          { RaiseError => 1, PrintError => 0 });
+        my $failing = DBI->connect('dbi:SQLite::memory:', '', '', {
+          RaiseError => 1,
+          PrintError => 0,
+        });
         $inner = tied %$failing;
         weaken $inner;
         $error_of->(sub { $failing->do('SELEKT 1') });
@@ -830,69 +890,68 @@ describe 'Sentry::Integration::DBI' => sub {
 
     # Noted while perl unwinds: catching and rethrowing would run the
     # application's die handler once more
-    it 'leaves failing statements, prepare and connect as without the SDK' =>
-      sub {
-        my %failing = (
-          do => sub ($handle_error) {
-            local $dbh->{HandleError} = $handle_error;
-            $dbh->do('SELECT * FROM nope');
-          },
-          execute => sub ($handle_error) {
-            local $dbh->{HandleError} = $handle_error;
-            $dbh->prepare('SELECT ?')->execute(1, 2);
-          },
-          prepare => sub ($handle_error) {
-            local $dbh->{HandleError} = $handle_error;
-            $dbh->prepare('SELEKT 1');
-          },
-          connect => sub ($handle_error) {
-            DBI->connect(
-              'dbi:SQLite:dbname=/nonexistent/dir/app.db',
-              '', '',
-              {
-                RaiseError  => 1,
-                PrintError  => 0,
-                HandleError => $handle_error
-              }
-            );
-          },
-        );
-
-        # What the application sees after the failure
-        my $seen = sub ($name) {
-          my $dies = 0;
-          Sentry::Internal::Process->reset_for_tests;
-          local $SIG{__DIE__} = sub (@) { $dies++ };
-          $_->new->setup_once
-          for qw(Sentry::Integration::DBI Sentry::Integration::DieHandler);
-          my $error = $error_of->(sub {
-            $failing{$name}->(sub (@) { ($!, $?) = (2, 512); return 0 });
+    it 'leaves failing statements, prepare and connect as without the SDK' => sub {
+      my %failing = (
+        do => sub ($handle_error) {
+          local $dbh->{HandleError} = $handle_error;
+          $dbh->do('SELECT * FROM nope');
+        },
+        execute => sub ($handle_error) {
+          local $dbh->{HandleError} = $handle_error;
+          $dbh->prepare('SELECT ?')->execute(1, 2);
+        },
+        prepare => sub ($handle_error) {
+          local $dbh->{HandleError} = $handle_error;
+          $dbh->prepare('SELEKT 1');
+        },
+        connect => sub ($handle_error) {
+          DBI->connect('dbi:SQLite:dbname=/nonexistent/dir/app.db', '', '', {
+            RaiseError => 1,
+            PrintError => 0,
+            HandleError => $handle_error,
           });
-          my $last = $DBI::lasth;
-          return {
-            dies        => $dies,
-            error       => $error,
-            errsv       => $@,
-            errno       => 0+ $!,
-            child_error => $?,
-            last        => [$DBI::err, $DBI::errstr, $DBI::state],
-            handle      => [map { $last->$_ } qw(err errstr state)],
-            last_handle => refaddr $last,
-          };
+        },
+      );
+
+      # What the application sees after the failure
+      my $seen = sub ($name) {
+        my $dies = 0;
+        Sentry::Internal::Process->reset_for_tests;
+        local $SIG{__DIE__} = sub (@) { $dies++ };
+        $_->new->setup_once
+          for qw(Sentry::Integration::DBI Sentry::Integration::DieHandler);
+        my $error =
+          $error_of->(sub {
+            $failing{$name}->(sub (@) {
+              ($!, $?) = (2, 512);
+              return 0;
+            });
+          });
+        my $last = $DBI::lasth;
+        return {
+          dies => $dies,
+          error => $error,
+          errsv => $@,
+          errno => 0 + $!,
+          child_error => $?,
+          last => [$DBI::err, $DBI::errstr, $DBI::state],
+          handle => [map { $last->$_ } qw(err errstr state)],
+          last_handle => refaddr $last,
         };
-
-        my %with_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
-        init_db_client(default_integrations => 0);
-        my %without_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
-
-        is_deeply \%with_sdk, \%without_sdk;
       };
+
+      my %with_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
+      init_db_client(default_integrations => 0);
+      my %without_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
+
+      is_deeply \%with_sdk, \%without_sdk;
+    };
 
     # Objects keep their class, which gets the code if they stand for the
     # error, like those of DBIx::Class
     it 'types objects only if they stand for the error' => sub {
       $with_state->('23000');
-      my $insert  = 'INSERT INTO ids VALUES (1)';
+      my $insert = 'INSERT INTO ids VALUES (1)';
       my $raising = sub ($handle_error) {
         return $error_of->(sub {
           local $dbh->{HandleError} = $handle_error;
@@ -905,14 +964,12 @@ describe 'Sentry::Integration::DBI' => sub {
           $dbh->do($insert) or die $dbh->errstr;
         }),
         $raising->(sub (@) { die bless {}, 'My::DBError' }),
-        $raising->(
-          sub (@) { die bless { message => 'failed' }, 'My::DBError' }
-        ),
-        $raising->(
-          sub ($message, @) {
-            die bless { message => $message }, 'My::DBError';
-          }
-        ),
+        $raising->(sub (@) {
+          die bless { message => 'failed' }, 'My::DBError';
+        }),
+        $raising->(sub ($message, @) {
+          die bless { message => $message }, 'My::DBError';
+        }),
         $raising->(sub ($message, @) { die { message => $message } }),
       );
 
@@ -932,27 +989,29 @@ describe 'Sentry::Integration::DBI' => sub {
         Sentry::Scope->get_current_scope->set_span($active);
         my $sth = $dbh->prepare('SELECT name FROM users');
         $sth->execute;
-        my $error
-          = eval { Fixture::DBI::fetch_missing_field($sth); 1 } ? undef : $@;
+        my $error = eval {
+          Fixture::DBI::fetch_missing_field($sth);
+          1;
+        }
+          ? undef
+          : $@;
         push @errors, $error =~ s/ at \Q$file\E line 23\.\n\z//r;
       }
 
-      is_deeply \@errors,
-        [
-          (
-              "DBD::SQLite::st fetchall_hashref failed: Field 'nope' does not"
-            . ' exist (not one of name)'
-          ) x 2
-        ];
+      is_deeply \@errors, [
+        ("DBD::SQLite::st fetchall_hashref failed: Field 'nope' does not" .
+          ' exist (not one of name)') x
+          2,
+      ];
     };
 
     it 'name the statement of the application, as without the SDK' => sub {
       my @warnings;
-      my $sth     = $dbh->prepare('SELECT ? + ?');
-      my $do      = eval { Fixture::DBI::query_missing_table($dbh) } // $@;
-      my $execute = eval { Fixture::DBI::execute_too_few($sth) }     // $@;
+      my $sth = $dbh->prepare('SELECT ? + ?');
+      my $do = eval { Fixture::DBI::query_missing_table($dbh) } // $@;
+      my $execute = eval { Fixture::DBI::execute_too_few($sth) } // $@;
       {
-        local $SIG{__WARN__}     = sub ($warning) { push @warnings, $warning };
+        local $SIG{__WARN__} = sub ($warning) { push @warnings, $warning };
         local $dbh->{RaiseError} = 0;
         local $dbh->{PrintError} = 1;
         Fixture::DBI::warn_missing_table($dbh);
@@ -960,13 +1019,13 @@ describe 'Sentry::Integration::DBI' => sub {
 
       is_deeply [$do, $execute, \@warnings],
         [
-            "DBD::SQLite::db do failed: no such table: nope at $file line"
-          . " 27.\n",
-          'DBD::SQLite::st execute failed: called with 1 bind variables when'
-          . " 2 are needed at $file line 31.\n",
+          "DBD::SQLite::db do failed: no such table: nope at $file line" .
+            " 27.\n",
+          'DBD::SQLite::st execute failed: called with 1 bind variables when' .
+            " 2 are needed at $file line 31.\n",
           [
-              "DBD::SQLite::db do failed: no such table: nope at $file line"
-            . " 35.\n"
+            "DBD::SQLite::db do failed: no such table: nope at $file line" .
+              " 35.\n",
           ],
         ];
     };
@@ -974,8 +1033,9 @@ describe 'Sentry::Integration::DBI' => sub {
     it 'name the prepare of the application' => sub {
       my $error = eval { Fixture::DBI::prepare_invalid($dbh) } // $@;
 
-      is $error, 'DBD::SQLite::db prepare failed: near "SELEKT": syntax error'
-        . " at $file line 39.\n";
+      is $error,
+        'DBD::SQLite::db prepare failed: near "SELEKT": syntax error' .
+          " at $file line 39.\n";
     };
 
     it 'name the failing connect of the application' => sub {
@@ -987,20 +1047,23 @@ describe 'Sentry::Integration::DBI' => sub {
         Fixture::DBI::connect_carping($source);
       }
 
-      is_deeply [map {s/.* at (\S+ line \d+)\.\n\z/$1/sr} $error, @warnings],
+      is_deeply [map { s/.* at (\S+ line \d+)\.\n\z/$1/sr } $error, @warnings],
         ["$file line 43", "$file line 47"];
     };
 
     # Drivers without transactions croak in their STORE written in Perl
     it 'name the transaction the driver refuses' => sub {
-      my $sponge = DBI->connect('dbi:Sponge:', '', '',
-        { RaiseError => 1, PrintError => 0 });
+      my $sponge = DBI->connect('dbi:Sponge:', '', '', {
+        RaiseError => 1,
+        PrintError => 0,
+      });
       my @errors;
       eval { Fixture::DBI::disable_auto_commit($sponge) } or push @errors, $@;
-      eval { Fixture::DBI::begin_work($sponge) }          or push @errors, $@;
+      eval { Fixture::DBI::begin_work($sponge) } or push @errors, $@;
 
-      is_deeply \@errors,
-        [map {"Can't disable AutoCommit at $file line $_.\n"} 51, 55];
+      is_deeply \@errors, [
+        map { "Can't disable AutoCommit at $file line $_.\n" } 51, 55,
+      ];
     };
 
     it 'leave those of callbacks of the application alone' => sub {

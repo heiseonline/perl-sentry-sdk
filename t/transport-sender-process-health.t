@@ -3,9 +3,9 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::HttpServer;
-use Local::SenderProcess            qw(:all);
+use Local::SenderProcess qw(:all);
 use Sentry::Internal::Client::Cores ();
-use Sentry::Internal::Runtime       qw(FASTCGI);
+use Sentry::Internal::Runtime qw(FASTCGI);
 use Sentry::SDK;
 use Sentry::Test::Clock;
 
@@ -13,14 +13,14 @@ use Sentry::Test::Clock;
 # tells the client
 describe_sender_process sub {
   describe 'in a process serving requests' => sub {
-    before each => sub {
-      Sentry::Internal::Runtime->serves_requests(FASTCGI);
-    };
+    before each => sub { Sentry::Internal::Runtime->serves_requests(FASTCGI) };
 
     it 'is unhealthy while its queue is full' => sub {
       my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
-      my ($transport, $sender)
-        = stopped_sender($sentry, transport_queue_size => 2);
+      my ($transport, $sender) = stopped_sender(
+        $sentry,
+        transport_queue_size => 2,
+      );
 
       my @healthy = $transport->is_healthy;
       $transport->send_envelope(event('queued'));
@@ -48,10 +48,10 @@ describe_sender_process sub {
     };
 
     it 'is unhealthy while its sender says Sentry rate-limits' => sub {
-      my $sentry
-        = Local::HttpServer->start(
-            "HTTP/1.1 200 OK\r\nX-Sentry-Rate-Limits: 60:span:organization\r\n"
-          . "Content-Length: 0\r\n\r\n");
+      my $sentry = Local::HttpServer->start(
+        "HTTP/1.1 200 OK\r\nX-Sentry-Rate-Limits: 60:span:organization\r\n" .
+          "Content-Length: 0\r\n\r\n",
+      );
       my $clock = Sentry::Test::Clock->freeze;
       Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
       my $transport = Sentry::Internal::Client::Cores->current->transport;
@@ -69,9 +69,9 @@ describe_sender_process sub {
     # Its state is a new one's: it tells once it is throttled itself
     it 'forgets what a previous sender told about throttling' => sub {
       my $sentry = Local::HttpServer->start(
-        "HTTP/1.1 200 OK\r\nX-Sentry-Rate-Limits: 60:span:organization\r\n"
-          . "Content-Length: 0\r\n\r\n",
-        Local::HttpServer->ok
+        "HTTP/1.1 200 OK\r\nX-Sentry-Rate-Limits: 60:span:organization\r\n" .
+          "Content-Length: 0\r\n\r\n",
+        Local::HttpServer->ok,
       );
       Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
       my $transport = Sentry::Internal::Client::Cores->current->transport;

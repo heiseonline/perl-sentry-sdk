@@ -3,10 +3,9 @@
 severity = cruel
 include = layout
 
-exclude = CodeLayout::ProhibitParensWithBuiltins
-
-[CodeLayout::RequireTidyCode]
-perltidyrc = .perltidyrc
+# include = layout would bring them back despite a [-...] section. The
+# layout is perlier's (CI job perlier), not perltidy's
+exclude = CodeLayout::ProhibitParensWithBuiltins CodeLayout::RequireTidyCode
 
 # -1 is the split() limit keeping trailing empty fields, no magic
 [ValuesAndExpressions::ProhibitMagicNumbers]

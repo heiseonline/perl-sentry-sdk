@@ -1,12 +1,12 @@
 package Sentry::Internal::Scope::Breadcrumbs;
 use Sentry::Internal::Base -base;
 
-use Hash::Util::FieldHash    qw(fieldhash);
-use Scalar::Util             qw(refaddr);
-use Sentry::Internal::Clock  ();
+use Hash::Util::FieldHash qw(fieldhash);
+use Scalar::Util qw(refaddr);
+use Sentry::Internal::Clock ();
 use Sentry::Internal::Logger qw(logger);
-use Sentry::Internal::Try    qw(try_catch);
-use Sentry::Internal::Value  qw(is_finite_number);
+use Sentry::Internal::Try qw(try_catch);
+use Sentry::Internal::Value qw(is_finite_number);
 
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/breadcrumbs/
 
@@ -31,22 +31,25 @@ has _hidden => (is => 'lazy', default => sub { {} });
 # same treatment as those of Sentry::SDK->add_breadcrumb: before_breadcrumb
 # may have to scrub personal data. The oldest go once there are more than
 # max_breadcrumbs. $options: those of the client adding it.
-sub add ($self, $breadcrumb, $hint, $options) {
-  $breadcrumb
-    = { timestamp => Sentry::Internal::Clock::now(), $breadcrumb->%* };
+sub add($self, $breadcrumb, $hint, $options) {
+  $breadcrumb = {
+    timestamp => Sentry::Internal::Clock::now(),
+    $breadcrumb->%*,
+  };
 
   # Seconds read from text as number: the JSON codecs would write a string
   my $timestamp = $breadcrumb->{timestamp};
-  $breadcrumb->{timestamp} = 0+ $timestamp if is_finite_number($timestamp);
+  $breadcrumb->{timestamp} = 0 + $timestamp if is_finite_number($timestamp);
 
   if (my $before_breadcrumb = $options->before_breadcrumb) {
     $breadcrumb = try_catch(
       sub { $before_breadcrumb->($breadcrumb, $hint // {}) },
       sub ($error) {
         logger->error(
-          "before_breadcrumb failed, dropping the breadcrumb: $error");
+          "before_breadcrumb failed, dropping the breadcrumb: $error",
+        );
         return undef;
-      }
+      },
     );
     return $self if !$breadcrumb;
   }
@@ -59,45 +62,47 @@ sub add ($self, $breadcrumb, $hint, $options) {
 }
 
 # A copy, oldest first
-sub items ($self) {
+sub items($self) {
   return [$self->_items->@*];
 }
 
-sub is_empty ($self) {
+sub is_empty($self) {
   return !$self->_items->@*;
 }
 
 # Empties the buffer, and hides the breadcrumbs of the other buffers given
 # (those of the scopes below) from the events of its scope. Breadcrumbs
 # added to them later show up.
-sub clear ($self, @others) {
+sub clear($self, @others) {
   $self->_items->@* = ();
-  $self->_hidden->%*
-    = map { (refaddr $_ => $_) } map { $_->_items->@* } @others;
+  $self->_hidden->%* = map { (refaddr $_ => $_) }
+    map { $_->_items->@* }
+    @others;
   return $self;
 }
 
 # Copies of the lists, not of the breadcrumbs
-sub clone ($self) {
-  return
-    ref($self)
-    ->new(_items => [$self->_items->@*], _hidden => { $self->_hidden->%* },);
+sub clone($self) {
+  return ref($self)->new(_items => [$self->_items->@*], _hidden => {
+    $self->_hidden->%*,
+  });
 }
 
 # Those of the buffers of the scopes in effect, in the order they were
 # added, without those hidden, the last $max of them
-sub merged ($class, $buffers, $max) {
+sub merged($class, $buffers, $max) {
   my %hidden = map { $_->_hidden->%* } $buffers->@*;
-  my @items
-    = map { $_->[1] }
-    sort  { $a->[0] <=> $b->[0] }
-    grep  { !$hidden{ refaddr $_->[1] } }
-    map   { [$Added{$_} // 0, $_] } map { $_->_items->@* } $buffers->@*;
+  my @items = map { $_->[1] }
+    sort { $a->[0] <=> $b->[0] }
+    grep { !$hidden{refaddr $_->[1]} }
+    map { [$Added{$_} // 0, $_] }
+    map { $_->_items->@* }
+    $buffers->@*;
   _keep_last(\@items, $max);
   return $class->new(_items => \@items);
 }
 
-sub _keep_last ($items, $max) {
+sub _keep_last($items, $max) {
   splice $items->@*, 0, $items->@* - $max if $items->@* > $max;
   return;
 }

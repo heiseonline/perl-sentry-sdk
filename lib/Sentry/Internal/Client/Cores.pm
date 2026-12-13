@@ -1,9 +1,9 @@
 package Sentry::Internal::Client::Cores;
 use Sentry::Internal::Base;
 
-use Hash::Util::FieldHash                ();
+use Hash::Util::FieldHash ();
 use Sentry::Internal::Client::Core::NoOp ();
-use Sentry::Scope                        ();
+use Sentry::Scope ();
 
 # The core of each client: the public Sentry::Client hands out nothing
 # internal. Apart from Sentry::Internal::Client::Core, so that the scopes
@@ -11,25 +11,25 @@ use Sentry::Scope                        ();
 # t/loading-client.t). Entries go with their clients.
 Hash::Util::FieldHash::fieldhash my %Core;
 
-sub register ($class, $client, $core) {
+sub register($class, $client, $core) {
   $Core{$client} = $core;
   return;
 }
 
 # Clients without a core of their own (Sentry::Client::NoOp, before init
 # and without DSN) have the one doing nothing
-sub of ($class, $client) {
+sub of($class, $client) {
   state $no_op = Sentry::Internal::Client::Core::NoOp->new;
   return $Core{$client} // $no_op;
 }
 
 # The core of the client in effect (see Sentry::Scope->get_client)
-sub current ($class) {
+sub current($class) {
   return $class->of(Sentry::Scope->get_client);
 }
 
 # The client in effect, for modules Sentry::Scope loads (e.g. spans)
-sub current_client ($class) {
+sub current_client($class) {
   return Sentry::Scope->get_client;
 }
 

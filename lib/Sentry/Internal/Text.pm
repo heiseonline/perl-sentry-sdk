@@ -1,7 +1,7 @@
 package Sentry::Internal::Text;
 use Sentry::Internal::Base;
 
-use Exporter                qw(import);
+use Exporter qw(import);
 use Sentry::Internal::Value qw(is_number);
 
 our @EXPORT_OK = qw(base_name truncate trim);
@@ -11,7 +11,7 @@ use constant _ELLIPSIS => '...';
 # At most $max characters, the last ones replaced by an ellipsis; no limit
 # for 0. Numbers are left alone, as JSON encoders tell them apart from
 # strings by the same flags.
-sub truncate ($string, $max = 0) {
+sub truncate($string, $max = 0) {
   return $string
     if !defined $string || ref $string || !$max || is_number($string);
 
@@ -22,8 +22,11 @@ sub truncate ($string, $max = 0) {
   # bytes that are valid UTF-8.
   if (!utf8::is_utf8($string) && $string =~ /[\x80-\xff]/) {
     my $decoded = $string;
-    if (utf8::decode($decoded)) { $string = $decoded }
-    else                        { utf8::upgrade($string) }
+    if (utf8::decode($decoded)) {
+      $string = $decoded;
+    } else {
+      utf8::upgrade($string);
+    }
     return $string if length $string <= $max;
   }
 
@@ -33,7 +36,7 @@ sub truncate ($string, $max = 0) {
 
 # The last component of a Unix or Windows path, undef if it has none
 # (e.g. "/")
-sub base_name ($path) {
+sub base_name($path) {
   return undef if !defined $path;
   my $name = $path =~ s{[/\\]+\z}{}r =~ s{\A.*[/\\]}{}sr;
   return length $name ? $name : undef;
@@ -42,7 +45,7 @@ sub base_name ($path) {
 # Two anchored substitutions, which take linear time: an alternation like
 # s/\A\s+|\s+\z//g tries \s+\z at every space, quadratic in the length
 # of a run of inner spaces, and runs on attacker data (headers)
-sub trim ($string) {
+sub trim($string) {
   return $string =~ s/\A\s+//r =~ s/\s+\z//r;
 }
 

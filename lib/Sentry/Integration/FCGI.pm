@@ -1,20 +1,20 @@
 package Sentry::Integration::FCGI;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                                   qw(blessed refaddr weaken);
-use Sentry::Internal::AtExit                       ();
-use Sentry::Instrumentation::Patcher               ();
-use Sentry::Internal::Phases                       ();
-use Sentry::Internal::Process                      ();
-use Sentry::Internal::Runtime                      qw(FASTCGI);
-use Sentry::Scope                                  ();
-use Sentry::Scope::Context                         ();
-use Sentry::Internal::Try                          qw(try_catch);
-use Sentry::Instrumentation::Web::CGIHeader        ();
-use Sentry::Instrumentation                        qw(guarded guarded_callback);
-use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
+use Scalar::Util qw(blessed refaddr weaken);
+use Sentry::Internal::AtExit ();
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Internal::Phases ();
+use Sentry::Internal::Process ();
+use Sentry::Internal::Runtime qw(FASTCGI);
+use Sentry::Scope ();
+use Sentry::Scope::Context ();
+use Sentry::Internal::Try qw(try_catch);
+use Sentry::Instrumentation::Web::CGIHeader ();
+use Sentry::Instrumentation qw(guarded guarded_callback);
+use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
-use Sentry::Internal::TransactionSource            ();
+use Sentry::Internal::TransactionSource ();
 
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
@@ -39,62 +39,66 @@ Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_RUNTIME,
   __PACKAGE__,
   sub {
-    %Serving        = ();
+    %Serving = ();
     %Reading_header = ();
     undef $_ for $Adopted, $Before_init;
-  }
+  },
 );
 
 # Of its root spans
-sub origin ($self) {'auto.http.fcgi'}
+sub origin($self) {
+  'auto.http.fcgi';
+}
 
 # A FastCGI loop (FCGI directly, CGI::Fast, or anything built on FCGI)
 # serves one request from Accept to Finish or the next Accept. Finish is
 # when the client gets the end of the response, so that is when to send.
-sub install ($self) {
-  Sentry::Instrumentation::Patcher::when_loaded(
-    FCGI => sub {
-      return if $self->is_disabled;
+sub install($self) {
+  Sentry::Instrumentation::Patcher::when_loaded(FCGI => sub {
+    return if $self->is_disabled;
 
-      my $check = Sentry::Integration::Base::requires_api(
-        [
-          'FCGI',
-          qw(Accept Finish DESTROY GetEnvironment GetHandles IsFastCGI)
-        ],
-        ['FCGI::Stream', qw(PRINT WRITE)],
-      );
-      return $self->disable($check) if !$check->is_ok;
+    my $check = Sentry::Integration::Base::requires_api(
+      ['FCGI', qw(Accept Finish DESTROY GetEnvironment GetHandles IsFastCGI)],
+      ['FCGI::Stream', qw(PRINT WRITE)],
+    );
+    return $self->disable($check) if !$check->is_ok;
 
-      # Only starting a request depends on the client: a request started
-      # ends, and leaves the scopes it set, whatever the client is by then.
-      # A request object dropped without Finish ends the response in its
-      # DESTROY, which calls no Finish of Perl.
-      Sentry::Instrumentation::Patcher::around('FCGI', 'Accept', \&_accept,
-        __PACKAGE__);
-      Sentry::Instrumentation::Patcher::around('FCGI', $_->@*, __PACKAGE__)
-        for [Finish => _phased('FCGI::Finish', \&_take_finished)],
+    # Only starting a request depends on the client: a request started
+    # ends, and leaves the scopes it set, whatever the client is by then.
+    # A request object dropped without Finish ends the response in its
+    # DESTROY, which calls no Finish of Perl.
+    Sentry::Instrumentation::Patcher::around(
+      'FCGI',
+      'Accept',
+      \&_accept,
+      __PACKAGE__,
+    );
+    Sentry::Instrumentation::Patcher::around('FCGI', $_->@*, __PACKAGE__)
+      for [Finish => _phased('FCGI::Finish', \&_take_finished)],
         [DESTROY => _phased('FCGI::DESTROY', \&_take_destroyed)];
 
-      # Every print of the response passes here: only while a CGI header is
-      # read the SDK is called at all
-      Sentry::Instrumentation::Patcher::around('FCGI::Stream', $_->@*,
-        __PACKAGE__, records => sub (@) { !!%Reading_header },)
-        for [PRINT => _reading('FCGI::Stream::PRINT', \&_printed)],
-        [WRITE => _reading('FCGI::Stream::WRITE', \&_written)];
-      $self->activate;
+    # Every print of the response passes here: only while a CGI header is
+    # read the SDK is called at all
+    Sentry::Instrumentation::Patcher::around(
+      'FCGI::Stream',
+      $_->@*,
+      __PACKAGE__,
+      records => sub (@) { !!%Reading_header },
+    ) for [PRINT => _reading('FCGI::Stream::PRINT', \&_printed)],
+      [WRITE => _reading('FCGI::Stream::WRITE', \&_written)];
+    $self->activate;
 
-      # Also the manager of a process pool (e.g. FCGI::ProcManager), which
-      # serves no request itself
-      Sentry::Internal::Runtime->runs_web_application;
-      guarded(\&_adopt_accepted);
-    }
-  );
+    # Also the manager of a process pool (e.g. FCGI::ProcManager), which
+    # serves no request itself
+    Sentry::Internal::Runtime->runs_web_application;
+    guarded(\&_adopt_accepted);
+  });
   return;
 }
 
 # Unlike Finish and DESTROY not phased: it calls the application's Finish
 # before the original, which must not run inside the SDK's eval
-sub _accept ($orig, $fcgi, @args) {
+sub _accept($orig, $fcgi, @args) {
   guarded(sub { _undo_unseen_request($fcgi) }) if $Before_init;
 
   # Accept finishes the previous request; doing it first lets the client go
@@ -104,16 +108,16 @@ sub _accept ($orig, $fcgi, @args) {
   # The caller of Accept sees $! and $? as Accept left them
   my $status = $orig->($fcgi, @args);
   guarded_callback(sub { _start($fcgi) })
-    if $status >= 0
-    && !__PACKAGE__->is_disabled
-    && Sentry::Scope->get_client->get_integration(__PACKAGE__);
+    if $status >= 0 &&
+      !__PACKAGE__->is_disabled &&
+      Sentry::Scope->get_client->get_integration(__PACKAGE__);
   return $status;
 }
 
 # Finish and DESTROY end the request in any case, also without client: the
 # phases (see Sentry::Internal::Phases) run without integration and
 # context. $take->($fcgi) returns the state of the request the call ends.
-sub _phased ($name, $take) {
+sub _phased($name, $take) {
   my $phases = Sentry::Internal::Phases->new(
     __PACKAGE__,
     __PACKAGE__ . " $name",
@@ -126,38 +130,39 @@ sub _phased ($name, $take) {
         return $state;
       },
       after => sub ($, $, $state, $) { _leave($state) },
-    }
+    },
   );
   return $phases->wrapper;
 }
 
-sub _take_finished ($fcgi) {
+sub _take_finished($fcgi) {
   # On its own: the request is taken and ended also if it fails
   guarded(sub { _undo_unseen_request($fcgi) }) if $Before_init;
   return _take_serving($fcgi) // _take_adopted();
 }
 
 # Unlike Finish, of any object: the adopted request is not necessarily its.
-sub _take_destroyed ($fcgi) {
+sub _take_destroyed($fcgi) {
   return _take_serving($fcgi);
 }
 
 # The state of the request the object serves in this process. Children
 # forked during a request inherit it, but its end is the parent's.
-sub _serving ($fcgi) {
-  my $state = $Serving{ refaddr $fcgi };
-  return $state
-    && Sentry::Internal::Process->owns($state->{owner}) ? $state : undef;
+sub _serving($fcgi) {
+  my $state = $Serving{refaddr $fcgi};
+  return $state && Sentry::Internal::Process->owns($state->{owner})
+    ? $state
+    : undef;
 }
 
-sub _take_serving ($fcgi) {
+sub _take_serving($fcgi) {
   my $state = _serving($fcgi) // return undef;
-  delete $Serving{ refaddr $fcgi };
+  delete $Serving{refaddr $fcgi};
   return $state;
 }
 
-sub _end ($state) {
-  delete $Reading_header{ $state->{stdout} } if $state->{stdout};
+sub _end($state) {
+  delete $Reading_header{$state->{stdout}} if $state->{stdout};
   my $request = $state->{request} // return;
   $request->finish;
   return;
@@ -167,7 +172,7 @@ sub _end ($state) {
 # (CGI::Application's run), which restored the scopes when it ended: then
 # the token restores nothing. The scopes are restored first, whatever
 # releasing the request does.
-sub _leave ($state) {
+sub _leave($state) {
   $state->{token}->restore;
   my $request = $state->{request} // return;
   $request->release;
@@ -177,30 +182,26 @@ sub _leave ($state) {
 # FastCGI servers do not tell the application the HTTP status of its
 # response: it is in the CGI header the application prints, e.g. a Status
 # header of its own. $output->(@args) is what the call prints.
-sub _reading ($name, $output) {
-  return Sentry::Internal::Phases->new(
-    __PACKAGE__,
-    __PACKAGE__ . " $name",
-    {
-      before => sub ($, $, $stream, @args) {
-        _read_header($stream, $output->(@args));
-        return;
-      },
-    }
-  )->wrapper;
+sub _reading($name, $output) {
+  return Sentry::Internal::Phases->new(__PACKAGE__, __PACKAGE__ . " $name", {
+    before => sub ($, $, $stream, @args) {
+      _read_header($stream, $output->(@args));
+      return;
+    },
+  })->wrapper;
 }
 
-sub _printed (@output) {
+sub _printed(@output) {
   return join $, // '', @output;
 }
 
-sub _written ($buffer, $length = undef, $offset = undef, @) {
+sub _written($buffer, $length = undef, $offset = undef, @) {
   return substr $buffer, $offset // 0, $length // length $buffer;
 }
 
-sub _read_header ($stream, $output) {
-  my $state = $Reading_header{ refaddr $stream } // return;
-  delete $Reading_header{ refaddr $stream }
+sub _read_header($stream, $output) {
+  my $state = $Reading_header{refaddr $stream} // return;
+  delete $Reading_header{refaddr $stream}
     if $state->{header}->add_output($output);
   return;
 }
@@ -214,8 +215,11 @@ Sentry::Internal::AtExit->register(
   Sentry::Internal::AtExit::END_REQUESTS,
   __PACKAGE__,
   sub {
-    for my $key (grep { Sentry::Internal::Process->owns($Serving{$_}{owner}) }
-      keys %Serving) {
+    for my $key (
+      grep {
+        Sentry::Internal::Process->owns($Serving{$_}{owner})
+      } keys %Serving,
+    ) {
       if (my $fcgi = $Serving{$key}{fcgi}) {
         guarded(sub { $fcgi->Finish });
         next;
@@ -225,10 +229,10 @@ Sentry::Internal::AtExit->register(
     if (my $state = _take_adopted()) {
       _end_and_leave($state);
     }
-  }
+  },
 );
 
-sub _end_and_leave ($state) {
+sub _end_and_leave($state) {
   guarded(sub { _end($state) });
   guarded(sub { _leave($state) });
   return;
@@ -236,13 +240,12 @@ sub _end_and_leave ($state) {
 
 # Like mod_perl's phases, Accept and Finish are separate calls: no block can
 # localize the scopes
-sub _start ($fcgi) {
+sub _start($fcgi) {
   # Run as CGI script, the process is the request: the CGI integration's
   return if !$fcgi->IsFastCGI && Sentry::Instrumentation::Web::Request->current;
 
   my (undef, $stdout) = $fcgi->GetHandles;
-  my $state = $Serving{ refaddr $fcgi }
-    = _begin($fcgi->GetEnvironment, $stdout);
+  my $state = $Serving{refaddr $fcgi} = _begin($fcgi->GetEnvironment, $stdout);
   $state->{fcgi} = $fcgi;
   weaken $state->{fcgi};
   return;
@@ -258,14 +261,13 @@ sub _start ($fcgi) {
 # REQUEST_METHOD) cannot be traced, but gets scopes of its own all the
 # same: what it sets must not stick to the process's, which the following
 # requests start from.
-sub _adopt_accepted () {
+sub _adopt_accepted() {
   my $stream = tied *STDOUT;
   return _remember_scopes()
     if !blessed $stream || !$stream->isa('FCGI::Stream');
   return if _adopted() || Sentry::Instrumentation::Web::Request->current;
 
-  $Adopted
-    = exists $ENV{REQUEST_METHOD}
+  $Adopted = exists $ENV{REQUEST_METHOD}
     ? _begin(\%ENV, \*STDOUT)
     : { token => _enter_own_scopes(), owner => Sentry::Internal::Process->id };
   return;
@@ -276,23 +278,22 @@ sub _adopt_accepted () {
 # uses the request object again. If its environment is a request's by then,
 # what that request set in the process's scopes (e.g. the user) is undone
 # before the next one starts from them.
-sub _remember_scopes () {
+sub _remember_scopes() {
   return if Sentry::Instrumentation::Web::Request->current;
   my $context = Sentry::Scope::Context->active;
   $Before_init = {
-    owner     => Sentry::Internal::Process->id,
-    isolation => refaddr $context->isolation,
-    context   => $context->clone,
+    owner => Sentry::Internal::Process->id,
+    isolation => refaddr $context->isolation, context => $context->clone,
   };
   return;
 }
 
-sub _undo_unseen_request ($fcgi) {
+sub _undo_unseen_request($fcgi) {
   my $before = $Before_init;
   undef $Before_init;
   return
-    if !Sentry::Internal::Process->owns($before->{owner})
-    || refaddr(Sentry::Scope->get_isolation_scope) != $before->{isolation};
+    if !Sentry::Internal::Process->owns($before->{owner}) ||
+      refaddr(Sentry::Scope->get_isolation_scope) != $before->{isolation};
 
   # Run as CGI, %ENV is the one request's from the start
   return if !$fcgi->IsFastCGI;
@@ -304,20 +305,20 @@ sub _undo_unseen_request ($fcgi) {
 }
 
 # That of a parent process is not this one's to serve
-sub _adopted () {
+sub _adopted() {
   undef $Adopted
     if $Adopted && !Sentry::Internal::Process->owns($Adopted->{owner});
   return $Adopted;
 }
 
-sub _take_adopted () {
+sub _take_adopted() {
   my $state = _adopted();
   undef $Adopted;
   return $state;
 }
 
 # Returns the token restoring the scopes before
-sub _enter_own_scopes () {
+sub _enter_own_scopes() {
   my $context = Sentry::Scope::Context->active->clone;
   # Shared with the scopes before, whose request is not this one
   $context->isolation->start_unit_of_work(request => undef);
@@ -326,35 +327,38 @@ sub _enter_own_scopes () {
 
 # Without a request to end, nothing would restore the scopes before: the
 # request goes on in the process's, as without the integration
-sub _begin ($environment, $stdout) {
-  my $state
-    = { token => _enter_own_scopes(), owner => Sentry::Internal::Process->id };
+sub _begin($environment, $stdout) {
+  my $state = {
+    token => _enter_own_scopes(),
+    owner => Sentry::Internal::Process->id,
+  };
   return try_catch(
     sub { _begin_request($state, $environment, $stdout) },
     sub ($error) {
-      delete $Reading_header{ $state->{stdout} } if $state->{stdout};
+      delete $Reading_header{$state->{stdout}} if $state->{stdout};
       $state->{token}->restore;
       die $error;
-    }
+    },
   );
 }
 
-sub _begin_request ($state, $environment, $stdout) {
+sub _begin_request($state, $environment, $stdout) {
   my $data = Sentry::Instrumentation::Web::RequestData::Env->new(
-    environment => $environment);
+    environment => $environment,
+  );
 
   if (my $stream = tied *$stdout) {
     $state->{stdout} = refaddr $stream;
     $state->{header} = Sentry::Instrumentation::Web::CGIHeader->new;
-    $Reading_header{ $state->{stdout} } = $state;
+    $Reading_header{$state->{stdout}} = $state;
   }
 
   Sentry::Internal::Runtime->serves_requests(FASTCGI);
   $state->{request} = Sentry::Instrumentation::Web::Request->begin(
-    data            => $data,
-    name            => http_transaction_name($data->method, $data->path),
-    source          => Sentry::Internal::TransactionSource::URL,
-    origin          => __PACKAGE__->origin,
+    data => $data,
+    name => http_transaction_name($data->method, $data->path),
+    source => Sentry::Internal::TransactionSource::URL,
+    origin => __PACKAGE__->origin,
     response_header => $state->{header},
   );
   return $state;

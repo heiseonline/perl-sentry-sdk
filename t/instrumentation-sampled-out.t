@@ -21,21 +21,24 @@ my @Sent_headers;
   *HTTP::Tiny::_request = sub ($http, $method, $url, $args) {
     push @Sent_headers, { $args->{headers}->%* };
     return {
-      url      => $url,
-      success  => 1,
-      status   => 200,
-      reason   => 'OK',
-      headers  => { 'content-length' => 2 },
-      content  => 'ok',
+      url => $url,
+      success => 1,
+      status => 200,
+      reason => 'OK',
+      headers => { 'content-length' => 2 },
+      content => 'ok',
       protocol => 'HTTP/1.1',
     };
   };
 }
 
 # Breadcrumbs as [type, category, message, data], without their timestamp
-sub breadcrumbs () {
-  return [map { [$_->@{qw(type category message data)}] }
-      Sentry::SDK->get_isolation_scope->breadcrumbs->@*];
+sub breadcrumbs() {
+  return [
+    map {
+      [$_->@{qw(type category message data)}]
+    } Sentry::SDK->get_isolation_scope->breadcrumbs->@*,
+  ];
 }
 
 describe 'An instrumented call in a trace sampled out' => sub {
@@ -43,7 +46,7 @@ describe 'An instrumented call in a trace sampled out' => sub {
 
   before each => sub {
     @Sent_headers = ();
-    $sentry       = Sentry::Test->start({ traces_sample_rate => 0 });
+    $sentry = Sentry::Test->start({ traces_sample_rate => 0 });
     $sentry->reset;
     $root = Sentry::SDK->start_span({ name => 'job' });
   };
@@ -51,8 +54,10 @@ describe 'An instrumented call in a trace sampled out' => sub {
   after each => sub { Sentry::Test->stop };
 
   it 'of DBI records the breadcrumb and counts its span' => sub {
-    my $dbh = DBI->connect('dbi:SQLite:dbname=:memory:', '', '',
-      { RaiseError => 1, PrintError => 0 });
+    my $dbh = DBI->connect('dbi:SQLite:dbname=:memory:', '', '', {
+      RaiseError => 1,
+      PrintError => 0,
+    });
     $dbh->do('CREATE TABLE t (id INTEGER)');
     my $sth = $dbh->prepare('SELECT id FROM t WHERE id = ?');
     $sth->execute(42);
@@ -62,39 +67,46 @@ describe 'An instrumented call in a trace sampled out' => sub {
     is_deeply [$crumbs, $sentry->discarded_events, $sentry->spans],
       [
         [
-          ['query', 'query', 'CREATE TABLE t (id INTEGER)',   undef],
+          ['query', 'query', 'CREATE TABLE t (id INTEGER)', undef],
           ['query', 'query', 'SELECT id FROM t WHERE id = ?', undef],
         ],
         [{ reason => 'sample_rate', category => 'span', quantity => 4 }],
-        []
+        [],
       ];
   };
 
   it 'of HTTP::Tiny passes the decision on and counts its span' => sub {
-    my $response
-      = HTTP::Tiny->new->get('http://api.example.com/items/1?token=secret');
-    my @trace  = (Sentry::SDK->get_traceparent, Sentry::SDK->get_baggage);
+    my $response = HTTP::Tiny->new->get(
+      'http://api.example.com/items/1?token=secret',
+    );
+    my @trace = (Sentry::SDK->get_traceparent, Sentry::SDK->get_baggage);
     my $crumbs = breadcrumbs();
     $root->end;
 
-    is_deeply [
-      [map { [$_->@{qw(sentry-trace baggage)}] } @Sent_headers],
-      scalar($trace[0] =~ /-0\z/),
-      $crumbs, $sentry->discarded_events,
+    is_deeply
+      [
+        [map { [$_->@{qw(sentry-trace baggage)}] } @Sent_headers],
+        scalar($trace[0] =~ /-0\z/),
+        $crumbs,
+        $sentry->discarded_events,
       ],
       [
         [[@trace]],
         !!1,
-        [[
-          'http', 'http', undef,
-          {
-            url                         => 'http://api.example.com/items/1',
-            'http.request.method'       => 'GET',
-            'http.query'                => '?token=[Filtered]',
-            'http.response.status_code' => 200,
-            'http.response.body.size'   => 2,
-          }
-        ]],
+        [
+          [
+            'http',
+            'http',
+            undef,
+            {
+              url => 'http://api.example.com/items/1',
+              'http.request.method' => 'GET',
+              'http.query' => '?token=[Filtered]',
+              'http.response.status_code' => 200,
+              'http.response.body.size' => 2,
+            },
+          ],
+        ],
         [{ reason => 'sample_rate', category => 'span', quantity => 2 }],
       ];
   };
@@ -102,8 +114,12 @@ describe 'An instrumented call in a trace sampled out' => sub {
   it 'does not call a span context given as code' => sub {
     my $calls = 0;
     Sentry::Instrumentation->new->in_span(
-      sub { $calls++; { op => 'remote' } },
-      sub ($) {1});
+      sub {
+        $calls++;
+        { op => 'remote' };
+      },
+      sub ($) { 1 },
+    );
 
     is $calls, 0;
   };
@@ -113,7 +129,7 @@ describe 'An instrumented call in a trace sampled out' => sub {
     Sentry::Instrumentation->new->in_span(
       { op => 'remote', description => 'call' },
       sub ($span) { push @spans, $span },
-      sub ($span, $error, @result) { push @spans, $span }
+      sub ($span, $error, @result) { push @spans, $span },
     );
 
     is_deeply [map { [ref $_, $_->is_recording] } @spans],
@@ -128,31 +144,33 @@ describe 'An instrumented call in a recorded span' => sub {
     my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
     $sentry->reset;
     my $calls = 0;
-    my $root  = Sentry::SDK->start_span({ name => 'job' });
+    my $root = Sentry::SDK->start_span({ name => 'job' });
     Sentry::Instrumentation->new->in_span(
       sub {
         $calls++;
         return {
-          op          => 'remote',
+          op => 'remote',
           description => 'call',
-          data        => { peer => 'a' }
+          data => { peer => 'a' },
         };
       },
-      sub ($) {1}
+      sub ($) { 1 },
     );
     $root->end;
 
-    is_deeply [
-      $calls,
-      map { [$_->{name}, $_->{attributes}{'sentry.op'}, $_->{attributes}{peer}
-      ] } $sentry->spans->@*
+    is_deeply
+      [
+        $calls,
+        map {
+          [$_->{name}, $_->{attributes}{'sentry.op'}, $_->{attributes}{peer}]
+        } $sentry->spans->@*,
       ],
       [
         1,
         [
           'call',
           { type => 'string', value => 'remote' },
-          { type => 'string', value => 'a' }
+          { type => 'string', value => 'a' },
         ],
         ['job', undef, undef],
       ];
@@ -164,29 +182,32 @@ describe 'An instrumented call in a recorded span' => sub {
 describe 'An instrumented call in an ignored span' => sub {
   after each => sub { Sentry::Test->stop };
 
-  it
-    'is recorded with its data as a child of the span ignored stood in for' =>
-    sub {
-      my $sentry = Sentry::Test->start(
-        { traces_sample_rate => 1, ignore_spans => ['ignored'] });
-      $sentry->reset;
-      my $root    = Sentry::SDK->start_span({ name => 'job' });
-      my $ignored = Sentry::SDK->start_span({ name => 'ignored' });
-      Sentry::Instrumentation->new->in_span(
-        { op => 'remote', description => 'call', data => { 'peer' => 'a' } },
-        sub ($) {1});
-      $ignored->end;
-      $root->end;
+  it 'is recorded with its data as a child of the span ignored stood in for' => sub {
+    my $sentry = Sentry::Test->start({
+      traces_sample_rate => 1,
+      ignore_spans => ['ignored'],
+    });
+    $sentry->reset;
+    my $root = Sentry::SDK->start_span({ name => 'job' });
+    my $ignored = Sentry::SDK->start_span({ name => 'ignored' });
+    Sentry::Instrumentation->new->in_span(
+      { op => 'remote', description => 'call', data => { peer => 'a' } },
+      sub ($) { 1 },
+    );
+    $ignored->end;
+    $root->end;
 
-      is_deeply [
-        map { [$_->{name}, $_->{attributes}{peer}, $_->{parent_span_id}] }
-        $sentry->spans->@*
+    is_deeply
+      [
+        map {
+          [$_->{name}, $_->{attributes}{peer}, $_->{parent_span_id}]
+        } $sentry->spans->@*,
       ],
       [
         ['call', { type => 'string', value => 'a' }, $root->span_id->to_string],
-        ['job',  undef,                              undef],
+        ['job', undef, undef],
       ];
-    };
+  };
 };
 
 runtests;

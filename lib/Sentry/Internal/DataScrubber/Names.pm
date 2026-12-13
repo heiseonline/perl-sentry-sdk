@@ -1,12 +1,13 @@
 package Sentry::Internal::DataScrubber::Names;
 use Sentry::Internal::Base;
 
-use Exporter   qw(import);
+use Exporter qw(import);
 use Hash::Util qw(lock_hashref_recurse);
 use List::Util qw(any);
 
-our @EXPORT_OK = qw(is_credential is_oauth_flow is_personal_key
-  is_spec_denylisted squashed words);
+our @EXPORT_OK = qw(
+  is_credential is_oauth_flow is_personal_key is_spec_denylisted squashed words
+);
 
 # Matched against the name in lower case without separators, so that
 # "PassWord", "pass_word" and "AWSAccessKeyId" are recognized. Also inside
@@ -67,48 +68,57 @@ use constant _SPEC_DENYLIST => qr/
 
 # "code" is a credential in OAuth flows only: the authorization code, sent
 # with these to the redirect URI or the token endpoint
-use constant _OAUTH_FLOW_NAMES =>
-  qw(state session_state redirect_uri grant_type code_verifier client_id);
+use constant _OAUTH_FLOW_NAMES => qw(
+  state session_state redirect_uri grant_type code_verifier client_id
+);
 
 # Keys of personal data, filtered in the application's event data without
 # send_default_pii, besides the headers
-use constant _PERSONAL_KEYS =>
-  lock_hashref_recurse({ map { ($_ => 1) } qw(ipaddress remoteaddr) });
+use constant _PERSONAL_KEYS => lock_hashref_recurse({
+  map { ($_ => 1) } qw(ipaddress remoteaddr),
+});
 
 # "X-Api-Key", "HTTP_X_API_KEY" and "xApiKey" all become "_x_api_key_".
 # Digits after letters begin a word of their own: "pass2" as "pass_2".
-sub words ($name) {
-  my $words
-    = $name =~ s/([[:lower:][:digit:]])([[:upper:]])/$1_$2/gr
-    =~ s/([[:upper:]]+)([[:upper:]][[:lower:]])/$1_$2/gr
-    =~ s/([[:alpha:]])([[:digit:]])/$1_$2/gr;
-  return '_' . join('_', grep {length} split /[^[:alnum:]]+/, lc $words) . '_';
+sub words($name) {
+  my $words =
+    $name =~
+    s/([[:lower:][:digit:]])([[:upper:]])/$1_$2/gr =~
+    s/([[:upper:]]+)([[:upper:]][[:lower:]])/$1_$2/gr =~
+    s/([[:alpha:]])([[:digit:]])/$1_$2/gr;
+  return (
+    '_' .
+    join('_', grep { length } split /[^[:alnum:]]+/, lc $words) .
+    '_'
+  );
 }
 
 # The name in the notation of _SENSITIVE_SUBSTRINGS: lower case, no
 # separators
-sub squashed ($name) {
+sub squashed($name) {
   return words($name) =~ tr/_//dr;
 }
 
 # Credentials are always filtered, whatever send_default_pii says
-sub is_credential ($name) {
+sub is_credential($name) {
   my $words = words($name);
-  return $words =~ tr/_//dr =~ _SENSITIVE_SUBSTRINGS
-    || $words =~ _SENSITIVE_WORDS;
+  return (
+    $words =~ tr/_//dr =~ _SENSITIVE_SUBSTRINGS ||
+    $words =~ _SENSITIVE_WORDS
+  );
 }
 
-sub is_spec_denylisted ($name) {
+sub is_spec_denylisted($name) {
   return $name =~ _SPEC_DENYLIST;
 }
 
-sub is_personal_key ($name) {
-  return exists _PERSONAL_KEYS->{ squashed($name) };
+sub is_personal_key($name) {
+  return exists _PERSONAL_KEYS->{squashed($name)};
 }
 
 # Whether the names (keys of the hash) are those of an OAuth flow's
 # authorization code
-sub is_oauth_flow ($names) {
+sub is_oauth_flow($names) {
   return exists $names->{code} && any { exists $names->{$_} } _OAUTH_FLOW_NAMES;
 }
 

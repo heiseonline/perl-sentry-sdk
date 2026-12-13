@@ -5,7 +5,7 @@ use Sentry::Internal::Base -base;
 # internal_sdk_error: the log names the processor or hook, not only the
 # step
 has culprit => (required => 1);
-has error   => (required => 1);
+has error => (required => 1);
 
 1;
 

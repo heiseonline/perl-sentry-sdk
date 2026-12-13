@@ -3,11 +3,11 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(capture stderr_of);
-use Local::Mock    qw(stub);
+use Local::Mock qw(stub);
 use Sentry::Internal::Logger;
 use Sentry::Internal::Clock;
 
-sub printed_contexts ($sentry_debug, @contexts) {
+sub printed_contexts($sentry_debug, @contexts) {
   local $ENV{SENTRY_DEBUG} = $sentry_debug;
   my $logger = Sentry::Internal::Logger->new;
   return [grep { $logger->is_logging($_) } @contexts];
@@ -16,17 +16,19 @@ sub printed_contexts ($sentry_debug, @contexts) {
 describe 'Sentry::Internal::Logger' => sub {
   describe 'SENTRY_DEBUG' => sub {
     it 'enables all contexts with 1 or *' => sub {
-      is_deeply [
-        printed_contexts('1', qw(Sentry Tracing)),
-        printed_contexts('*', qw(Sentry Tracing))
+      is_deeply
+        [
+          printed_contexts('1', qw(Sentry Tracing)),
+          printed_contexts('*', qw(Sentry Tracing)),
         ],
         [[qw(Sentry Tracing)], [qw(Sentry Tracing)]];
     };
 
     it 'matches substrings and comma separated lists' => sub {
-      is_deeply printed_contexts(
-        'Transport,Tracing', qw(Sentry::Transport::Http Tracing Sentry)
-        ),
+      is_deeply
+        printed_contexts('Transport,Tracing', qw(
+          Sentry::Transport::Http Tracing Sentry
+        )),
         [qw(Sentry::Transport::Http Tracing)];
     };
 
@@ -35,21 +37,24 @@ describe 'Sentry::Internal::Logger' => sub {
     };
 
     it 'prints nothing when unset or 0' => sub {
-      is_deeply [printed_contexts(undef, 'Sentry'),
-        printed_contexts('0', 'Sentry')],
+      is_deeply
+        [printed_contexts(undef, 'Sentry'), printed_contexts('0', 'Sentry')],
         [[], []];
     };
 
     # "true" is no context name
     it 'takes flag words' => sub {
-      is_deeply [map { printed_contexts($_, qw(Sentry Tracing)) }
-          qw(true YES on t y false No OFF f n)],
+      is_deeply
+        [
+          map { printed_contexts($_, qw(Sentry Tracing)) } qw(
+            true YES on t y false No OFF f n
+          ),
+        ],
         [([qw(Sentry Tracing)]) x 5, ([]) x 5];
     };
 
     it 'ignores empty list entries' => sub {
-      is_deeply printed_contexts(',Tracing', 'Sentry', 'Tracing'),
-        ['Tracing'];
+      is_deeply printed_contexts(',Tracing', 'Sentry', 'Tracing'), ['Tracing'];
     };
 
     it 'ignores the generic DEBUG variable' => sub {
@@ -60,8 +65,9 @@ describe 'Sentry::Internal::Logger' => sub {
 
   it 'prints to STDERR only' => sub {
     local $ENV{SENTRY_DEBUG} = 1;
-    my ($stdout, $stderr)
-      = capture { Sentry::Internal::Logger->new->log('hi', 'Ctx') };
+    my ($stdout, $stderr) = capture {
+      Sentry::Internal::Logger->new->log('hi', 'Ctx')
+    };
 
     is_deeply [$stdout, $stderr], ['', "[Ctx] hi\n"];
   };
@@ -70,13 +76,13 @@ describe 'Sentry::Internal::Logger' => sub {
     my ($logger, $now);
 
     before each => sub {
-      $now    = 1000;
+      $now = 1000;
       $logger = Sentry::Internal::Logger->new(active_contexts => []);
     };
 
     # The system's monotonic clock: a test's frozen one does not count
     before each => sub {
-      stub('Sentry::Internal::Clock', 'system_monotonic', sub () {$now});
+      stub('Sentry::Internal::Clock', 'system_monotonic', sub () { $now });
     };
 
     it 'print to STDERR without SENTRY_DEBUG' => sub {
@@ -129,8 +135,9 @@ describe 'Sentry::Internal::Logger' => sub {
       $logger->log('ignored', 'Sentry::Internal::Clock');
     };
 
-    is $stderr, "[Sentry::Transport::Protocol] sent\n"
-      . "[Sentry::Transport::Protocol] WARNING: slow\n";
+    is $stderr,
+      "[Sentry::Transport::Protocol] sent\n" .
+        "[Sentry::Transport::Protocol] WARNING: slow\n";
   };
 
   it 'log() prints nothing without SENTRY_DEBUG' => sub {
@@ -141,15 +148,16 @@ describe 'Sentry::Internal::Logger' => sub {
     is $stderr, '';
   };
 
-  it 'set_debug() activates all contexts, none, or those of SENTRY_DEBUG' =>
-    sub {
-      local $ENV{SENTRY_DEBUG} = 'Tracing';
-      my $logger = Sentry::Internal::Logger->new(active_contexts => ['Other']);
-      my @contexts = map { $logger->set_debug($_); $logger->active_contexts } 1,
-      0, undef;
+  it 'set_debug() activates all contexts, none, or those of SENTRY_DEBUG' => sub {
+    local $ENV{SENTRY_DEBUG} = 'Tracing';
+    my $logger = Sentry::Internal::Logger->new(active_contexts => ['Other']);
+    my @contexts = map {
+      $logger->set_debug($_);
+      $logger->active_contexts;
+    } 1, 0, undef;
 
-      is_deeply \@contexts, [['*'], [], ['Tracing']];
-    };
+    is_deeply \@contexts, [['*'], [], ['Tracing']];
+  };
 };
 
 runtests;

@@ -1,50 +1,70 @@
 package Sentry::Logs;
 use Sentry::Internal::Base -base;
 
-use Sentry::LogEntry         ();
+use Sentry::LogEntry ();
 use Sentry::Internal::Logger qw(logger);
-use Sentry::Scope            ();
+use Sentry::Scope ();
 
 # https://develop.sentry.dev/sdk/telemetry/logs/#logger-module
 # One method per level, fire and forget. The scope and the client have
 # only the generic capture_log.
 
-sub trace ($self, @args) { _log(trace => @args) }
-sub debug ($self, @args) { _log(debug => @args) }
-sub info  ($self, @args) { _log(info  => @args) }
-sub warn  ($self, @args) { _log(warn  => @args) }
-sub error ($self, @args) { _log(error => @args) }
-sub fatal ($self, @args) { _log(fatal => @args) }
+sub trace($self, @args) {
+  _log(trace => @args);
+}
+sub debug($self, @args) {
+  _log(debug => @args);
+}
+sub info($self, @args) {
+  _log(info => @args);
+}
+sub warn($self, @args) {
+  _log(warn => @args);
+}
+sub error($self, @args) {
+  _log(error => @args);
+}
+sub fatal($self, @args) {
+  _log(fatal => @args);
+}
 
 # The parameters of a template are a list, attributes a hash: either may
 # be left out. Wrong arguments are reported, logging must not die.
-sub _log ($level, @args) {
+sub _log($level, @args) {
   # Sending a full batch must not change them
-  local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
+  local ($!, $?); ## no critic (Variables::RequireInitializationForLocalVars)
   my $template = shift @args;
 
   my ($parameters, $given_attributes);
   for my $arg (@args) {
-    if    (ref $arg eq 'ARRAY') { $parameters = $arg }
-    elsif (ref $arg eq 'HASH')  { $given_attributes = $arg }
-    else { logger->warn("Sentry::Logs: ignoring argument '$arg'") }
+    if (ref $arg eq 'ARRAY') {
+      $parameters = $arg;
+    } elsif (ref $arg eq 'HASH') {
+      $given_attributes = $arg;
+    } else {
+      logger->warn("Sentry::Logs: ignoring argument '$arg'");
+    }
   }
 
   # Without a template, the client drops it as invalid
   my %attributes = ($given_attributes // {})->%*;
-  my $body       = $template;
+  my $body = $template;
   if (defined $template && $parameters && $parameters->@*) {
     $attributes{"sentry.message.parameter.$_"} = $parameters->[$_]
       for 0 .. $parameters->$#*;
     $attributes{'sentry.message.template'} = $template;
-    $body
-      = Sentry::LogEntry->new(template => $template, parameters => $parameters)
-      ->formatted;
+    $body = Sentry::LogEntry->new(
+      template => $template,
+      parameters => $parameters,
+    )->formatted;
   }
 
   logger->log("[$level] $body", __PACKAGE__) if defined $body;
-  Sentry::Scope->get_current_scope->capture_log(
-    { level => $level, body => $body, attributes => \%attributes });
+  Sentry::Scope->get_current_scope->capture_log({
+    level => $level,
+    body => $body,
+    attributes => \%attributes,
+  });
   return;
 }
 

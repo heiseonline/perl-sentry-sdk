@@ -1,50 +1,51 @@
 package Sentry::Envelope;
 use Sentry::Internal::Base -base;
 
-use List::Util                 qw(any);
-use Sentry::Internal::Clock    ();
-use Sentry::Internal::JSON     qw(decode_json encode_json);
-use Sentry::Envelope::Item     ();
+use List::Util qw(any);
+use Sentry::Internal::Clock ();
+use Sentry::Internal::JSON qw(decode_json encode_json);
+use Sentry::Envelope::Item ();
 use Sentry::Internal::ItemType ();
 
 # https://develop.sentry.dev/sdk/foundations/envelopes/
 
 has headers => (is => 'lazy', default => sub { {} });
-has items   => (is => 'rw',   default => sub { [] });
+has items => (is => 'rw', default => sub { [] });
 
 # An envelope of items, e.g. sessions, or an event's (see
 # Sentry::Internal::Event/to_envelope). $sdk: name and version.
-sub for_items ($package, $dsn, $sdk, @items) {
+sub for_items($package, $dsn, $sdk, @items) {
   my $self = $package->new(headers => { _headers($dsn, $sdk) });
   $self->add_item($_) for @items;
   return $self;
 }
 
-sub _headers ($dsn, $sdk) {
+sub _headers($dsn, $sdk) {
   $sdk //= {};
   return (
     $dsn ? (dsn => $dsn->to_public_string) : (),
     $sdk->{name} && defined $sdk->{version}
-    ? (sdk => { name => $sdk->{name}, version => "$sdk->{version}" })
-    : (),
+      ? (sdk => { name => $sdk->{name}, version => "$sdk->{version}" })
+      : (),
   );
 }
 
-sub add_item ($self, $item) {
+sub add_item($self, $item) {
   push $self->items->@*, $item;
   return $self;
 }
 
 # Errors and messages matter more than spans when time runs out
-sub has_event ($self) {
-  return !!any { $_->has_type(Sentry::Internal::ItemType::EVENT) }
-    $self->items->@*;
+sub has_event($self) {
+  return !!any {
+    $_->has_type(Sentry::Internal::ItemType::EVENT)
+  } $self->items->@*;
 }
 
 # Removes the items $predicate returns true for and returns them
-sub remove_items ($self, $predicate) {
+sub remove_items($self, $predicate) {
   my (@kept, @removed);
-  push @{ $predicate->($_) ? \@removed : \@kept }, $_ for $self->items->@*;
+  push @{$predicate->($_) ? \@removed : \@kept}, $_ for $self->items->@*;
   $self->items(\@kept);
   return @removed;
 }
@@ -53,7 +54,7 @@ sub remove_items ($self, $predicate) {
 # Payloads stay bytes, so that they are sent exactly as serialized; only
 # client reports are decoded, the transport reads them. Dies on malformed
 # input.
-sub parse ($package, $bytes) {
+sub parse($package, $bytes) {
   my ($header, $rest) = split /\n/, $bytes, 2;
   my $headers = decode_json($header);
   delete $headers->{sent_at};
@@ -64,29 +65,31 @@ sub parse ($package, $bytes) {
     my %headers = decode_json($item_header)->%*;
     my ($type, $length) = delete @headers{qw(type length)};
     die "envelope item without length\n" if !defined $length;
-    die "envelope item truncated\n"      if length($rest // '') < $length;
+    die "envelope item truncated\n" if length($rest // '') < $length;
 
     my $payload = substr $rest, 0, $length, '';
     $rest =~ s/\A\n//;
-    $self->add_item(Sentry::Envelope::Item->new(
-      type    => $type,
-      headers => \%headers,
-      payload => $type eq Sentry::Internal::ItemType::CLIENT_REPORT->value
-      ? decode_json($payload)
-      : $payload,
-    ));
+    $self->add_item(
+      Sentry::Envelope::Item->new(
+        type => $type,
+        headers => \%headers,
+        payload => $type eq Sentry::Internal::ItemType::CLIENT_REPORT->value
+          ? decode_json($payload)
+          : $payload,
+      ),
+    );
   }
   return $self;
 }
 
 # sent_at is the time of sending, so that Sentry can correct clock drift
-sub serialize ($self) {
+sub serialize($self) {
   my $headers = {
     $self->headers->%*,
-    sent_at =>
-      Sentry::Internal::Clock::rfc3339(Sentry::Internal::Clock::now())
+    sent_at => Sentry::Internal::Clock::rfc3339(Sentry::Internal::Clock::now()),
   };
-  return join "\n", encode_json($headers),
+  return join "\n",
+    encode_json($headers),
     map { $_->serialize } $self->items->@*;
 }
 

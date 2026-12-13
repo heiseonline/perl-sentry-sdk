@@ -9,40 +9,41 @@ has 'discard_reason';
 
 # Why a trace is sampled or not, see Sentry::Internal::Tracing::Sampling
 use constant {
-  TRACING_DISABLED =>
-    __PACKAGE__->instance('tracing is disabled', discard_reason => undef),
+  TRACING_DISABLED => __PACKAGE__->instance(
+    'tracing is disabled',
+    discard_reason => undef,
+  ),
   IGNORE_SPANS => __PACKAGE__->instance(
     'ignore_spans',
-    discard_reason => Sentry::Internal::Transport::ClientReports::IGNORED
+    discard_reason => Sentry::Internal::Transport::ClientReports::IGNORED,
   ),
   HEALTH_CHECK => __PACKAGE__->instance(
     'health check',
-    discard_reason => Sentry::Internal::Transport::ClientReports::IGNORED
+    discard_reason => Sentry::Internal::Transport::ClientReports::IGNORED,
   ),
   TRACES_SAMPLER => __PACKAGE__->instance(
     'traces_sampler',
-    discard_reason => Sentry::Internal::Transport::ClientReports::SAMPLE_RATE
+    discard_reason => Sentry::Internal::Transport::ClientReports::SAMPLE_RATE,
   ),
   SAMPLER_FAILED => __PACKAGE__->instance(
     'traces_sampler failed',
-    discard_reason =>
-      Sentry::Internal::Transport::ClientReports::CALLBACK_ERROR
+    discard_reason => Sentry::Internal::Transport::ClientReports::CALLBACK_ERROR,
   ),
   SAMPLER_RETURNED_NO_RATE => __PACKAGE__->instance(
     'traces_sampler returned no rate',
-    discard_reason => Sentry::Internal::Transport::ClientReports::SAMPLE_RATE
+    discard_reason => Sentry::Internal::Transport::ClientReports::SAMPLE_RATE,
   ),
   INCOMING_DECISION => __PACKAGE__->instance(
     'the incoming trace decided',
-    discard_reason => Sentry::Internal::Transport::ClientReports::SAMPLE_RATE
+    discard_reason => Sentry::Internal::Transport::ClientReports::SAMPLE_RATE,
   ),
   TRACES_SAMPLE_RATE => __PACKAGE__->instance(
     'traces_sample_rate',
-    discard_reason => Sentry::Internal::Transport::ClientReports::SAMPLE_RATE
+    discard_reason => Sentry::Internal::Transport::ClientReports::SAMPLE_RATE,
   ),
   BACKPRESSURE => __PACKAGE__->instance(
     'backpressure',
-    discard_reason => Sentry::Internal::Transport::ClientReports::BACKPRESSURE
+    discard_reason => Sentry::Internal::Transport::ClientReports::BACKPRESSURE,
   ),
 };
 

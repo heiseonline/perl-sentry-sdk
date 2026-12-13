@@ -5,9 +5,9 @@ use Local::Spec;
 use Fixture::NetFTP;
 use File::Temp qw(tempdir);
 use Local::LineServer;
-use Local::Options  qw(with_options);
+use Local::Options qw(with_options);
 use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
-use Local::Scopes   qw(fresh_scopes);
+use Local::Scopes qw(fresh_scopes);
 use Net::FTP;
 use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
@@ -16,10 +16,10 @@ use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 
-use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
+use constant EPOCH => 1_767_225_600; # 2026-01-01T00:00:00Z
 
 # Just enough FTP for the client, in passive mode
-sub ftp_server () {
+sub ftp_server() {
   return Local::LineServer->start(
     "220 Fake FTP\r\n",
     sub ($line, $client, $state) {
@@ -40,13 +40,16 @@ sub ftp_server () {
         $state->{data} = Local::LineServer->listen_data;
         my $port = $state->{data}[1];
         return sprintf "227 Entering Passive Mode (127,0,0,1,%d,%d)\r\n",
-          $port >> 8, $port & 0xff;
+          $port >> 8,
+          $port & 0xff;
       }
       if ($command =~ /\A(?:RETR|NLST|STOR)\z/) {
         print {$client} "150 Opening data connection\r\n";
         my $data = $state->{data}[0]->accept;
-        if ($command eq 'STOR') { local $/; <$data> }
-        else {
+        if ($command eq 'STOR') {
+          local $/;
+          <$data>;
+        } else {
           print {$data} $command eq 'NLST'
             ? "a.txt\r\nb.txt\r\n"
             : "content\r\n";
@@ -67,31 +70,39 @@ sub ftp_server () {
         return undef;
       }
       return "502 Not implemented\r\n";
-    }
+    },
   );
 }
 
 # The spans of a span, in the order they ended (sequential siblings: as
 # they started)
-sub children ($span, $spans = sent_spans()) {
+sub children($span, $spans = sent_spans()) {
   my $id = "@{[ ref $span ? $span->span_id : $span ]}";
   return grep { ($_->{parent_span_id} // '') eq $id } $spans->@*;
 }
 
 # Spans as [name, status, [children]]
-sub tree ($span, $spans = sent_spans()) {
-  return [map { [$_->{name}, $_->{status}, tree($_->{span_id}, $spans)] }
-      children($span, $spans)];
+sub tree($span, $spans = sent_spans()) {
+  return [
+    map { [$_->{name}, $_->{status}, tree($_->{span_id}, $spans)] } children(
+      $span,
+      $spans,
+    ),
+  ];
 }
 
 # Spans as [op, name, attributes, status, origin]
-sub described (@spans) {
+sub described(@spans) {
   return [
-    map { [
-      $_->{attributes}{'sentry.op'}, $_->{name},
-      attributes_of($_),             $_->{status},
-      $_->{attributes}{'sentry.origin'}
-    ] } @spans
+    map {
+      [
+        $_->{attributes}{'sentry.op'},
+        $_->{name},
+        attributes_of($_),
+        $_->{status},
+        $_->{attributes}{'sentry.origin'},
+      ]
+    } @spans,
   ];
 }
 
@@ -103,19 +114,21 @@ describe 'Sentry::Integration::NetFTP' => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
     fresh_scopes();
     my $integration = Sentry::Integration::NetFTP->new;
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      options => {
-        integrations       => [$integration],
+    Sentry::Scope->get_global_scope->set_client(
+      Sentry::Client->new(options => {
+        integrations => [$integration],
         traces_sample_rate => 1,
-        transport          => Sentry::Transport::Memory->new,
-      }
-    ));
+        transport => Sentry::Transport::Memory->new,
+      }),
+    );
     $integration->setup_once;
 
-    $span   = start_root_span();
+    $span = start_root_span();
     $server = ftp_server();
-    $server_data
-      = { 'server.address' => '127.0.0.1', 'server.port' => $server->port };
+    $server_data = {
+      'server.address' => '127.0.0.1',
+      'server.port' => $server->port,
+    };
   };
 
   after each => sub { $clock->unfreeze };
@@ -126,10 +139,10 @@ describe 'Sentry::Integration::NetFTP' => sub {
   my $breadcrumb = sub ($message, %fields) {
     return {
       timestamp => EPOCH,
-      category  => 'ftp',
-      message   => $message,
-      data      => $server_data,
-      %fields
+      category => 'ftp',
+      message => $message,
+      data => $server_data,
+      %fields,
     };
   };
 
@@ -139,7 +152,7 @@ describe 'Sentry::Integration::NetFTP' => sub {
     print {$fh} "data\n";
     close $fh;
 
-    my $ftp     = $connect->();
+    my $ftp = $connect->();
     my @results = (
       $ftp->login('user', 'secret'),
       $ftp->cwd('/pub'),
@@ -150,39 +163,43 @@ describe 'Sentry::Integration::NetFTP' => sub {
     );
 
     my @descriptions = (
-      'connect',        'login',
-      'cwd /pub',       'ls',
-      'get report.csv', 'put upload.txt',
-      'quit'
+      'connect',
+      'login',
+      'cwd /pub',
+      'ls',
+      'get report.csv',
+      'put upload.txt',
+      'quit',
     );
     is_deeply [\@results, described(children($span)), breadcrumbs()],
       [
         [1, 1, ['a.txt', 'b.txt'], "$dir/report.csv", 'upload.txt', 1],
         [
-          map { ['file.ftp', $_, $server_data, 'ok', 'auto.file.net_ftp'] }
-          @descriptions
+          map {
+            ['file.ftp', $_, $server_data, 'ok', 'auto.file.net_ftp']
+          } @descriptions,
         ],
-        [map { $breadcrumb->($_) } @descriptions]
+        [map { $breadcrumb->($_) } @descriptions],
       ];
   };
 
   it 'records failures' => sub {
-    my $ftp     = $connect->();
+    my $ftp = $connect->();
     my @results = ($ftp->login('user', 'wrong'), $ftp->cwd('/missing'));
 
     is_deeply [\@results, tree($span), breadcrumbs()],
       [
         ['', ''],
         [
-          ['connect',      'ok',    []],
-          ['login',        'error', []],
-          ['cwd /missing', 'error', []]
+          ['connect', 'ok', []],
+          ['login', 'error', []],
+          ['cwd /missing', 'error', []],
         ],
         [
           $breadcrumb->('connect'),
-          $breadcrumb->('login',        level => 'error'),
-          $breadcrumb->('cwd /missing', level => 'error')
-        ]
+          $breadcrumb->('login', level => 'error'),
+          $breadcrumb->('cwd /missing', level => 'error'),
+        ],
       ];
   };
 
@@ -192,16 +209,20 @@ describe 'Sentry::Integration::NetFTP' => sub {
 
     my $ftp = Net::FTP->new('127.0.0.1', Port => $port, Timeout => 2);
 
-    is_deeply [
-      $ftp,
-      [map { [$_->{name}, attributes_of($_), $_->{status}] } children($span)]
+    is_deeply
+      [
+        $ftp,
+        [map { [$_->{name}, attributes_of($_), $_->{status}] } children($span)],
       ],
       [
         undef,
-        [[
-          'connect',
-          { 'server.address' => '127.0.0.1', 'server.port' => $port }, 'error'
-        ]]
+        [
+          [
+            'connect',
+            { 'server.address' => '127.0.0.1', 'server.port' => $port },
+            'error',
+          ],
+        ],
       ];
   };
 
@@ -218,22 +239,21 @@ describe 'Sentry::Integration::NetFTP' => sub {
           'rmdir dir',
           'ok',
           [
-            ['ls dir',           'ok', []],
+            ['ls dir', 'ok', []],
             ['delete dir/a.txt', 'ok', []],
-            ['delete dir/b.txt', 'ok', []]
-          ]
-        ]
+            ['delete dir/b.txt', 'ok', []],
+          ],
+        ],
       ];
   };
 
   it 'masks ids and tokens in paths without send_default_pii' => sub {
-    my $ftp  = $connect->();
+    my $ftp = $connect->();
     my $path = '/exports/1234567/f3a9c2e1d4b5a6978877665544332211.csv';
 
     $ftp->cwd($path);
     my $client = Sentry::Scope->get_client;
-    Sentry::Internal::Client::Cores->of($client)->send_buffered('span')
-      ;    # each client buffers its own spans
+    Sentry::Internal::Client::Cores->of($client)->send_buffered('span'); # each client buffers its own spans
     with_options($client, send_default_pii => 1);
     $ftp->cwd($path);
 
@@ -243,8 +263,10 @@ describe 'Sentry::Integration::NetFTP' => sub {
 
   it 'croaks at the caller on wrong arguments, as without the SDK' => sub {
     my $ftp = $connect->();
-    my $error
-      = eval { Fixture::NetFTP::change_directory_wrongly($ftp); 1 }
+    my $error = eval {
+      Fixture::NetFTP::change_directory_wrongly($ftp);
+      1;
+    }
       ? undef
       : $@;
 

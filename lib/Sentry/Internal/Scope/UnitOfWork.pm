@@ -25,7 +25,7 @@ has session => (is => 'ro');
 # events.
 has integration_data => (is => 'lazy', default => sub { {} });
 
-sub set_session ($self, $session) {
+sub set_session($self, $session) {
   $self->{session} = $session;
   return $self;
 }
@@ -33,21 +33,21 @@ sub set_session ($self, $session) {
 # A unit of work begun in the one of this; %data (request, session)
 # replaces what it starts with. Blessed, not checked by new: every request
 # begins one, the fields are known.
-sub begun ($self, %data) {
+sub begun($self, %data) {
   return bless {
     is_started => !!1,
-    request    => $self->{request},
-    session    => $self->{session},
+    request => $self->{request},
+    session => $self->{session},
     exists $self->{integration_data}
-    ? (integration_data => { $self->{integration_data}->%* })
-    : (), %data,
-    },
-    ref $self;
+      ? (integration_data => { $self->{integration_data}->%* })
+      : (),
+    %data,
+  }, ref $self;
 }
 
 # Of the scope events are captured with: the request and session of the
 # last of the units of work (of the scopes in effect) that has one
-sub merged ($class, @units) {
+sub merged($class, @units) {
   my ($request, $session);
   for my $unit (reverse @units) {
     $request //= $unit->{request};
@@ -57,8 +57,11 @@ sub merged ($class, @units) {
   # Logs take it by the thousand: none if there is nothing. Blessed, not
   # checked by new: every event of a request merges one.
   return undef if !defined $request && !defined $session;
-  return bless { is_started => !!0, request => $request, session => $session },
-    $class;
+  return bless {
+    is_started => !!0,
+    request => $request,
+    session => $session,
+  }, $class;
 }
 
 1;

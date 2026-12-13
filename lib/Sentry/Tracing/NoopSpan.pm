@@ -1,10 +1,10 @@
 package Sentry::Tracing::NoopSpan;
 use Sentry::Internal::Base 'Sentry::Tracing::Span';
 
-use Sentry::Internal::Client::Cores            ();
+use Sentry::Internal::Client::Cores ();
 use Sentry::Internal::Transport::ClientReports ();
-use Sentry::Internal::DataCategory             ();
-use Sentry::Internal::SpanStatus               ();
+use Sentry::Internal::DataCategory ();
+use Sentry::Internal::SpanStatus ();
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#noop-span
 # A span that is not recorded: its trace is not sampled (or tracing is
@@ -32,19 +32,25 @@ has _ended => (is => 'rw', default => !!0);
 # Its ids are those of its trace: a root given none starts its own trace,
 # rather than taking its trace from its ids as a recorded span does
 has propagation_context => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     return undef if !$self->is_root_span;
     require Sentry::Internal::Tracing::PropagationContext;
     return Sentry::Internal::Tracing::PropagationContext->new;
-  }
+  },
 );
 
-sub has_ended ($self)    { return $self->_ended }
-sub ignore    ($self)    {$self}
-sub drop      ($self, @) {$self}
+sub has_ended($self) {
+  return $self->_ended;
+}
+sub ignore($self) {
+  $self;
+}
+sub drop($self, @) {
+  $self;
+}
 
-sub drop_reason ($self) {
+sub drop_reason($self) {
   my $parent = $self->parent;
   return $parent ? $parent->drop_reason : undef;
 }
@@ -55,87 +61,134 @@ sub drop_reason ($self) {
 # Outgoing requests pass on the caller's decision, if any. %args: name,
 # propagation_context, scopes (isolation and current). $core: of the client
 # the unit of work runs under.
-sub start_untraced ($class, $core, %args) {
+sub start_untraced($class, $core, %args) {
   my ($isolation, $current) = (delete $args{scopes})->@*;
   $core->before_start_root_span;
   return $class->new(%args)->start_in($isolation, $current, !!1);
 }
 # A span of the tree of $root that is not recorded
-sub in_tree_of ($class, $root) {
+sub in_tree_of($class, $root) {
   return $class->new(_root => $root, reason => $root->reason);
 }
 
-sub sampled      ($self) { !!0 }
-sub is_recording ($self) { !!0 }
+sub sampled($self) {
+  !!0;
+}
+sub is_recording($self) {
+  !!0;
+}
 
 # The root of its tree: of the span an ignored child stands in for
-sub root_span ($self) {
+sub root_span($self) {
   my $parent = $self->parent;
   return $parent ? $parent->root_span : $self->SUPER::root_span;
 }
 
 # Of the trace: the propagation context of the root, or the span an
 # ignored child stands in for
-sub _trace ($self) {
+sub _trace($self) {
   return $self->parent // $self->root_span->propagation_context;
 }
 
-sub trace_id ($self, @) { return $self->_trace->trace_id }
-sub span_id  ($self, @) { return $self->_trace->span_id }
+sub trace_id($self, @) {
+  return $self->_trace->trace_id;
+}
+sub span_id($self, @) {
+  return $self->_trace->span_id;
+}
 
-sub get_name       ($self)    {''}
-sub get_status     ($self)    { Sentry::Internal::SpanStatus::OK->value }
-sub has_status     ($self)    { !!0 }
-sub get_attributes ($self)    { {} }
-sub get_attribute  ($self, $) {undef}
-sub get_links      ($self)    { [] }
-sub name_source    ($self, @) {undef}
-sub request        ($self, @) {undef}
+sub get_name($self) {
+  '';
+}
+sub get_status($self) {
+  Sentry::Internal::SpanStatus::OK->value;
+}
+sub has_status($self) {
+  !!0;
+}
+sub get_attributes($self) {
+  {};
+}
+sub get_attribute($self, $) {
+  undef;
+}
+sub get_links($self) {
+  [];
+}
+sub name_source($self, @) {
+  undef;
+}
+sub request($self, @) {
+  undef;
+}
 
-sub set_name         ($self, @) {$self}
-sub set_status       ($self, @) {$self}
-sub set_http_status  ($self, @) {$self}
-sub set_attribute    ($self, @) {$self}
-sub set_attributes   ($self, @) {$self}
-sub remove_attribute ($self, @) {$self}
-sub set_flag         ($self, @) {$self}
-sub add_link         ($self, @) {$self}
-sub add_links        ($self, @) {$self}
+sub set_name($self, @) {
+  $self;
+}
+sub set_status($self, @) {
+  $self;
+}
+sub set_http_status($self, @) {
+  $self;
+}
+sub set_attribute($self, @) {
+  $self;
+}
+sub set_attributes($self, @) {
+  $self;
+}
+sub remove_attribute($self, @) {
+  $self;
+}
+sub set_flag($self, @) {
+  $self;
+}
+sub add_link($self, @) {
+  $self;
+}
+sub add_links($self, @) {
+  $self;
+}
 
 # Counted for the client reports, one per span
-sub end ($self, @) {
+sub end($self, @) {
   return if $self->_ended;
   $self->_ended(!!1);
   $self->release_scopes;
   my $reason = $self->reason // return;
   return if !$self->is_own;
 
-  Sentry::Internal::Client::Cores->of($self->client)
-    ->record_lost_event($reason, Sentry::Internal::DataCategory::SPAN, 1);
+  Sentry::Internal::Client::Cores->of($self->client)->record_lost_event(
+    $reason,
+    Sentry::Internal::DataCategory::SPAN,
+    1,
+  );
   return;
 }
 
 # Events in it belong to the trace, not to a span that is never sent
-sub get_trace_context ($self) { return $self->_trace->get_trace_context }
+sub get_trace_context($self) {
+  return $self->_trace->get_trace_context;
+}
 
 # Outgoing requests carry the trace: the decision of a root sampled out
 # here, else that of the trace, which the options of the client may make
-sub to_trace_parent ($self, $core = undef) {
+sub to_trace_parent($self, $core = undef) {
   my $trace = $self->_trace;
   return $trace->to_trace_parent($core) if $self->parent;
   my $sampled = $self->root_span->propagated_sampled;
-  return $trace->to_trace_parent($core
-      // Sentry::Internal::Client::Cores->of($self->client))
-    if !defined $sampled;
+  return $trace->to_trace_parent(
+    $core // Sentry::Internal::Client::Cores->of($self->client),
+  ) if !defined $sampled;
   return join '-', $trace->trace_id, $trace->span_id, $sampled ? 1 : 0;
 }
 
 # A root ignored here leaves a context that says sampled (e.g. the
 # incoming one) to nobody: callees would record spans whose parents never
 # arrive. Others pass on what the head of the trace decided.
-sub dynamic_sampling_context ($self, $core) {
+sub dynamic_sampling_context($self, $core) {
   return $self->parent->dynamic_sampling_context($core) if $self->parent;
-  my $root        = $self->root_span;
+  my $root = $self->root_span;
   my $propagation = $root->propagation_context;
   return $propagation->dynamic_sampling_context($core)
     if !defined $root->propagated_sampled;
@@ -149,7 +202,9 @@ sub dynamic_sampling_context ($self, $core) {
     : $propagation->freeze_dynamic_sampling_context($core, %trace);
 }
 
-sub to_payload ($self) { die "A span that is not recorded is never sent\n" }
+sub to_payload($self) {
+  die "A span that is not recorded is never sent\n";
+}
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 

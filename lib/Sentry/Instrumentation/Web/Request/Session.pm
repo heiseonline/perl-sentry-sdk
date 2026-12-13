@@ -1,10 +1,10 @@
 package Sentry::Instrumentation::Web::Request::Session;
 use Sentry::Internal::Base -base;
 
-use Sentry::Instrumentation                  qw(guarded);
-use Sentry::Internal::Logger                 qw(logger);
+use Sentry::Instrumentation qw(guarded);
+use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::ReleaseHealth::Session qw(REQUEST);
-use Sentry::Internal::Try                    qw(try_catch);
+use Sentry::Internal::Try qw(try_catch);
 
 # The release health session of a request served
 # (https://develop.sentry.dev/sdk/telemetry/sessions/#session-modes).
@@ -18,16 +18,17 @@ has session => (is => 'ro');
 # On the isolation scope of the request, whose unit of work begins without
 # session. Undef if none started (without auto_session_tracking, release or
 # client): nothing to end.
-sub start ($class, $context, $isolation) {
+sub start($class, $context, $isolation) {
   return undef if !$context->options->auto_session_tracking;
-  my $core    = $context->core;
-  my $session = try_catch(
-    sub { $core->start_session($isolation, REQUEST) },
-    sub ($error) {
-      logger->error("Sentry::SDK failed to start a session: $error");
-      return undef;
-    }
-  ) // return undef;
+  my $core = $context->core;
+  my $session =
+    try_catch(
+      sub { $core->start_session($isolation, REQUEST) },
+      sub ($error) {
+        logger->error("Sentry::SDK failed to start a session: $error");
+        return undef;
+      },
+    ) // return undef;
 
   # Blessed, not checked by new: every request starts one
   return bless { session => $session }, $class;
@@ -37,7 +38,7 @@ sub start ($class, $context, $isolation) {
 # failed: an error dropped by ignore_errors or before_send leaves it
 # alone, as the protocol says. One its process died of has been sent
 # already.
-sub end ($self, $context) {
+sub end($self, $context) {
   my $session = delete $self->{session} or return $self;
   guarded(sub { $context->core->end_session($session) });
   return $self;

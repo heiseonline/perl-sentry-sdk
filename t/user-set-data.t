@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::SDK  ();
+use Sentry::SDK ();
 use Sentry::Test ();
 
 # https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing:
@@ -16,9 +16,9 @@ describe 'Data the application sets' => sub {
 
   before each => sub {
     Sentry::SDK->init({
-      dsn                  => 'https://key@example.com/1',
+      dsn => 'https://key@example.com/1',
       default_integrations => 0,
-      traces_sample_rate   => 1,
+      traces_sample_rate => 1,
     });
     $sentry = Sentry::Test->start;
   };
@@ -28,16 +28,14 @@ describe 'Data the application sets' => sub {
   it 'keeps its breadcrumbs as they are' => sub {
     my %breadcrumb = (
       category => 'login',
-      message  => "Fetched $credentials",
-      data     => { password => 'hunter2', url => $credentials },
+      message => "Fetched $credentials",
+      data => { password => 'hunter2', url => $credentials },
     );
-    Sentry::SDK->add_breadcrumb({%breadcrumb});
+    Sentry::SDK->add_breadcrumb({ %breadcrumb });
     Sentry::SDK->capture_message('done');
 
     my ($sent) = $sentry->last_event->{breadcrumbs}{values}->@*;
-    is_deeply {
-      map { ($_ => $sent->{$_}) } keys %breadcrumb
-    }, \%breadcrumb;
+    is_deeply { map { ($_ => $sent->{$_}) } keys %breadcrumb }, \%breadcrumb;
   };
 
   it 'keeps its messages as they are' => sub {
@@ -48,36 +46,38 @@ describe 'Data the application sets' => sub {
       [
         "Fetched $credentials",
         {
-          message   => 'Fetched %s',
-          params    => [$credentials],
-          formatted => "Fetched $credentials"
+          message => 'Fetched %s',
+          params => [$credentials],
+          formatted => "Fetched $credentials",
         },
       ];
   };
 
   it 'keeps a request it sets on an event as it is' => sub {
     my %request = (
-      url          => $credentials,
+      url => $credentials,
       query_string => 'password=hunter2',
-      headers      => { Authorization => 'Basic amFuZTpodW50ZXIy' },
-      cookies      => 'sessionid=abc',
-      data         => { password => 'hunter2' },
+      headers => { Authorization => 'Basic amFuZTpodW50ZXIy' },
+      cookies => 'sessionid=abc',
+      data => { password => 'hunter2' },
     );
-    Sentry::SDK->capture_event({ message => 'done', request => {%request} });
+    Sentry::SDK->capture_event({ message => 'done', request => { %request } });
 
     is_deeply $sentry->last_event->{request}, \%request;
   };
 
   it 'keeps the attributes it sets on spans as they are' => sub {
     my %attributes = (password => 'hunter2', 'url.full' => $credentials);
-    my $span       = Sentry::SDK->start_span(
-      { name => 'job', parent_span => undef, attributes => {%attributes} });
+    my $span = Sentry::SDK->start_span({
+      name => 'job',
+      parent_span => undef,
+      attributes => { %attributes },
+    });
     $span->end;
 
     my $attributes = $sentry->last_root_span->{attributes};
-    is_deeply {
-      map { ($_ => $attributes->{$_}{value}) } keys %attributes
-    }, \%attributes;
+    is_deeply { map { ($_ => $attributes->{$_}{value}) } keys %attributes },
+      \%attributes;
   };
 };
 

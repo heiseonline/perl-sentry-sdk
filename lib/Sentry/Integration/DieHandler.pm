@@ -3,24 +3,24 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use B                                        ();
-use Carp                                     qw(croak);
-use Hash::Util::FieldHash                    qw(fieldhash);
-use Scalar::Util                             qw(weaken);
-use Sub::Util                                ();
-use List::Util                               qw(any);
-use Sentry::Internal::Client::Cores          ();
-use Sentry::Internal::Exception              ();
-use Sentry::Internal::Guard                  ();
-use Sentry::Internal::Process                ();
-use Sentry::Scope                            ();
+use B ();
+use Carp qw(croak);
+use Hash::Util::FieldHash qw(fieldhash);
+use Scalar::Util qw(weaken);
+use Sub::Util ();
+use List::Util qw(any);
+use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::Exception ();
+use Sentry::Internal::Guard ();
+use Sentry::Internal::Process ();
+use Sentry::Scope ();
 use Sentry::Internal::ReleaseHealth::Session qw(CRASHED);
-use Sentry::Internal::Stacktrace             ();
-use Sentry::Internal::ReportedExceptions     ();
-use Sentry::Internal::Unhandled              ();
-use Sentry::Internal::Stacktrace::Registry   ();
-use Sentry::Internal::Signal              qw(is_skipped_running signal_handler);
-use Sentry::Internal::Try                 qw(try_catch);
+use Sentry::Internal::Stacktrace ();
+use Sentry::Internal::ReportedExceptions ();
+use Sentry::Internal::Unhandled ();
+use Sentry::Internal::Stacktrace::Registry ();
+use Sentry::Internal::Signal qw(is_skipped_running signal_handler);
+use Sentry::Internal::Try qw(try_catch);
 use Sentry::Instrumentation::Web::Request ();
 
 has capture_uncaught => (default => 1);
@@ -36,8 +36,8 @@ use constant _UNCAUGHT_MECHANISM => 'auto.perl.uncaught_exception';
 # The exception itself is left untouched: code catching it must not notice
 # the SDK (`ref $@`, `$@ eq ...`). A handler installed before is called
 # afterwards.
-my $Handler;     # ours, once installed
-my $Replaced;    # the handler that was in effect before the SDK's
+my $Handler; # ours, once installed
+my $Replaced; # the handler that was in effect before the SDK's
 
 # Every handler of ours, also those in_front sets for a while: one in front
 # already needs no other, which would record each die twice
@@ -48,13 +48,15 @@ fieldhash my %Ours;
 Sentry::Internal::Exception->register_adapter(
   'autodie::exception',
   value => sub ($exception) {
-    Sentry::Internal::Exception::without_place($exception->message,
-      dot_optional => 1);
-  }
+    Sentry::Internal::Exception::without_place(
+      $exception->message,
+      dot_optional => 1,
+    );
+  },
 );
 
 # Set while an integration rethrows an exception it reported
-our $Rethrowing_reported = 0;    ## no critic (Variables::ProhibitPackageVars)
+our $Rethrowing_reported = 0; ## no critic (Variables::ProhibitPackageVars)
 
 # The first exception ending the program decides: compiling and END blocks
 # die again with messages of their own ("BEGIN failed--compilation aborted")
@@ -66,28 +68,28 @@ Sentry::Internal::Process->register_test_reset(
   __PACKAGE__,
   sub {
     my $current = $SIG{__DIE__};
-    $SIG{__DIE__} = $Replaced    ## no critic (Variables::RequireLocalizedPunctuationVars)
+    $SIG{__DIE__} = $Replaced ## no critic (Variables::RequireLocalizedPunctuationVars)
       if ref $current && $Ours{$current};
     undef $_ for $Handler, $Replaced;
     $Program_ends = 0;
-  }
+  },
 );
 
 # Subroutines dying with a message made of the exception in $@: name =>
 # what precedes it, see register_rethrowing_sub
 my %Rethrowing_prefixes;
 
-sub setup_once ($self) {
+sub setup_once($self) {
   my $current = $SIG{__DIE__};
-  $Replaced     = $current if !(ref $current && $Ours{$current});
-  $Handler      = _handler_before($current);
-  $SIG{__DIE__} = $Handler;                                         ## no critic (Variables::RequireLocalizedPunctuationVars)
+  $Replaced = $current if !(ref $current && $Ours{$current});
+  $Handler = _handler_before($current);
+  $SIG{__DIE__} = $Handler; ## no critic (Variables::RequireLocalizedPunctuationVars)
   $self->activate;
   return;
 }
 
-sub _handler_before ($previous) {
-  my $handed_over;    # weak: the exception, kept while the handler has it
+sub _handler_before($previous) {
+  my $handed_over; # weak: the exception, kept while the handler has it
   my $handler = sub {
     my ($exception) = @_;
     my $previous_code = signal_handler($previous);
@@ -96,10 +98,10 @@ sub _handler_before ($previous) {
     # calls this one for the handler's own dies, which reach no handler
     # from 5.42 on, nor without the SDK
     return
-         if defined $handed_over
-      && $previous_code
-      && B::svref_2object($previous_code)->DEPTH
-      && _is_handed_over($previous_code, $handed_over);
+      if defined $handed_over &&
+        $previous_code &&
+        B::svref_2object($previous_code)->DEPTH &&
+        _is_handed_over($previous_code, $handed_over);
 
     # The innermost frame is the die itself
     _on_die($exception, Sentry::Internal::Stacktrace->frames_from_caller)
@@ -110,9 +112,9 @@ sub _handler_before ($previous) {
     # which would be decorated twice; from 5.42 on it does
     return if !$previous_code || is_skipped_running($previous_code);
     return _wrapping_by_mojolicious($previous_code, @_)
-      if defined $exception
-      && !ref $exception
-      && _is_mojolicious($previous_code);
+      if defined $exception &&
+        !ref $exception &&
+        _is_mojolicious($previous_code);
 
     # In place of this one: the handler sees the stack (caller) and $^S as
     # if perl called it, e.g. Plack::Middleware::StackTrace takes the place
@@ -132,18 +134,17 @@ use constant _CALLER_HAS_ARGS => 4;
 # longer handed over once the handler returned, and CGI::Carp's die called
 # directly again is the application's die. @DB::args keeps arguments
 # shifted off.
-sub _is_handed_over ($code, $exception_ref) {
+sub _is_handed_over($code, $exception_ref) {
   my $name = Sub::Util::subname($code);
-  for (my $level = 1;; $level++) {    ## no critic (ControlStructures::ProhibitCStyleForLoops)
+  for (my $level = 1;; $level++) { ## no critic (ControlStructures::ProhibitCStyleForLoops)
     my @frame = do {
-
-      package DB;                     ## no critic (Modules::ProhibitMultiplePackages)
+      package DB; ## no critic (Modules::ProhibitMultiplePackages)
       caller $level;
     };
     return !!0 if !@frame;
     next
-      if $frame[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] ne $name
-      || !$frame[_CALLER_HAS_ARGS];
+      if $frame[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] ne $name ||
+        !$frame[_CALLER_HAS_ARGS];
     ## no critic (Variables::ProhibitPackageVars)
     return !!1 if @DB::args && \$DB::args[0] == $exception_ref;
   }
@@ -154,53 +155,61 @@ sub _is_handed_over ($code, $exception_ref) {
 # string it wrapped: perl calls no die handler for it (from 5.42 on, none
 # at all while one runs). The eval would tell other handlers that they run
 # inside one ($^S, CGI::Carp's ineval); Mojolicious's does not ask.
-sub _is_mojolicious ($code) {
+sub _is_mojolicious($code) {
   my $stash = B::svref_2object($code)->STASH;
   return $stash->can('NAME') && $stash->NAME eq 'Mojolicious';
 }
 
-sub _wrapping_by_mojolicious ($code, $exception, @rest) {
+sub _wrapping_by_mojolicious($code, $exception, @rest) {
   my ($ok, $replacement);
   {
-    local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
-    $ok          = eval { $code->($exception, @rest); 1 };
+    local $@; ## no critic (Variables::RequireInitializationForLocalVars)
+    $ok = eval {
+      $code->($exception, @rest);
+      1;
+    };
     $replacement = $@;
   }
   return if $ok;
 
   guarded(sub {
-    Sentry::Internal::Stacktrace::Registry->record_wrapping($replacement,
-      $exception)
-      if ref $replacement eq 'Mojo::Exception'
-      && ($replacement->message // '') eq $exception;
+    Sentry::Internal::Stacktrace::Registry->record_wrapping(
+      $replacement,
+      $exception,
+    ) if ref $replacement eq 'Mojo::Exception' &&
+      ($replacement->message // '') eq $exception;
   });
   die $replacement;
 }
 
 # A failure of the SDK must not replace the exception. perl ends the
 # program with $! or $? as exit status, if set.
-sub _on_die ($exception, $frames) {
-  local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
-      # The exception a registered subroutine caught, before code of the SDK
-      # may run an eval
-  my $caught          = $@;
+sub _on_die($exception, $frames) {
+  local ($!, $?); ## no critic (Variables::RequireInitializationForLocalVars)
+  # The exception a registered subroutine caught, before code of the SDK
+  # may run an eval
+  my $caught = $@;
   my $catching_height = Sentry::Internal::Stacktrace->catching_height($frames);
   Sentry::Internal::Guard->thrown($exception, $catching_height);
 
-  my $ends_program
-    = !$Program_ends && defined $catching_height && !$catching_height;
+  my $ends_program =
+    !$Program_ends && defined $catching_height && !$catching_height;
   guarded(sub {
     $exception = _without_cgi_carp_stamp($exception) if $ends_program;
-    my $local_variables
-      = Sentry::Internal::Client::Cores->current->local_variables;
-    Sentry::Internal::Stacktrace::Registry->record($exception, $frames,
-      $local_variables && sub { $local_variables->capture($frames) });
+    my $local_variables =
+      Sentry::Internal::Client::Cores->current->local_variables;
+    Sentry::Internal::Stacktrace::Registry->record(
+      $exception,
+      $frames,
+      $local_variables && sub { $local_variables->capture($frames) },
+    );
 
     # Also when the application rethrows it once more. Before its wrapping
     # is recorded: the exception in $@ it may wrap was not reported with it.
-    Sentry::Internal::ReportedExceptions->mark($exception,
-      Sentry::Scope->get_isolation_scope)
-      if $Rethrowing_reported;
+    Sentry::Internal::ReportedExceptions->mark(
+      $exception,
+      Sentry::Scope->get_isolation_scope,
+    ) if $Rethrowing_reported;
     _record_wrapping($exception, $caught, $frames) if !ref $exception;
 
     _end_program($exception) if $ends_program;
@@ -213,13 +222,13 @@ sub _on_die ($exception, $frames) {
 # of another text, e.g. with an exception an earlier eval left, or of one
 # not seen thrown, which has no stack (the message has that of the
 # wrapper), is reported as it is.
-sub _record_wrapping ($message, $caught, $frames) {
-  my $in         = $frames->[1] or return;
+sub _record_wrapping($message, $caught, $frames) {
+  my $in = $frames->[1] or return;
   my $subroutine = $in->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE];
-  my $prefix     = $Rethrowing_prefixes{$subroutine} or return;
+  my $prefix = $Rethrowing_prefixes{$subroutine} or return;
   return
-    if !defined $caught
-    || !Sentry::Internal::Stacktrace::Registry->frames_for($caught);
+    if !defined $caught ||
+      !Sentry::Internal::Stacktrace::Registry->frames_for($caught);
   my ($text) = $message =~ /$prefix(.*)\z/s or return;
   Sentry::Internal::Stacktrace::Registry->record_wrapping($message, $caught)
     if _is_text_of($text, $caught, $frames->[0]);
@@ -229,24 +238,25 @@ sub _record_wrapping ($message, $caught, $frames) {
 # The text perl made of the exception, maybe with the place it appends to a
 # message without newline. Stringifying an object runs its code: once more
 # for the same text, unless it changed or died.
-sub _is_text_of ($text, $exception, $die) {
-  my $stringified
-    = ref $exception
-    ? try_catch(sub {"$exception"}, sub ($) {undef})
+sub _is_text_of($text, $exception, $die) {
+  my $stringified = ref $exception
+    ? try_catch(sub { "$exception" }, sub ($) { undef })
     : $exception;
   return !!0 if !defined $stringified || rindex($text, $stringified, 0) != 0;
 
   my $place = substr $text, length $stringified;
   my ($file, $line) = $die->@[1, 2];
-  return $place eq ''
-    || $place
-    =~ /\A at \Q$file\E line $line(?:, <[^\n]*> (?:line|chunk) \d+)?\.\n\z/;
+  return (
+    $place eq '' ||
+    $place =~
+      /\A at \Q$file\E line $line(?:, <[^\n]*> (?:line|chunk) \d+)?\.\n\z/
+  );
 }
 
 # Code of the SDK around the application (e.g. a framework's request) that
 # captures the exceptions it fails with learns about it while perl unwinds
 # (see Sentry::Internal::Guard), with the request's data: it captures this one, too
-sub _end_program ($exception) {
+sub _end_program($exception) {
   $Program_ends = 1;
   Sentry::Internal::Process->dies;
   _capture_uncaught($exception)
@@ -258,10 +268,10 @@ sub _end_program ($exception) {
 # The event of the exception crashed the session (see Sentry::Internal::ReleaseHealth::Session),
 # unless there is none yet: it was reported before, or an integration
 # captures it as perl unwinds. The process dies of it all the same.
-sub _crash_session () {
-  my ($session)
-    = grep {defined} map { $_->session } Sentry::Scope->get_current_scope,
-    Sentry::Scope->get_isolation_scope;
+sub _crash_session() {
+  my ($session) = grep { defined }
+    map { $_->session }
+    Sentry::Scope->get_current_scope, Sentry::Scope->get_isolation_scope;
   Sentry::Internal::Client::Cores->current->end_session($session, CRASHED)
     if $session;
   return;
@@ -273,44 +283,47 @@ sub _crash_session () {
 # the stamp is removed if each line carries exactly the one CGI::Carp makes.
 use constant _LOCALTIME => qr/\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}/;
 
-sub _without_cgi_carp_stamp ($exception) {
+sub _without_cgi_carp_stamp($exception) {
   return $exception
     if ref $exception || !$INC{'CGI/Carp.pm'} || !defined &CGI::Carp::stamp;
 
   # Names the script as when CGI::Carp called it: the outermost caller's file
   my $stamp = CGI::Carp::stamp();
-  my $prefix
-    = $stamp =~ /\A\[[^\]]*\] (.*)\z/s
-    ? qr/\[${\_LOCALTIME}\] \Q$1\E/
-    : qr/\Q$stamp\E/;
+  my $prefix =
+    $stamp =~ /\A\[[^\]]*\] (.*)\z/s
+      ? qr/\[${\_LOCALTIME}\] \Q$1\E/
+      : qr/\Q$stamp\E/;
 
   my @lines = split /^/m, $exception;
   return $exception if !@lines || any { !/\A$prefix/ } @lines;
-  return join '', map {s/\A$prefix//r} @lines;
+  return join '', map { s/\A$prefix//r } @lines;
 }
 
-sub _capture_uncaught ($exception) {
+sub _capture_uncaught($exception) {
   my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__);
   return
-       if !$integration
-    || !$integration->capture_uncaught
-    || $integration->is_disabled;
+    if !$integration ||
+      !$integration->capture_uncaught ||
+      $integration->is_disabled;
 
   # The request will not finish as its status says, also if the exception
   # was reported before (e.g. by a log message)
   my $request = Sentry::Instrumentation::Web::Request->current;
   $request->fail if $request;
 
-  Sentry::Internal::Unhandled->capture($exception, _UNCAUGHT_MECHANISM,
-    reported_anywhere => !!1);
+  Sentry::Internal::Unhandled->capture(
+    $exception,
+    _UNCAUGHT_MECHANISM,
+    reported_anywhere => !!1,
+  );
   return;
 }
 
 # For integrations that captured an exception and rethrow it, maybe as
 # another one (e.g. CGI::Application's "Error executing run mode"): it
 # must not be reported again if it ends the program
-sub rethrow_reported ($class, $exception) {
-  local $Rethrowing_reported = 1;    ## no critic (Variables::ProhibitLocalVars)
+sub rethrow_reported($class, $exception) {
+  local $Rethrowing_reported = 1; ## no critic (Variables::ProhibitLocalVars)
   die $exception;
 }
 
@@ -319,7 +332,7 @@ sub rethrow_reported ($class, $exception) {
 # group or title by. They release what is linked at the end of their
 # outermost unit of work, see Sentry::Internal::Stacktrace::Registry's
 # release_wrappings, which drops the links of all integrations.
-sub register_rethrowing_sub ($class, $subroutine, $prefix) {
+sub register_rethrowing_sub($class, $subroutine, $prefix) {
   croak 'register_rethrowing_sub needs a subroutine name and a regex'
     if !defined $subroutine || ref $subroutine || ref $prefix ne 'Regexp';
   $Rethrowing_prefixes{$subroutine} = qr/\A$prefix/;
@@ -328,20 +341,20 @@ sub register_rethrowing_sub ($class, $subroutine, $prefix) {
 
 # A handler installed after ours (e.g. by CGI::Carp's fatalsToBrowser)
 # replaces it: puts ours in front again, see Sentry::SDK::Auto
-sub to_front ($class) {
+sub to_front($class) {
   my $current = $SIG{__DIE__};
   return
     if !$Handler || $class->is_disabled || (ref $current && $Ours{$current});
 
   $Handler = _handler_before($current);
-  $SIG{__DIE__} = $Handler;                    ## no critic (Variables::RequireLocalizedPunctuationVars)
+  $SIG{__DIE__} = $Handler; ## no critic (Variables::RequireLocalizedPunctuationVars)
   return;
 }
 
 # Code that sets a die handler of its own for a while hides ours, e.g.
 # Plack::Middleware::StackTrace, which plackup enables in development. Runs
 # $code with ours in front of the handler in effect.
-sub in_front ($class, $code) {
+sub in_front($class, $code) {
   my $handler = $class->_handler_in_front // return $code->();
   local $SIG{__DIE__} = $handler;
   return $code->();
@@ -350,11 +363,11 @@ sub in_front ($class, $code) {
 # For code that cannot be wrapped in a subroutine, e.g. that Mojo::Template
 # compiles: the handler to put in effect for a while instead of the
 # current one
-sub handler_in_front ($class) {
+sub handler_in_front($class) {
   return $class->_handler_in_front // $SIG{__DIE__};
 }
 
-sub _handler_in_front ($class) {
+sub _handler_in_front($class) {
   my $current = $SIG{__DIE__};
   return undef
     if !$Handler || $class->is_disabled || (ref $current && $Ours{$current});

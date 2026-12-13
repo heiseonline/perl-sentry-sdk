@@ -5,24 +5,25 @@ use Sentry::Internal::Type qw(CODE instance_of POSITIVE_NUMBER);
 # The release of perl 5.30 has every option used here. Releases before
 # 0.083 do not verify certificates by default (CVE-2023-31486), which does
 # not matter: verify_SSL is always passed.
-use HTTP::Tiny 0.076                      ();
-use Sentry::Internal::Clock               ();
-use Sentry::Internal::HttpTiny            qw(is_internal_error);
-use Sentry::Internal::Logger              qw(logger);
-use Sentry::Internal::Process             ();
+use HTTP::Tiny 0.076 ();
+use Sentry::Internal::Clock ();
+use Sentry::Internal::HttpTiny qw(is_internal_error);
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Process ();
 use Sentry::Internal::Transport::Response ();
-use Sentry::Internal::Transport::Retry    ();
-use Sentry::Internal::Transport::Timeout  ();
-use Sentry::Internal::SdkIo               qw(as_sdk_io);
-use Sentry::Internal::Try                 qw(try_catch);
-use Time::HiRes                           ();
+use Sentry::Internal::Transport::Retry ();
+use Sentry::Internal::Transport::Timeout ();
+use Sentry::Internal::SdkIo qw(as_sdk_io);
+use Sentry::Internal::Try qw(try_catch);
+use Time::HiRes ();
 
 # Posts requests (Sentry::Internal::Transport::Request) right away and waits for the
 # response: works in every process, forked children and event loops included.
 # The application waits as well, but in the sender process (waited off).
 
-has connection =>
-  (isa => instance_of('Sentry::Internal::Transport::Connection'));
+has connection => (
+  isa => instance_of('Sentry::Internal::Transport::Connection'),
+);
 
 # Seconds a request may take as a whole (option http_timeout)
 has timeout => (required => 1, isa => POSITIVE_NUMBER);
@@ -41,15 +42,15 @@ has _owner => (is => 'rw');
 # the Mojo delivery. Sentry closes idle connections itself, after which the
 # socket waits half-closed for the next request.
 has idle_timeout => (default => 30);
-has _used_at     => (is      => 'rw');    # monotonic
+has _used_at => (is => 'rw'); # monotonic
 
 use constant _MAX_KEPT_BODY => 64 * 1024;
 
 has _http => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     my $connection = $self->connection;
-    my $proxy      = $connection->proxy;
+    my $proxy = $connection->proxy;
     return HTTP::Tiny->new(
       keep_alive => 1,
 
@@ -58,20 +59,20 @@ has _http => (
 
       # HTTP::Tiny keeps the bodies of other than 2xx responses whatever the
       # data callback (see send); one bigger than Sentry's ever are fails
-      max_size    => _MAX_KEPT_BODY,
-      verify_SSL  => 1,
+      max_size => _MAX_KEPT_BODY,
+      verify_SSL => 1,
       SSL_options => $connection->ssl_options,
 
       # The connection decided; HTTP::Tiny must not read the environment
-      proxy       => undef,
-      http_proxy  => $proxy,
+      proxy => undef,
+      http_proxy => $proxy,
       https_proxy => $proxy,
-      no_proxy    => [],
+      no_proxy => [],
     );
-  }
+  },
 );
 
-sub _client ($self) {
+sub _client($self) {
   if (!Sentry::Internal::Process->owns($self->_owner)) {
     delete $self->@{qw(_http _used_at)};
     $self->_owner(Sentry::Internal::Process->id);
@@ -80,18 +81,18 @@ sub _client ($self) {
 }
 
 # The next request opens a new connection
-sub disconnect ($self) {
+sub disconnect($self) {
   delete $self->@{qw(_http _used_at)};
   return;
 }
 
 # When (monotonic) the kept connection is due to be closed, if one is kept
-sub closes_at ($self) {
+sub closes_at($self) {
   return undef if !$self->{_http} || !defined $self->_used_at;
   return $self->_used_at + $self->idle_timeout;
 }
 
-sub close_idle ($self) {
+sub close_idle($self) {
   my $closes_at = $self->closes_at;
   $self->disconnect
     if defined $closes_at && $closes_at <= Sentry::Internal::Clock::monotonic();
@@ -101,22 +102,24 @@ sub close_idle ($self) {
 # Takes every request. One failing without response may be sent again
 # (Sentry::Internal::Transport::Retry): where the application waits, all
 # attempts within the time the first one alone may take.
-sub send ($self, $request) {
+sub send($self, $request) {
   my $response = $self->_post($request);
   while (defined(my $pause = $request->retry_pause($response, $self->waited))) {
     logger->log(
       sprintf(
         'Sending %s failed: %s, retrying in %.1fs',
-        $request->description, $response->description, $pause
+        $request->description,
+        $response->description,
+        $pause,
       ),
-      __PACKAGE__
+      __PACKAGE__,
     );
     my ($paused, $until) = try_catch(
       sub { (!!1, scalar $self->pause_before_retry($pause)) },
       sub ($error) {
         logger->error("Pausing before a retry failed: $error", __PACKAGE__);
         return !!0;
-      }
+      },
     );
     last if !$paused;
     $request->shorten_to($until);
@@ -127,24 +130,23 @@ sub send ($self, $request) {
   return !!1;
 }
 
-sub _post ($self, $request) {
+sub _post($self, $request) {
   $self->close_idle;
   my $client = $self->_client;
-  $client->timeout(Sentry::Internal::Transport::Timeout->new(
-    deadline => $request->attempt_deadline($self->timeout, $self->waited)
-  ));
+  $client->timeout(
+    Sentry::Internal::Transport::Timeout->new(
+      deadline => $request->attempt_deadline($self->timeout, $self->waited),
+    ),
+  );
   my $response = as_sdk_io(sub {
-    $client->post(
-      $request->url,
-      {
-        headers => $request->headers,
-        content => $request->body,
+    $client->post($request->url, {
+      headers => $request->headers,
+      content => $request->body,
 
-        # Only status and headers count. The body is dropped: kept, the
-        # endpoint could fill the memory until the deadline.
-        data_callback => sub { },
-      }
-    );
+      # Only status and headers count. The body is dropped: kept, the
+      # endpoint could fill the memory until the deadline.
+      data_callback => sub {},
+    });
   });
   $self->_used_at(Sentry::Internal::Clock::monotonic());
   return _response($response);
@@ -152,7 +154,7 @@ sub _post ($self, $request) {
 
 # Returns a Sentry::Internal::Deadline the request is to be done by, if
 # on_pause learned one
-sub pause_before_retry ($self, $seconds) {
+sub pause_before_retry($self, $seconds) {
   my $on_pause = $self->on_pause;
   return $on_pause->($seconds) if $on_pause;
   Time::HiRes::sleep($seconds);
@@ -197,46 +199,48 @@ use constant _ENVELOPE_ERROR => qr{
   )
 }x;
 
-sub _is_transient ($error) {
+sub _is_transient($error) {
   my ($connecting) = $error =~ /\ACould not connect to '[^']*': (.*?)\n?\z/s;
   return Sentry::Internal::Transport::Retry->is_socket_error($connecting)
     if defined $connecting;
   return !!($error =~ _TRANSIENT_ERROR);
 }
 
-sub _response ($response) {
+sub _response($response) {
   if (is_internal_error($response)) {
     my $error = $response->{content};
     return Sentry::Internal::Transport::Response->new(
-      error         => $error,
-      sdk_error     => !!1,
-      misconfigured => !!1
+      error => $error,
+      sdk_error => !!1,
+      misconfigured => !!1,
     ) if $error =~ _MISCONFIGURED;
     return Sentry::Internal::Transport::Response->new(
-      error     => $error,
-      sdk_error => !!1
+      error => $error,
+      sdk_error => !!1,
     ) if $error =~ _ENVELOPE_ERROR;
     return Sentry::Internal::Transport::Response->new(
-      error     => $error,
+      error => $error,
       transient => _is_transient($error),
     );
   }
 
   my $headers = $response->{headers};
   return Sentry::Internal::Transport::Response->new(
-    status      => $response->{status},
+    status => $response->{status},
     rate_limits => _header(
-      $headers, Sentry::Internal::Transport::Response::RATE_LIMITS_HEADER
+      $headers,
+      Sentry::Internal::Transport::Response::RATE_LIMITS_HEADER,
     ),
     retry_after => _header(
-      $headers, Sentry::Internal::Transport::Response::RETRY_AFTER_HEADER
+      $headers,
+      Sentry::Internal::Transport::Response::RETRY_AFTER_HEADER,
     ),
   );
 }
 
 # HTTP::Tiny has the names in lower case, repeated headers as array ref
-sub _header ($headers, $name) {
-  my $value = $headers->{ lc $name };
+sub _header($headers, $name) {
+  my $value = $headers->{lc $name};
   return ref $value ? join(',', $value->@*) : $value;
 }
 

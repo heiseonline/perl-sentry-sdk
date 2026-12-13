@@ -1,10 +1,10 @@
 package Sentry::Internal::Option;
 use Sentry::Internal::Base -base;
 
-use Sentry::Env            ();
-use Sentry::Internal::Try  qw(try_catch);
+use Sentry::Env ();
+use Sentry::Internal::Try qw(try_catch);
 use Sentry::Internal::Type qw(CODE FLAG one_of STRING);
-use Sentry::Result         ();
+use Sentry::Result ();
 
 # The declaration of an option of Sentry::SDK->init, see Sentry::Options:
 # everything the SDK knows about it, in one place.
@@ -15,10 +15,14 @@ use constant INVALID => 'invalid';
 # The groups of the options in the reference (Sentry::SDK, init), in its
 # order
 use constant TOPICS => (
-  'Basics',               'Errors',
-  'Tracing',              'Logs and metrics',
-  'User feedback',        'Privacy',
-  'Limits of event data', 'Integrations',
+  'Basics',
+  'Errors',
+  'Tracing',
+  'Logs and metrics',
+  'User feedback',
+  'Privacy',
+  'Limits of event data',
+  'Integrations',
   'Sending',
 );
 
@@ -42,12 +46,12 @@ has default => (
     die "not a constant or code reference\n"
       if ref $value && ref $value ne 'CODE';
     $value;
-  }
+  },
 );
 
 # Read from the environment variable SENTRY_<NAME> if not given, as it
 # is or turned into a value by env_parser, e.g. a list of names
-has env        => (isa => FLAG, default => !!0);
+has env => (isa => FLAG, default => !!0);
 has env_parser => (isa => CODE);
 
 # Taken by the transport (see Sentry::Transport::Http->from_options)
@@ -56,42 +60,43 @@ has transport => (isa => FLAG, default => !!0);
 # Where the reference documents it (see TOPICS), under the heading named
 # doc, which some options share; none for the SDK's own options
 has topic => (isa => one_of(TOPICS));
-has doc   => (is  => 'lazy', default => sub ($self) { $self->name });
+has doc => (is => 'lazy', default => sub ($self) { $self->name });
 
-sub is_internal ($self) {
+sub is_internal($self) {
   return scalar $self->name =~ /\A_/;
 }
 
-sub variable ($self) {
+sub variable($self) {
   return $self->env ? 'SENTRY_' . uc $self->name : undef;
 }
 
-sub default_value ($self) {
+sub default_value($self) {
   my $default = $self->default;
   return ref $default ? scalar $default->() : $default;
 }
 
 # The value to keep, or why it is invalid. $given: all options given, for
 # options checked against others.
-sub parse ($self, $value, $given = {}) {
+sub parse($self, $value, $given = {}) {
   return try_catch(
     sub {
       Sentry::Result->ok(
-        scalar $self->validator->($value, $self->with_options ? $given : ()));
+        scalar $self->validator->($value, $self->with_options ? $given : ()),
+      );
     },
-    sub ($error) { Sentry::Result->fail(INVALID, $error =~ s/\n\z//r) }
+    sub ($error) { Sentry::Result->fail(INVALID, $error =~ s/\n\z//r) },
   );
 }
 
 # The value of the environment variable, undef if unset or empty. Its
 # words parsed: see env_parser.
-sub from_env ($self, $given = {}) {
-  my $variable = $self->variable             // return undef;
-  my $value    = Sentry::Env::get($variable) // return undef;
-  my $parse    = $self->env_parser // return Sentry::Result->ok($value);
+sub from_env($self, $given = {}) {
+  my $variable = $self->variable // return undef;
+  my $value = Sentry::Env::get($variable) // return undef;
+  my $parse = $self->env_parser // return Sentry::Result->ok($value);
   return try_catch(
     sub { Sentry::Result->ok(scalar $parse->($value, $given)) },
-    sub ($error) { Sentry::Result->fail(INVALID, $error =~ s/\n\z//r) }
+    sub ($error) { Sentry::Result->fail(INVALID, $error =~ s/\n\z//r) },
   );
 }
 

@@ -1,9 +1,9 @@
 package Local::FakeServer;
 use Sentry::Internal::Base -base;
 
-use IO::Select       ();
+use IO::Select ();
 use IO::Socket::INET ();
-use POSIX            ();
+use POSIX ();
 
 # A server speaking just enough of the Redis, the memcached or the LDAP
 # protocol for the clients' tests, in a child process: no real server needed.
@@ -11,25 +11,31 @@ use POSIX            ();
 
 has [qw(port _pid)];
 
-sub redis     ($class) { $class->_start(\&_redis) }
-sub memcached ($class) { $class->_start(\&_memcached) }
+sub redis($class) {
+  $class->_start(\&_redis);
+}
+sub memcached($class) {
+  $class->_start(\&_memcached);
+}
 
 # Needs Net::LDAP, whose ASN.1 definitions it speaks
 our ($LDAPRequest, $LDAPResponse);
 
-sub ldap ($class) {
+sub ldap($class) {
   require Net::LDAP::ASN;
   Net::LDAP::ASN->import(qw(LDAPRequest LDAPResponse));
   return $class->_start(\&_ldap);
 }
 
-sub address ($self) { '127.0.0.1:' . $self->port }
+sub address($self) {
+  '127.0.0.1:' . $self->port;
+}
 
-sub _start ($class, $handler) {
+sub _start($class, $handler) {
   my $server = IO::Socket::INET->new(
     LocalAddr => '127.0.0.1',
     LocalPort => 0,
-    Listen    => 5,
+    Listen => 5,
     ReuseAddr => 1,
   ) or die "Cannot listen: $!";
 
@@ -41,7 +47,7 @@ sub _start ($class, $handler) {
   return $class->new(port => $server->sockport, _pid => $pid);
 }
 
-sub _serve ($server, $handler) {
+sub _serve($server, $handler) {
   my $select = IO::Select->new($server);
   my (%buffer, %store);
 
@@ -55,8 +61,12 @@ sub _serve ($server, $handler) {
         $select->add(scalar $server->accept);
         next;
       }
-      if (!sysread $handle,
-        $buffer{$handle}, 65_536, length($buffer{$handle} // '')) {
+      if (
+        !sysread $handle,
+          $buffer{$handle},
+          65_536,
+          length($buffer{$handle} // '')
+      ) {
         $select->remove($handle);
         delete $buffer{$handle};
         close $handle;
@@ -71,7 +81,7 @@ sub _serve ($server, $handler) {
 }
 
 # RESP: requests are arrays of bulk strings
-sub _redis ($buffer, $store) {
+sub _redis($buffer, $store) {
   my @command;
   pos($$buffer) = 0;
   $$buffer =~ /\G\*(\d+)\r\n/gc or return undef;
@@ -96,35 +106,35 @@ sub _redis ($buffer, $store) {
     return "+QUEUED\r\n";
   }
   return "-ERR injected failure\r\n" if grep { $_ eq q{cache:fail} } @args;
-  return "+OK\r\n"                   if $name =~ /\A(?:SELECT|AUTH|CLIENT)\z/;
-  return "+PONG\r\n"                 if $name eq 'PING';
+  return "+OK\r\n" if $name =~ /\A(?:SELECT|AUTH|CLIENT)\z/;
+  return "+PONG\r\n" if $name eq 'PING';
   if ($name eq 'FLUSHDB') {
     %$values = ();
     return "+OK\r\n";
   }
   return $bulk->("redis_version:7.0.0\r\n") if $name eq 'INFO';
-  return $bulk->($values->{ $args[0] })     if $name eq 'GET';
+  return $bulk->($values->{$args[0]}) if $name eq 'GET';
 
   if ($name eq 'SET' || $name eq 'SETEX' || $name eq 'PSETEX') {
     return "\$-1\r\n"
-      if $name eq 'SET'
-      && ($args[2] // '') eq 'NX'
-      && exists $values->{ $args[0] };
-    $values->{ $args[0] } = $name eq 'SET' ? $args[1] : $args[-1];
+      if $name eq 'SET' &&
+        ($args[2] // '') eq 'NX' &&
+        exists $values->{$args[0]};
+    $values->{$args[0]} = $name eq 'SET' ? $args[1] : $args[-1];
     return "+OK\r\n";
   }
   if ($name eq 'MGET') {
     return '*' . @args . "\r\n" . join '', map { $bulk->($values->{$_}) } @args;
   }
   if ($name eq 'DEL' || $name eq 'UNLINK') {
-    my $deleted = grep {defined} delete $values->@{@args};
+    my $deleted = grep { defined } delete $values->@{@args};
     return ":$deleted\r\n";
   }
   if ($name eq 'INCR') {
-    my $value = $values->{ $args[0] } // 0;
+    my $value = $values->{$args[0]} // 0;
     return "-ERR value is not an integer or out of range\r\n"
       if $value !~ /\A-?\d+\z/;
-    return ':' . ($values->{ $args[0] } = $value + 1) . "\r\n";
+    return ':' . ($values->{$args[0]} = $value + 1) . "\r\n";
   }
   if ($name eq 'KEYS') {
     my @keys = sort keys $values->%*;
@@ -138,8 +148,8 @@ sub _redis ($buffer, $store) {
     my @queued = (delete $store->{queued})->@*;
     my @replies;
     for my $queued (@queued) {
-      my $request = '*' . @$queued . "\r\n" . join '',
-        map { $bulk->($_) } @$queued;
+      my $request =
+        '*' . @$queued . "\r\n" . join '', map { $bulk->($_) } @$queued;
       push @replies, _redis(\$request, $store);
     }
     return '*' . @replies . "\r\n" . join '', @replies;
@@ -148,7 +158,7 @@ sub _redis ($buffer, $store) {
 }
 
 # The text protocol of memcached
-sub _memcached ($buffer, $store) {
+sub _memcached($buffer, $store) {
   $$buffer =~ /\A([^\r\n]*)\r\n/ or return undef;
   my $line = $1;
   my ($name, @args) = split ' ', $line;
@@ -163,12 +173,14 @@ sub _memcached ($buffer, $store) {
 
     my $exists = exists $values->{$key};
     return "NOT_STORED\r\n"
-      if ($name eq 'add' && $exists)
-      || ($name ne 'add' && $name ne 'set' && !$exists);
-    $values->{$key}
-      = $name eq 'append'  ? [$values->{$key}[0], $values->{$key}[1] . $value]
-      : $name eq 'prepend' ? [$values->{$key}[0], $value . $values->{$key}[1]]
-      :                      [$flags, $value];
+      if ($name eq 'add' && $exists) ||
+        ($name ne 'add' && $name ne 'set' && !$exists);
+    $values->{$key} =
+      $name eq 'append'
+        ? [$values->{$key}[0], $values->{$key}[1] . $value]
+        : $name eq 'prepend'
+          ? [$values->{$key}[0], $value . $values->{$key}[1]]
+          : [$flags, $value];
     return "STORED\r\n";
   }
 
@@ -178,7 +190,9 @@ sub _memcached ($buffer, $store) {
       '',
       map {
         "VALUE $_ $values->{$_}[0] @{[length $values->{$_}[1]]}\r\n$values->{$_}[1]\r\n"
-      } grep { exists $values->{$_} } @args
+      }
+        grep { exists $values->{$_} }
+        @args,
     ) . "END\r\n";
   }
   if ($name eq 'incr' || $name eq 'decr') {
@@ -188,7 +202,7 @@ sub _memcached ($buffer, $store) {
     return "$values->{$key}[1]\r\n";
   }
   if ($name eq 'delete') {
-    return delete $values->{ $args[0] } ? "DELETED\r\n" : "NOT_FOUND\r\n";
+    return delete $values->{$args[0]} ? "DELETED\r\n" : "NOT_FOUND\r\n";
   }
   if ($name eq 'flush_all') {
     %$values = ();
@@ -200,22 +214,22 @@ sub _memcached ($buffer, $store) {
 # LDAP: binds succeed but with the password "wrong", searches find one
 # entry, compare is true, all else succeeds
 my %LDAP_RESPONSE = (
-  modifyRequest  => 'modifyResponse',
-  addRequest     => 'addResponse',
-  delRequest     => 'delResponse',
-  modDNRequest   => 'modDNResponse',
+  modifyRequest => 'modifyResponse',
+  addRequest => 'addResponse',
+  delRequest => 'delResponse',
+  modDNRequest => 'modDNResponse',
   compareRequest => 'compareResponse',
 );
 use constant {
-  _LDAP_COMPARE_TRUE        => 6,
+  _LDAP_COMPARE_TRUE => 6,
   _LDAP_INVALID_CREDENTIALS => 49,
-  _BER_LONG_LENGTH          => 0x80,
+  _BER_LONG_LENGTH => 0x80,
 };
 
-sub _ldap ($buffer, $store) {
-  my $length  = _ber_length($$buffer) // return undef;
+sub _ldap($buffer, $store) {
+  my $length = _ber_length($$buffer) // return undef;
   my $request = $LDAPRequest->decode(substr $$buffer, 0, $length, '');
-  my $id      = $request->{messageID};
+  my $id = $request->{messageID};
   my $respond = sub (%op) {
     $LDAPResponse->encode(messageID => $id, protocolOp => \%op);
   };
@@ -223,35 +237,34 @@ sub _ldap ($buffer, $store) {
 
   if (my $bind = $request->{bindRequest}) {
     my $wrong = ($bind->{authentication}{simple} // '') eq 'wrong';
-    return $respond->(bindResponse =>
-        { %ok, $wrong ? (resultCode => _LDAP_INVALID_CREDENTIALS) : () });
+    return $respond->(bindResponse => {
+      %ok,
+      $wrong ? (resultCode => _LDAP_INVALID_CREDENTIALS) : (),
+    });
   }
   if ($request->{searchRequest}) {
-    return $respond->(
-      searchResEntry => {
-        objectName => 'uid=jane,ou=people,dc=example,dc=com',
-        attributes => [{ type => 'cn', vals => ['Jane'] }],
-      }
-    ) . $respond->(searchResDone => \%ok);
+    return $respond->(searchResEntry => {
+      objectName => 'uid=jane,ou=people,dc=example,dc=com',
+      attributes => [{ type => 'cn', vals => ['Jane'] }],
+    }) . $respond->(searchResDone => \%ok);
   }
   my ($type) = grep { $request->{$_} } sort keys %LDAP_RESPONSE;
   return '' if !$type;
-  return $respond->(
-    $LDAP_RESPONSE{$type} => {
-      %ok, $type eq 'compareRequest' ? (resultCode => _LDAP_COMPARE_TRUE) : ()
-    }
-  );
+  return $respond->($LDAP_RESPONSE{$type} => {
+    %ok,
+    $type eq 'compareRequest' ? (resultCode => _LDAP_COMPARE_TRUE) : (),
+  });
 }
 
 # The length of the BER element at the start, if complete
-sub _ber_length ($bytes) {
+sub _ber_length($bytes) {
   return undef if length $bytes < 2;
   my $first = ord substr $bytes, 1, 1;
   my ($header, $content) = (2, $first);
   if ($first & _BER_LONG_LENGTH) {
     my $octets = $first & ~_BER_LONG_LENGTH;
     return undef if length $bytes < 2 + $octets;
-    $header  = 2 + $octets;
+    $header = 2 + $octets;
     $content = 0;
     $content = $content * 256 + ord substr $bytes, 2 + $_, 1
       for 0 .. $octets - 1;
@@ -259,7 +272,7 @@ sub _ber_length ($bytes) {
   return length $bytes >= $header + $content ? $header + $content : undef;
 }
 
-sub DESTROY ($self) {
+sub DESTROY($self) {
   return if !$self->_pid;
   kill 'TERM', $self->_pid;
   waitpid $self->_pid, 0;

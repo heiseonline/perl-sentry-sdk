@@ -7,37 +7,63 @@ use Sentry::Options ();
 # (Sentry::Internal::Client::Core::NoOp) both do for the public methods of
 # a client: nothing. Neither is the other.
 
-sub is_active ($self) { !!0 }
+sub is_active($self) {
+  !!0;
+}
 
 # The defaults: a disabled SDK records nothing the options would limit
-sub get_options ($self) {
+sub get_options($self) {
   state $options = Sentry::Options->new;
   return $options;
 }
 
-sub get_integration ($self, $class) {undef}
+sub get_integration($self, $class) {
+  undef;
+}
 
-sub capture_message ($self, @) {undef}
+sub capture_message($self, @) {
+  undef;
+}
 
-sub capture_exception ($self, @) {undef}
+sub capture_exception($self, @) {
+  undef;
+}
 
-sub capture_event ($self, @) {undef}
+sub capture_event($self, @) {
+  undef;
+}
 
-sub capture_feedback ($self, @) {undef}
+sub capture_feedback($self, @) {
+  undef;
+}
 
-sub capture_log ($self, @) {return}
+sub capture_log($self, @) {
+  return;
+}
 
-sub capture_metric ($self, @) {return}
+sub capture_metric($self, @) {
+  return;
+}
 
-sub capture_span ($self, @) {return}
+sub capture_span($self, @) {
+  return;
+}
 
-sub capture_check_in ($self, @) {undef}
+sub capture_check_in($self, @) {
+  undef;
+}
 
-sub capture_session ($self, @) {return}
+sub capture_session($self, @) {
+  return;
+}
 
-sub flush ($self, $timeout = undef) { !!1 }
+sub flush($self, $timeout = undef) {
+  !!1;
+}
 
-sub close ($self, $timeout = undef) { !!1 }
+sub close($self, $timeout = undef) {
+  !!1;
+}
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 

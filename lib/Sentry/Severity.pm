@@ -4,14 +4,14 @@ use Sentry::Internal::Base;
 use Exporter qw(import);
 
 use constant {
-  FATAL   => 'fatal',
-  ERROR   => 'error',
+  FATAL => 'fatal',
+  ERROR => 'error',
   WARNING => 'warning',
-  INFO    => 'info',
-  DEBUG   => 'debug',
+  INFO => 'info',
+  DEBUG => 'debug',
 };
 
-our @EXPORT_OK   = qw(FATAL ERROR WARNING INFO DEBUG);
+our @EXPORT_OK = qw(FATAL ERROR WARNING INFO DEBUG);
 our %EXPORT_TAGS = (all => \@EXPORT_OK);
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

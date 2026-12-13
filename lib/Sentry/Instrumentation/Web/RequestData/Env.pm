@@ -8,53 +8,55 @@ has environment => (is => 'lazy', default => sub { {} });
 # Copies the plain values: FastCGI replaces its environment per request, and
 # a PSGI environment refers to what refers to the request (e.g. its cleanup
 # handlers), which would never be freed
-sub new ($class, %args) {
+sub new($class, %args) {
   my $env = $args{environment} // {};
-  return $class->SUPER::new(%args,
-    environment =>
-      { map { ($_ => $env->{$_}) } grep { !ref $env->{$_} } keys $env->%* });
+  return $class->SUPER::new(%args, environment => {
+    map { ($_ => $env->{$_}) } grep { !ref $env->{$_} } keys $env->%*,
+  });
 }
 
-sub method ($self) {
+sub method($self) {
   return $self->environment->{REQUEST_METHOD};
 }
 
-sub url ($self) {
-  my $env    = $self->environment;
-  my $https  = lc($env->{HTTPS} // '');
-  my $scheme = $env->{'psgi.url_scheme'}
-    // ($https eq 'on' || $https eq '1' ? 'https' : 'http');
-  my $host = $env->{HTTP_HOST} // join ':', grep {defined} $env->{SERVER_NAME},
-    $env->{SERVER_PORT};
+sub url($self) {
+  my $env = $self->environment;
+  my $https = lc($env->{HTTPS} // '');
+  my $scheme =
+    $env->{'psgi.url_scheme'} //
+    ($https eq 'on' || $https eq '1' ? 'https' : 'http');
+  my $host =
+    $env->{HTTP_HOST} //
+    join ':', grep { defined } $env->{SERVER_NAME}, $env->{SERVER_PORT};
   return "$scheme://$host" . $self->path;
 }
 
 # The path the client asked for, without query string
-sub path ($self) {
-  my $env    = $self->environment;
+sub path($self) {
+  my $env = $self->environment;
   my ($path) = split /\?/, $env->{REQUEST_URI} // '', 2;
   return $path if defined $path && length $path;
   return ($env->{SCRIPT_NAME} // '') . ($env->{PATH_INFO} // '') || '/';
 }
 
-sub query_string ($self) {
+sub query_string($self) {
   my $query = $self->environment->{QUERY_STRING};
   return defined $query && length $query ? $query : undef;
 }
 
-sub query_params ($self) {
+sub query_params($self) {
   return $self->parse_query($self->query_string);
 }
 
-sub headers ($self) {
+sub headers($self) {
   return $self->cgi_headers($self->environment);
 }
 
-sub cookies ($self) {
+sub cookies($self) {
   return $self->parse_cookies($self->environment->{HTTP_COOKIE});
 }
 
-sub env ($self) {
+sub env($self) {
   return $self->environment;
 }
 

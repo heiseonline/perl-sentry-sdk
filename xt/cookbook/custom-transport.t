@@ -8,20 +8,22 @@ use Sentry::Envelope;
 use Sentry::SDK;
 
 {
-
   package My::Queue;
   use Sentry::Internal::Base;
 
   our @Pushed;
 
-  sub push ($class, $queue, $message) {
+  sub push($class, $queue, $message) {
     push @Pushed, [$queue, $message];
     return;
   }
 }
 
 describe 'Recipe: send envelopes your own way' => sub {
-  after each => sub { Sentry::SDK->close; @My::Queue::Pushed = () };
+  after each => sub {
+    Sentry::SDK->close;
+    @My::Queue::Pushed = ();
+  };
 
   it 'hands every envelope to the transport, also on flush and close' => sub {
     local $ENV{SENTRY_DSN} = 'https://key@sentry.example.com/1';
@@ -31,16 +33,17 @@ describe 'Recipe: send envelopes your own way' => sub {
     Sentry::SDK->flush;
     Sentry::Internal::Client::Cores->current->disconnect;
 
-    is_deeply [
-      map { [$_->[0], Sentry::Envelope->parse($_->[1])->headers->{event_id}] }
-        @My::Queue::Pushed
+    is_deeply
+      [
+        map {
+          [$_->[0], Sentry::Envelope->parse($_->[1])->headers->{event_id}]
+        } @My::Queue::Pushed,
       ],
       [['sentry', $event_id]];
   };
 
   it 'is refused at init if it cannot send' => sub {
     {
-
       package My::SilentQueue;
       use parent -norequire, 'Sentry::Transport';
     }

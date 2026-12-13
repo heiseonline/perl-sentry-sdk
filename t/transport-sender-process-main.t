@@ -5,13 +5,14 @@ use Sentry::Internal::Base;
 
 use Local::Capture qw(stderr_of);
 use IO::Handle;
-use POSIX                   ();
+use POSIX ();
 use Sentry::Internal::Clock ();
-use Sentry::Envelope        ();
-use Sentry::Envelope::Item  ();
-use Sentry::Test::Clock     ();
-use Sentry::Internal::Transport::SenderProcess::Frame
-  qw(DONE ENVELOPE FLUSH SESSIONS frame take_frames);
+use Sentry::Envelope ();
+use Sentry::Envelope::Item ();
+use Sentry::Test::Clock ();
+use Sentry::Internal::Transport::SenderProcess::Frame qw(
+  DONE ENVELOPE FLUSH SESSIONS frame take_frames
+);
 use Sentry::Internal::Transport::Protocol;
 use Sentry::Internal::Transport::SenderProcess::Main;
 use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
@@ -28,19 +29,21 @@ package Local::KeptConnection {
 
   has 'closes_in';
   has closes_at => (is => 'rw');
-  has log       => (is => 'rw');
+  has log => (is => 'rw');
 
-  sub start ($self) {
+  sub start($self) {
     $self->closes_at(Sentry::Internal::Clock::monotonic() + $self->closes_in)
       if defined $self->closes_in;
-    print { $self->log } "started\n";
+    print {$self->log} "started\n";
     return;
   }
 
-  sub close_idle ($self) {
+  sub close_idle($self) {
     my $now = Sentry::Internal::Clock::monotonic();
     my $due = defined $self->closes_at && $self->closes_at <= $now;
-    printf { $self->log } "%s %.3f\n", $due ? 'closed' : 'checked',
+    printf {$self->log}
+      "%s %.3f\n",
+      $due ? 'closed' : 'checked',
       $now - ($self->closes_at // $now);
     $self->closes_at(undef) if $due;
     return;
@@ -48,15 +51,15 @@ package Local::KeptConnection {
 }
 
 # A socket for a sender in this process: [the worker's end, the sender's]
-sub sockets () {
-  socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
-    or die "socketpair: $!";
+sub sockets() {
+  socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC or
+    die "socketpair: $!";
   return ($worker, $sender);
 }
 
 # A sender serving $socket, which fails the test rather than waiting for
 # good
-sub serve ($main) {
+sub serve($main) {
   local $SIG{ALRM} = sub { die "The sender kept waiting\n" };
   local $SIG{PIPE} = 'IGNORE';
   alarm 10;
@@ -66,16 +69,19 @@ sub serve ($main) {
 }
 
 # What the sender told, once it is done
-sub told ($worker, $sender) {
+sub told($worker, $sender) {
   close $sender;
-  my $told = do { local $/; <$worker> };
+  my $told = do {
+    local $/;
+    <$worker>;
+  };
   return [take_frames(\$told)];
 }
 
 # What a sender process sending with $delivery did until its worker was
 # gone $seconds after it started: one line per check of the connection, as
 # 'closed' or 'checked' and the seconds past it being due
-sub kept_connection ($delivery, $seconds) {
+sub kept_connection($delivery, $seconds) {
   my ($worker, $sender) = sockets();
   pipe my $reader, my $writer or die "pipe: $!";
   $writer->autoflush;
@@ -88,23 +94,28 @@ sub kept_connection ($delivery, $seconds) {
     $delivery->start;
     Sentry::Internal::Transport::SenderProcess::Main->new(
       worker_socket => $sender,
-      delivery      => $delivery
+      delivery => $delivery,
     )->serve;
     POSIX::_exit(0);
   }
   close $sender;
   close $writer;
-  <$reader>;    # started
+  <$reader>; # started
   Time::HiRes::sleep($seconds);
   close $worker;
-  my @checks = map { chomp; [split / /] } <$reader>;
+  my @checks = map {
+    chomp;
+    [split / /];
+  } <$reader>;
   waitpid $pid, 0;
   return \@checks;
 }
 
 subtest 'closes an unused connection when it is due' => sub {
-  my $checks
-    = kept_connection(Local::KeptConnection->new(closes_in => 0.2), 0.6);
+  my $checks = kept_connection(
+    Local::KeptConnection->new(closes_in => 0.2),
+    0.6,
+  );
 
   my @closed = grep { $_->[0] eq 'closed' } @$checks;
 
@@ -128,21 +139,26 @@ package Local::RecordingProtocol {
   has sent => (is => 'lazy', default => sub { [] });
   has then => (is => 'lazy', default => sub { {} });
 
-  sub send ($self, $envelope, @) {
+  sub send($self, $envelope, @) {
     push $self->sent->@*, [
       $envelope->headers,
       map {
         [$_->type, ref $_->payload ? $_->payload : decode_json($_->payload)]
-      } $envelope->items->@*
+      } $envelope->items->@*,
     ];
     $self->_then($envelope->items->[0]->type);
     return;
   }
 
-  sub send_client_report ($self, @) { $self->_then('report'); return }
-  sub throttled_until    ($self)    { return 0 }
+  sub send_client_report($self, @) {
+    $self->_then('report');
+    return;
+  }
+  sub throttled_until($self) {
+    return 0;
+  }
 
-  sub _then ($self, $what) {
+  sub _then($self, $what) {
     my $then = delete $self->then->{$what} or return;
     $then->();
     return;
@@ -156,53 +172,56 @@ package Local::IdleDelivery {
 
   has disconnects => (default => 0);
   has wait => (
-    is      => 'lazy',
-    default => sub {
-      sub { }
-    }
+    is => 'lazy',
+    default => sub { sub {} },
   );
 
-  sub disconnect ($self) { $self->{disconnects}++; return }
-  sub close_idle ($self) {return}
+  sub disconnect($self) {
+    $self->{disconnects}++;
+    return;
+  }
+  sub close_idle($self) {
+    return;
+  }
 
-  sub closes_at ($self) {
+  sub closes_at($self) {
     $self->wait->();
     return undef;
   }
 }
 
-use constant SESSIONS_HEADERS =>
-  { dsn => 'https://key@sentry.example/1', sdk => { name => 'test' } };
+use constant SESSIONS_HEADERS => {
+  dsn => 'https://key@sentry.example/1',
+  sdk => { name => 'test' },
+};
 
 # An envelope as the worker hands it over, of the counts of request sessions
 # and maybe other items
-sub sessions_envelope ($counts, @items) {
+sub sessions_envelope($counts, @items) {
   my $envelope = Sentry::Envelope->new(headers => SESSIONS_HEADERS);
-  $envelope->add_item(Sentry::Envelope::Item->new(
-    type    => 'sessions',
-    payload => {
-      attrs      => { release => 'app@1.0' },
+  $envelope->add_item(
+    Sentry::Envelope::Item->new(type => 'sessions', payload => {
+      attrs => { release => 'app@1.0' },
       aggregates => [{ started => '2026-12-06T10:00:00.000Z', $counts->%* }],
-    }
-  ));
+    }),
+  );
   $envelope->add_item($_) for @items;
   return $envelope->serialize;
 }
 
-sub sessions_sent ($counts) {
+sub sessions_sent($counts) {
   return [
     SESSIONS_HEADERS,
     [
       sessions => {
-        attrs      => { release => 'app@1.0' },
-        aggregates =>
-          [{ started => '2026-12-06T10:00:00.000Z', $counts->%* }],
-      }
-    ]
+        attrs => { release => 'app@1.0' },
+        aggregates => [{ started => '2026-12-06T10:00:00.000Z', $counts->%* }],
+      },
+    ],
   ];
 }
 
-sub write_frames ($worker, @frames) {
+sub write_frames($worker, @frames) {
   my $bytes = join '', @frames;
   syswrite($worker, $bytes) == length $bytes or die "syswrite: $!";
   return;
@@ -213,9 +232,9 @@ sub write_frames ($worker, @frames) {
 subtest 'tells how many envelopes it dropped past shutdown_timeout' => sub {
   my ($worker, $sender) = sockets();
   my $protocol = Local::RecordingProtocol->new;
-  my $main     = Sentry::Internal::Transport::SenderProcess::Main->new(
+  my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
     worker_socket => $sender,
-    protocol      => $protocol,
+    protocol => $protocol,
   );
   write_frames($worker, (frame(ENVELOPE, '{}')) x 2);
   shutdown $worker, 1;
@@ -226,8 +245,8 @@ subtest 'tells how many envelopes it dropped past shutdown_timeout' => sub {
     [
       [],
       [[DONE, 1], [DONE, 2]],
-      "[Sentry::Transport::SenderProcess::Main] WARNING: Dropping 2 envelopes:"
-      . " shutdown_timeout passed\n"
+      '[Sentry::Transport::SenderProcess::Main] WARNING: Dropping 2 envelopes:' .
+        " shutdown_timeout passed\n",
     ];
 };
 
@@ -238,15 +257,13 @@ subtest 'counts the sessions of its worker and sends them every minute' => sub {
 
   # Sending the check-in takes a minute (an event would go first); once the
   # counts are sent, the worker is gone
-  my $protocol = Local::RecordingProtocol->new(
-    then => {
-      check_in => sub { $clock->advance(60) },
-      sessions => sub { shutdown $worker, 1 },
-    }
-  );
+  my $protocol = Local::RecordingProtocol->new(then => {
+    check_in => sub { $clock->advance(60) },
+    sessions => sub { shutdown $worker, 1 },
+  });
   my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
     worker_socket => $sender,
-    protocol      => $protocol,
+    protocol => $protocol,
   );
   write_frames(
     $worker,
@@ -255,12 +272,9 @@ subtest 'counts the sessions of its worker and sends them every minute' => sub {
       ENVELOPE,
       sessions_envelope(
         { exited => 1, errored => 1 },
-        Sentry::Envelope::Item->new(
-          type    => 'check_in',
-          payload => { a => 1 }
-        )
-      )
-    )
+        Sentry::Envelope::Item->new(type => 'check_in', payload => { a => 1 }),
+      ),
+    ),
   );
 
   serve($main);
@@ -281,62 +295,64 @@ subtest 'sends the sessions it counts at a flush and when it ends' => sub {
   my @sent;
   for my $end ('flush', 'socket') {
     my ($worker, $sender) = sockets();
-    my $protocol
-      = Local::RecordingProtocol->new($end eq 'flush'
+    my $protocol = Local::RecordingProtocol->new(
+      $end eq 'flush'
         ? (then => { report => sub { shutdown $worker, 1 } })
-        : ());
+        : (),
+    );
     my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
-      worker_socket    => $sender,
-      protocol         => $protocol,
+      worker_socket => $sender,
+      protocol => $protocol,
       shutdown_timeout => 5,
     );
     write_frames(
       $worker,
       frame(ENVELOPE, sessions_envelope({ crashed => 1 })),
-      $end eq 'flush' ? frame(FLUSH, 1) : ()
+      $end eq 'flush' ? frame(FLUSH, 1) : (),
     );
     shutdown $worker, 1 if $end eq 'socket';
     serve($main);
     push @sent, $protocol->sent;
   }
 
-  is_deeply \@sent,
-    [[sessions_sent({ crashed => 1 })], [sessions_sent({ crashed => 1 })]];
+  is_deeply \@sent, [
+    [sessions_sent({ crashed => 1 })],
+    [sessions_sent({ crashed => 1 })],
+  ];
 };
 
 # The next counts are a minute away: a connection kept for them would only
 # idle
-subtest 'sends the counts once due while it waits, keeping no connection' =>
-  sub {
-    my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
-    my ($worker, $sender) = sockets();
-    my $protocol = Local::RecordingProtocol->new(
-      then => { sessions => sub { shutdown $worker, 1 } });
+subtest 'sends the counts once due while it waits, keeping no connection' => sub {
+  my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
+  my ($worker, $sender) = sockets();
+  my $protocol = Local::RecordingProtocol->new(then => {
+    sessions => sub { shutdown $worker, 1 },
+  });
 
-    # A minute passes whenever it waits
-    my $delivery
-    = Local::IdleDelivery->new(wait => sub { $clock->advance(60) });
-    my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
-      worker_socket    => $sender,
-      protocol         => $protocol,
-      delivery         => $delivery,
-      shutdown_timeout => 5,
-    );
-    write_frames($worker, frame(SESSIONS, sessions_envelope({ exited => 2 })));
+  # A minute passes whenever it waits
+  my $delivery = Local::IdleDelivery->new(wait => sub { $clock->advance(60) });
+  my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
+    worker_socket => $sender,
+    protocol => $protocol,
+    delivery => $delivery,
+    shutdown_timeout => 5,
+  );
+  write_frames($worker, frame(SESSIONS, sessions_envelope({ exited => 2 })));
 
-    serve($main);
-    $clock->unfreeze;
+  serve($main);
+  $clock->unfreeze;
 
-    is_deeply [$protocol->sent, $delivery->disconnects],
+  is_deeply [$protocol->sent, $delivery->disconnects],
     [[sessions_sent({ exited => 2 })], 1];
-  };
+};
 
 subtest 'drops the counts past shutdown_timeout, with a warning' => sub {
   my ($worker, $sender) = sockets();
   my $protocol = Local::RecordingProtocol->new;
-  my $main     = Sentry::Internal::Transport::SenderProcess::Main->new(
+  my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
     worker_socket => $sender,
-    protocol      => $protocol,
+    protocol => $protocol,
   );
   write_frames($worker, frame(SESSIONS, sessions_envelope({ exited => 1 })));
   shutdown $worker, 1;
@@ -352,12 +368,12 @@ subtest 'drops the counts past shutdown_timeout, with a warning' => sub {
 # paused at least $least and less than $most seconds, the deadline it
 # returned, and whether it has passed, what it told of the event the
 # worker handed over meanwhile] after the worker sent it and ended
-sub paused ($seconds, $shutdown_timeout, $least, $most) {
+sub paused($seconds, $shutdown_timeout, $least, $most) {
   my ($worker, $sender) = sockets();
   my $protocol = Local::RecordingProtocol->new;
-  my $main     = Sentry::Internal::Transport::SenderProcess::Main->new(
-    worker_socket    => $sender,
-    protocol         => $protocol,
+  my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
+    worker_socket => $sender,
+    protocol => $protocol,
     shutdown_timeout => $shutdown_timeout,
   );
   write_frames(
@@ -365,48 +381,48 @@ sub paused ($seconds, $shutdown_timeout, $least, $most) {
     frame(
       ENVELOPE,
       Sentry::Envelope->new->add_item(
-        Sentry::Envelope::Item->new(type => 'event', payload => { a => 1 })
-      )->serialize
-    )
+        Sentry::Envelope::Item->new(type => 'event', payload => { a => 1 }),
+      )->serialize,
+    ),
   );
   shutdown $worker, 1;
   my $started = Time::HiRes::time;
-  my $until   = $main->pause($seconds);
-  my $paused  = Time::HiRes::time - $started;
-  my $passed  = $until && $until->has_passed;
+  my $until = $main->pause($seconds);
+  my $paused = Time::HiRes::time - $started;
+  my $passed = $until && $until->has_passed;
   stderr_of { serve($main) };
   return [
     $paused >= $least && $paused < $most,
     defined $until,
-    $passed, told($worker, $sender),
+    $passed,
+    told($worker, $sender),
   ];
 }
 
-subtest 'reads from its worker while it pauses, ending by shutdown_timeout '
-  . 'once the worker is gone' => sub {
-    is_deeply paused(0.2, 5, 0.2, 1), [!!1, !!1, !!0, [[DONE, 1]]];
-  };
+subtest 'reads from its worker while it pauses, ending by shutdown_timeout ' .
+  'once the worker is gone' => sub {
+  is_deeply paused(0.2, 5, 0.2, 1), [!!1, !!1, !!0, [[DONE, 1]]];
+};
 
 # Sleeping until shutdown_timeout would leave no time for the sessions and
 # the client report
-subtest 'gives up at once on a retry shutdown_timeout leaves no time for' =>
-  sub {
-    is_deeply paused(2, 0.5, 0, 0.2), [!!1, !!1, !!1, [[DONE, 1]]];
-  };
+subtest 'gives up at once on a retry shutdown_timeout leaves no time for' => sub {
+  is_deeply paused(2, 0.5, 0, 0.2), [!!1, !!1, !!1, [[DONE, 1]]];
+};
 
 # client-reports.mdx, processing failures
 subtest 'counts an envelope lost whose sending dies in the SDK' => sub {
   my ($worker, $sender) = sockets();
   my $protocol = Sentry::Internal::Transport::Protocol->from_config({
-    dsn                         => 'http://key@127.0.0.1:9/1',
-    http_timeout                => 1,
+    dsn => 'http://key@127.0.0.1:9/1',
+    http_timeout => 1,
     transport_compression_level => 0,
-    send_client_reports         => 1,
-    sentry_client               => 'sentry.perl/test',
+    send_client_reports => 1,
+    sentry_client => 'sentry.perl/test',
   });
   my $main = Sentry::Internal::Transport::SenderProcess::Main->new(
     worker_socket => $sender,
-    protocol      => $protocol
+    protocol => $protocol,
   );
 
   write_frames(
@@ -414,26 +430,29 @@ subtest 'counts an envelope lost whose sending dies in the SDK' => sub {
     frame(
       ENVELOPE,
       Sentry::Envelope->new->add_item(
-        Sentry::Envelope::Item->new(type => 'event', payload => {})
-      )->serialize
-    )
+        Sentry::Envelope::Item->new(type => 'event', payload => {}),
+      )->serialize,
+    ),
   );
 
   # Making the request dies; the worker is gone then: nothing is left to
   # send
   no warnings 'redefine';
-  local *Sentry::Envelope::serialize
-    = sub (@) { shutdown $worker, 1; die "broken\n" };
+  local *Sentry::Envelope::serialize = sub (@) {
+    shutdown $worker, 1;
+    die "broken\n";
+  };
   use warnings;
   my $stderr = stderr_of { serve($main) };
 
-  is_deeply [
-    !!($stderr =~ /failed in the SDK: broken/),
-    $protocol->client_reports->discarded_events
+  is_deeply
+    [
+      !!($stderr =~ /failed in the SDK: broken/),
+      $protocol->client_reports->discarded_events,
     ],
     [
       !!1,
-      [{ reason => 'internal_sdk_error', category => 'error', quantity => 1 }]
+      [{ reason => 'internal_sdk_error', category => 'error', quantity => 1 }],
     ];
 };
 

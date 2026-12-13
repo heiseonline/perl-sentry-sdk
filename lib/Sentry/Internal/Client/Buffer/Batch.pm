@@ -7,19 +7,19 @@ use Sentry::Internal::Type qw(POSITIVE_INTEGER);
 has item_type => (required => 1);
 
 # An envelope carries only so many logs or metric values
-has max_items => (required => 1,    isa     => POSITIVE_INTEGER);
-has _items    => (is       => 'rw', default => sub { [] });
+has max_items => (required => 1, isa => POSITIVE_INTEGER);
+has _items => (is => 'rw', default => sub { [] });
 
-sub keep ($self, $item) {
+sub keep($self, $item) {
   push $self->_items->@*, $item;
   return;
 }
 
-sub envelope_items ($self) {
+sub envelope_items($self) {
   return Sentry::Envelope::Item->for_batch($self->item_type, $self->_items);
 }
 
-sub forget ($self) {
+sub forget($self) {
   $self->_items([]);
   return;
 }

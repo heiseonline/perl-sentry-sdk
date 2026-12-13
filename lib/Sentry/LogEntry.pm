@@ -1,19 +1,19 @@
 package Sentry::LogEntry;
 use Sentry::Internal::Base -base;
 
-use List::Util            qw(any);
+use List::Util qw(any);
 use Sentry::Internal::Try qw(try_catch);
 
 # https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/
 # Sentry groups message events by the template, not the formatted text,
 # which differs with every id or name in it.
 
-has template   => (default => '');
-has parameters => (is      => 'lazy', default => sub { [] });
+has template => (default => '');
+has parameters => (is => 'lazy', default => sub { [] });
 
 # A copy: the caller may reuse its list until the event is sent. The
 # template as text, also if it is digits perl holds as number.
-sub new ($class, %args) {
+sub new($class, %args) {
   my $template = $args{template};
   return $class->SUPER::new(
     %args,
@@ -26,16 +26,16 @@ sub new ($class, %args) {
 # numbers for %d, are no reason to warn in the application's log, nor to
 # lose the message: the parameters are sent, too. sprintf on copies: on
 # Perls before 5.36, a number formatted as string would be sent as string.
-sub formatted ($self) {
+sub formatted($self) {
   my $template = $self->template // '';
   return $template if !_is_bounded($template);
   my @parameters = $self->parameters->@*;
   return try_catch(
     sub {
-      no warnings;    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+      no warnings; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
       sprintf $template, @parameters;
     },
-    sub ($) {$template}
+    sub ($) { $template },
   );
 }
 
@@ -51,10 +51,10 @@ use constant _DIRECTIVE => qr{
   %(?: % | (?:\d+\$)? [-+\ 0\#]* (\*(?:\d+\$)?)? (v?) ([*\d]*) (?:\.([*\d]*))? )
 }xa;
 
-sub _is_bounded ($template) {
+sub _is_bounded($template) {
   while ($template =~ /@{[_DIRECTIVE]}/g) {
     my ($join, $vector, $width, $precision) = ($1, $2, $3, $4);
-    next if !defined $vector;    # %%
+    next if !defined $vector; # %%
     my @sizes = grep { defined && length } $width, $precision;
     return !!0 if defined $join || ($vector && @sizes);
     return !!0 if any { index($_, '*') >= 0 || $_ > _MAX_FIELD } @sizes;
@@ -62,10 +62,10 @@ sub _is_bounded ($template) {
   return !!1;
 }
 
-sub to_payload ($self) {
+sub to_payload($self) {
   return {
-    message   => $self->template,
-    params    => [$self->parameters->@*],
+    message => $self->template,
+    params => [$self->parameters->@*],
     formatted => $self->formatted,
   };
 }

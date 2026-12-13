@@ -1,10 +1,10 @@
 package Sentry::Internal::Runtime;
 use Sentry::Internal::Base;
 
-use Carp                      qw(croak);
-use Config                    qw(%Config);
-use Exporter                  qw(import);
-use POSIX                     ();
+use Carp qw(croak);
+use Config qw(%Config);
+use Exporter qw(import);
+use POSIX ();
 use Sentry::Internal::Process ();
 
 # What the SDK knows about the process it runs in, told by the integrations
@@ -14,10 +14,10 @@ use Sentry::Internal::Process ();
 our @EXPORT_OK = qw(FASTCGI MOD_PERL MOJO PSGI);
 
 use constant {
-  FASTCGI  => 'fastcgi',
+  FASTCGI => 'fastcgi',
   MOD_PERL => 'mod_perl',
-  MOJO     => 'mojo',       # a server built on Mojo::IOLoop
-  PSGI     => 'psgi',
+  MOJO => 'mojo', # a server built on Mojo::IOLoop
+  PSGI => 'psgi',
 };
 
 my %Servers = map { ($_ => 1) } FASTCGI, MOD_PERL, MOJO, PSGI;
@@ -37,11 +37,11 @@ my $Started_as_cgi = __PACKAGE__->has_cgi_environment;
 
 # Called by the integrations once the process serves a request of $server,
 # one of the constants
-sub serves_requests ($class, $server) {
+sub serves_requests($class, $server) {
   croak "Unknown server $server" if !$Servers{$server};
   Sentry::Internal::Process->detect_fork;
   $Server = $server;
-  $Web    = 1;
+  $Web = 1;
   return;
 }
 
@@ -49,18 +49,18 @@ sub serves_requests ($class, $server) {
 # that the process runs a server, whose workers it may fork (e.g. a
 # preforking server's manager). Unlike the server, forked children inherit
 # it: the release health of such programs is that of their requests.
-sub runs_web_application ($class) {
+sub runs_web_application($class) {
   $Web = 1;
   return;
 }
 
-sub is_web_application ($class) {
+sub is_web_application($class) {
   return !!$Web;
 }
 
 # The server whose requests this process serves, undef for short processes
 # (CGI, scripts) and those not told yet
-sub server ($class) {
+sub server($class) {
   Sentry::Internal::Process->detect_fork;
   return $Server;
 }
@@ -73,7 +73,7 @@ Sentry::Internal::Process->register_reset(
   tests => sub {
     undef $_ for $Server, $Web;
     %Ignored_after_server = ();
-  }
+  },
 );
 
 # The values of %SIG when the SDK was loaded, before any server ran: a
@@ -82,7 +82,7 @@ Sentry::Internal::Process->register_reset(
 # process leaves the server's code, before any END block.
 my %Outside_server = map { ($_ => \$SIG{$_}) } grep { !/\A__/ } keys %SIG;
 my %Signal_number;
-@Signal_number{ split ' ', $Config{sig_name} } = split ' ', $Config{sig_num};
+@Signal_number{split ' ', $Config{sig_name}} = split ' ', $Config{sig_num};
 
 # Called by the integrations of servers while the server runs, with the
 # signals it handles that must not end the process while it exits: those
@@ -93,10 +93,10 @@ my %Signal_number;
 # process before it sent what is pending. Once per signal: forked children
 # (the workers) inherit the value perl puts back, as do programs the
 # process starts once it left the server.
-sub ignores_after_server ($class, @signals) {
+sub ignores_after_server($class, @signals) {
   for my $signal (@signals) {
     croak "Unknown signal $signal" if !exists $SIG{$signal};
-    next                           if $Ignored_after_server{$signal};
+    next if $Ignored_after_server{$signal};
     my $outside = $Outside_server{$signal};
     next if !$outside || $outside == \$SIG{$signal};
     _ignore_outside_server($signal, $outside) or next;
@@ -110,41 +110,47 @@ sub ignores_after_server ($class, @signals) {
 # resets those to the default before END blocks run. A signal arriving in
 # between is lost: setting IGNORE discards it, also while it is blocked;
 # blocked, it cannot arrive before. False if the signal cannot be blocked.
-sub _ignore_outside_server ($signal, $outside) {
-  my $before  = POSIX::SigSet->new;
-  my $blocked = POSIX::sigprocmask(POSIX::SIG_BLOCK(),
-    POSIX::SigSet->new($Signal_number{$signal}), $before);
+sub _ignore_outside_server($signal, $outside) {
+  my $before = POSIX::SigSet->new;
+  my $blocked = POSIX::sigprocmask(
+    POSIX::SIG_BLOCK(),
+    POSIX::SigSet->new($Signal_number{$signal}),
+    $before,
+  );
   return !!0 if !$blocked;
   my $handler = $SIG{$signal};
   $$outside = 'IGNORE';
-  $SIG{$signal} = $handler;    ## no critic (Variables::RequireLocalizedPunctuationVars)
+  $SIG{$signal} = $handler; ## no critic (Variables::RequireLocalizedPunctuationVars)
   POSIX::sigprocmask(POSIX::SIG_SETMASK(), $before);
   return !!1;
 }
 
-sub signals_ignored_after_server ($class) {
+sub signals_ignored_after_server($class) {
   my @signals = sort keys %Ignored_after_server;
   return @signals;
 }
 
-sub has_cgi_environment ($class) {
-  return
-       ($ENV{GATEWAY_INTERFACE} // '') =~ m{\ACGI/1\.\d+\z}
-    && defined $ENV{REQUEST_METHOD}
-    && !$ENV{MOD_PERL};
+sub has_cgi_environment($class) {
+  return (
+    ($ENV{GATEWAY_INTERFACE} // '') =~ m{\ACGI/1\.\d+\z} &&
+    defined $ENV{REQUEST_METHOD} &&
+    !$ENV{MOD_PERL}
+  );
 }
 
-sub started_as_cgi ($class) {
+sub started_as_cgi($class) {
   return $Started_as_cgi;
 }
 
-sub is_mod_perl2 ($class) {
-  return ($ENV{MOD_PERL_API_VERSION} // 0) == 2
-    || ($ENV{MOD_PERL} // '') =~ m{\Amod_perl/2\b};
+sub is_mod_perl2($class) {
+  return (
+    ($ENV{MOD_PERL_API_VERSION} // 0) == 2 ||
+    ($ENV{MOD_PERL} // '') =~ m{\Amod_perl/2\b}
+  );
 }
 
 # undef if it was unknown (e.g. removed)
-sub load_directory ($class) {
+sub load_directory($class) {
   return $Load_directory;
 }
 

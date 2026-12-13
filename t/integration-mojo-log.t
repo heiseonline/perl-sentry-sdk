@@ -6,7 +6,7 @@ use Local::NeedsMojolicious;
 use Local::Recorded qw(breadcrumbs);
 
 use Fixture::MojoLog ();
-use Local::Capture   qw(capture);
+use Local::Capture qw(capture);
 use Mojo::Exception;
 use Mojo::Log;
 use Mojolicious;
@@ -20,11 +20,14 @@ use Sentry::Transport::Memory;
 use Test::Mojo;
 use Sentry::Internal::Process ();
 
-use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
+use constant EPOCH => 1_767_225_600; # 2026-01-01T00:00:00Z
 
 # Callbacks as messages since Mojolicious 8.17, trace since 9.0
-my $HAS_CALLBACKS = eval { Mojolicious->VERSION('8.17'); 1 };
-my $HAS_TRACE     = Mojo::Log->can('trace');
+my $HAS_CALLBACKS = eval {
+  Mojolicious->VERSION('8.17');
+  1;
+};
+my $HAS_TRACE = Mojo::Log->can('trace');
 
 my $transport;
 my $output = '';
@@ -33,57 +36,60 @@ package My::MojoLog {
   use parent -norequire, 'Sentry::Integration::MojoLog';
 }
 
-sub init (%options) {
+sub init(%options) {
   my $sdk_options = delete $options{sdk} // {};
   $transport = Sentry::Transport::Memory->new;
   Sentry::SDK->init({
     $sdk_options->%*,
-    transport    => $transport,
-    integrations =>
-      [Sentry::Integration::MojoLog->new(event_level => 'error', %options)],
+    transport => $transport,
+    integrations => [
+      Sentry::Integration::MojoLog->new(event_level => 'error', %options),
+    ],
   });
   return;
 }
 
-sub new_log (%attributes) {
+sub new_log(%attributes) {
   open my $handle, '>', \$output or die $!;
   return Mojo::Log->new(
     handle => $handle,
-    format => sub {"@_[1..$#_]\n"},
-    %attributes
+    format => sub { "@_[1..$#_]\n" },
+    %attributes,
   );
 }
 
 # What the events say about the log messages
-sub events () {
+sub events() {
   return [map { summary(decode_json(encode_json($_))) } $transport->events->@*];
 }
 
-sub summary ($event) {
+sub summary($event) {
   my %summary = map { ($_ => $event->{$_}) }
-    grep { exists $event->{$_} } qw(level logger logentry);
-  $summary{exception}
-    = [map { +{ $_->%{qw(type value)}, mechanism => $_->{mechanism} } }
-      $event->{exception}{values}->@*]
-    if $event->{exception};
+    grep { exists $event->{$_} }
+    qw(level logger logentry);
+  $summary{exception} = [
+    map {
+      +{ $_->%{qw(type value)}, mechanism => $_->{mechanism} }
+    } $event->{exception}{values}->@*,
+  ] if $event->{exception};
   return \%summary;
 }
 
-sub crumb ($level, $message, $category = 'main') {
+sub crumb($level, $message, $category = 'main') {
   return {
     timestamp => EPOCH,
-    type      => 'log',
-    level     => $level,
-    category  => $category,
-    message   => $message
+    type => 'log',
+    level => $level,
+    category => $category,
+    message => $message,
   };
 }
 
-sub message_event ($level, $message, $logger = 'main') {
+sub message_event($level, $message, $logger = 'main') {
   return {
-    level    => $level,
-    logger   => $logger,
-    logentry => { message => $message }
+    level => $level,
+    logger => $logger,
+    logentry => { message => $message },
   };
 }
 
@@ -91,7 +97,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
   my $clock;
 
   before each => sub {
-    $clock  = Sentry::Test::Clock->freeze(EPOCH);
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
     $output = '';
     Sentry::Internal::Process->reset_for_tests;
     init();
@@ -112,11 +118,11 @@ describe 'Sentry::Integration::MojoLog' => sub {
       [
         [message_event(error => 'failed'), message_event(fatal => 'gone')],
         [
-          crumb(info    => 'started twice'),
+          crumb(info => 'started twice'),
           crumb(warning => 'slow'),
-          crumb(error   => 'failed'),
-          crumb(fatal   => 'gone'),
-        ]
+          crumb(error => 'failed'),
+          crumb(fatal => 'gone'),
+        ],
       ];
   };
 
@@ -161,22 +167,26 @@ describe 'Sentry::Integration::MojoLog' => sub {
     $log->debug('details');
     $log->trace('more') if $HAS_TRACE;
 
-    is_deeply breadcrumbs(),
-      [crumb(debug => 'details'), $HAS_TRACE ? crumb(debug => 'more') : ()];
+    is_deeply breadcrumbs(), [
+      crumb(debug => 'details'),
+      $HAS_TRACE ? crumb(debug => 'more') : (),
+    ];
   };
 
   it 'names the package logging as logger' => sub {
     my $log = new_log;
 
     package My::App::Orders {
-      sub fail ($log) { $log->error('no stock') }
+      sub fail($log) {
+        $log->error('no stock');
+      }
     }
     My::App::Orders::fail($log);
 
     is_deeply [events(), breadcrumbs()],
       [
         [message_event(error => 'no stock', 'My::App::Orders')],
-        [crumb(error => 'no stock', 'My::App::Orders')]
+        [crumb(error => 'no stock', 'My::App::Orders')],
       ];
   };
 
@@ -192,7 +202,9 @@ describe 'Sentry::Integration::MojoLog' => sub {
       my $log = new_log;
 
       package My::Noisy::Part {
-        sub fail ($log) { $log->error('noise') }
+        sub fail($log) {
+          $log->error('noise');
+        }
       }
       My::Noisy::Part::fail($log);
       $log->error('kept');
@@ -206,29 +218,35 @@ describe 'Sentry::Integration::MojoLog' => sub {
   it 'warns about thresholds that are no severity' => sub {
     my (undef, $stderr) = capture {
       Sentry::Integration::MojoLog->new(
-        level       => 'warn',
-        event_level => 'error'
+        level => 'warn',
+        event_level => 'error',
       );
     };
 
     is $stderr,
-      qq{[Sentry] WARNING: Sentry::Integration::MojoLog: level "warn" is no }
-      . qq{severity (debug info warning error fatal), recording none\n};
+      qq{[Sentry] WARNING: Sentry::Integration::MojoLog: level "warn" is no } .
+        qq{severity (debug info warning error fatal), recording none\n};
   };
 
   it 'calls a callback once, only if the message is logged' => sub {
     return pass 'no callbacks before Mojolicious 8.17' if !$HAS_CALLBACKS;
     my $calls = 0;
-    my $log   = new_log(level => 'info');
-    $log->debug(sub { $calls++; 'details' });
-    $log->error(sub { $calls++; ('lazy', 'failure') });
+    my $log = new_log(level => 'info');
+    $log->debug(sub {
+      $calls++;
+      'details';
+    });
+    $log->error(sub {
+      $calls++;
+      ('lazy', 'failure');
+    });
 
     is_deeply [$calls, $output, events(), breadcrumbs()],
       [
         1,
         "error lazy failure\n",
         [message_event(error => 'lazy failure')],
-        [crumb(error => 'lazy failure')]
+        [crumb(error => 'lazy failure')],
       ];
   };
 
@@ -238,15 +256,18 @@ describe 'Sentry::Integration::MojoLog' => sub {
     my $boom = "boom at $INC{'Fixture/MojoLog.pm'} line 8.";
     $log->error("Request failed: $@");
 
-    is_deeply events(),
-      [{
+    is_deeply events(), [
+      {
         message_event(error => "Request failed: $boom")->%*,
-        exception => [{
-          type      => 'Error',
-          value     => 'boom',
-          mechanism => { type => 'auto.log.mojo_log', handled => true }
-        }],
-      }];
+        exception => [
+          {
+            type => 'Error',
+            value => 'boom',
+            mechanism => { type => 'auto.log.mojo_log', handled => true },
+          },
+        ],
+      },
+    ];
   };
 
   # Only perl's messages naming a place are distinct enough
@@ -273,8 +294,12 @@ describe 'Sentry::Integration::MojoLog' => sub {
 
   it 'records nothing it logs while recording' => sub {
     my $log = new_log;
-    init(sdk =>
-        { before_send => sub ($event, $) { $log->error('in hook'); $event } });
+    init(sdk => {
+      before_send => sub ($event, $) {
+        $log->error('in hook');
+        $event;
+      },
+    });
     $log->error('failed');
 
     is_deeply [events(), breadcrumbs()],
@@ -294,9 +319,9 @@ describe 'Sentry::Integration::MojoLog' => sub {
       [
         [],
         [
-          [warn  => 'slow request', 'main', 'auto.log.mojo_log'],
-          [error => 'failed',       'main', 'auto.log.mojo_log'],
-        ]
+          [warn => 'slow request', 'main', 'auto.log.mojo_log'],
+          [error => 'failed', 'main', 'auto.log.mojo_log'],
+        ],
       ];
   };
 
@@ -310,17 +335,17 @@ describe 'Sentry::Integration::MojoLog' => sub {
 
   # Of a subclass, e.g. of an application, the base integration's name
   it 'sends Sentry logs of a subclass named like its base' => sub {
-    my sub wants_logs ($enable_logs) {
+    my sub wants_logs($enable_logs) {
       my $integration = My::MojoLog->new(
-        level       => undef,
+        level => undef,
         event_level => undef,
-        logs_level  => 'info'
+        logs_level => 'info',
       );
       Sentry::SDK->init({
-        transport            => Sentry::Transport::Memory->new,
+        transport => Sentry::Transport::Memory->new,
         default_integrations => 0,
-        integrations         => [$integration],
-        enable_logs          => $enable_logs,
+        integrations => [$integration],
+        enable_logs => $enable_logs,
       });
       return $integration->wants('info');
     }
@@ -335,42 +360,48 @@ describe 'Sentry::Integration::MojoLog' => sub {
     $log->error('failed with Bearer abc123');
     my $event = decode_json(encode_json($transport->events->[0]));
 
-    is_deeply [summary($event), $event->{breadcrumbs},
-      integration_logs($transport),
-      ],
+    is_deeply
+      [summary($event), $event->{breadcrumbs}, integration_logs($transport)],
       [
         message_event(error => 'failed with Bearer [Filtered]'),
         {
-          values =>
-          [crumb(info => 'fetching https://example.com/?token=[Filtered]')]
+          values => [
+            crumb(info => 'fetching https://example.com/?token=[Filtered]'),
+          ],
         },
         [
           [
             info => 'fetching https://example.com/?token=[Filtered]',
-            'main', 'auto.log.mojo_log'
+            'main',
+            'auto.log.mojo_log',
           ],
           [
             error => 'failed with Bearer [Filtered]',
-            'main', 'auto.log.mojo_log'
+            'main',
+            'auto.log.mojo_log',
           ],
-        ]
+        ],
       ];
   };
 
   # What it collects is scrubbed when collected, whatever the event scrubber
   it 'scrubs credentials in Sentry logs without event scrubber' => sub {
     init(
-      sdk        => { enable_logs => ['MojoLog'], event_scrubber => 0 },
-      logs_level => 'info'
+      sdk => { enable_logs => ['MojoLog'], event_scrubber => 0 },
+      logs_level => 'info',
     );
-    new_log(level => 'debug')
-      ->info('fetching', 'https://jane:pw@example.com/?token=t');
+    new_log(level => 'debug')->info(
+      'fetching',
+      'https://jane:pw@example.com/?token=t',
+    );
 
-    is_deeply integration_logs($transport),
-      [[
+    is_deeply integration_logs($transport), [
+      [
         info => 'fetching https://example.com/?token=[Filtered]',
-        'main', 'auto.log.mojo_log'
-      ]];
+        'main',
+        'auto.log.mojo_log',
+      ],
+    ];
   };
 
   it 'records nothing if not enabled' => sub {
@@ -391,48 +422,51 @@ describe 'Sentry::Integration::MojoLog in a Mojolicious application' => sub {
   my $app = sub {
     my $app = Mojolicious->new;
     $app->log(new_log);
-    $app->plugin(
-      SentrySDK => {
-        transport    => $transport,
-        integrations =>
-          [Sentry::Integration::MojoLog->new(event_level => 'error')],
-      }
-    );
+    $app->plugin(SentrySDK => {
+      transport => $transport,
+      integrations => [
+        Sentry::Integration::MojoLog->new(event_level => 'error'),
+      ],
+    });
     my $r = $app->routes;
     $r->get('/string' => sub { die "string failed\n" });
     $r->get('/object' => sub { Mojo::Exception->throw("object failed\n") });
-    $r->get(
-      '/reply' => sub ($c) { $c->reply->exception("replied failure\n") });
-    $r->get(
-      '/logs' => sub ($c) {
-        $c->app->log->error('logged');
-        $c->render(text => 'ok');
-      }
-    );
+    $r->get('/reply' => sub ($c) { $c->reply->exception("replied failure\n") });
+    $r->get('/logs' => sub ($c) {
+      $c->app->log->error('logged');
+      $c->render(text => 'ok');
+    });
     return Test::Mojo->new($app);
   };
 
   for my $case (
-    # Mojolicious wraps exceptions of actions in a Mojo::Exception, and
-    # logs the string given to reply->exception in a new one
-    ['string', 'Error',           'string failed'],
-    ['reply',  'Error',           'replied failure'],
-    ['object', 'Mojo::Exception', 'object failed'],
-  ) {
+  # Mojolicious wraps exceptions of actions in a Mojo::Exception, and
+  # logs the string given to reply->exception in a new one
+  ['string', 'Error', 'string failed'], ['reply', 'Error', 'replied failure'], [
+    'object',
+    'Mojo::Exception',
+    'object failed',
+  ]) {
     my ($path, $type, $value) = $case->@*;
 
     it "does not report exceptions of the $path route again" => sub {
       $app->()->get_ok("/$path")->status_is(500);
 
-      is_deeply events(),
-        [{
-          level     => 'error',
-          exception => [{
-            type      => $type,
-            value     => $value,
-            mechanism => { type => 'auto.http.mojolicious', handled => false }
-          }],
-        }];
+      is_deeply events(), [
+        {
+          level => 'error',
+          exception => [
+            {
+              type => $type,
+              value => $value,
+              mechanism => {
+                type => 'auto.http.mojolicious',
+                handled => false,
+              },
+            },
+          ],
+        },
+      ];
     };
   }
 

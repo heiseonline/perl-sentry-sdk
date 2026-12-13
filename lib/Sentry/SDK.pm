@@ -3,20 +3,20 @@ use Sentry::Internal::Base;
 
 use Carp ();
 
-use version 0.77                           ();
-use Sentry::Internal::AtExit               ();
-use Sentry::Internal::CheckIn::Capture     ();
-use Sentry::Internal::Initializer          ();
-use Sentry::Internal::Logger               ();
-use Sentry::Internal::ScopeApi             ();
+use version 0.77 ();
+use Sentry::Internal::AtExit ();
+use Sentry::Internal::CheckIn::Capture ();
+use Sentry::Internal::Initializer ();
+use Sentry::Internal::Logger ();
+use Sentry::Internal::ScopeApi ();
 use Sentry::Internal::Tracing::Propagation ();
-use Sentry::Internal::Client::Cores        ();
-use Sentry::Instrumentation                ();
-use Sentry::Instrumentation::Web::Request  ();
-use Sentry::LogEntry                       ();
-use Sentry::Logs                           ();
-use Sentry::Metrics                        ();
-use Sentry::Scope                          ();
+use Sentry::Internal::Client::Cores ();
+use Sentry::Instrumentation ();
+use Sentry::Instrumentation::Web::Request ();
+use Sentry::LogEntry ();
+use Sentry::Logs ();
+use Sentry::Metrics ();
+use Sentry::Scope ();
 
 # Bumped by the release together with Sentry::SDK::Version, which holds it
 # for code that must not load the SDK
@@ -31,7 +31,7 @@ our $VERSION = version->declare('2.1.4');
 # Applications mock these class methods in their tests; code of the SDK
 # therefore uses Sentry::Scope, never Sentry::SDK.
 
-sub init ($package, $given_options = {}) {
+sub init($package, $given_options = {}) {
   my @application = ($!, $?, $@);
   local ($!, $?, $@, $.) = (@application, $.);
   $given_options //= {};
@@ -41,162 +41,169 @@ sub init ($package, $given_options = {}) {
   return;
 }
 
-sub get_client ($package) {
+sub get_client($package) {
   return Sentry::Scope->get_client;
 }
 
-sub get_global_scope ($package) {
+sub get_global_scope($package) {
   return Sentry::Scope->get_global_scope;
 }
 
-sub get_isolation_scope ($package) {
+sub get_isolation_scope($package) {
   return Sentry::Scope->get_isolation_scope;
 }
 
-sub get_current_scope ($package) {
+sub get_current_scope($package) {
   return Sentry::Scope->get_current_scope;
 }
 
-sub with_scope ($package, $cb) {
+sub with_scope($package, $cb) {
   return Sentry::Scope->with_scope($cb);
 }
 
-sub with_isolation_scope ($package, $cb) {
+sub with_isolation_scope($package, $cb) {
   return Sentry::Scope->with_isolation_scope($cb);
 }
 
-sub _capture_context ($capture_context) {
+sub _capture_context($capture_context) {
   return { capture_context => ref $capture_context ? $capture_context : undef };
 }
 
 # Each argument is told by its type: a list after the message is the
 # parameters of a template (as for Sentry::SDK->logger), text the level, a
 # hash the capture context
-sub capture_message ($package, $message, @arguments) {
+sub capture_message($package, $message, @arguments) {
   my @application = ($!, $?, $@);
   local ($!, $?, $@, $.) = (@application, $.);
-  my $parameters = ref $arguments[0] eq 'ARRAY'     ? shift @arguments : undef;
-  my $level      = @arguments && !ref $arguments[0] ? shift @arguments : undef;
+  my $parameters = ref $arguments[0] eq 'ARRAY' ? shift @arguments : undef;
+  my $level = @arguments && !ref $arguments[0] ? shift @arguments : undef;
   my ($capture_context, @ignored) = @arguments;
-  Sentry::Internal::Logger::logger()
-    ->warn('capture_message: ignoring arguments after the capture context')
-    if @ignored;
+  Sentry::Internal::Logger::logger()->warn(
+    'capture_message: ignoring arguments after the capture context',
+  ) if @ignored;
 
   return Sentry::Scope->get_current_scope->capture_message(
     $parameters && $parameters->@*
-    ? Sentry::LogEntry->new(template => $message, parameters => $parameters)
-    : $message,
-    $level, _capture_context($capture_context)
+      ? Sentry::LogEntry->new(template => $message, parameters => $parameters)
+      : $message,
+    $level,
+    _capture_context($capture_context),
   );
 }
 
-sub capture_event ($package, $event, $capture_context = undef) {
+sub capture_event($package, $event, $capture_context = undef) {
   my @application = ($!, $?, $@);
   local ($!, $?, $@, $.) = (@application, $.);
-  return Sentry::Scope->get_current_scope->capture_event($event,
-    _capture_context($capture_context));
+  return Sentry::Scope->get_current_scope->capture_event(
+    $event,
+    _capture_context($capture_context),
+  );
 }
 
-sub capture_exception ($package, $exception, $capture_context = undef) {
+sub capture_exception($package, $exception, $capture_context = undef) {
   my @application = ($!, $?, $@);
   local ($!, $?, $@, $.) = (@application, $.);
-  return Sentry::Scope->get_current_scope->capture_exception($exception,
-    _capture_context($capture_context));
+  return Sentry::Scope->get_current_scope->capture_exception(
+    $exception,
+    _capture_context($capture_context),
+  );
 }
 
 # Not the last event: feedback refers to one
-sub capture_feedback ($package, $feedback, $hint = undef) {
+sub capture_feedback($package, $feedback, $hint = undef) {
   my @application = ($!, $?, $@);
   local ($!, $?, $@, $.) = (@application, $.);
   return Sentry::Scope->get_current_scope->capture_feedback($feedback, $hint);
 }
 
 # The SDK's own diagnostics are Sentry::Internal::Logger::logger
-sub logger ($package) {
+sub logger($package) {
   state $logger = Sentry::Logs->new;
   return $logger;
 }
 
-sub metrics ($package) {
+sub metrics($package) {
   state $metrics = Sentry::Metrics->new;
   return $metrics;
 }
 
-sub last_event_id ($package) {
+sub last_event_id($package) {
   return Sentry::Scope->get_isolation_scope->last_event_id;
 }
 
-sub configure_scope ($package, $cb) {
+sub configure_scope($package, $cb) {
   Sentry::Internal::ScopeApi->configure($cb);
   return;
 }
 
-sub add_breadcrumb ($package, $crumb, $hint = undef) {
+sub add_breadcrumb($package, $crumb, $hint = undef) {
   my @application = ($!, $?, $@);
   local ($!, $?, $@, $.) = (@application, $.);
   Sentry::Scope->get_isolation_scope->add_breadcrumb($crumb, $hint);
   return;
 }
 
-sub add_feature_flag ($package, $flag, $result) {
+sub add_feature_flag($package, $flag, $result) {
   Sentry::Internal::ScopeApi->add_feature_flag($flag, $result);
   return;
 }
 
 # What applications set belongs to the whole request (or job): the
 # isolation scope
-sub _configure_isolation_scope ($method, @args) {
+sub _configure_isolation_scope($method, @args) {
   Sentry::Scope->get_isolation_scope->$method(@args);
   return;
 }
 
-sub set_tag ($package, $key, $value) {
+sub set_tag($package, $key, $value) {
   _configure_isolation_scope(set_tag => $key, $value);
 }
 
-sub set_tags ($package, $tags) {
+sub set_tags($package, $tags) {
   _configure_isolation_scope(set_tags => $tags);
 }
 
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#public-api
-sub set_attributes ($package, $attributes) {
+sub set_attributes($package, $attributes) {
   _configure_isolation_scope(set_attributes => $attributes);
 }
 
-sub set_extra ($package, $name, $value) {
+sub set_extra($package, $name, $value) {
   _configure_isolation_scope(set_extra => $name, $value);
 }
 
-sub set_extras ($package, $extras) {
+sub set_extras($package, $extras) {
   _configure_isolation_scope(set_extras => $extras);
 }
 
-sub set_context ($package, $name, $context) {
+sub set_context($package, $name, $context) {
   _configure_isolation_scope(set_context => $name, $context);
 }
 
-sub set_user ($package, $user) {
+sub set_user($package, $user) {
   _configure_isolation_scope(set_user => $user);
 }
 
-sub set_level ($package, $level) {
+sub set_level($package, $level) {
   _configure_isolation_scope(set_level => $level);
 }
 
-sub set_transaction_name ($package, $name, $source = undef) {
+sub set_transaction_name($package, $name, $source = undef) {
   _configure_isolation_scope(set_transaction_name => $name, $source);
 }
 
-sub http_transaction_name ($package, $method, $target) {
-  return Sentry::Instrumentation::Web::Request::http_transaction_name($method,
-    $target);
+sub http_transaction_name($package, $method, $target) {
+  return Sentry::Instrumentation::Web::Request::http_transaction_name(
+    $method,
+    $target,
+  );
 }
 
-sub get_current_span ($package) {
+sub get_current_span($package) {
   return Sentry::Scope->get_active_span;
 }
 
-sub ignore_current_request ($package) {
+sub ignore_current_request($package) {
   Sentry::Internal::ScopeApi->ignore_current_request;
   return;
 }
@@ -204,7 +211,7 @@ sub ignore_current_request ($package) {
 # https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans: name,
 # attributes, parent_span (undef for a root span), active, links. With
 # $code, the span ends when it returns, with status error if it dies.
-sub start_span ($package, $options, $code = undef) {
+sub start_span($package, $options, $code = undef) {
   Carp::croak('start_span takes a code reference as block')
     if defined $code && ref $code ne 'CODE';
   my $span = do {
@@ -215,58 +222,64 @@ sub start_span ($package, $options, $code = undef) {
   return $code ? Sentry::Instrumentation::run_in_span($span, $code) : $span;
 }
 
-sub continue_trace ($package, $headers, $cb) {
+sub continue_trace($package, $headers, $cb) {
   return Sentry::Internal::Tracing::Propagation->continue_trace($headers, $cb);
 }
 
-sub new_trace ($package, $cb) {
+sub new_trace($package, $cb) {
   return Sentry::Internal::Tracing::Propagation->new_trace($cb);
 }
 
-sub get_traceparent ($package) {
+sub get_traceparent($package) {
   return Sentry::Internal::Tracing::Propagation->traceparent;
 }
 
-sub get_baggage ($package) {
+sub get_baggage($package) {
   return Sentry::Internal::Tracing::Propagation->baggage;
 }
 
-sub capture_check_in ($package, $check_in, $monitor_config = undef) {
+sub capture_check_in($package, $check_in, $monitor_config = undef) {
   my @application = ($!, $?, $@);
   local ($!, $?, $@, $.) = (@application, $.);
-  return Sentry::Internal::CheckIn::Capture->capture($check_in,
-    $monitor_config);
+  return Sentry::Internal::CheckIn::Capture->capture(
+    $check_in,
+    $monitor_config,
+  );
 }
 
-sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
+sub monitor($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
-  return Sentry::Internal::CheckIn::Capture->monitor($monitor_slug, $cb,
-    $monitor_config);
+  return Sentry::Internal::CheckIn::Capture->monitor(
+    $monitor_slug,
+    $cb,
+    $monitor_config,
+  );
 }
 
 # The session of the program, see "RELEASE HEALTH"
-sub start_session ($package) {
+sub start_session($package) {
   my @application = ($!, $?, $@);
   local ($!, $?, $@, $.) = (@application, $.);
   Sentry::Internal::Client::Cores->current->start_application_session(
-    Sentry::Scope->get_isolation_scope);
+    Sentry::Scope->get_isolation_scope,
+  );
   return;
 }
 
-sub end_session ($package) {
+sub end_session($package) {
   my @application = ($!, $?, $@);
   local ($!, $?, $@, $.) = (@application, $.);
   Sentry::Internal::Client::Cores->current->end_application_session;
   return;
 }
 
-sub flush ($package, $timeout = undef) {
+sub flush($package, $timeout = undef) {
   my @application = ($!, $?, $@);
   local ($!, $?, $@, $.) = (@application, $.);
   return Sentry::Scope->get_client->flush($timeout);
 }
 
-sub close ($package, $timeout = undef) {
+sub close($package, $timeout = undef) {
   my @application = ($!, $?, $@);
   local ($!, $?, $@, $.) = (@application, $.);
   return Sentry::Scope->get_client->close($timeout);

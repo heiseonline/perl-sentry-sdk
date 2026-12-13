@@ -1,23 +1,26 @@
 package Sentry::Internal::DataScrubber::Body;
 use Sentry::Internal::Base;
 
-use Exporter   qw(import);
+use Exporter qw(import);
 use Hash::Util qw(lock_hashref_recurse);
 
 our @EXPORT_OK = qw(fits least_json_length max_body_size);
 
-use constant _MAX_BODY_SIZE =>
-  lock_hashref_recurse({ none => 0, small => 1_000, medium => 10_000 });
+use constant _MAX_BODY_SIZE => lock_hashref_recurse({
+  none => 0,
+  small => 1_000,
+  medium => 10_000,
+});
 
 # A lower bound of the length of the unscrubbed data's JSON, counted only
 # until it passes $max (undef: unlimited, nothing counted). Each value
 # counts one at least, so that a cycle passes $max too.
-sub least_json_length ($data, $max) {
+sub least_json_length($data, $max) {
   return 0 if !defined $max;
   my ($length, @todo) = (0, $data);
   while (@todo && $length <= $max) {
     my $value = pop @todo;
-    my $type  = ref $value;
+    my $type = ref $value;
     if ($type eq 'HASH') {
       $length += 1 + length for keys $value->%*;
       push @todo, values $value->%*;
@@ -30,13 +33,13 @@ sub least_json_length ($data, $max) {
 }
 
 # Whether a body of $length bytes may be sent under max_request_body_size
-sub fits ($setting, $length) {
+sub fits($setting, $length) {
   my $max = max_body_size($setting);
   return !defined $max || $length <= $max;
 }
 
 # In bytes, undef if unlimited
-sub max_body_size ($size) {
+sub max_body_size($size) {
   return undef if $size eq 'always';
   return exists _MAX_BODY_SIZE->{$size} ? _MAX_BODY_SIZE->{$size} : 0;
 }

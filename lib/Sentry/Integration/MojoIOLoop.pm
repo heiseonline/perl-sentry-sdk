@@ -1,29 +1,31 @@
 package Sentry::Integration::MojoIOLoop;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation      qw(guarded);
+use Sentry::Instrumentation qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
-use List::Util                             qw(any);
-use Scalar::Util                           qw(blessed refaddr);
-use Sentry::Internal::AtExit               ();
-use Sentry::Integration::DieHandler        ();
-use Sentry::Internal::Exception            ();
-use Sentry::Internal::Guard                ();
-use Sentry::Internal::Unhandled            ();
+use List::Util qw(any);
+use Scalar::Util qw(blessed refaddr);
+use Sentry::Internal::AtExit ();
+use Sentry::Integration::DieHandler ();
+use Sentry::Internal::Exception ();
+use Sentry::Internal::Guard ();
+use Sentry::Internal::Unhandled ();
 use Sentry::Internal::Stacktrace::Registry ();
-use Sentry::Internal::Transport::Protocol  ();
-use Sentry::Instrumentation::Local         qw(local_value);
-use Sentry::Instrumentation::Patcher       ();
-use Sentry::Internal::CallContext          ();
-use Sentry::Internal::Logger               ();
-use Sentry::Internal::Process              ();
-use Sentry::Scope                          ();
-use Sentry::Scope::Context                 ();
+use Sentry::Internal::Transport::Protocol ();
+use Sentry::Instrumentation::Local qw(local_value);
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Internal::CallContext ();
+use Sentry::Internal::Logger ();
+use Sentry::Internal::Process ();
+use Sentry::Scope ();
+use Sentry::Scope::Context ();
 
-sub origin ($self) {'auto.function.mojo_ioloop'}
+sub origin($self) {
+  'auto.function.mojo_ioloop';
+}
 
-has async_context  => (default => 1);
+has async_context => (default => 1);
 has capture_errors => (default => 1);
 
 use constant _MECHANISM_TYPE => 'auto.function.mojo_reactor';
@@ -39,7 +41,7 @@ use constant _PROMISE_METHODS => qw(then finally AWAIT_ON_READY);
 # calls back on the response.
 use constant _LOOP_METHODS => (
   ['Mojo::IOLoop', qw(timer recurring next_tick)],
-  ['Mojo::UserAgent', 'start']
+  ['Mojo::UserAgent', 'start'],
 );
 
 # The exception of the last failed callback (or other code of ours, see
@@ -51,7 +53,9 @@ use constant _LOOP_METHODS => (
 my $Failed_callback;
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_RUNTIME,
-  __PACKAGE__, sub { undef $Failed_callback });
+  __PACKAGE__,
+  sub { undef $Failed_callback },
+);
 
 # The process forking a Mojo::IOLoop::Subprocess (see Sentry::Internal::Process->id),
 # while it does so, and whether the child's callback runs. Set with local:
@@ -66,20 +70,22 @@ our $In_child_callback = 0;
 # the parent's pending requests run in the child ("Premature connection
 # close"): whatever they capture never happened in the parent and is
 # dropped.
-sub process_event ($self, $event, $hint, $client) {
+sub process_event($self, $event, $hint, $client) {
   return $event
-    if !defined $Forking
-    || Sentry::Internal::Process->owns($Forking)
-    || $In_child_callback;
+    if !defined $Forking ||
+      Sentry::Internal::Process->owns($Forking) ||
+      $In_child_callback;
 
   Sentry::Internal::Logger::logger->log(
-    'Dropping an event of a subprocess captured before its callback started');
+    'Dropping an event of a subprocess captured before its callback started',
+  );
   return undef;
 }
 
-sub install ($self) {
-  $self->_patch_all('Mojo::Promise', { arguments => \&_with_bound_callbacks },
-    [_PROMISE_METHODS]);
+sub install($self) {
+  $self->_patch_all('Mojo::Promise', { arguments => \&_with_bound_callbacks }, [
+    _PROMISE_METHODS,
+  ]);
 
   # A promise settles through a next tick (or a timer) of its own, whose
   # callback only calls those registered with then etc., bound already
@@ -87,33 +93,33 @@ sub install ($self) {
     $_->[0],
     { arguments => \&_with_bound_loop_callbacks },
     [$_->@[1 .. $_->$#*]],
-    records => \&_is_not_from_promise
+    records => \&_is_not_from_promise,
   ) for _LOOP_METHODS;
 
   # Private, but shared by run and run_p in Mojolicious 8 and 9
-  $self->_patch_all('Mojo::IOLoop::Subprocess',
+  $self->_patch_all(
+    'Mojo::IOLoop::Subprocess',
     { before => \&_forking, arguments => \&_traced_subprocess },
-    ['_start']);
+    ['_start'],
+  );
 
   return;
 }
 
 # Promises can be awaited since Mojolicious 9: then AWAIT_ON_READY must be
 # there, otherwise it need not
-sub _patch_all ($self, $package, $phases, $methods, %options) {
-  Sentry::Instrumentation::Patcher::when_loaded(
-    $package => sub {
-      $self->patch($package, $package, $_, $phases, %options)
-        for grep { $_ ne 'AWAIT_ON_READY' || $package->can('AWAIT_GET') }
-        $methods->@*;
-    }
-  );
+sub _patch_all($self, $package, $phases, $methods, %options) {
+  Sentry::Instrumentation::Patcher::when_loaded($package => sub {
+    $self->patch($package, $package, $_, $phases, %options) for grep {
+      $_ ne 'AWAIT_ON_READY' || $package->can('AWAIT_GET')
+    } $methods->@*;
+  });
   return;
 }
 
 # Called by the wrapper of the patched method: its caller is the caller of
 # the method (see Sentry::Instrumentation::Patcher)
-sub _is_not_from_promise (@) {
+sub _is_not_from_promise(@) {
   return (caller 1)[0] ne 'Mojo::Promise';
 }
 
@@ -121,67 +127,82 @@ sub _is_not_from_promise (@) {
 # the reactor's error event
 use constant _USED_API => {
   'Mojo::IOLoop' => [
-    ['Mojo::IOLoop',  qw(singleton reactor)],
+    ['Mojo::IOLoop', qw(singleton reactor)],
     ['Mojo::Reactor', qw(on has_subscribers subscribers)],
   ],
-  'Mojo::IOLoop::Subprocess' =>
-    [['Mojo::IOLoop::Subprocess', qw(ioloop pid)]],
+  'Mojo::IOLoop::Subprocess' => [['Mojo::IOLoop::Subprocess', qw(ioloop pid)]],
 };
 
-sub compatibility ($self, $module) {
+sub compatibility($self, $module) {
   return Sentry::Integration::Base::requires_api(
-    (_USED_API->{$module} // [])->@*);
+    (_USED_API->{$module} // [])->@*,
+  );
 }
 
 # The fork happens in the call: the child never returns from it, so it keeps
 # the value
-sub _forking ($integration, $context, @) {
+sub _forking($integration, $context, @) {
   return local_value(\$Forking, Sentry::Internal::Process->id);
 }
 
-sub _traced_subprocess ($integration, $context, $forking, $subprocess, $child,
-  $parent, @rest) {
+sub _traced_subprocess(
+  $integration,
+  $context,
+  $forking,
+  $subprocess,
+  $child,
+  $parent,
+  @rest,
+) {
   return (
     $subprocess,
     _in_child(
       $child,
-      Sentry::Scope->get_isolation_scope->propagation_context->fix_ids
+      Sentry::Scope->get_isolation_scope->propagation_context->fix_ids,
     ),
     $integration->_bind_loop_callback(
       $subprocess->ioloop,
-      _subprocess_span($integration->instrumentation($context), $parent)
+      _subprocess_span($integration->instrumentation($context), $parent),
     ),
-    @rest
+    @rest,
   );
 }
 
-sub _with_bound_callbacks ($integration, $context, $state, $invocant, @args) {
+sub _with_bound_callbacks($integration, $context, $state, $invocant, @args) {
   return ($invocant, map { $integration->_bind($_) } @args);
 }
 
-sub _with_bound_loop_callbacks ($integration, $context, $state, $invocant,
-  @args) {
+sub _with_bound_loop_callbacks(
+  $integration,
+  $context,
+  $state,
+  $invocant,
+  @args,
+) {
   return ($invocant, @args) if _is_request_to_sentry(@args);
   my $loop = $invocant->isa('Mojo::IOLoop') ? $invocant : 'Mojo::IOLoop';
-  return ($invocant,
-    map { $integration->_bind_loop_callback($loop, $_) } @args);
+  return (
+    $invocant,
+    map { $integration->_bind_loop_callback($loop, $_) } @args,
+  );
 }
 
 # The SDK's own requests (see Sentry::Internal::Transport::Delivery::Mojo),
 # which carry its auth header: no scopes to carry, no errors to capture,
 # and their callbacks must also run while it sends at exit
-sub _is_request_to_sentry ($tx = undef, @) {
+sub _is_request_to_sentry($tx = undef, @) {
   return !!(
-       blessed $tx
-    && $tx->isa('Mojo::Transaction')
-    && $tx->req->headers->header(
-      Sentry::Internal::Transport::Protocol::AUTH_HEADER)
+    blessed $tx &&
+      $tx->isa('Mojo::Transaction') &&
+      $tx->req->headers->header(
+        Sentry::Internal::Transport::Protocol::AUTH_HEADER,
+      )
   );
 }
 
 # The callbacks of promises, which do not run after exit (see
 # _bind_loop_callback): neither does the next tick settling a promise
-sub _bind ($self, $cb) {
+sub _bind($self, $cb) {
   return $cb if ref $cb ne 'CODE';
   my $unless_exiting = sub {
     return if Sentry::Internal::AtExit::is_exiting();
@@ -198,7 +219,7 @@ sub _bind ($self, $cb) {
 # timeouts Mojo::UserAgent sets for the SDK's requests do not run either:
 # shutdown_timeout bounds the wait. One closure for that and the failure,
 # inside the scopes: callbacks may be registered per request and more.
-sub _bind_loop_callback ($self, $loop, $cb) {
+sub _bind_loop_callback($self, $loop, $cb) {
   return $cb if ref $cb ne 'CODE';
 
   my $capture_errors = $self->capture_errors;
@@ -206,7 +227,7 @@ sub _bind_loop_callback ($self, $loop, $cb) {
 
   # The loop ignores what its callbacks return
   my $callback = sub {
-    return           if Sentry::Internal::AtExit::is_exiting();
+    return if Sentry::Internal::AtExit::is_exiting();
     return $cb->(@_) if !$capture_errors;
     __PACKAGE__->forget_failure;
     my $guard = Sentry::Internal::Guard->new(\&_note_failure);
@@ -222,37 +243,36 @@ sub _bind_loop_callback ($self, $loop, $cb) {
 # While the reactor's eval unwinds the callback, in its scopes. Not over
 # the one code further in noted with its own scopes, e.g. a failure of an
 # exception page rendered in a timer.
-sub _note_failure ($failed, $error) {
+sub _note_failure($failed, $error) {
   __PACKAGE__->note_failure($error)
-    if defined $error
-    && !($Failed_callback && _is_same($Failed_callback->[0], $error));
+    if defined $error &&
+      !($Failed_callback && _is_same($Failed_callback->[0], $error));
   return;
 }
 
-sub _is_same ($first, $second) {
-  return
-      ref $first
-    ? ref $second  && refaddr $first == refaddr $second
+sub _is_same($first, $second) {
+  return ref $first
+    ? ref $second && refaddr $first == refaddr $second
     : !ref $second && $first eq $second;
 }
 
-sub note_failure ($class, $error) {
+sub note_failure($class, $error) {
   $Failed_callback = [
     $error,
     Sentry::Scope::Context->active,
-    Sentry::Internal::Stacktrace::Registry->frames_for($error)
+    Sentry::Internal::Stacktrace::Registry->frames_for($error),
   ];
   return;
 }
 
-sub forget_failure ($class) {
+sub forget_failure($class) {
   undef $Failed_callback;
   return;
 }
 
 # Mojo::IOLoop warns about errors of callbacks and keeps running. Checked
 # on each registration: resetting the loop drops the subscription.
-sub _watch_errors ($loop) {
+sub _watch_errors($loop) {
   my $reactor = (ref $loop ? $loop : $loop->singleton)->reactor;
 
   # subscribers() creates the list, which would make errors non-fatal
@@ -269,7 +289,7 @@ sub _watch_errors ($loop) {
   return;
 }
 
-sub _on_reactor_error ($reactor, $message) {
+sub _on_reactor_error($reactor, $message) {
   # Before anything can reset it
   my $thrown = $@;
   my $failed = $Failed_callback;
@@ -285,28 +305,29 @@ sub _on_reactor_error ($reactor, $message) {
 }
 
 # Whether the error is reported to Sentry
-sub _capture_reactor_error ($message, $thrown, $failed) {
-  my $integration
-    = Sentry::Internal::CallContext->current->integration(__PACKAGE__);
+sub _capture_reactor_error($message, $thrown, $failed) {
+  my $integration = Sentry::Internal::CallContext->current->integration(
+    __PACKAGE__,
+  );
   # The subscription outlives a disabling
   return 0
-    if !$integration
-    || !$integration->capture_errors
-    || $integration->is_disabled;
+    if !$integration ||
+      !$integration->capture_errors ||
+      $integration->is_disabled;
 
   guarded(sub {
     my ($error, $context) = _failure($message, $thrown, $failed);
 
-    Sentry::Scope::Context->run(
-      $context,
-      sub {
-        # Unless reported in these scopes, e.g. by
-        # Mojolicious::Plugin::SentrySDK before it left the application.
-        # Without the stack of the reactor, the same for every error.
-        Sentry::Internal::Unhandled->capture($error, _MECHANISM_TYPE,
-          capture_site_stack => !!0);
-      }
-    );
+    Sentry::Scope::Context->run($context, sub {
+      # Unless reported in these scopes, e.g. by
+      # Mojolicious::Plugin::SentrySDK before it left the application.
+      # Without the stack of the reactor, the same for every error.
+      Sentry::Internal::Unhandled->capture(
+        $error,
+        _MECHANISM_TYPE,
+        capture_site_stack => !!0,
+      );
+    });
   });
   return 1;
 }
@@ -318,69 +339,76 @@ sub _capture_reactor_error ($message, $thrown, $failed) {
 # code of ours comes with the scopes it ran in; Mojolicious may have
 # wrapped it (string) in the Mojo::Exception in $@. Only if neither is, the
 # text is all there is.
-sub _failure ($message, $thrown, $failed) {
+sub _failure($message, $thrown, $failed) {
   my $caught = _reports($message, $thrown) ? $thrown : undef;
   return ($caught // $failed->[0], $failed->[1])
-    if $failed
-    && _is_noted_throw($failed)
-    && (_reports($message, $failed->[0])
-      || defined $caught && _is_wrapping($caught, $failed->[0]));
-  return ($caught // $message =~ s/\A[\w\/ ]+? failed: //r,
-    Sentry::Scope::Context->active);
+    if $failed &&
+      _is_noted_throw($failed) &&
+      (_reports($message, $failed->[0]) ||
+        defined $caught && _is_wrapping($caught, $failed->[0]));
+  return (
+    $caught // $message =~ s/\A[\w\/ ]+? failed: //r,
+    Sentry::Scope::Context->active,
+  );
 }
 
 # Thrown anew since it was noted (e.g. the same message by a watcher of the
 # reactor, which runs no callback of the loop), it is another failure. The
 # throws are known only to the die handler.
-sub _is_noted_throw ($failed) {
+sub _is_noted_throw($failed) {
   my ($error, undef, $noted) = $failed->@*;
   my $frames = Sentry::Internal::Stacktrace::Registry->frames_for($error);
-  return
-      defined $frames
+  return defined $frames
     ? defined $noted && refaddr $frames == refaddr $noted
     : !defined $noted;
 }
 
-sub _is_wrapping ($caught, $error) {
-  return _is_same(Sentry::Internal::Exception->new(thrown => $caught)->reported,
-    $error);
+sub _is_wrapping($caught, $error) {
+  return _is_same(
+    Sentry::Internal::Exception->new(thrown => $caught)->reported,
+    $error,
+  );
 }
 
-sub _reports ($message, $error) {
+sub _reports($message, $error) {
   return !!0 if !defined $error;
   my $text = "$error";
-  return
-       length $text
-    && length $message >= length $text
-    && substr($message, -length $text) eq $text;
+  return (
+    length $text &&
+    length $message >= length $text &&
+    substr($message, - length $text) eq $text
+  );
 }
 
 # The child is a copy of the process. It ends with POSIX::_exit, which skips
 # END blocks and with them the flush at exit. It works for the parent, so it
 # stays in the parent's trace, also outside of requests, where a forked
 # process would start one of its own.
-sub _in_child ($child, $trace) {
+sub _in_child($child, $trace) {
   return sub (@args) {
-    local $In_child_callback = 1;    ## no critic (Variables::ProhibitLocalVars)
+    local $In_child_callback = 1; ## no critic (Variables::ProhibitLocalVars)
     return Sentry::Scope->with_isolation_scope(sub ($isolation) {
       $isolation->set_propagation_context($trace);
-      return Sentry::Internal::Guard->call(sub { $child->(@args) },
-        \&_flush, \&_flush);
+      return Sentry::Internal::Guard->call(
+        sub { $child->(@args) },
+        \&_flush,
+        \&_flush,
+      );
     });
   };
 }
 
-sub _flush (@) {
+sub _flush(@) {
   Sentry::Scope->get_client->flush;
   return;
 }
 
 # The span ends when the parent gets the results
-sub _subprocess_span ($instrumentation, $parent) {
-  my $span
-    = $instrumentation->start_span(
-      { op => 'subprocess', description => 'Mojo::IOLoop::Subprocess' })
-    or return $parent;
+sub _subprocess_span($instrumentation, $parent) {
+  my $span = $instrumentation->start_span({
+    op => 'subprocess',
+    description => 'Mojo::IOLoop::Subprocess',
+  }) or return $parent;
 
   return sub ($subprocess, $error, @results) {
     guarded(sub {

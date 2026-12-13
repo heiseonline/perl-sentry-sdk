@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Sentry::Internal::Base;
 
-use File::Find         ();
-use File::Temp         qw(tempdir);
+use File::Find ();
+use File::Temp qw(tempdir);
 use Local::PrivateSubs qw(foreign_private_calls foreign_private_data);
 use Test::More;
 
@@ -16,18 +16,19 @@ use Test::More;
 # in one place of the SDK, which says why, or of a test doing what
 # applications do with them
 my %THIRD_PARTY = (
-  'lib/Sentry/Integration/DBIxClass.pm'      => [qw(_dbh _svp_generate_name)],
-  'lib/Sentry/Integration/Redis.pm'          => [qw(__get_data)],
-  't/integration-anyevent.t'                 => [qw(_feed)],
+  'lib/Sentry/Integration/DBIxClass.pm' => [qw(_dbh _svp_generate_name)],
+  'lib/Sentry/Integration/Redis.pm' => [qw(__get_data)],
+  't/integration-anyevent.t' => [qw(_feed)],
   't/integration-cgi-application-dispatch.t' => [qw(_parse_path)],
 );
 
 # The files below the directories whose name matches $pattern, sorted
-sub files_below ($pattern, @dirs) {
+sub files_below($pattern, @dirs) {
   my @files;
   File::Find::find(
     { no_chdir => 1, wanted => sub { push @files, $_ if -f && /$pattern/ } },
-    @dirs);
+    @dirs,
+  );
   return sort @files;
 }
 
@@ -44,12 +45,14 @@ is_deeply \@silenced, [], 'no private subroutine is exempt from Perl::Critic';
 
 # The tests, too: what they need is what users see, or a seam for tests
 # the module documents
-my @library = files_below(qr/\.pm\z/,          'lib');
-my @tests   = files_below(qr/\.(?:pm|pl|t)\z/, 't');
-my @foreign = map {"$_->{file}:$_->{line}: $_->{message}"} grep {
-  my $found = $_;
-  !grep { $_ eq $found->{name} } ($THIRD_PARTY{ $found->{file} } // [])->@*
-  } foreign_private_calls([@library]),
+my @library = files_below(qr/\.pm\z/, 'lib');
+my @tests = files_below(qr/\.(?:pm|pl|t)\z/, 't');
+my @foreign = map { "$_->{file}:$_->{line}: $_->{message}" }
+  grep {
+    my $found = $_;
+    !grep { $_ eq $found->{name} } ($THIRD_PARTY{$found->{file}} // [])->@*;
+  }
+  foreign_private_calls([@library]),
   foreign_private_calls([@tests], [@library, @tests]);
 is_deeply \@foreign, [], 'no package calls the private subroutines of another';
 
@@ -71,8 +74,13 @@ my $hashed = Sentry::Client->new({ _options => {} });
 my $foreign = HTTP::Response->new(_content => 1);
 PERL
 close $out or die "$fixture: $!\n";
-is_deeply [map {"$_->{line}: $_->{message}"}
-    foreign_private_data([$fixture], [@library, $fixture])],
+is_deeply
+  [
+    map { "$_->{line}: $_->{message}" } foreign_private_data(
+      [$fixture],
+      [@library, $fixture],
+    ),
+  ],
   [
     '1: main gives _options to a constructor',
     '2: main gives _integrations to a constructor',
@@ -87,12 +95,12 @@ is_deeply [map {"$_->{line}: $_->{message}"}
 
 # _metadata is an option of init, named so by Sentry's unified API, not data
 # of the options object
-my @private_data
-  = map {"$_->{file}:$_->{line}: $_->{message}"}
-  grep  { $_->{name} ne '_metadata' }
+my @private_data = map { "$_->{file}:$_->{line}: $_->{message}" }
+  grep { $_->{name} ne '_metadata' }
   (grep { $_->{message} =~ /constructor/ } foreign_private_data([@library])),
   foreign_private_data([@tests], [@library, @tests]);
-is_deeply \@private_data, [],
+is_deeply \@private_data,
+  [],
   'no test uses the private data of another package';
 
 done_testing;

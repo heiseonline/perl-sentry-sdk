@@ -1,0 +1,3 @@
+# Tests assert the lines and source of the fixtures: formatting them would
+# move what they assert
+/t/lib/Fixture/

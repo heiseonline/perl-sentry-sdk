@@ -1,7 +1,7 @@
 package Sentry::Internal::ApiAttribute;
 use Sentry::Internal::Base;
 
-use Exporter       qw(import);
+use Exporter qw(import);
 use Sentry::Result ();
 
 our @EXPORT_OK = qw(parse_environment parse_release);
@@ -12,34 +12,36 @@ our @EXPORT_OK = qw(parse_environment parse_release);
 # Taken as text: the JSON codecs would write digits perl also holds as
 # number as number, and Sentry drops sessions whose release is no string.
 use constant {
-  BAD_CHARACTERS  => 'contains a control character, slash or backslash',
+  BAD_CHARACTERS => 'contains a control character, slash or backslash',
   RESTRICTED_NAME => 'a name Sentry reserves',
-  TOO_LONG        => 'too long',
+  TOO_LONG => 'too long',
 };
 
-use constant _BAD_CHARACTERS        => qr{[\\/\x00-\x1f\x7f]};
-use constant _MAX_RELEASE_BYTES     => 200;
+use constant _BAD_CHARACTERS => qr{[\\/\x00-\x1f\x7f]};
+use constant _MAX_RELEASE_BYTES => 200;
 use constant _MAX_ENVIRONMENT_BYTES => 64;
 
-sub parse_release ($name) {
+sub parse_release($name) {
   return _parsed($name, _MAX_RELEASE_BYTES, qr/\A(?:\.|\.\.|latest)\z/i);
 }
 
-sub parse_environment ($name) {
+sub parse_environment($name) {
   return _parsed($name, _MAX_ENVIRONMENT_BYTES, qr/\A(?:\.|\.\.|none)\z/i);
 }
 
-sub _parsed ($name, $max_bytes, $restricted) {
-  return
-      _bytes($name) > $max_bytes ? Sentry::Result->fail(TOO_LONG)
-    : $name =~ $restricted       ? Sentry::Result->fail(RESTRICTED_NAME)
-    : $name =~ _BAD_CHARACTERS   ? Sentry::Result->fail(BAD_CHARACTERS)
-    :                              Sentry::Result->ok("$name");
+sub _parsed($name, $max_bytes, $restricted) {
+  return _bytes($name) > $max_bytes
+    ? Sentry::Result->fail(TOO_LONG)
+    : $name =~ $restricted
+      ? Sentry::Result->fail(RESTRICTED_NAME)
+      : $name =~ _BAD_CHARACTERS
+        ? Sentry::Result->fail(BAD_CHARACTERS)
+        : Sentry::Result->ok("$name");
 }
 
 # Sentry counts the bytes of UTF-8. Byte strings are sent as
 # Sentry::Internal::JSON does: UTF-8 if valid, else Latin-1.
-sub _bytes ($string) {
+sub _bytes($string) {
   my $copy = $string;
   utf8::decode($copy) if !utf8::is_utf8($copy);
   utf8::encode($copy);

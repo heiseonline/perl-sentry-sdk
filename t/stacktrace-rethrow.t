@@ -15,16 +15,19 @@ my $Registry = 'Sentry::Internal::Stacktrace::Registry';
 my $Reported = 'Sentry::Internal::ReportedExceptions';
 
 # Evaluates a fixture of code as a string, for its error
-sub eval_fixture ($name) {
+sub eval_fixture($name) {
   my $file = "$FindBin::RealBin/lib/Fixture/Rethrow/$name";
   open my $fh, '<', $file or die "$file: $!";
-  my $code = do { local $/; <$fh> };
-  eval $code;    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+  my $code = do {
+    local $/;
+    <$fh>;
+  };
+  eval $code; ## no critic (BuiltinFunctions::ProhibitStringyEval)
   return $@;
 }
 
 # The line of the throw the registry keeps for $exception
-sub thrown_at ($exception) {
+sub thrown_at($exception) {
   return $Registry->frames_for($exception)->[0][2];
 }
 
@@ -50,8 +53,10 @@ describe 'A rethrow from a catch block' => sub {
   };
 
   it 'keeps the throw of nested Syntax::Keyword::Try blocks' => sub {
-    eval { require Syntax::Keyword::Try; 1 }
-      or return pass('Syntax::Keyword::Try is not installed');
+    eval {
+      require Syntax::Keyword::Try;
+      1;
+    } or return pass('Syntax::Keyword::Try is not installed');
     is thrown_at(eval_fixture('keyword-try.pl')), 5;
   };
 
@@ -67,8 +72,12 @@ describe 'A rethrow from a catch block' => sub {
   # E.g. a catch block reporting the exception before it passes it on
   it 'stays reported' => sub {
     eval {
-      try { die "reported\n" }
-      catch { $Reported->mark($_); die $_ };
+      try {
+        die "reported\n";
+      } catch {
+        $Reported->mark($_);
+        die $_;
+      };
     };
     ok $Reported->was_captured($@);
   };
@@ -83,7 +92,11 @@ describe 'A rethrow from a catch block' => sub {
     my @reported;
     for (1 .. 2) {
       eval {
-        try { die "again\n" } catch { die $_ };
+        try {
+          die "again\n";
+        } catch {
+          die $_;
+        };
       };
       push @reported, $Reported->was_captured($@);
       $Reported->mark($@);
@@ -93,8 +106,8 @@ describe 'A rethrow from a catch block' => sub {
 
   it 'is a new throw of a message a catch block was not handed' => sub {
     Fixture::Rethrow::throws_message_not_handed();
-    is_deeply [thrown_at("repeated\n"),
-      $Reported->was_captured("repeated\n")], [56, !!0];
+    is_deeply [thrown_at("repeated\n"), $Reported->was_captured("repeated\n")],
+      [56, !!0];
   };
 };
 

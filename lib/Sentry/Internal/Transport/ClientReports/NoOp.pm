@@ -3,7 +3,7 @@ use Sentry::Internal::Base 'Sentry::Internal::Transport::ClientReports';
 
 # Without client reports (option send_client_reports), discards are not
 # even counted
-sub record ($self, @) {
+sub record($self, @) {
   return $self;
 }
 

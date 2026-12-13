@@ -14,7 +14,7 @@ describe 'Sentry::Internal::Client::Buffer' => sub {
     $buffer = Sentry::Internal::Client::Buffer::Batch->new(
       item_type => 'log',
       max_items => 3,
-      interval  => 5
+      interval => 5,
     );
   };
 
@@ -24,15 +24,15 @@ describe 'Sentry::Internal::Client::Buffer' => sub {
   };
 
   it 'is due when full or when its oldest item waited long enough' => sub {
-    my @due  = map { $buffer->add($_->[0], $_->[1]) } [a => 100], [b => 101];
+    my @due = map { $buffer->add($_->[0], $_->[1]) } [a => 100], [b => 101];
     my @full = ($buffer->add(c => 102), $taken->(), $taken->());
-    my @old  = map { $buffer->add($_->[0], $_->[1]) } [d => 200], [e => 205];
+    my @old = map { $buffer->add($_->[0], $_->[1]) } [d => 200], [e => 205];
 
     is_deeply [\@due, \@full, \@old],
       [
         [!!0, !!0],
         [!!1, [[log => { version => 2, items => [qw(a b c)] }]], []],
-        [!!0, !!1]
+        [!!0, !!1],
       ];
   };
 
@@ -54,8 +54,8 @@ describe 'Sentry::Internal::Client::Buffer::Sessions' => sub {
   my $buffer;
   my $start = sub () {
     Sentry::Internal::ReleaseHealth::Session->start(
-      release     => '1.0',
-      environment => 'production'
+      release => '1.0',
+      environment => 'production',
     );
   };
   my $taken = sub () {
@@ -97,22 +97,26 @@ describe 'Sentry::Internal::Client::Buffer::Sessions' => sub {
 
 describe 'Sentry::Internal::Client::Buffer::Spans' => sub {
   it 'needs the dynamic sampling context of the traces it sends' => sub {
-    is_deeply [
-      map {
-        my @args = (interval => 5, @$_);
-        eval { Sentry::Internal::Client::Buffer::Spans->new(@args); 1 }
-          ? undef
-          : $@ =~ s/ at .*//sr
-      } [],
-      [sampling_context_of => {}],
-      [sampling_context_of => sub ($root) { {} }]
+    is_deeply
+      [
+        map {
+          my @args = (interval => 5, @$_);
+          eval {
+            Sentry::Internal::Client::Buffer::Spans->new(@args);
+            1;
+          }
+            ? undef
+            : $@ =~ s/ at .*//sr;
+        } [],
+          [sampling_context_of => {}],
+          [sampling_context_of => sub ($root) { {} }],
       ],
       [
-          'Sentry::Internal::Client::Buffer::Spans: missing required arguments'
-        . ' sampling_context_of',
-        'Sentry::Internal::Client::Buffer::Spans: invalid argument'
-        . ' sampling_context_of, a HASH reference: not a code reference',
-        undef
+        'Sentry::Internal::Client::Buffer::Spans: missing required arguments' .
+          ' sampling_context_of',
+        'Sentry::Internal::Client::Buffer::Spans: invalid argument' .
+          ' sampling_context_of, a HASH reference: not a code reference',
+        undef,
       ];
   };
 };

@@ -1,31 +1,35 @@
 package Sentry::Integration::MongoDB;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation      qw(guarded);
+use Sentry::Instrumentation qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
-use List::Util                               qw(any);
-use Scalar::Util                             qw(blessed);
+use List::Util qw(any);
+use Scalar::Util qw(blessed);
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
-use Sentry::Instrumentation::Patcher         ();
-use Sentry::Internal::CallContext            ();
-use Sentry::Internal::Phases                 ();
-use Sentry::Internal::JSON                   qw(encode_json);
-use Sentry::Internal::Normalizer             ();
-use Sentry::Internal::Text                   qw(truncate);
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Internal::CallContext ();
+use Sentry::Internal::Phases ();
+use Sentry::Internal::JSON qw(encode_json);
+use Sentry::Internal::Normalizer ();
+use Sentry::Internal::Text qw(truncate);
 
 # Spans for the commands of the official driver, from its command
 # monitoring events
 
-sub origin ($self) {'auto.db.mongodb'}
+sub origin($self) {
+  'auto.db.mongodb';
+}
 
-sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
+sub instrumentation_class($class) {
+  'Sentry::Instrumentation::Db';
+}
 
 # Command fields shown also parameterized: names of collections and
 # indexes, options
 my %SAFE_FIELDS = map { ($_ => 1) } qw(
-  insert ordered find limit singleBatch aggregate createIndexes indexes
-  delete findAndModify renameCollection to drop
+  insert ordered find limit singleBatch aggregate createIndexes indexes delete
+  findAndModify renameCollection to drop
 );
 
 # Documents whose fields are shown, but not their values
@@ -46,12 +50,11 @@ my %DRIVER_COMMANDS = map { ($_ => 1) } qw(
 # itself
 my %COLLECTION_FIELD = (
   (
-    map { ($_ => $_) }
-      qw(
+    map { ($_ => $_) } qw(
       aggregate collMod collStats count create createIndexes delete distinct
       drop dropIndexes find findAndModify insert killCursors listIndexes
       mapReduce update validate
-      )
+    )
   ),
   getMore => 'collection',
 );
@@ -60,147 +63,156 @@ my %COLLECTION_FIELD = (
 my %SAFE_STAGES = map { ($_ => 1) } qw($limit $skip);
 
 use constant {
-  _MASKED      => '"?"',
-  _FILTERED    => encode_json(FILTERED),
-  _MORE        => encode_json(Sentry::Internal::Normalizer::CUT),
-  _MORE_FIELDS => encode_json('...') . ':'
-    . encode_json(Sentry::Internal::Normalizer::CUT),
-  _MAX_DEPTH   => 10,
+  _MASKED => '"?"',
+  _FILTERED => encode_json(FILTERED),
+  _MORE => encode_json(Sentry::Internal::Normalizer::CUT),
+  _MORE_FIELDS =>
+    encode_json('...') . ':' . encode_json(Sentry::Internal::Normalizer::CUT),
+  _MAX_DEPTH => 10,
   _MAX_BREADTH => 100,
-  _MAX_VALUES  => 1000,
+  _MAX_VALUES => 1000,
 };
 
-sub install ($self) {
+sub install($self) {
   my $class = ref $self;
 
   # The callback is a constructor argument: every client gets one, also
   # those made before init, so not by patch, which needs a client; whether
   # to record is decided per command. BUILD runs for clients of subclasses
   # as well.
-  Sentry::Instrumentation::Patcher::when_loaded(
-    'MongoDB::MongoClient' => sub {
-      return if $self->is_disabled;
-      my $check = Sentry::Integration::Base::requires_api(
-        ['MongoDB::MongoClient', qw(BUILD monitoring_callback)]);
-      return $self->disable($check) if !$check->is_ok;
+  Sentry::Instrumentation::Patcher::when_loaded('MongoDB::MongoClient' => sub {
+    return if $self->is_disabled;
+    my $check = Sentry::Integration::Base::requires_api([
+      'MongoDB::MongoClient',
+      qw(BUILD monitoring_callback),
+    ]);
+    return $self->disable($check) if !$check->is_ok;
 
-      my $phases = Sentry::Internal::Phases->new(
-        $class,
-        "$class MongoDB::MongoClient::BUILD",
-        {
-          before => sub ($integration, $context, $client, @) {
-            $client->{monitoring_callback}
-              = _monitor($class, $client->{monitoring_callback});
-            return;
-          },
-        }
-      );
-      Sentry::Instrumentation::Patcher::around('MongoDB::MongoClient',
-        'BUILD', $phases->wrapper($self), $class);
-      $self->activate;
-    }
-  );
+    my $phases = Sentry::Internal::Phases->new(
+      $class,
+      "$class MongoDB::MongoClient::BUILD",
+      {
+        before => sub ($integration, $context, $client, @) {
+          $client->{monitoring_callback} = _monitor(
+            $class,
+            $client->{monitoring_callback},
+          );
+          return;
+        },
+      },
+    );
+    Sentry::Instrumentation::Patcher::around(
+      'MongoDB::MongoClient',
+      'BUILD',
+      $phases->wrapper($self),
+      $class,
+    );
+    $self->activate;
+  });
   return;
 }
 
 # The callback of a client: records its commands, then passes the events
 # on to the application's callback, if any
-sub _monitor ($class, $callback) {
-  my %spans;    # of the commands sent, by request id
+sub _monitor($class, $callback) {
+  my %spans; # of the commands sent, by request id
   return sub ($event) {
     guarded(sub {
       return if $class->is_disabled;
-      my $context     = Sentry::Internal::CallContext->current;
+      my $context = Sentry::Internal::CallContext->current;
       my $integration = $context->integration($class) or return;
-      $integration->_on_event($integration->instrumentation($context),
-        \%spans, $event);
+      $integration->_on_event(
+        $integration->instrumentation($context),
+        \%spans,
+        $event,
+      );
     });
     return $callback ? $callback->($event) : ();
   };
 }
 
-sub _on_event ($self, $db, $spans, $event) {
+sub _on_event($self, $db, $spans, $event) {
   my $type = $event->{type} // '';
   if ($type eq 'command_started') {
     $self->_started($db, $spans, $event);
   } elsif ($type eq 'command_succeeded' || $type eq 'command_failed') {
-    my $span = delete $spans->{ $event->{requestId} // '' } or return;
+    my $span = delete $spans->{$event->{requestId} // ''} or return;
     $span->set_status(
-      Sentry::Internal::SpanStatus->from_failed($type eq 'command_failed'));
+      Sentry::Internal::SpanStatus->from_failed($type eq 'command_failed'),
+    );
     $db->add_query_source($span);
     $span->end;
   }
   return;
 }
 
-sub _started ($self, $db, $spans, $event) {
+sub _started($self, $db, $spans, $event) {
   my $name = $event->{commandName} // '';
-  return if $DRIVER_COMMANDS{ lc $name };
+  return if $DRIVER_COMMANDS{lc $name};
 
-  my @command
-    = grep { !$PROTOCOL_FIELDS{ $_->[0] } } _fields($event->{command});
+  my @command = grep { !$PROTOCOL_FIELDS{$_->[0]} } _fields($event->{command});
   my $collection = _collection($name, @command);
-  my ($host, $port)
-    = ($event->{connectionId} // '') =~ /\A\[?(.*?)\]?:([0-9]+)\z/;
+  my ($host, $port) =
+    ($event->{connectionId} // '') =~ /\A\[?(.*?)\]?:([0-9]+)\z/;
 
-  my %data = $db->span_data(
-    system     => 'mongodb',
-    driver     => 'MongoDB',
-    operation  => $name,
-    namespace  => $event->{databaseName},
-    collection => $collection,
-    address    => $host,
-    port       => $port,
-  )->%*;
+  my %data =
+    $db->span_data(
+      system => 'mongodb',
+      driver => 'MongoDB',
+      operation => $name,
+      namespace => $event->{databaseName},
+      collection => $collection,
+      address => $host,
+      port => $port,
+    )->%*;
 
   # The driver redacts commands of user management to an empty one
   my ($parameterized, $text, $text_parameterized, %text);
   if (@command) {
     $parameterized = _json_command($db, \@command, 0);
-    ($text, $text_parameterized)
-      = $db->query_text($parameterized,
-        sub { _json_command($db, \@command, 1) });
+    ($text, $text_parameterized) = $db->query_text($parameterized, sub {
+      _json_command($db, \@command, 1);
+    });
     %text = ('db.query.text' => $text);
   }
-  my %as_is       = $text_parameterized ? %text : ();
-  my %scrubbed    = (%data, $text_parameterized ? () : %text);
+  my %as_is = $text_parameterized ? %text : ();
+  my %scrubbed = (%data, $text_parameterized ? () : %text);
   my $description = $db->span_name(\%data, $parameterized);
 
   # Not category query: Sentry shows those as SQL, reformatted to broken
   # JSON
   $db->add_breadcrumb({
-    type          => 'query',
-    category      => 'mongodb',
-    message       => $text // $description,
-    data          => {%scrubbed},
-    parameterized =>
-      { $text_parameterized ? (message => $text) : (), data => {%as_is}, },
-  })
-    if $self->breadcrumbs;
+    type => 'query',
+    category => 'mongodb',
+    message => $text // $description,
+    data => { %scrubbed },
+    parameterized => {
+      $text_parameterized ? (message => $text) : (),
+      data => { %as_is },
+    },
+  }) if $self->breadcrumbs;
 
   my $parent = $db->parent_span or return;
-  $spans->{ $event->{requestId} // '' } = $db->start_child_span(
-    $parent,
-    {
-      op            => 'db',
-      description   => $description,
-      data          => \%scrubbed,
-      parameterized => \%as_is,
-    }
-  );
+  $spans->{$event->{requestId} // ''} = $db->start_child_span($parent, {
+    op => 'db',
+    description => $description,
+    data => \%scrubbed,
+    parameterized => \%as_is,
+  });
   return;
 }
 
 # The collection a command works on, if any; aggregate: 1 works on the
 # database
-sub _collection ($name, @command) {
+sub _collection($name, @command) {
   my $field = $COLLECTION_FIELD{$name} // return undef;
   my ($collection) = map { $_->[1] } grep { $_->[0] eq $field } @command;
-  return
-       defined $collection
-    && !ref $collection
-    && length $collection
-    && $collection ne '1' ? $collection : undef;
+  return defined $collection &&
+    !ref $collection &&
+    length $collection &&
+    $collection ne '1'
+    ? $collection
+    : undef;
 }
 
 # The command as JSON, in the order of its fields, which starts with the
@@ -214,113 +226,147 @@ sub _collection ($name, @command) {
 # index's key) holds none. Commands may carry huge documents (bulk
 # inserts): like event data, what is shown is limited in depth, breadth,
 # length and number of values.
-sub _json_command ($db, $command, $with_values) {
+sub _json_command($db, $command, $with_values) {
   my $context = {
-    scrubber         => $with_values ? $db->scrubber : undef,
+    scrubber => $with_values ? $db->scrubber : undef,
     max_value_length => $db->context->options->max_value_length,
-    values_left      => _MAX_VALUES,
+    values_left => _MAX_VALUES,
   };
   my $shown = $with_values
     ? sub ($field, $value) {
       return $SAFE_FIELDS{$field}
-      ? _json_syntax($context, $value)
-      : _json($context, $value, _MAX_DEPTH);
+        ? _json_syntax($context, $value)
+        : _json($context, $value, _MAX_DEPTH);
     }
     : _value_shown($context, any { $_->[0] eq 'findAndModify' } $command->@*);
 
-  my $json = '{'
-    . join(',',
-    map { encode_json("$_->[0]") . ':' . $shown->($_->@*) } $command->@*)
-    . '}';
+  my $json =
+    '{' .
+    join(
+      ',',
+      map { encode_json("$_->[0]") . ':' . $shown->($_->@*) } $command->@*,
+    ) .
+    '}';
   utf8::decode($json);
   return $json;
 }
 
 # "name":value of a field [name, value], with $shown->(name, value)
-sub _member ($context, $field, $shown) {
+sub _member($context, $field, $shown) {
   my ($name, $value) = $field->@*;
-  return
-    encode_json("$name") . ':'
-    . ($context->{scrubber} && $context->{scrubber}->is_sensitive($name)
+  return (
+    encode_json("$name") .
+    ':' .
+    ($context->{scrubber} && $context->{scrubber}->is_sensitive($name)
       ? _FILTERED
-      : $shown->($name, $value));
+      : $shown->($name, $value))
+  );
 }
 
 # How a field of a command is shown parameterized. The field
 # update of findAndModify is a document, else the collection.
-sub _value_shown ($context, $find_and_modify) {
+sub _value_shown($context, $find_and_modify) {
   return sub ($field, $value) {
     return _json_syntax($context, $value)
       if $SAFE_FIELDS{$field} || ($field eq 'update' && !$find_and_modify);
     return _json_masked($context, $value) if $DOCUMENT_FIELDS{$field};
     return _json_list($context, $value, \&_json_masked)
       if $field eq 'documents';
-    return _json_list($context, $value, \&_json_stage)
-      if $field eq 'pipeline';
+    return _json_list($context, $value, \&_json_stage) if $field eq 'pipeline';
     return _MASKED;
   };
 }
 
 # A value of the command's syntax, not scrubbed
-sub _json_syntax ($context, $value) {
-  local $context->{scrubber} = undef;    ## no critic (Variables::ProhibitLocalVars)
+sub _json_syntax($context, $value) {
+  local $context->{scrubber} = undef; ## no critic (Variables::ProhibitLocalVars)
   return _json($context, $value, _MAX_DEPTH);
 }
 
-sub _json_list ($context, $value, $json_of) {
-  return '['
-    . _members($context, [_list($value)],
-      sub ($v) { $json_of->($context, $v) }, _MORE) . ']';
+sub _json_list($context, $value, $json_of) {
+  return (
+    '[' .
+    _members(
+      $context,
+      [_list($value)],
+      sub ($v) { $json_of->($context, $v) },
+      _MORE,
+    ) .
+    ']'
+  );
 }
 
 # A stage of an aggregation, e.g. {"$match":{"name":"?"}}: the arguments
 # of all stages may hold values ($geoNear's places, $search's terms), but
 # those of $limit and $skip
-sub _json_stage ($context, $stage) {
+sub _json_stage($context, $stage) {
   my @fields = _fields($stage) or return _MASKED;
-  my $shown  = sub ($name, $value) {
+  my $shown = sub ($name, $value) {
     return $SAFE_STAGES{$name}
       ? _json($context, $value, _MAX_DEPTH)
       : _json_masked($context, $value);
   };
-  return '{'
-    . _members($context, \@fields, sub ($f) { _member($context, $f, $shown) },
-      _MORE_FIELDS) . '}';
+  return (
+    '{' .
+    _members(
+      $context,
+      \@fields,
+      sub ($f) { _member($context, $f, $shown) },
+      _MORE_FIELDS,
+    ) .
+    '}'
+  );
 }
 
-sub _json_masked ($context, $document) {
+sub _json_masked($context, $document) {
   my @fields = _fields($document) or return _MASKED;
-  return '{' . _members(
-    $context,
-    \@fields,
-    sub ($field) {
-      _member($context, $field, sub (@) {_MASKED});
-    },
-    _MORE_FIELDS
-  ) . '}';
+  return (
+    '{' .
+    _members(
+      $context,
+      \@fields,
+      sub ($field) { _member($context, $field, sub (@) { _MASKED }) },
+      _MORE_FIELDS,
+    ) .
+    '}'
+  );
 }
 
-sub _json ($context, $value, $depth) {
-  no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+sub _json($context, $value, $depth) {
+  no warnings 'recursion'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   if (my @fields = _fields($value)) {
     return '"[Object]"' if $depth <= 0;
     my $shown = sub ($name, $field) { _json($context, $field, $depth - 1) };
-    return '{'
-      . _members($context, \@fields,
-        sub ($f) { _member($context, $f, $shown) }, _MORE_FIELDS) . '}';
+    return (
+      '{' .
+      _members(
+        $context,
+        \@fields,
+        sub ($f) { _member($context, $f, $shown) },
+        _MORE_FIELDS,
+      ) .
+      '}'
+    );
   }
   if (ref $value eq 'ARRAY') {
     return '"[Array]"' if $depth <= 0;
-    return '['
-      . _members($context, $value,
-        sub ($v) { _json($context, $v, $depth - 1) }, _MORE) . ']';
+    return (
+      '[' .
+      _members(
+        $context,
+        $value,
+        sub ($v) { _json($context, $v, $depth - 1) },
+        _MORE,
+      ) .
+      ']'
+    );
   }
   return encode_json(truncate($value, $context->{max_value_length}));
 }
 
 # The JSON of the first members, each by $json_of, followed by $more if
 # breadth or values ran out
-sub _members ($context, $members, $json_of, $more) {
+sub _members($context, $members, $json_of, $more) {
   my @shown;
   for my $member ($members->@*) {
     if (@shown >= _MAX_BREADTH || $context->{values_left} <= 0) {
@@ -333,14 +379,14 @@ sub _members ($context, $members, $json_of, $more) {
   return join ',', @shown;
 }
 
-sub _list ($value) {
+sub _list($value) {
   return ref $value eq 'ARRAY' ? $value->@* : ($value);
 }
 
 # The fields of a document in their order, as [name, value]: the driver's
 # are hashes tied to Tie::IxHash, BSON::Doc or Tie::IxHash objects, or plain
 # hashes (sorted). Empty for anything else.
-sub _fields ($document) {
+sub _fields($document) {
   my $ref = ref $document;
   return () if !$ref;
 

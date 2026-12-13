@@ -2,7 +2,7 @@ package Local::Recipe;
 use Sentry::Internal::Base;
 
 use Exporter 'import';
-use Cwd            qw(abs_path);
+use Cwd qw(abs_path);
 use File::Basename qw(dirname);
 
 our @EXPORT_OK = qw(recipe recipe_names);
@@ -11,20 +11,21 @@ our @EXPORT_OK = qw(recipe recipe_names);
 # <!-- recipe: name -->. The tests of xt/cookbook run them as they are
 # written there, so the README cannot drift from what works.
 
-use constant README =>
-  abs_path(dirname(__FILE__) . '/../../../../.github/README.md');
+use constant README => abs_path(
+  dirname(__FILE__) . '/../../../../.github/README.md',
+);
 
-sub _readme () {
+sub _readme() {
   die "No README at @{[ README // 'its place' ]}\n"
     if !defined README || !-f README;
-  open my $fh, '<:encoding(UTF-8)', README
-    or die 'Cannot read ' . README . ": $!\n";
+  open my $fh, '<:encoding(UTF-8)', README or
+    die 'Cannot read ' . README . ": $!\n";
   local $/;
   return scalar <$fh>;
 }
 
 # Each recipe: its name, the code and the README line the code starts at
-sub _recipes () {
+sub _recipes() {
   my $readme = _readme();
   my @recipes;
   while ($readme =~ m{^<!-- recipe: (\S+) -->\n```\w*\n(.*?)^```$}msg) {
@@ -35,16 +36,18 @@ sub _recipes () {
   return @recipes;
 }
 
-sub recipe_names () {
+sub recipe_names() {
   return map { $_->{name} } _recipes();
 }
 
 # The code of the recipe, to eval: errors and warnings name the README line
-sub recipe ($name) {
+sub recipe($name) {
   my @found = grep { $_->{name} eq $name } _recipes();
   die "The README has @{[ scalar @found ]} recipes named $name\n"
     if @found != 1;
-  return sprintf qq{#line %d "%s"\n%s}, $found[0]{line}, README,
+  return sprintf qq{#line %d "%s"\n%s},
+    $found[0]{line},
+    README,
     $found[0]{code};
 }
 

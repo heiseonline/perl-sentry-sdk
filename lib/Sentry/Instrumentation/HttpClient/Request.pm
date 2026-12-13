@@ -2,12 +2,12 @@ package Sentry::Instrumentation::HttpClient::Request;
 use Sentry::Internal::Base -base;
 
 has method => (required => 1);
-has url    => (required => 1);    # a Sentry::Internal::URL, scrubbed
+has url => (required => 1); # a Sentry::Internal::URL, scrubbed
 has 'operation';
 has attributes => (is => 'lazy', default => sub { {} });
 has 'take_breadcrumb';
-has requested_url   => (required => 1);
-has records_failure => (default  => !!1);
+has requested_url => (required => 1);
+has records_failure => (default => !!1);
 
 # Its response arrives in an event loop, not where it was sent
 has asynchronous => (default => !!0);
@@ -22,32 +22,32 @@ has 'caller_frames';
 # https://develop.sentry.dev/sdk/telemetry/traces/structuring-data/: the
 # URL without query and fragment, as in names of spans and the url of
 # breadcrumbs
-sub bare_url ($self) {
+sub bare_url($self) {
   return $self->url->clone(query => undef, fragment => undef)->to_string;
 }
 
 # The query as http.query holds it: with its "?"
 # (https://conventions.sentry.dev/attributes/http/#http-query)
-sub http_query ($self) {
+sub http_query($self) {
   my $query = $self->url->query;
   return defined $query && length $query ? "?$query" : undef;
 }
 
-sub server_address ($self) {
+sub server_address($self) {
   my $host = $self->url->host;
   return undef if !defined $host || !length $host;
-  return $host =~ s/\A\[(.*)\]\z/$1/sr;    # an IPv6 address
+  return $host =~ s/\A\[(.*)\]\z/$1/sr; # an IPv6 address
 }
 
 # One server however URLs name it (see Sentry::Internal::URL->origin)
-sub server ($self) {
+sub server($self) {
   return $self->url->origin;
 }
 
-sub server_port ($self) {
+sub server_port($self) {
   my $url = $self->url;
-  return undef         if !defined $self->server_address;
-  return 0+ $url->port if defined $url->port;
+  return undef if !defined $self->server_address;
+  return 0 + $url->port if defined $url->port;
   return $url->default_port;
 }
 
@@ -57,29 +57,33 @@ sub server_port ($self) {
 # (https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#spec-graphql-performance-client).
 # url.full is the whole URL, scrubbed
 # (https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls).
-sub span_context ($self) {
+sub span_context($self) {
   my $operation = $self->operation;
   my ($address, $port) = ($self->server_address, $self->server_port);
   return {
-    op          => 'http.client',
-    description => join(' ',
-      $self->method, $self->bare_url,
-      defined $operation ? "($operation)" : ()),
+    op => 'http.client',
+    description => join(
+      ' ',
+      $self->method,
+      $self->bare_url,
+      defined $operation ? "($operation)" : (),
+    ),
     data => {
       'url.full' => $self->url->to_string,
       defined $address ? ('server.address' => $address) : (),
-      defined $port ? ('server.port' => $port) : (), $self->_common_data,
+      defined $port ? ('server.port' => $port) : (),
+      $self->_common_data,
       $self->attributes->%*,
     },
   };
 }
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#spec-http-breadcrumbs
-sub breadcrumb_data ($self) {
+sub breadcrumb_data($self) {
   return { url => $self->bare_url, $self->_common_data };
 }
 
-sub _common_data ($self) {
+sub _common_data($self) {
   my $query = $self->http_query;
   return (
     'http.request.method' => $self->method,

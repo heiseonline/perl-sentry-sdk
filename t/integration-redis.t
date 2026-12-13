@@ -5,7 +5,7 @@ use Local::Spec;
 use Fixture::RedisCommands;
 use Local::FakeServer;
 use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
-use Local::Scopes   qw(fresh_scopes);
+use Local::Scopes qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::Redis;
 use Sentry::Internal::JSON qw(false true);
@@ -13,7 +13,7 @@ use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 
-use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
+use constant EPOCH => 1_767_225_600; # 2026-01-01T00:00:00Z
 
 my @clients = grep { eval "require $_; 1" } qw(Redis Redis::Fast);
 plan skip_all => 'Neither Redis nor Redis::Fast installed' if !@clients;
@@ -27,32 +27,36 @@ my $init = sub (%options) {
   fresh_scopes();
   my $pii = delete $options{send_default_pii};
   $integration = Sentry::Integration::Redis->new(%options);
-  Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-    options => {
-      integrations       => [$integration],
+  Sentry::Scope->get_global_scope->set_client(
+    Sentry::Client->new(options => {
+      integrations => [$integration],
       traces_sample_rate => 1,
-      transport          => Sentry::Transport::Memory->new,
-      send_default_pii   => $pii,
-    }
-  ));
+      transport => Sentry::Transport::Memory->new,
+      send_default_pii => $pii,
+    }),
+  );
 };
 $init->();
 Sentry::Integration::Redis->new->setup_once;
 
 # The spans of a span, in the order they ended
-sub children ($span, $spans = sent_spans()) {
+sub children($span, $spans = sent_spans()) {
   my $id = "@{[ ref $span ? $span->span_id : $span ]}";
   return grep { ($_->{parent_span_id} // '') eq $id } $spans->@*;
 }
 
 # Spans as [op, name, attributes, status, [children]]
-sub tree ($span, $spans = sent_spans()) {
+sub tree($span, $spans = sent_spans()) {
   return [
-    map { [
-      $_->{attributes}{'sentry.op'}, $_->{name},
-      attributes_of($_),             $_->{status},
-      tree($_->{span_id}, $spans)
-    ] } children($span, $spans)
+    map {
+      [
+        $_->{attributes}{'sentry.op'},
+        $_->{name},
+        attributes_of($_),
+        $_->{status},
+        tree($_->{span_id}, $spans),
+      ]
+    } children($span, $spans),
   ];
 }
 
@@ -63,25 +67,27 @@ for my $client (@clients) {
 
     my $db = sub ($description, %data) {
       return {
-        'db.system.name'    => 'redis',
-        'db.driver.name'    => $client,
+        'db.system.name' => 'redis',
+        'db.driver.name' => $client,
         'db.operation.name' => $description =~ s/ .*//r,
-        'db.query.text'     => $description,
-        'db.namespace'      => '0',
-        'server.address'    => $host,
-        'server.port'       => $port,
+        'db.query.text' => $description,
+        'db.namespace' => '0',
+        'server.address' => $host,
+        'server.port' => $port,
         %data,
       };
     };
-    my $peer
-      = { 'network.peer.address' => $host, 'network.peer.port' => $port, };
+    my $peer = {
+      'network.peer.address' => $host,
+      'network.peer.port' => $port,
+    };
     my $breadcrumb = sub ($message) {
       return {
         timestamp => EPOCH,
-        type      => 'query',
-        category  => 'redis',
-        message   => $message,
-        data      => { 'db.operation.name' => $message =~ s/ .*//r },
+        type => 'query',
+        category => 'redis',
+        message => $message,
+        data => { 'db.operation.name' => $message =~ s/ .*//r },
       };
     };
 
@@ -107,14 +113,15 @@ for my $client (@clients) {
               'db.query',
               q{SET 'user:*' [Filtered]},
               $db->(q{SET 'user:*' [Filtered]}),
-              'ok', []
+              'ok',
+              [],
             ],
             ['db.query', q{GET 'user:*'}, $db->(q{GET 'user:*'}), 'ok', []],
           ],
           [
             $breadcrumb->(q{SET 'user:*' [Filtered]}),
             $breadcrumb->(q{GET 'user:*'}),
-          ]
+          ],
         ];
     };
 
@@ -134,16 +141,16 @@ for my $client (@clients) {
               'cache.get',
               'session:*',
               {
-                'cache.key'     => ['session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60'],
-                'cache.hit'     => false,
+                'cache.key' => ['session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60'],
+                'cache.hit' => false,
                 'db.query.text' => $session,
-                %$peer
+                %$peer,
               },
               'ok',
-              [['db.query', q{GET 'session:*'}, $db->($session), 'ok', []]]
+              [['db.query', q{GET 'session:*'}, $db->($session), 'ok', []]],
             ],
           ],
-          [$breadcrumb->(q{GET 'user:4711'}), $breadcrumb->($session)]
+          [$breadcrumb->(q{GET 'user:4711'}), $breadcrumb->($session)],
         ];
     };
 
@@ -151,16 +158,21 @@ for my $client (@clients) {
     it 'leaves the parameterized command as it is' => sub {
       $redis->get('Basic dXNlcjpwYXNz');
 
-      is_deeply [map { [$_->{name}, $_->{attributes}{'db.query.text'}] }
-          children($span)], [[(q{GET 'Basic dXNlcjpwYXNz'}) x 2]];
+      is_deeply
+        [
+          map { [$_->{name}, $_->{attributes}{'db.query.text'}] } children(
+            $span,
+          ),
+        ],
+        [[(q{GET 'Basic dXNlcjpwYXNz'}) x 2]];
     };
 
     it 'filters credentials and shortens long commands' => sub {
       eval { $redis->auth('secret') };
-      $redis->mget(map {"k$_"} 1 .. 12);
+      $redis->mget(map { "k$_" } 1 .. 12);
 
       is_deeply [map { $_->{name} } children($span)],
-        ['AUTH [Filtered]', q{MGET 'k1'} . ' [Filtered]' x 9,];
+        ['AUTH [Filtered]', q{MGET 'k1'} . ' [Filtered]' x 9];
     };
 
     it 'records the database' => sub {
@@ -175,10 +187,14 @@ for my $client (@clients) {
       $redis->client_setname('worker');
       eval { $redis->object('encoding', 'user:1') };
 
-      is_deeply [map { [$_->{name}, $_->{attributes}{'db.operation.name'}] }
-          children($span)],
+      is_deeply
         [
-          [q{CLIENT SETNAME 'worker'},  'CLIENT SETNAME'],
+          map { [$_->{name}, $_->{attributes}{'db.operation.name'}] } children(
+            $span,
+          ),
+        ],
+        [
+          [q{CLIENT SETNAME 'worker'}, 'CLIENT SETNAME'],
           [q{OBJECT ENCODING 'user:*'}, 'OBJECT ENCODING'],
         ];
     };
@@ -186,15 +202,18 @@ for my $client (@clients) {
     it 'keeps the calling context and replies' => sub {
       $redis->set('cache:a', 1);
       $redis->set('cache:c', 2);
-      my @list   = $redis->mget('cache:a', 'cache:b');
+      my @list = $redis->mget('cache:a', 'cache:b');
       my $scalar = $redis->mget('cache:a', 'cache:b');
-      my @keys   = $redis->keys('cache:*');
-      my $info   = $redis->info;
+      my @keys = $redis->keys('cache:*');
+      my $info = $redis->info;
 
-      is_deeply [
-        \@list, $scalar, \@keys,
-        $info->{redis_version},
-        [map { $_->{status} } children($span)]
+      is_deeply
+        [
+          \@list,
+          $scalar,
+          \@keys,
+          $info->{redis_version},
+          [map { $_->{status} } children($span)],
         ],
         [[1, undef], [1, undef], ['cache:a', 'cache:c'], '7.0.0', [('ok') x 6]];
     };
@@ -204,7 +223,7 @@ for my $client (@clients) {
         local $@;
         eval { die "earlier\n" };
         $redis->get('user:1');
-        $redis->get('user:1', sub { });
+        $redis->get('user:1', sub {});
         $redis->wait_all_responses;
         $@;
       };
@@ -216,17 +235,20 @@ for my $client (@clients) {
     # line as first outside the client, as without the SDK
     it 'marks failing commands and keeps their errors' => sub {
       $redis->set('other', 'text');
-      my $error
-        = eval { Fixture::RedisCommands::increment($redis, 'other'); 1 }
+      my $error = eval {
+        Fixture::RedisCommands::increment($redis, 'other');
+        1;
+      }
         ? undef
         : $@;
-      my ($at)
-        = grep { !m{/Redis(?:/Fast)?\.pm } } $error =~ /\bat (\S+ line \d+)/g;
+      my ($at) =
+        grep { !m{/Redis(?:/Fast)?\.pm } } $error =~ /\bat (\S+ line \d+)/g;
 
-      is_deeply [
-        !!($error =~ /\A\[incr\] ERR value is not an integer/),
-        $at,
-        [map { $_->{status} } children($span)]
+      is_deeply
+        [
+          !!($error =~ /\A\[incr\] ERR value is not an integer/),
+          $at,
+          [map { $_->{status} } children($span)],
         ],
         [!!1, "$INC{'Fixture/RedisCommands.pm'} line 10", ['ok', 'error']];
     };
@@ -248,19 +270,21 @@ for my $client (@clients) {
         my $before = [children($span)];
         $redis->wait_all_responses;
 
-        is_deeply [
-          $before,
+        is_deeply
           [
-            map { [$_->{name}, $_->{status}, defined $_->{end_timestamp}] }
-              children($span)
-          ],
-          [map { [$_->[0], defined $_->[1]] } @replies],
+            $before,
+            [
+              map {
+                [$_->{name}, $_->{status}, defined $_->{end_timestamp}]
+              } children($span),
+            ],
+            [map { [$_->[0], defined $_->[1]] } @replies],
           ],
           [
             [],
             [
-              [q{SET 'other' [Filtered]}, 'ok',    !!1],
-              [q{INCR 'other'},           'error', !!1],
+              [q{SET 'other' [Filtered]}, 'ok', !!1],
+              [q{INCR 'other'}, 'error', !!1],
             ],
             [['OK', !!0], [undef, !!1]],
           ];
@@ -268,29 +292,36 @@ for my $client (@clients) {
 
       it 'ends the spans when sending dies' => sub {
         my $error = eval {
-          $redis->set('other', "\x{263a}", sub { });
+          $redis->set('other', "\x{263a}", sub {});
           1;
-        } ? undef : $@;
+        }
+          ? undef
+          : $@;
 
-        is_deeply [
-          $error =~ /\Acommand sent is not an octet sequence/ ? 1 : $error,
+        is_deeply
           [
-            map { [$_->{status}, defined $_->{end_timestamp}] }
-              children($span)
-          ]
+            $error =~ /\Acommand sent is not an octet sequence/ ? 1 : $error,
+            [
+              map { [$_->{status}, defined $_->{end_timestamp}] } children(
+                $span,
+              ),
+            ],
           ],
           [1, [['error', !!1]]];
       };
 
       # E.g. the connection is lost before the replies arrive
       it 'ends the spans as failed when the callback is never called' => sub {
-        $redis->set('other', 'text', sub (@) { });
+        $redis->set('other', 'text', sub (@) {});
         undef $redis;
 
-        is_deeply [
-          map { [$_->{name}, $_->{status}, defined $_->{end_timestamp}] }
-            children($span)
-        ], [[q{SET 'other' [Filtered]}, 'error', !!1]];
+        is_deeply
+          [
+            map {
+              [$_->{name}, $_->{status}, defined $_->{end_timestamp}]
+            } children($span),
+          ],
+          [[q{SET 'other' [Filtered]}, 'error', !!1]];
       };
 
       it 'calls them without span' => sub {
@@ -324,108 +355,124 @@ for my $client (@clients) {
             $op,
             join(', ', @$keys),
             {
-              'cache.key'     => $keys,
+              'cache.key' => $keys,
               'db.query.text' => $query,
-              %$peer, %data
+              %$peer,
+              %data,
             },
             'ok',
           ];
         };
-        is_deeply tree($span),
+        is_deeply tree($span), [
           [
+            $cache->(
+              'cache.put',
+              ['cache:a'],
+              q{SET 'cache:a' [Filtered]},
+              'cache.write' => true,
+              'cache.item_size' => 5,
+            )->@*,
             [
-              $cache->(
-                'cache.put', ['cache:a'], q{SET 'cache:a' [Filtered]},
-                'cache.write'     => true,
-                'cache.item_size' => 5
-              )->@*,
-              [[
+              [
                 'db.query',
                 q{SET 'cache:a' [Filtered]},
                 $db->(q{SET 'cache:a' [Filtered]}),
-                'ok', []
-              ]]
+                'ok',
+                [],
+              ],
             ],
+          ],
+          [
+            $cache->(
+              'cache.put',
+              ['cache:b'],
+              q{SETEX 'cache:b' [Filtered] [Filtered]},
+              'cache.write' => true,
+              'cache.item_size' => 2,
+              'cache.ttl' => 60,
+            )->@*,
             [
-              $cache->(
-                'cache.put', ['cache:b'],
-                q{SETEX 'cache:b' [Filtered] [Filtered]},
-                'cache.write'     => true,
-                'cache.item_size' => 2,
-                'cache.ttl'       => 60
-              )->@*,
-              [[
+              [
                 'db.query',
                 q{SETEX 'cache:b' [Filtered] [Filtered]},
                 $db->(q{SETEX 'cache:b' [Filtered] [Filtered]}),
-                'ok', []
-              ]]
+                'ok',
+                [],
+              ],
             ],
+          ],
+          [
+            $cache->(
+              'cache.get',
+              ['cache:a'],
+              q{GET 'cache:a'},
+              'cache.hit' => true,
+              'cache.item_size' => 5,
+            )->@*,
+            [['db.query', q{GET 'cache:a'}, $db->(q{GET 'cache:a'}), 'ok', []]],
+          ],
+          [
+            $cache->(
+              'cache.get',
+              ['cache:c'],
+              q{GET 'cache:c'},
+              'cache.hit' => false,
+            )->@*,
+            [['db.query', q{GET 'cache:c'}, $db->(q{GET 'cache:c'}), 'ok', []]],
+          ],
+          [
+            $cache->(
+              'cache.get',
+              ['cache:a', 'cache:c'],
+              q{MGET 'cache:a' [Filtered]},
+              'cache.hit' => true,
+              'cache.item_size' => 5,
+            )->@*,
             [
-              $cache->(
-                'cache.get', ['cache:a'], q{GET 'cache:a'},
-                'cache.hit'       => true,
-                'cache.item_size' => 5
-              )->@*,
-              [[
-                'db.query', q{GET 'cache:a'}, $db->(q{GET 'cache:a'}), 'ok', []
-              ]]
-            ],
-            [
-              $cache->(
-                'cache.get',      ['cache:c'],
-                q{GET 'cache:c'}, 'cache.hit' => false
-              )->@*,
-              [[
-                'db.query', q{GET 'cache:c'}, $db->(q{GET 'cache:c'}), 'ok', []
-              ]]
-            ],
-            [
-              $cache->(
-                'cache.get', ['cache:a', 'cache:c'],
-                q{MGET 'cache:a' [Filtered]},
-                'cache.hit'       => true,
-                'cache.item_size' => 5
-              )->@*,
-              [[
+              [
                 'db.query',
                 q{MGET 'cache:a' [Filtered]},
                 $db->(q{MGET 'cache:a' [Filtered]}),
-                'ok', []
-              ]]
+                'ok',
+                [],
+              ],
             ],
+          ],
+          [
+            $cache->(
+              'cache.remove',
+              ['cache:a', 'cache:c'],
+              q{DEL 'cache:a' [Filtered]},
+              'cache.write' => true,
+            )->@*,
             [
-              $cache->(
-                'cache.remove',
-                ['cache:a', 'cache:c'],
-                q{DEL 'cache:a' [Filtered]},
-                'cache.write' => true
-              )->@*,
-              [[
+              [
                 'db.query',
                 q{DEL 'cache:a' [Filtered]},
                 $db->(q{DEL 'cache:a' [Filtered]}),
-                'ok', []
-              ]]
+                'ok',
+                [],
+              ],
             ],
-            [
-              $cache->(
-                'cache.remove',   ['cache:c'],
-                q{DEL 'cache:c'}, 'cache.write' => false
-              )->@*,
-              [[
-                'db.query', q{DEL 'cache:c'}, $db->(q{DEL 'cache:c'}), 'ok', []
-              ]]
-            ],
-            ['db.query', q{GET 'other'}, $db->(q{GET 'other'}), 'ok', []],
-          ];
+          ],
+          [
+            $cache->(
+              'cache.remove',
+              ['cache:c'],
+              q{DEL 'cache:c'},
+              'cache.write' => false,
+            )->@*,
+            [['db.query', q{DEL 'cache:c'}, $db->(q{DEL 'cache:c'}), 'ok', []]],
+          ],
+          ['db.query', q{GET 'other'}, $db->(q{GET 'other'}), 'ok', []],
+        ];
       };
 
-   # https://getsentry.github.io/sentry-conventions/attributes/cache/#cache-ttl:
-   # seconds from the write, rounded up; none if unknown or never
+      # https://getsentry.github.io/sentry-conventions/attributes/cache/#cache-ttl:
+      # seconds from the write, rounded up; none if unknown or never
       it 'records the time to live of writes' => sub {
-        $redis->set('cache:a', 'v', 'EX',   10);
-        $redis->set('cache:a', 'v', 'PX',   1500);
+        $redis->set('cache:a', 'v', 'EX', 10);
+        $redis->set('cache:a', 'v', 'PX', 1500);
         $redis->set('cache:a', 'v', 'EXAT', EPOCH + 30);
         $redis->set('cache:a', 'v', 'PXAT', (EPOCH + 2) * 1000 + 1);
         $redis->set('cache:a', 'v', 'EXAT', EPOCH - 5);
@@ -447,24 +494,27 @@ for my $client (@clients) {
 
       it 'records nothing about the cache for failed commands' => sub {
         eval { $redis->get('cache:fail') };
-        $redis->get('cache:fail', sub { });
+        $redis->get('cache:fail', sub {});
         $redis->wait_all_responses;
 
-        is_deeply [
-          map { [
-            $_->{attributes}{'sentry.op'}, attributes_of($_), $_->{status}
-          ] } children($span)
+        is_deeply
+          [
+            map {
+              [$_->{attributes}{'sentry.op'}, attributes_of($_), $_->{status}]
+            } children($span),
           ],
           [
-            map { [
-              'cache.get',
-              {
-                'cache.key'     => ['cache:fail'],
-                'db.query.text' => q{GET 'cache:fail'},
-                %$peer
-              },
-              'error'
-            ] } 1 .. 2
+            map {
+              [
+                'cache.get',
+                {
+                  'cache.key' => ['cache:fail'],
+                  'db.query.text' => q{GET 'cache:fail'},
+                  %$peer,
+                },
+                'error',
+              ]
+            } 1 .. 2,
           ];
       };
 
@@ -477,26 +527,27 @@ for my $client (@clients) {
       };
 
       it 'records non-blocking commands' => sub {
-        $redis->set('cache:a', 'hello', sub { });
-        $redis->get('cache:a', sub { });
+        $redis->set('cache:a', 'hello', sub {});
+        $redis->get('cache:a', sub {});
         $redis->wait_all_responses;
 
         my $spans = sent_spans();
-        is_deeply [
-          map {
-            my ($db) = children($_->{span_id}, $spans);
-            [
-              $_->{attributes}{'sentry.op'},
-              $_->{attributes}{'cache.hit'},
-              $db->{attributes}{'sentry.op'},
-              $_->{attributes}{'sentry.origin'},
-              $db->{attributes}{'sentry.origin'}
-            ]
-          } children($span, $spans)
+        is_deeply
+          [
+            map {
+              my ($db) = children($_->{span_id}, $spans);
+              [
+                $_->{attributes}{'sentry.op'},
+                $_->{attributes}{'cache.hit'},
+                $db->{attributes}{'sentry.op'},
+                $_->{attributes}{'sentry.origin'},
+                $db->{attributes}{'sentry.origin'},
+              ];
+            } children($span, $spans),
           ],
           [
             ['cache.put', undef, 'db.query', ('auto.db.redis') x 2],
-            ['cache.get', true,  'db.query', ('auto.db.redis') x 2]
+            ['cache.get', true, 'db.query', ('auto.db.redis') x 2],
           ];
       };
     };
@@ -510,12 +561,12 @@ for my $client (@clients) {
     };
 
     it 'is inactive when the client does not use it' => sub {
-      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-        options => {
+      Sentry::Scope->get_global_scope->set_client(
+        Sentry::Client->new(options => {
           default_integrations => 0,
-          transport            => Sentry::Transport::Memory->new
-        }
-      ));
+          transport => Sentry::Transport::Memory->new,
+        }),
+      );
       $redis->get('user:1');
 
       is_deeply [tree($span), breadcrumbs()], [[], []];
@@ -529,13 +580,13 @@ describe 'compatibility()' => sub {
   my $redis = Sentry::Integration::Redis->new;
 
   it 'needs the internals of Redis::Fast it reads' => sub {
-    no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+    no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
     no warnings 'redefine';
-    local *{'Redis::Fast::__connection_info'} = sub { };
+    local *{'Redis::Fast::__connection_info'} = sub {};
     local *{'Redis::Fast::__get_data'};
 
-    is_deeply [map { $redis->compatibility($_)->message } 'Redis::Fast',
-      'Redis'],
+    is_deeply
+      [map { $redis->compatibility($_)->message } 'Redis::Fast', 'Redis'],
       ['missing methods: Redis::Fast::__get_data', undef];
   };
 };

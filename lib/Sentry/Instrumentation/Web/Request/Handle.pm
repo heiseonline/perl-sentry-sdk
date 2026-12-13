@@ -3,63 +3,72 @@ use Sentry::Internal::Base -base;
 
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-has 'request';                       # Sentry::Instrumentation::Web::Request
-has owner    => (default => !!0);    # began the request, rather than adopted it
-has finished => (is      => 'ro', default => !!0);
-has _hold    => (is      => 'ro');
+has 'request'; # Sentry::Instrumentation::Web::Request
+has owner => (default => !!0); # began the request, rather than adopted it
+has finished => (is => 'ro', default => !!0);
+has _hold => (is => 'ro');
 
-sub data   ($self) { $self->request->data }
-sub span   ($self) { $self->request->span }
-sub failed ($self) { $self->request->failed }
+sub data($self) {
+  $self->request->data;
+}
+sub span($self) {
+  $self->request->span;
+}
+sub failed($self) {
+  $self->request->failed;
+}
 
-sub set_name ($self, @args) {
+sub set_name($self, @args) {
   $self->request->set_name(@args);
   return $self;
 }
 
-sub set_route ($self, $route) {
+sub set_route($self, $route) {
   $self->request->set_route($route);
   return $self;
 }
 
-sub set_function_name ($self, $name) {
+sub set_function_name($self, $name) {
   $self->request->set_function_name($name);
   return $self;
 }
 
-sub drop_span ($self) {
+sub drop_span($self) {
   $self->request->drop_span;
   return $self;
 }
 
-sub fail ($self) {
+sub fail($self) {
   $self->request->fail;
   return $self;
 }
 
 # Adopting adapters end only the span: the owner ends the request
-sub finish ($self, $http_status = undef) {
+sub finish($self, $http_status = undef) {
   return $self if $self->finished;
   $self->{finished} = !!1;
-  if   ($self->owner) { $self->request->finish($http_status) }
-  else                { $self->request->finish_span($http_status) }
+  if ($self->owner) {
+    $self->request->finish($http_status);
+  } else {
+    $self->request->finish_span($http_status);
+  }
   return $self;
 }
 
 # Sends what was held back during the request. Call it when the response
 # is complete.
-sub release ($self) {
+sub release($self) {
   return $self->_release;
 }
 
 # For a request that died where nothing runs after the response (no cleanup
 # phase): the events are sent before the error page, all within the
 # transport's http_timeout, or they would stay until the next request
-sub release_before_response ($self) {
+sub release_before_response($self) {
   return $self->_release(before_response => 1);
 }
 
-sub _release ($self, %args) {
+sub _release($self, %args) {
   my $hold = delete $self->{_hold} or return $self;
   $hold->release(%args);
   return $self;

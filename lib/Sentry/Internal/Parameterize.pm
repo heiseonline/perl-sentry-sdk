@@ -1,11 +1,12 @@
 package Sentry::Internal::Parameterize;
 use Sentry::Internal::Base;
 
-use Exporter   qw(import);
+use Exporter qw(import);
 use List::Util qw(any min);
 
-our @EXPORT_OK = qw(parameterize_segment parameterize_key without_mail_addresses
-  is_mail_address);
+our @EXPORT_OK = qw(
+  parameterize_segment parameterize_key without_mail_addresses is_mail_address
+);
 
 # Path segments or key parts that look like an id or token become "*", as
 # Sentry's clustering of URL names writes them; a file extension stays
@@ -15,7 +16,7 @@ our @EXPORT_OK = qw(parameterize_segment parameterize_key without_mail_addresses
 # $keeps returns true for stay.
 use constant _SEPARATOR => qr/(\s*=>\s*|[:;,=|])/;
 
-sub parameterize_segment ($segment, $keeps = undef) {
+sub parameterize_segment($segment, $keeps = undef) {
   my @parts = split _SEPARATOR, $segment, -1;
   return '*' if @parts > 1 && _is_joined_token(@parts);
   return join '',

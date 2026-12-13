@@ -2,10 +2,9 @@ package Sentry::Instrumentation::Web::RequestData::CGI;
 use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 use Sentry::Internal::Try qw(try_catch);
-use Sentry::Scope         ();
+use Sentry::Scope ();
 
-use constant _FORM_CONTENT_TYPE =>
-  qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;
+use constant _FORM_CONTENT_TYPE => qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;
 use constant _JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
 
 # A CGI object, or one of a subclass (CGI::Fast)
@@ -17,91 +16,92 @@ has 'cgi';
 # nothing is sent after the request, and nothing may ever need it: it is
 # read when asked, during the request. CGI has parsed the body into the
 # object; collecting and scrubbing it stay on demand.
-sub new ($class, %args) {
+sub new($class, %args) {
   my $self = $class->SUPER::new(%args);
   $self->_read if Sentry::Scope->get_client->is_active;
   return $self;
 }
 
 # Once: a failure is kept for those asking
-sub _read ($self) {
+sub _read($self) {
   return $self->{_request} if $self->{_request} || $self->{_read_failed};
   return $self->{_request} = try_catch(
     sub { _read_request($self->cgi) },
     sub ($error) {
       $self->{_read_failed} = !!1;
-      $self->{_read_error}  = $error;
+      $self->{_read_error} = $error;
       return undef;
-    }
+    },
   );
 }
 
-sub _read_request ($q) {
+sub _read_request($q) {
   return {
-    method       => scalar $q->request_method,
-    url          => scalar $q->url(-path_info => 1),
+    method => scalar $q->request_method,
+    url => scalar $q->url(-path_info => 1),
     query_string => length($ENV{QUERY_STRING} // '')
-    ? $ENV{QUERY_STRING}
-    : undef,
+      ? $ENV{QUERY_STRING}
+      : undef,
     query_params => {
-      map  { ($_ => _single_or_list([$q->url_param($_)])) }
-      grep {defined} $q->url_param
+      map { ($_ => _single_or_list([$q->url_param($_)])) }
+        grep { defined }
+        $q->url_param,
     },
 
     # HTTP_* through the object, whose class may read another environment
     # than %ENV; CGI has no accessor for the Content-Length
     headers => {
       (map { ($_ => scalar $q->http($_)) } $q->http),
-      CONTENT_TYPE   => scalar $q->content_type,
+      CONTENT_TYPE => scalar $q->content_type,
       CONTENT_LENGTH => $ENV{CONTENT_LENGTH},
     },
     content_type => scalar $q->content_type,
-    cookie       => scalar $q->raw_cookie,
+    cookie => scalar $q->raw_cookie,
     env => { map { ($_ => $ENV{$_}) } grep { !ref $ENV{$_} } keys %ENV },
   };
 }
 
 # Collecting the request data fails as reading it did
-sub _request ($self) {
+sub _request($self) {
   return $self->_read // die $self->{_read_error};
 }
 
 # Of every request: integrations name requests by it
-sub method ($self) {
+sub method($self) {
   return $self->_request->{method}
     if $self->{_request} || $self->{_read_failed};
   return scalar $self->cgi->request_method;
 }
 
-sub url ($self) {
+sub url($self) {
   return $self->_request->{url};
 }
 
-sub query_string ($self) {
+sub query_string($self) {
   return $self->_request->{query_string};
 }
 
-sub query_params ($self) {
+sub query_params($self) {
   return $self->_request->{query_params};
 }
 
-sub headers ($self) {
+sub headers($self) {
   return $self->cgi_headers($self->_request->{headers});
 }
 
-sub cookies ($self) {
+sub cookies($self) {
   return $self->parse_cookies($self->_request->{cookie});
 }
 
-sub env ($self) {
+sub env($self) {
   return $self->_request->{env};
 }
 
-sub body ($self, $scrubber) {
+sub body($self, $scrubber) {
   my $method = uc($self->method // 'GET');
   return undef if $method eq 'GET' || $method eq 'HEAD';
 
-  my $q            = $self->cgi;
+  my $q = $self->cgi;
   my $content_type = $self->_request->{content_type} // '';
 
   # CGI keeps other bodies as a whole in POSTDATA, PUTDATA or PATCHDATA
@@ -115,17 +115,17 @@ sub body ($self, $scrubber) {
 }
 
 # Uploads are file handles; their content is never sent
-sub _form_field ($q, $name) {
+sub _form_field($q, $name) {
   my @values = grep { !ref } _multi_param($q, $name);
   return @values ? ($name => _single_or_list(\@values)) : ();
 }
 
 # CGI warns about param() in list context since 4.08, multi_param() is newer
-sub _multi_param ($q, $name) {
+sub _multi_param($q, $name) {
   return $q->can('multi_param') ? $q->multi_param($name) : $q->param($name);
 }
 
-sub _single_or_list ($values) {
+sub _single_or_list($values) {
   return $values->@* == 1 ? $values->[0] : $values;
 }
 

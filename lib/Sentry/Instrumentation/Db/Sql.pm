@@ -25,8 +25,8 @@ my $SINGLE_QUOTED = qr{
   '(?:[^'\\]++|''|\\(?!'))*+(?:'|\\'.*+|\z)
 }xs;
 my $DOUBLE_QUOTED = qr{"(?:[^"\\]++|""|\\(?!"))*+(?:"|\\".*+|\z)}s;
-my $DOLLAR_QUOTED
-  = qr{(?<![\w\$])\$((?:[A-Za-z_]\w*+)?)\$(?:[^\$]++|\$(?!\g{-1}\$))*+(?:\$\g{-1}\$|\z)}s;
+my $DOLLAR_QUOTED =
+  qr{(?<![\w\$])\$((?:[A-Za-z_]\w*+)?)\$(?:[^\$]++|\$(?!\g{-1}\$))*+(?:\$\g{-1}\$|\z)}s;
 
 # Not the digits of names or of placeholders ($1, :1, ?1)
 my $NUMBER = qr{
@@ -40,19 +40,19 @@ my $NUMBER = qr{
 }x;
 
 # Unterminated, the rest is tokenized as usual
-my $BACKQUOTED  = qr{`(?:[^`]++|``)*+`};
+my $BACKQUOTED = qr{`(?:[^`]++|``)*+`};
 my $QUOTED_NAME = qr{"(?:[^"]++|"")*+"|$BACKQUOTED};
 
 # Double quotes quote names, as in the SQL standard, except in MySQL and
 # MariaDB: there they quote strings (unless ANSI_QUOTES), and # begins a
 # comment as well. Brackets quote names in SQL Server, Sybase and SQLite.
 my $BRACKETED = qr{\[(?:[^\]]++|\]\])*+\]};
-my %DIALECT   = (
-  mysql                  => 'mysql',
-  mariadb                => 'mysql',
-  sqlite                 => 'sqlite',
+my %DIALECT = (
+  mysql => 'mysql',
+  mariadb => 'mysql',
+  sqlite => 'sqlite',
   'microsoft.sql_server' => 'bracketed',
-  sybase                 => 'bracketed',
+  sybase => 'bracketed',
 );
 
 my %TOKENS = (
@@ -89,9 +89,11 @@ my %TOKENS = (
 use constant { _MAX_CACHED => 1000, _MAX_CACHED_LENGTH => 2048 };
 my %Parameterized;
 
-sub _tokens ($system) { $TOKENS{ $DIALECT{ $system // '' } // 'standard' } }
+sub _tokens($system) {
+  $TOKENS{$DIALECT{$system // ''} // 'standard'};
+}
 
-sub parameterize_sql ($sql, $system = undef) {
+sub parameterize_sql($sql, $system = undef) {
   my $tokens = _tokens($system);
   return _parameterize($sql, $tokens) if length $sql > _MAX_CACHED_LENGTH;
 
@@ -102,11 +104,11 @@ sub parameterize_sql ($sql, $system = undef) {
   };
 }
 
-sub _parameterize ($sql, $tokens) {
-  my $parameterized
-    = $tokens == $TOKENS{sqlite}
-    ? _parameterize_sqlite($sql)
-    : $sql =~ s{$tokens|\s++}{
+sub _parameterize($sql, $tokens) {
+  my $parameterized =
+    $tokens == $TOKENS{sqlite}
+      ? _parameterize_sqlite($sql)
+      : $sql =~ s{$tokens|\s++}{
       defined $+{literal} ? '?' : $+{kept} // ' '
     }gre;
   $parameterized =~ tr/ //s;
@@ -120,14 +122,14 @@ my %NAME_AFTER = map { ($_ => 1) } qw(FROM JOIN INTO UPDATE TABLE AS);
 # (uppercase words, NAME for a name, VALUE for a value), whether it is in
 # the column list of INSERT or in the SET of UPDATE, whether it follows the
 # table of INSERT INTO
-sub _parameterize_sqlite ($sql) {
+sub _parameterize_sqlite($sql) {
   my %context = (before => '', columns => !!0, set => !!0, into => !!0);
   return $sql =~ s{$TOKENS{sqlite}}{
     _sqlite_token(\%context, {%+})
   }gre;
 }
 
-sub _sqlite_token ($context, $token) {
+sub _sqlite_token($context, $token) {
   return ' ' if defined $token->{dropped} || defined $token->{space};
   my ($output, $before);
   if (defined $token->{literal}) {
@@ -141,14 +143,15 @@ sub _sqlite_token ($context, $token) {
   }
 
   my $previous = $context->{before};
-  $context->{set}     = !!1              if $before eq 'SET';
-  $context->{set}     = !!0              if $before eq 'WHERE';
+  $context->{set} = !!1 if $before eq 'SET';
+  $context->{set} = !!0 if $before eq 'WHERE';
   $context->{columns} = $context->{into} if $before eq '(';
-  $context->{columns} = !!0              if $before eq ')';
+  $context->{columns} = !!0 if $before eq ')';
 
   # INTO, the table (qualified or not)
-  $context->{into} = $previous eq 'INTO'
-    || ($context->{into} && ($before eq '.' || $previous eq '.'));
+  $context->{into} =
+    $previous eq 'INTO' ||
+    ($context->{into} && ($before eq '.' || $previous eq '.'));
   $context->{before} = $before;
   return $output;
 }
@@ -157,29 +160,30 @@ sub _sqlite_token ($context, $token) {
 # FROM, JOIN, INTO, UPDATE, TABLE or AS, as alias after a name, in the
 # column list of INSERT or as the column a SET assigns. Unterminated, it
 # hides the rest.
-sub _sqlite_name ($context, $quoted, $token) {
+sub _sqlite_name($context, $quoted, $token) {
   return !!0 if $quoted !~ /\A"(?:[^"\\]++|"")*+"\z/;
   my $before = $context->{before};
-  return
-       defined $token->{dot}
-    || $before eq '.'
-    || $NAME_AFTER{$before}
-    || $before eq 'NAME'
-    || ($context->{columns} && ($before eq '(' || $before eq ','))
-    || ( $context->{set}
-      && defined $token->{assigned}
-      && ($before eq 'SET' || $before eq ','));
+  return (
+    defined $token->{dot} ||
+    $before eq '.' ||
+    $NAME_AFTER{$before} ||
+    $before eq 'NAME' ||
+    ($context->{columns} && ($before eq '(' || $before eq ',')) ||
+    ($context->{set} &&
+      defined $token->{assigned} &&
+      ($before eq 'SET' || $before eq ','))
+  );
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/: the
 # statement without its arguments; synonyms (END, ABORT, BEGIN WORK) by
 # the name of the statement they stand for
 my %TRANSACTION = (
-  BEGIN    => 'BEGIN',
-  COMMIT   => 'COMMIT',
-  END      => 'COMMIT',
+  BEGIN => 'BEGIN',
+  COMMIT => 'COMMIT',
+  END => 'COMMIT',
   ROLLBACK => 'ROLLBACK',
-  ABORT    => 'ROLLBACK',
+  ABORT => 'ROLLBACK',
 );
 
 # Verbs naming what a statement does; others (e.g. WITH) do not
@@ -189,15 +193,15 @@ my %VERBS = map { ($_ => 1) } qw(
 
 # Of a single statement as parameterize_sql returns it: blocks of Oracle
 # (BEGIN ...; END;) and several statements have none
-sub sql_operation ($sql) {
+sub sql_operation($sql) {
   my $statement = uc($sql =~ s/\A\s++|[\s;]++\z//gr);
   return undef if $statement eq '' || index($statement, ';') >= 0;
 
   return 'ROLLBACK TO SAVEPOINT'
-    if $statement
-    =~ /\A(?:ROLLBACK|ABORT)(?:\s++(?:WORK|TRANSACTION))?\s++TO\b/;
+    if $statement =~
+      /\A(?:ROLLBACK|ABORT)(?:\s++(?:WORK|TRANSACTION))?\s++TO\b/;
   return 'RELEASE SAVEPOINT' if $statement =~ /\ARELEASE\b/;
-  return 'SAVEPOINT'         if $statement =~ /\ASAVEPOINT\b/;
+  return 'SAVEPOINT' if $statement =~ /\ASAVEPOINT\b/;
   return 'START TRANSACTION' if $statement =~ /\ASTART\s++TRANSACTION\b/;
   if ($statement =~ /\A(BEGIN|COMMIT|END|ROLLBACK|ABORT)\b(.*)\z/s) {
     my ($verb, $modes) = ($1, $2);
@@ -221,18 +225,20 @@ my $TABLE_TOKEN = qr{
   ("(?:[^"]++|"")*+"|$BACKQUOTED|$BRACKETED|[\w\$]++|[^\s\w"`\$\[])
 }x;
 
-my %TABLE_BEFORE
-  = map { ($_ => 1) } qw(FROM JOIN STRAIGHT_JOIN INTO UPDATE TABLE USING);
+my %TABLE_BEFORE =
+  map { ($_ => 1) } qw(FROM JOIN STRAIGHT_JOIN INTO UPDATE TABLE USING);
 
 # Followed by a comma list of tables
 my %TABLE_LIST = map { ($_ => 1) } qw(FROM TABLE USING);
 
 # FROM and UPDATE that name no table
-my %NOT_TABLE_AFTER
-  = (FROM => { DISTINCT => 1 }, UPDATE => { map { ($_ => 1) } qw(KEY FOR DO) });
+my %NOT_TABLE_AFTER = (FROM => { DISTINCT => 1 }, UPDATE => {
+  map { ($_ => 1) } qw(KEY FOR DO),
+});
 
-my %TABLE_MODIFIERS = map { ($_ => 1) }
-  qw(ONLY IF NOT EXISTS LATERAL LOW_PRIORITY HIGH_PRIORITY DELAYED IGNORE QUICK);
+my %TABLE_MODIFIERS = map { ($_ => 1) } qw(
+  ONLY IF NOT EXISTS LATERAL LOW_PRIORITY HIGH_PRIORITY DELAYED IGNORE QUICK
+);
 
 # Parentheses holding a query
 my %SUBQUERY = (SELECT => !!1, WITH => !!1);
@@ -244,10 +250,10 @@ my %NOT_NAME = map { ($_ => 1) } qw(
   RETURNING OFFSET FETCH LOCK WITH SELECT DEFAULT
 );
 
-sub sql_tables ($sql, $system = undef) {
-  my @tokens
-    = _parameterize(substr($sql, 0, _MAX_TABLES_LENGTH), _tokens($system))
-    =~ /$TABLE_TOKEN/g;
+sub sql_tables($sql, $system = undef) {
+  my @tokens =
+    _parameterize(substr($sql, 0, _MAX_TABLES_LENGTH), _tokens($system)) =~
+    /$TABLE_TOKEN/g;
 
   # levels: of each level of parentheses, whether it holds the arguments of
   # a function and whether a comma there is followed by a table; expected:
@@ -264,11 +270,11 @@ sub sql_tables ($sql, $system = undef) {
   return [sort keys $state{tables}->%*];
 }
 
-sub _parenthesis ($state, $token, $next) {
+sub _parenthesis($state, $token, $next) {
   my $levels = $state->{levels};
   if ($token eq '(') {
     my $tables = $state->{expected} && $state->{previous} ne 'USING';
-    push $levels->@*, { function => !$tables && !$SUBQUERY{ uc($next // '') } };
+    push $levels->@*, { function => !$tables && !$SUBQUERY{uc($next // '')} };
     $state->@{qw(expected alias)} = ($tables, !!0);
     return;
   }
@@ -279,17 +285,18 @@ sub _parenthesis ($state, $token, $next) {
 
 # A token outside the parentheses of functions; takes the rest of a
 # qualified table name from $tokens
-sub _table_token ($state, $token, $tokens) {
+sub _table_token($state, $token, $tokens) {
   my $keyword = $state->{previous} eq '.' ? '' : uc $token;
   return if $state->{expected} && $TABLE_MODIFIERS{$keyword};
   if ($state->{expected} && _is_name($token)) {
     my $table = _unquoted($token);
-    while (($tokens->[0] // '') eq '.'
-      && ($tokens->[1] // '') =~ /\A["`\[\w\$]/) {
+    while (
+      ($tokens->[0] // '') eq '.' && ($tokens->[1] // '') =~ /\A["`\[\w\$]/
+    ) {
       shift $tokens->@*;
       $table = _unquoted(shift $tokens->@*);
     }
-    $state->{tables}{ lc $table } = !!1;
+    $state->{tables}{lc $table} = !!1;
     $state->@{qw(expected alias)} = (!!0, !!1);
     return;
   }
@@ -299,8 +306,9 @@ sub _table_token ($state, $token, $tokens) {
   my ($expected, $alias) = (!!0, !!0);
   if ($token eq ',') {
     $expected = $level->{list};
-  } elsif ($TABLE_BEFORE{$keyword}
-    && !$NOT_TABLE_AFTER{$keyword}{ $state->{previous} }) {
+  } elsif (
+    $TABLE_BEFORE{$keyword} && !$NOT_TABLE_AFTER{$keyword}{$state->{previous}}
+  ) {
     $expected = !!1;
     $level->{list} = $TABLE_LIST{$keyword};
   } elsif (!($state->{alias} && _is_name($token)) && $token =~ /\A\w/) {
@@ -310,12 +318,14 @@ sub _table_token ($state, $token, $tokens) {
   return;
 }
 
-sub _is_name ($token) {
-  return $token =~ /\A["`\[]/
-    || ($token =~ /\A[\w\$]/ && !$NOT_NAME{ uc $token });
+sub _is_name($token) {
+  return (
+    $token =~ /\A["`\[]/ ||
+    ($token =~ /\A[\w\$]/ && !$NOT_NAME{uc $token})
+  );
 }
 
-sub _unquoted ($name) {
+sub _unquoted($name) {
   my ($bracketed) = $name =~ /\A\[(.*)\]\z/s;
   return $bracketed =~ s/\]\]/]/gr if defined $bracketed;
   my ($quote, $quoted) = $name =~ /\A(["`])(.*)\1\z/s or return $name;

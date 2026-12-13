@@ -1,20 +1,24 @@
 package Sentry::Integration::DBIxClass;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                     qw(blessed);
-use Sentry::Instrumentation::Db      ();
+use Scalar::Util qw(blessed);
+use Sentry::Instrumentation::Db ();
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Integration::DBI         ();
-use Sub::Util                        qw(subname);
+use Sentry::Integration::DBI ();
+use Sub::Util qw(subname);
 
 # The statements of DBIx::Class are recorded by the DBI integration; this
 # one names the table of the result source they belong to, which the
 # generated SQL of joins and prefetches hardly shows, and records its
 # transactions
 
-sub origin ($self) {'auto.db.dbix_class'}
+sub origin($self) {
+  'auto.db.dbix_class';
+}
 
-sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
+sub instrumentation_class($class) {
+  'Sentry::Instrumentation::Db';
+}
 
 # Every statement of the storage passes _execute (select, insert, update,
 # delete) or _insert_bulk (populate); their first argument after the
@@ -25,18 +29,18 @@ my %SOURCE_INDEX = (_execute => 1, _insert_bulk => 0);
 # (e.g. that of DBD::Pg) set through methods of the driver rather than SQL;
 # and the savepoint a call without a name means
 my %SAVEPOINT_METHODS = (
-  svp_begin   => { operation => 'SAVEPOINT', name => \&_next_savepoint_name, },
+  svp_begin => { operation => 'SAVEPOINT', name => \&_next_savepoint_name },
   svp_release => {
     operation => 'RELEASE SAVEPOINT',
-    name      => sub ($storage) { $storage->savepoints->[-1] },
+    name => sub ($storage) { $storage->savepoints->[-1] },
   },
   svp_rollback => {
     operation => 'ROLLBACK TO SAVEPOINT',
-    name      => sub ($storage) { $storage->savepoints->[-1] },
+    name => sub ($storage) { $storage->savepoints->[-1] },
   },
 );
 
-sub install ($self) {
+sub install($self) {
   for my $method (sort keys %SOURCE_INDEX) {
     $self->patch(
       'DBIx::Class::Storage::DBI',
@@ -45,70 +49,61 @@ sub install ($self) {
       {
         before => sub ($integration, $context, $storage, @args) {
           return Sentry::Integration::DBI->local_statement_context(
-            $integration->_span_context_of($args[$SOURCE_INDEX{$method}]));
+            $integration->_span_context_of($args[$SOURCE_INDEX{$method}]),
+          );
         },
-      }
+      },
     );
   }
 
   # Lexically scoped, unlike txn_begin and txn_scope_guard: a span the
   # statements of the transaction, its BEGIN and COMMIT or ROLLBACK belong to
-  $self->patch(
-    'DBIx::Class::Storage',
-    'DBIx::Class::Storage',
-    'txn_do',
-    {
-      before => sub ($integration, $context, $storage, $code = undef, @) {
-        my $dbh = _connected_dbh($storage);
-        my $db  = $integration->instrumentation($context);
-        return {
-          db   => $db,
-          span => $db->start_active_span({
-            op          => 'db.sql.transaction',
-            description => _code_name($code) // 'txn_do',
-            data        =>
-              { $dbh ? Sentry::Integration::DBI->handle_data($dbh) : () },
-          }),
-        };
-      },
-      finally => sub ($integration, $context, $state, $outcome) {
-        $state->{db}->end_span($state->{span}, $outcome);
-      },
-    }
-  );
+  $self->patch('DBIx::Class::Storage', 'DBIx::Class::Storage', 'txn_do', {
+    before => sub ($integration, $context, $storage, $code = undef, @) {
+      my $dbh = _connected_dbh($storage);
+      my $db = $integration->instrumentation($context);
+      return {
+        db => $db,
+        span => $db->start_active_span({
+          op => 'db.sql.transaction',
+          description => _code_name($code) // 'txn_do',
+          data => { $dbh ? Sentry::Integration::DBI->handle_data($dbh) : () },
+        }),
+      };
+    },
+    finally => sub ($integration, $context, $state, $outcome) {
+      $state->{db}->end_span($state->{span}, $outcome);
+    },
+  });
 
   # Recorded like the statements, by the DBI integration
   for my $method (sort keys %SAVEPOINT_METHODS) {
-    $self->patch(
-      'DBIx::Class::Storage',
-      'DBIx::Class::Storage',
-      $method,
-      {
-        before => sub ($integration, $context, $storage, $name = undef, @) {
-          my $dbi = $context->integration('Sentry::Integration::DBI');
-          my $dbh = _connected_dbh($storage);
-          return if !$dbi || !$dbh;
+    $self->patch('DBIx::Class::Storage', 'DBIx::Class::Storage', $method, {
+      before => sub ($integration, $context, $storage, $name = undef, @) {
+        my $dbi = $context->integration('Sentry::Integration::DBI');
+        my $dbh = _connected_dbh($storage);
+        return if !$dbi || !$dbh;
 
-          my $operation = $SAVEPOINT_METHODS{$method}{operation};
-          $name //= $SAVEPOINT_METHODS{$method}{name}->($storage);
-          my $origin = Sentry::Integration::DBI->local_statement_context(
-            { origin => $integration->origin });
-          my $recorded
-            = $dbi->start_operation($context, $dbh, $operation,
-              defined $name ? "$operation $name" : $operation)
-            or return;
-          return { dbi => $dbi, recorded => $recorded, origin => $origin };
-        },
-        after => sub ($integration, $context, $state, $outcome) {
-          $state->{dbi}
-            ->operation_done($context, $state->{recorded}, $outcome);
-        },
-        finally => sub ($integration, $context, $state, $outcome) {
-          $state->{dbi}
-            ->end_operation($context, $state->{recorded}, $outcome);
-        },
-      }
-    );
+        my $operation = $SAVEPOINT_METHODS{$method}{operation};
+        $name //= $SAVEPOINT_METHODS{$method}{name}->($storage);
+        my $origin = Sentry::Integration::DBI->local_statement_context({
+          origin => $integration->origin,
+        });
+        my $recorded = $dbi->start_operation(
+          $context,
+          $dbh,
+          $operation,
+          defined $name ? "$operation $name" : $operation,
+        ) or return;
+        return { dbi => $dbi, recorded => $recorded, origin => $origin };
+      },
+      after => sub ($integration, $context, $state, $outcome) {
+        $state->{dbi}->operation_done($context, $state->{recorded}, $outcome);
+      },
+      finally => sub ($integration, $context, $state, $outcome) {
+        $state->{dbi}->end_operation($context, $state->{recorded}, $outcome);
+      },
+    });
   }
   return;
 }
@@ -118,43 +113,44 @@ sub install ($self) {
 # (txn_do retries a lost one), and the savepoint name of svp_begin without
 # name is made inside it. compatibility checks the latter; storages other
 # than DBI's may lack _dbh.
-sub _connected_dbh ($storage) {
+sub _connected_dbh($storage) {
   return $storage->can('_dbh') ? $storage->_dbh : undef;
 }
 
-sub _next_savepoint_name ($storage) {
+sub _next_savepoint_name($storage) {
   return $storage->_svp_generate_name;
 }
 
 # Named code (e.g. txn_do(\&save_order)) tells transactions apart
-sub _code_name ($code) {
+sub _code_name($code) {
   return undef if ref $code ne 'CODE';
-  my $name = Sentry::Instrumentation::Patcher::wrapped_method($code)
-    // subname($code);
+  my $name =
+    Sentry::Instrumentation::Patcher::wrapped_method($code) // subname($code);
   return $name =~ /::__ANON__\z/ ? undef : $name;
 }
 
-sub compatibility ($self, $module) {
+sub compatibility($self, $module) {
   return Sentry::Integration::Base::COMPATIBLE
     if $module ne 'DBIx::Class::Storage';
   return Sentry::Integration::Base::requires_api(
-    map { ['DBIx::Class::Storage', $_] } qw(_svp_generate_name savepoints));
+    map { ['DBIx::Class::Storage', $_] } qw(_svp_generate_name savepoints),
+  );
 }
 
-sub _span_context_of ($self, $ident) {
+sub _span_context_of($self, $ident) {
   my $source = _source($ident) or return undef;
-  my $table  = $source->name;
+  my $table = $source->name;
   return {
     origin => $self->origin,
-    data   => Sentry::Instrumentation::Db->span_data(collection => $table),
+    data => Sentry::Instrumentation::Db->span_data(collection => $table),
   };
 }
 
 # A result source, or what selects name: the joined sources, the first of
 # which is that of the result set
-sub _source ($ident) {
+sub _source($ident) {
   return $ident if blessed $ident && $ident->can('source_name');
-  return undef  if ref $ident ne 'ARRAY';
+  return undef if ref $ident ne 'ARRAY';
 
   my $first = $ident->[0];
   $first = $first->[0] if ref $first eq 'ARRAY';

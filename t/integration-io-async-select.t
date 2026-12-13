@@ -5,8 +5,10 @@ use Local::Spec;
 # The tests of integration-io-async.t with the other built-in loop, created
 # before the SDK is initialized
 BEGIN {
-  eval { require IO::Async::Loop::Select; 1 }
-    or plan skip_all => 'IO::Async not installed';
+  eval {
+    require IO::Async::Loop::Select;
+    1;
+  } or plan skip_all => 'IO::Async not installed';
   IO::Async::Loop::Select->new;
 }
 

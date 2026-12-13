@@ -10,76 +10,132 @@ use Sentry::Internal::Client::Hooks ();
 # those of Sentry::Internal::Client::NoOp.
 
 # Shared by all clients without a core of their own: none of them
-sub client ($self) {undef}
+sub client($self) {
+  undef;
+}
 
-sub transport ($self) {undef}
+sub transport($self) {
+  undef;
+}
 
-sub integrations ($self) {
+sub integrations($self) {
   require Sentry::Internal::Client::Integrations;
   return Sentry::Internal::Client::Integrations->new;
 }
 
-sub scheduler ($self) {undef}
+sub scheduler($self) {
+  undef;
+}
 
 # Never emitted: the hooks of every client do not run for none
-sub hooks ($self) {
+sub hooks($self) {
   state $hooks = Sentry::Internal::Client::Hooks->new;
   return $hooks;
 }
 
-sub unit_of_work_ended ($self) {return}
+sub unit_of_work_ended($self) {
+  return;
+}
 
-sub due_check_interval ($self, $max) {$max}
+sub due_check_interval($self, $max) {
+  $max;
+}
 
-sub prepare_integrations ($self) {return}
+sub prepare_integrations($self) {
+  return;
+}
 
-sub setup_integrations ($self) {return}
+sub setup_integrations($self) {
+  return;
+}
 
-sub local_variables ($self) {undef}
+sub local_variables($self) {
+  undef;
+}
 
-sub current_stacktrace ($self) {undef}
+sub current_stacktrace($self) {
+  undef;
+}
 
-sub stacktrace_options ($self) { () }
+sub stacktrace_options($self) {
+  ();
+}
 
-sub should_propagate_trace ($self, $url) { !!0 }
+sub should_propagate_trace($self, $url) {
+  !!0;
+}
 
-sub is_sentry_url ($self, $url) { !!0 }
+sub is_sentry_url($self, $url) {
+  !!0;
+}
 
-sub org_id ($self) {undef}
+sub org_id($self) {
+  undef;
+}
 
-sub is_tracing_enabled ($self) { !!0 }
+sub is_tracing_enabled($self) {
+  !!0;
+}
 
-sub downsample_factor ($self) {0}
+sub downsample_factor($self) {
+  0;
+}
 
-sub before_start_root_span ($self) {return}
+sub before_start_root_span($self) {
+  return;
+}
 
-sub dynamic_sampling_context ($self, %trace) {
+sub dynamic_sampling_context($self, %trace) {
   return { map { defined $trace{$_} ? ($_ => "$trace{$_}") : () } keys %trace };
 }
 
-sub event_from_message ($self, @) { {} }
+sub event_from_message($self, @) {
+  {};
+}
 
-sub event_from_exception ($self, @) { {} }
+sub event_from_exception($self, @) {
+  {};
+}
 
-sub drop_buffered_spans_of ($self, @) {return}
+sub drop_buffered_spans_of($self, @) {
+  return;
+}
 
-sub send_buffered ($self, @) {return}
+sub send_buffered($self, @) {
+  return;
+}
 
-sub send_due ($self, @) { !!0 }
+sub send_due($self, @) {
+  !!0;
+}
 
-sub disconnect ($self) {return}
+sub disconnect($self) {
+  return;
+}
 
-sub record_lost_event ($self, @) {return}
+sub record_lost_event($self, @) {
+  return;
+}
 
-sub start_session ($self, @) {undef}
+sub start_session($self, @) {
+  undef;
+}
 
-sub start_application_session ($self, @) {return}
+sub start_application_session($self, @) {
+  return;
+}
 
-sub continue_application_session ($self, @) {undef}
+sub continue_application_session($self, @) {
+  undef;
+}
 
-sub end_session ($self, @) {return}
+sub end_session($self, @) {
+  return;
+}
 
-sub end_application_session ($self, @) {return}
+sub end_application_session($self, @) {
+  return;
+}
 
 1;
 

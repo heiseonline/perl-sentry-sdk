@@ -11,492 +11,502 @@ use Sentry::Internal::Base;
 # other fields], [ARRAY, type of the elements] or [UNION, field, {its value
 # => OBJECT}]. What has no type here is written as it is.
 use constant {
-  NUMBER  => 'number',
+  NUMBER => 'number',
   INTEGER => 'integer',
-  STRING  => 'string',
-  OBJECT  => 'object',
-  ARRAY   => 'array',
-  UNION   => 'union',
+  STRING => 'string',
+  OBJECT => 'object',
+  ARRAY => 'array',
+  UNION => 'union',
 };
 
 use constant _SPAN_LINK_JSON => [
   OBJECT,
   {
-    'attributes' => [OBJECT, { 'sentry.link.type' => STRING }, undef],
-    'span_id'    => STRING,
-    'trace_id'   => STRING
+    attributes => [OBJECT, { 'sentry.link.type' => STRING }, undef],
+    span_id => STRING,
+    trace_id => STRING,
   },
-  undef
+  undef,
 ];
 use constant _STACKTRACE => [
   OBJECT,
   {
-    'frames' => [
+    frames => [
       ARRAY,
       [
         OBJECT,
         {
-          'abs_path'         => STRING,
-          'addr_mode'        => STRING,
-          'colno'            => INTEGER,
-          'context_line'     => STRING,
-          'debug_id'         => STRING,
-          'filename'         => STRING,
-          'function'         => STRING,
-          'instruction_addr' => STRING,
-          'lineno'           => INTEGER,
-          'module'           => STRING,
-          'platform'         => STRING,
-          'post_context'     => [ARRAY, STRING],
-          'pre_context'      => [ARRAY, STRING]
+          abs_path => STRING,
+          addr_mode => STRING,
+          colno => INTEGER,
+          context_line => STRING,
+          debug_id => STRING,
+          filename => STRING,
+          function => STRING,
+          instruction_addr => STRING,
+          lineno => INTEGER,
+          module => STRING,
+          platform => STRING,
+          post_context => [ARRAY, STRING],
+          pre_context => [ARRAY, STRING],
         },
-        undef
-      ]
+        undef,
+      ],
     ],
-    'frames_omitted' => [ARRAY, NUMBER]
+    frames_omitted => [ARRAY, NUMBER],
   },
-  undef
+  undef,
 ];
-use constant _MEASUREMENTS =>
-  [OBJECT, {}, [OBJECT, { 'value' => NUMBER }, undef]];
+use constant _MEASUREMENTS => [
+  OBJECT,
+  {},
+  [OBJECT, { value => NUMBER }, undef],
+];
 use constant _REQUEST_EVENT_DATA => [
   OBJECT,
   {
-    'cookies' => [OBJECT, {}, STRING],
-    'env'     => [OBJECT, {}, STRING],
-    'headers' => [OBJECT, {}, STRING],
-    'method'  => STRING,
-    'url'     => STRING
+    cookies => [OBJECT, {}, STRING],
+    env => [OBJECT, {}, STRING],
+    headers => [OBJECT, {}, STRING],
+    method => STRING,
+    url => STRING,
   },
-  undef
+  undef,
 ];
 use constant _SDK_INFO => [
   OBJECT,
   {
-    'integrations' => [ARRAY, STRING],
-    'name'         => STRING,
-    'packages'     => [
+    integrations => [ARRAY, STRING],
+    name => STRING,
+    packages => [
       ARRAY,
       [
         OBJECT,
         {
-          'dependencies'    => [OBJECT, {}, STRING],
-          'devDependencies' => [OBJECT, {}, STRING],
-          'name'            => STRING,
-          'version'         => STRING
+          dependencies => [OBJECT, {}, STRING],
+          devDependencies => [OBJECT, {}, STRING],
+          name => STRING,
+          version => STRING,
         },
-        undef
-      ]
+        undef,
+      ],
     ],
-    'settings' => [OBJECT, { 'infer_ip' => STRING }, undef],
-    'version'  => STRING
+    settings => [OBJECT, { infer_ip => STRING }, undef],
+    version => STRING,
   },
-  undef
+  undef,
 ];
 use constant _EVENT => [
   OBJECT,
   {
-    'breadcrumbs' => [
+    breadcrumbs => [
       OBJECT,
       {
-        'values' => [
+        values => [
           ARRAY,
           [
             OBJECT,
             {
-              'category'  => STRING,
-              'event_id'  => STRING,
-              'level'     => STRING,
-              'message'   => STRING,
-              'timestamp' => NUMBER,
-              'type'      => STRING
+              category => STRING,
+              event_id => STRING,
+              level => STRING,
+              message => STRING,
+              timestamp => NUMBER,
+              type => STRING,
             },
-            undef
-          ]
-        ]
+            undef,
+          ],
+        ],
       },
-      undef
+      undef,
     ],
-    'contexts' => [
+    contexts => [
       OBJECT,
       {
-        'app' => [
+        app => [
           OBJECT,
           {
-            'app_identifier' => STRING,
-            'app_memory'     => INTEGER,
-            'app_name'       => STRING,
-            'app_start_time' => STRING,
-            'app_version'    => STRING,
-            'build_type'     => STRING,
-            'free_memory'    => NUMBER
+            app_identifier => STRING,
+            app_memory => INTEGER,
+            app_name => STRING,
+            app_start_time => STRING,
+            app_version => STRING,
+            build_type => STRING,
+            free_memory => NUMBER,
           },
-          undef
+          undef,
         ],
-        'cloud_resource' => [
+        cloud_resource => [
           OBJECT,
           {
-            'cloud.account.id'        => STRING,
+            'cloud.account.id' => STRING,
             'cloud.availability_zone' => STRING,
-            'cloud.platform'          => STRING,
-            'cloud.provider'          => STRING,
-            'cloud.region'            => STRING,
-            'host.id'                 => STRING,
-            'host.type'               => STRING
+            'cloud.platform' => STRING,
+            'cloud.provider' => STRING,
+            'cloud.region' => STRING,
+            'host.id' => STRING,
+            'host.type' => STRING,
           },
-          undef
+          undef,
         ],
-        'culture' => [
+        culture => [
           OBJECT,
           {
-            'calendar'     => STRING,
-            'display_name' => STRING,
-            'locale'       => STRING,
-            'timezone'     => STRING
+            calendar => STRING,
+            display_name => STRING,
+            locale => STRING,
+            timezone => STRING,
           },
-          undef
+          undef,
         ],
-        'device' => [
+        device => [
           OBJECT,
           {
-            'arch'                     => STRING,
-            'battery_level'            => NUMBER,
-            'battery_status'           => STRING,
-            'boot_time'                => STRING,
-            'brand'                    => STRING,
-            'cpu_description'          => STRING,
-            'device_type'              => STRING,
-            'device_unique_identifier' => STRING,
-            'external_free_storage'    => NUMBER,
-            'external_storage_size'    => NUMBER,
-            'family'                   => STRING,
-            'free_memory'              => NUMBER,
-            'free_storage'             => NUMBER,
-            'manufacturer'             => STRING,
-            'memory_size'              => NUMBER,
-            'model'                    => STRING,
-            'model_id'                 => STRING,
-            'name'                     => STRING,
-            'orientation'              => STRING,
-            'processor_count'          => NUMBER,
-            'processor_frequency'      => NUMBER,
-            'screen_density'           => NUMBER,
-            'screen_dpi'               => NUMBER,
-            'screen_height_pixels'     => NUMBER,
-            'screen_resolution'        => STRING,
-            'screen_width_pixels'      => NUMBER,
-            'storage_size'             => NUMBER,
-            'usable_memory'            => NUMBER
+            arch => STRING,
+            battery_level => NUMBER,
+            battery_status => STRING,
+            boot_time => STRING,
+            brand => STRING,
+            cpu_description => STRING,
+            device_type => STRING,
+            device_unique_identifier => STRING,
+            external_free_storage => NUMBER,
+            external_storage_size => NUMBER,
+            family => STRING,
+            free_memory => NUMBER,
+            free_storage => NUMBER,
+            manufacturer => STRING,
+            memory_size => NUMBER,
+            model => STRING,
+            model_id => STRING,
+            name => STRING,
+            orientation => STRING,
+            processor_count => NUMBER,
+            processor_frequency => NUMBER,
+            screen_density => NUMBER,
+            screen_dpi => NUMBER,
+            screen_height_pixels => NUMBER,
+            screen_resolution => STRING,
+            screen_width_pixels => NUMBER,
+            storage_size => NUMBER,
+            usable_memory => NUMBER,
           },
-          undef
+          undef,
         ],
-        'feedback' => [
+        feedback => [
           OBJECT,
           {
-            'associated_event_id' => STRING,
-            'contact_email'       => STRING,
-            'message'             => STRING,
-            'name'                => STRING,
-            'replay_id'           => STRING,
-            'source'              => STRING,
-            'url'                 => STRING
+            associated_event_id => STRING,
+            contact_email => STRING,
+            message => STRING,
+            name => STRING,
+            replay_id => STRING,
+            source => STRING,
+            url => STRING,
           },
-          undef
+          undef,
         ],
-        'flags' => [
+        flags => [
           OBJECT,
-          { 'values' => [ARRAY, [OBJECT, { 'flag' => STRING }, undef]] },
-          undef
+          { values => [ARRAY, [OBJECT, { flag => STRING }, undef]] },
+          undef,
         ],
-        'os' => [
-          OBJECT,
-          {
-            'build'          => STRING,
-            'kernel_version' => STRING,
-            'name'           => STRING,
-            'version'        => STRING
-          },
-          undef
-        ],
-        'profile'  => [OBJECT, { 'profile_id' => STRING }, undef],
-        'response' => [
+        os => [
           OBJECT,
           {
-            'body_size'   => INTEGER,
-            'headers'     => [OBJECT, {}, STRING],
-            'status_code' => INTEGER,
-            'type'        => STRING
+            build => STRING,
+            kernel_version => STRING,
+            name => STRING,
+            version => STRING,
           },
-          undef
+          undef,
         ],
-        'state' =>
-          [OBJECT, { 'state' => [OBJECT, { 'type' => STRING }, undef] }, undef],
-        'trace' => [
+        profile => [OBJECT, { profile_id => STRING }, undef],
+        response => [
           OBJECT,
           {
-            'links'          => [ARRAY, _SPAN_LINK_JSON],
-            'op'             => STRING,
-            'origin'         => STRING,
-            'parent_span_id' => STRING,
-            'span_id'        => STRING,
-            'status'         => STRING,
-            'trace_id'       => STRING
+            body_size => INTEGER,
+            headers => [OBJECT, {}, STRING],
+            status_code => INTEGER,
+            type => STRING,
           },
-          undef
-        ]
+          undef,
+        ],
+        state => [
+          OBJECT,
+          { state => [OBJECT, { type => STRING }, undef] },
+          undef,
+        ],
+        trace => [
+          OBJECT,
+          {
+            links => [ARRAY, _SPAN_LINK_JSON],
+            op => STRING,
+            origin => STRING,
+            parent_span_id => STRING,
+            span_id => STRING,
+            status => STRING,
+            trace_id => STRING,
+          },
+          undef,
+        ],
       },
-      undef
+      undef,
     ],
-    'debug_meta' => [
+    debug_meta => [
       OBJECT,
       {
-        'images' => [
+        images => [
           ARRAY,
           [
-            UNION, 'type',
+            UNION,
+            'type',
             {
-              'macho' => [
+              macho => [
                 OBJECT,
                 {
-                  'code_file'  => STRING,
-                  'debug_id'   => STRING,
-                  'image_addr' => STRING,
-                  'image_size' => NUMBER,
-                  'type'       => STRING
+                  code_file => STRING,
+                  debug_id => STRING,
+                  image_addr => STRING,
+                  image_size => NUMBER,
+                  type => STRING,
                 },
-                undef
+                undef,
               ],
-              'sourcemap' => [
+              sourcemap => [
                 OBJECT,
-                {
-                  'code_file' => STRING,
-                  'debug_id'  => STRING,
-                  'type'      => STRING
-                },
-                undef
+                { code_file => STRING, debug_id => STRING, type => STRING },
+                undef,
               ],
-              'wasm' => [
+              wasm => [
                 OBJECT,
                 {
-                  'code_file'  => STRING,
-                  'code_id'    => STRING,
-                  'debug_file' => STRING,
-                  'debug_id'   => STRING,
-                  'type'       => STRING
+                  code_file => STRING,
+                  code_id => STRING,
+                  debug_file => STRING,
+                  debug_id => STRING,
+                  type => STRING,
                 },
-                undef
-              ]
-            }
-          ]
-        ]
+                undef,
+              ],
+            },
+          ],
+        ],
       },
-      undef
+      undef,
     ],
-    'dist'        => STRING,
-    'environment' => STRING,
-    'event_id'    => STRING,
-    'exception'   => [
+    dist => STRING,
+    environment => STRING,
+    event_id => STRING,
+    exception => [
       OBJECT,
       {
-        'values' => [
+        values => [
           ARRAY,
           [
             OBJECT,
             {
-              'mechanism' => [
+              mechanism => [
                 OBJECT,
                 {
-                  'exception_id' => INTEGER,
-                  'parent_id'    => INTEGER,
-                  'source'       => STRING,
-                  'type'         => STRING
+                  exception_id => INTEGER,
+                  parent_id => INTEGER,
+                  source => STRING,
+                  type => STRING,
                 },
-                undef
+                undef,
               ],
-              'module'     => STRING,
-              'stacktrace' => _STACKTRACE,
-              'type'       => STRING,
-              'value'      => STRING
+              module => STRING,
+              stacktrace => _STACKTRACE,
+              type => STRING,
+              value => STRING,
             },
-            undef
-          ]
-        ]
+            undef,
+          ],
+        ],
       },
-      undef
+      undef,
     ],
-    'fingerprint'           => [ARRAY, STRING],
-    'level'                 => STRING,
-    'logentry'              => [OBJECT, { 'message' => STRING }, undef],
-    'logger'                => STRING,
-    'measurements'          => _MEASUREMENTS,
-    'message'               => STRING,
-    'modules'               => [OBJECT, {}, STRING],
-    'platform'              => STRING,
-    'release'               => STRING,
-    'request'               => _REQUEST_EVENT_DATA,
-    'sdk'                   => _SDK_INFO,
-    'sdkProcessingMetadata' => [
+    fingerprint => [ARRAY, STRING],
+    level => STRING,
+    logentry => [OBJECT, { message => STRING }, undef],
+    logger => STRING,
+    measurements => _MEASUREMENTS,
+    message => STRING,
+    modules => [OBJECT, {}, STRING],
+    platform => STRING,
+    release => STRING,
+    request => _REQUEST_EVENT_DATA,
+    sdk => _SDK_INFO,
+    sdkProcessingMetadata => [
       OBJECT,
       {
-        'dynamicSamplingContext' => [
+        dynamicSamplingContext => [
           OBJECT,
           {
-            'environment' => STRING,
-            'org_id'      => STRING,
-            'public_key'  => STRING,
-            'release'     => STRING,
-            'replay_id'   => STRING,
-            'sample_rand' => STRING,
-            'sample_rate' => STRING,
-            'sampled'     => STRING,
-            'trace_id'    => STRING,
-            'transaction' => STRING
+            environment => STRING,
+            org_id => STRING,
+            public_key => STRING,
+            release => STRING,
+            replay_id => STRING,
+            sample_rand => STRING,
+            sample_rate => STRING,
+            sampled => STRING,
+            trace_id => STRING,
+            transaction => STRING,
           },
-          undef
+          undef,
         ],
-        'ipAddress'                 => STRING,
-        'normalizedRequest'         => _REQUEST_EVENT_DATA,
-        'requestSession'            => [OBJECT, { 'status' => STRING }, undef],
-        'spanCountBeforeProcessing' => NUMBER
+        ipAddress => STRING,
+        normalizedRequest => _REQUEST_EVENT_DATA,
+        requestSession => [OBJECT, { status => STRING }, undef],
+        spanCountBeforeProcessing => NUMBER,
       },
-      undef
+      undef,
     ],
-    'server_name' => STRING,
-    'spans'       => [
+    server_name => STRING,
+    spans => [
       ARRAY,
       [
         OBJECT,
         {
-          'data' => [
+          data => [
             OBJECT,
             {
-              'sentry.kind'                => STRING,
-              'sentry.op'                  => STRING,
-              'sentry.origin'              => STRING,
-              'sentry.sample_rate'         => NUMBER,
-              'sentry.segment.name.source' => STRING
+              'sentry.kind' => STRING,
+              'sentry.op' => STRING,
+              'sentry.origin' => STRING,
+              'sentry.sample_rate' => NUMBER,
+              'sentry.segment.name.source' => STRING,
             },
-            undef
+            undef,
           ],
-          'description'     => STRING,
-          'exclusive_time'  => NUMBER,
-          'links'           => [ARRAY, _SPAN_LINK_JSON],
-          'measurements'    => _MEASUREMENTS,
-          'op'              => STRING,
-          'origin'          => STRING,
-          'parent_span_id'  => STRING,
-          'profile_id'      => STRING,
-          'segment_id'      => STRING,
-          'span_id'         => STRING,
-          'start_timestamp' => NUMBER,
-          'status'          => STRING,
-          'timestamp'       => NUMBER,
-          'trace_id'        => STRING
+          description => STRING,
+          exclusive_time => NUMBER,
+          links => [ARRAY, _SPAN_LINK_JSON],
+          measurements => _MEASUREMENTS,
+          op => STRING,
+          origin => STRING,
+          parent_span_id => STRING,
+          profile_id => STRING,
+          segment_id => STRING,
+          span_id => STRING,
+          start_timestamp => NUMBER,
+          status => STRING,
+          timestamp => NUMBER,
+          trace_id => STRING,
         },
-        undef
-      ]
+        undef,
+      ],
     ],
-    'start_timestamp' => NUMBER,
-    'tags'            => [OBJECT, {}, STRING],
-    'threads'         => [
+    start_timestamp => NUMBER,
+    tags => [OBJECT, {}, STRING],
+    threads => [
       OBJECT,
       {
-        'values' => [
+        values => [
           ARRAY,
-          [OBJECT, { 'name' => STRING, 'stacktrace' => _STACKTRACE }, undef]
-        ]
+          [OBJECT, { name => STRING, stacktrace => _STACKTRACE }, undef],
+        ],
       },
-      undef
+      undef,
     ],
-    'timestamp'        => NUMBER,
-    'transaction'      => STRING,
-    'transaction_info' => [OBJECT, { 'source' => STRING }, undef],
-    'type'             => STRING,
-    'user'             => [
+    timestamp => NUMBER,
+    transaction => STRING,
+    transaction_info => [OBJECT, { source => STRING }, undef],
+    type => STRING,
+    user => [
       OBJECT,
       {
-        'email' => STRING,
-        'geo'   => [
+        email => STRING,
+        geo => [
           OBJECT,
-          { 'city' => STRING, 'country_code' => STRING, 'region' => STRING },
-          undef
+          { city => STRING, country_code => STRING, region => STRING },
+          undef,
         ],
-        'id'         => STRING,
-        'ip_address' => STRING,
-        'username'   => STRING
+        id => STRING,
+        ip_address => STRING,
+        username => STRING,
       },
-      undef
-    ]
+      undef,
+    ],
   },
-  undef
+  undef,
 ];
 use constant _ATTRIBUTES => [
   OBJECT,
   {},
   [
-    UNION, 'type',
+    UNION,
+    'type',
     {
-      'array'   => [OBJECT, { 'type' => STRING, 'unit' => STRING }, undef],
-      'boolean' => [OBJECT, { 'type' => STRING, 'unit' => STRING }, undef],
-      'double'  => [
-        OBJECT, { 'type' => STRING, 'unit' => STRING, 'value' => NUMBER },
-        undef
+      array => [OBJECT, { type => STRING, unit => STRING }, undef],
+      boolean => [OBJECT, { type => STRING, unit => STRING }, undef],
+      double => [
+        OBJECT,
+        { type => STRING, unit => STRING, value => NUMBER },
+        undef,
       ],
-      'integer' => [
-        OBJECT, { 'type' => STRING, 'unit' => STRING, 'value' => INTEGER },
-        undef
+      integer => [
+        OBJECT,
+        { type => STRING, unit => STRING, value => INTEGER },
+        undef,
       ],
-      'string' => [
-        OBJECT, { 'type' => STRING, 'unit' => STRING, 'value' => STRING },
-        undef
-      ]
-    }
-  ]
+      string => [
+        OBJECT,
+        { type => STRING, unit => STRING, value => STRING },
+        undef,
+      ],
+    },
+  ],
 ];
 use constant _DYNAMIC_SAMPLING_CONTEXT => [
   OBJECT,
   {
-    'environment' => STRING,
-    'org_id'      => STRING,
-    'public_key'  => STRING,
-    'release'     => STRING,
-    'replay_id'   => STRING,
-    'sample_rand' => STRING,
-    'sample_rate' => STRING,
-    'sampled'     => STRING,
-    'trace_id'    => STRING,
-    'transaction' => STRING
+    environment => STRING,
+    org_id => STRING,
+    public_key => STRING,
+    release => STRING,
+    replay_id => STRING,
+    sample_rand => STRING,
+    sample_rate => STRING,
+    sampled => STRING,
+    trace_id => STRING,
+    transaction => STRING,
   },
-  undef
+  undef,
 ];
 use constant _EVENT_ENVELOPE_HEADER => [
   OBJECT,
   {
-    'dsn'      => STRING,
-    'event_id' => STRING,
-    'sdk'      => _SDK_INFO,
-    'sent_at'  => STRING,
-    'trace'    => [
+    dsn => STRING,
+    event_id => STRING,
+    sdk => _SDK_INFO,
+    sent_at => STRING,
+    trace => [
       OBJECT,
       {
-        'environment' => STRING,
-        'org_id'      => STRING,
-        'public_key'  => STRING,
-        'release'     => STRING,
-        'replay_id'   => STRING,
-        'sample_rand' => STRING,
-        'sample_rate' => STRING,
-        'sampled'     => STRING,
-        'trace_id'    => STRING,
-        'transaction' => STRING
+        environment => STRING,
+        org_id => STRING,
+        public_key => STRING,
+        release => STRING,
+        replay_id => STRING,
+        sample_rand => STRING,
+        sample_rate => STRING,
+        sampled => STRING,
+        trace_id => STRING,
+        transaction => STRING,
       },
-      undef
-    ]
+      undef,
+    ],
   },
-  undef
+  undef,
 ];
-use constant _SESSION_ENVELOPE_HEADER =>
-  [OBJECT, { 'dsn' => STRING, 'sdk' => _SDK_INFO, 'sent_at' => STRING }, undef];
+use constant _SESSION_ENVELOPE_HEADER => [
+  OBJECT,
+  { dsn => STRING, sdk => _SDK_INFO, sent_at => STRING },
+  undef,
+];
 
 # By item type: [headers, payload]
 use constant ITEMS => {
@@ -504,303 +514,289 @@ use constant ITEMS => {
     [
       OBJECT,
       {
-        'attachment_type' => STRING,
-        'content_type'    => STRING,
-        'filename'        => STRING,
-        'length'          => INTEGER,
-        'type'            => STRING
+        attachment_type => STRING,
+        content_type => STRING,
+        filename => STRING,
+        length => INTEGER,
+        type => STRING,
       },
-      undef
+      undef,
     ],
-    undef
+    undef,
   ],
   check_in => [
-    [OBJECT, { 'length' => INTEGER, 'type' => STRING }, undef],
+    [OBJECT, { length => INTEGER, type => STRING }, undef],
     [
       OBJECT,
       {
-        'check_in_id' => STRING,
-        'contexts'    => [
-          OBJECT, { 'trace' => [OBJECT, { 'trace_id' => STRING }, undef] },
-          undef
+        check_in_id => STRING,
+        contexts => [
+          OBJECT,
+          { trace => [OBJECT, { trace_id => STRING }, undef] },
+          undef,
         ],
-        'duration'       => NUMBER,
-        'environment'    => STRING,
-        'monitor_config' => [
+        duration => NUMBER,
+        environment => STRING,
+        monitor_config => [
           OBJECT,
           {
-            'checkin_margin'          => INTEGER,
-            'failure_issue_threshold' => INTEGER,
-            'max_runtime'             => INTEGER,
-            'recovery_threshold'      => INTEGER,
-            'schedule'                => [
-              UNION, 'type',
+            checkin_margin => INTEGER,
+            failure_issue_threshold => INTEGER,
+            max_runtime => INTEGER,
+            recovery_threshold => INTEGER,
+            schedule => [
+              UNION,
+              'type',
               {
-                'crontab' =>
-                  [OBJECT, { 'type' => STRING, 'value' => STRING }, undef],
-                'interval' => [
+                crontab => [OBJECT, { type => STRING, value => STRING }, undef],
+                interval => [
                   OBJECT,
-                  { 'type' => STRING, 'unit' => STRING, 'value' => INTEGER },
-                  undef
-                ]
-              }
+                  { type => STRING, unit => STRING, value => INTEGER },
+                  undef,
+                ],
+              },
             ],
-            'timezone' => STRING
+            timezone => STRING,
           },
-          undef
+          undef,
         ],
-        'monitor_slug' => STRING,
-        'release'      => STRING,
-        'status'       => STRING
+        monitor_slug => STRING,
+        release => STRING,
+        status => STRING,
       },
-      undef
-    ]
+      undef,
+    ],
   ],
   client_report => [
-    [OBJECT, { 'length' => INTEGER, 'type' => STRING }, undef],
+    [OBJECT, { length => INTEGER, type => STRING }, undef],
     [
       OBJECT,
       {
-        'discarded_events' => [
+        discarded_events => [
           ARRAY,
           [
             OBJECT,
-            {
-              'category' => STRING,
-              'quantity' => INTEGER,
-              'reason'   => STRING
-            },
-            undef
-          ]
+            { category => STRING, quantity => INTEGER, reason => STRING },
+            undef,
+          ],
         ],
-        'timestamp' => NUMBER
+        timestamp => NUMBER,
       },
-      undef
-    ]
+      undef,
+    ],
   ],
-  event =>
-    [[OBJECT, { 'length' => INTEGER, 'type' => STRING }, undef], _EVENT],
-  feedback =>
-    [[OBJECT, { 'length' => INTEGER, 'type' => STRING }, undef], _EVENT],
+  event => [[OBJECT, { length => INTEGER, type => STRING }, undef], _EVENT],
+  feedback => [[OBJECT, { length => INTEGER, type => STRING }, undef], _EVENT],
   log => [
     [
       OBJECT,
       {
-        'content_type' => STRING,
-        'item_count'   => INTEGER,
-        'length'       => INTEGER,
-        'type'         => STRING
+        content_type => STRING,
+        item_count => INTEGER,
+        length => INTEGER,
+        type => STRING,
       },
-      undef
+      undef,
     ],
     [
       OBJECT,
       {
-        'ingest_settings' => [
-          OBJECT, { 'infer_ip' => STRING, 'infer_user_agent' => STRING },
-          undef
+        ingest_settings => [
+          OBJECT,
+          { infer_ip => STRING, infer_user_agent => STRING },
+          undef,
         ],
-        'items' => [
+        items => [
           ARRAY,
           [
             OBJECT,
             {
-              'attributes'      => _ATTRIBUTES,
-              'body'            => STRING,
-              'level'           => STRING,
-              'severity_number' => NUMBER,
-              'timestamp'       => NUMBER,
-              'trace_id'        => STRING
+              attributes => _ATTRIBUTES,
+              body => STRING,
+              level => STRING,
+              severity_number => NUMBER,
+              timestamp => NUMBER,
+              trace_id => STRING,
             },
-            undef
-          ]
+            undef,
+          ],
         ],
-        'version' => INTEGER
+        version => INTEGER,
       },
-      undef
-    ]
+      undef,
+    ],
   ],
   session => [
-    [OBJECT, { 'length' => INTEGER, 'type' => STRING }, undef],
+    [OBJECT, { length => INTEGER, type => STRING }, undef],
     [
       OBJECT,
       {
-        'abnormal_mechanism' => STRING,
-        'attrs'              => [
+        abnormal_mechanism => STRING,
+        attrs => [
           OBJECT,
           {
-            'environment' => STRING,
-            'ip_address'  => STRING,
-            'release'     => STRING,
-            'user_agent'  => STRING
+            environment => STRING,
+            ip_address => STRING,
+            release => STRING,
+            user_agent => STRING,
           },
-          undef
+          undef,
         ],
-        'did'       => STRING,
-        'duration'  => NUMBER,
-        'errors'    => INTEGER,
-        'sid'       => STRING,
-        'started'   => STRING,
-        'status'    => STRING,
-        'timestamp' => STRING
+        did => STRING,
+        duration => NUMBER,
+        errors => INTEGER,
+        sid => STRING,
+        started => STRING,
+        status => STRING,
+        timestamp => STRING,
       },
-      undef
-    ]
+      undef,
+    ],
   ],
   sessions => [
-    [OBJECT, { 'length' => INTEGER, 'type' => STRING }, undef],
+    [OBJECT, { length => INTEGER, type => STRING }, undef],
     [
       OBJECT,
       {
-        'aggregates' => [
+        aggregates => [
           ARRAY,
           [
             OBJECT,
             {
-              'abnormal'  => INTEGER,
-              'crashed'   => INTEGER,
-              'errored'   => INTEGER,
-              'exited'    => INTEGER,
-              'started'   => STRING,
-              'unhandled' => INTEGER
+              abnormal => INTEGER,
+              crashed => INTEGER,
+              errored => INTEGER,
+              exited => INTEGER,
+              started => STRING,
+              unhandled => INTEGER,
             },
-            undef
-          ]
+            undef,
+          ],
         ],
-        'attrs' => [
+        attrs => [
           OBJECT,
-          {
-            'environment' => STRING,
-            'ip_address'  => STRING,
-            'release'     => STRING
-          },
-          undef
-        ]
+          { environment => STRING, ip_address => STRING, release => STRING },
+          undef,
+        ],
       },
-      undef
-    ]
+      undef,
+    ],
   ],
   span => [
     [
       OBJECT,
       {
-        'content_type' => STRING,
-        'item_count'   => INTEGER,
-        'length'       => INTEGER,
-        'type'         => STRING
+        content_type => STRING,
+        item_count => INTEGER,
+        length => INTEGER,
+        type => STRING,
       },
-      undef
+      undef,
     ],
     [
       OBJECT,
       {
-        'ingest_settings' => [
-          OBJECT, { 'infer_ip' => STRING, 'infer_user_agent' => STRING },
-          undef
+        ingest_settings => [
+          OBJECT,
+          { infer_ip => STRING, infer_user_agent => STRING },
+          undef,
         ],
-        'items' => [
+        items => [
           ARRAY,
           [
             OBJECT,
             {
-              'attributes'    => _ATTRIBUTES,
-              'end_timestamp' => NUMBER,
-              'links'         => [
+              attributes => _ATTRIBUTES,
+              end_timestamp => NUMBER,
+              links => [
                 ARRAY,
                 [
                   OBJECT,
                   {
-                    'attributes' => _ATTRIBUTES,
-                    'span_id'    => STRING,
-                    'trace_id'   => STRING
+                    attributes => _ATTRIBUTES,
+                    span_id => STRING,
+                    trace_id => STRING,
                   },
-                  undef
-                ]
+                  undef,
+                ],
               ],
-              'name'            => STRING,
-              'parent_span_id'  => STRING,
-              'span_id'         => STRING,
-              'start_timestamp' => NUMBER,
-              'status'          => STRING,
-              'trace_id'        => STRING
+              name => STRING,
+              parent_span_id => STRING,
+              span_id => STRING,
+              start_timestamp => NUMBER,
+              status => STRING,
+              trace_id => STRING,
             },
-            undef
-          ]
+            undef,
+          ],
         ],
-        'version' => INTEGER
+        version => INTEGER,
       },
-      undef
-    ]
+      undef,
+    ],
   ],
   trace_metric => [
     [
       OBJECT,
       {
-        'content_type' => STRING,
-        'item_count'   => INTEGER,
-        'length'       => INTEGER,
-        'type'         => STRING
+        content_type => STRING,
+        item_count => INTEGER,
+        length => INTEGER,
+        type => STRING,
       },
-      undef
+      undef,
     ],
     [
       OBJECT,
       {
-        'ingest_settings' => [
-          OBJECT, { 'infer_ip' => STRING, 'infer_user_agent' => STRING },
-          undef
+        ingest_settings => [
+          OBJECT,
+          { infer_ip => STRING, infer_user_agent => STRING },
+          undef,
         ],
-        'items' => [
+        items => [
           ARRAY,
           [
             OBJECT,
             {
-              'attributes' => _ATTRIBUTES,
-              'name'       => STRING,
-              'span_id'    => STRING,
-              'timestamp'  => NUMBER,
-              'trace_id'   => STRING,
-              'type'       => STRING,
-              'unit'       => STRING,
-              'value'      => NUMBER
+              attributes => _ATTRIBUTES,
+              name => STRING,
+              span_id => STRING,
+              timestamp => NUMBER,
+              trace_id => STRING,
+              type => STRING,
+              unit => STRING,
+              value => NUMBER,
             },
-            undef
-          ]
+            undef,
+          ],
         ],
-        'version' => INTEGER
+        version => INTEGER,
       },
-      undef
-    ]
-  ]
+      undef,
+    ],
+  ],
 };
 
 # By the type of the first item
 use constant ENVELOPE_HEADERS => {
   check_in => [
     OBJECT,
-    {
-      'dsn'   => STRING,
-      'sdk'   => _SDK_INFO,
-      'trace' => _DYNAMIC_SAMPLING_CONTEXT
-    },
-    undef
+    { dsn => STRING, sdk => _SDK_INFO, trace => _DYNAMIC_SAMPLING_CONTEXT },
+    undef,
   ],
-  client_report => [OBJECT, { 'dsn' => STRING, 'sdk' => _SDK_INFO }, undef],
-  event         => _EVENT_ENVELOPE_HEADER,
-  feedback      => _EVENT_ENVELOPE_HEADER,
-  log           => [OBJECT, { 'dsn' => STRING, 'sdk' => _SDK_INFO }, undef],
-  session       => _SESSION_ENVELOPE_HEADER,
-  sessions      => _SESSION_ENVELOPE_HEADER,
-  span          => [
+  client_report => [OBJECT, { dsn => STRING, sdk => _SDK_INFO }, undef],
+  event => _EVENT_ENVELOPE_HEADER,
+  feedback => _EVENT_ENVELOPE_HEADER,
+  log => [OBJECT, { dsn => STRING, sdk => _SDK_INFO }, undef],
+  session => _SESSION_ENVELOPE_HEADER,
+  sessions => _SESSION_ENVELOPE_HEADER,
+  span => [
     OBJECT,
-    {
-      'dsn'   => STRING,
-      'sdk'   => _SDK_INFO,
-      'trace' => _DYNAMIC_SAMPLING_CONTEXT
-    },
-    undef
+    { dsn => STRING, sdk => _SDK_INFO, trace => _DYNAMIC_SAMPLING_CONTEXT },
+    undef,
   ],
-  trace_metric => [OBJECT, { 'dsn' => STRING, 'sdk' => _SDK_INFO }, undef]
+  trace_metric => [OBJECT, { dsn => STRING, sdk => _SDK_INFO }, undef],
 };
 
 1;

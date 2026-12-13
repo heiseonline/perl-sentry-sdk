@@ -9,7 +9,7 @@ describe 'Sentry::Internal::Transport::Backoff' => sub {
   my ($backoff, $clock);
 
   before each => sub {
-    $clock   = Sentry::Test::Clock->freeze(1_000_000);
+    $clock = Sentry::Test::Clock->freeze(1_000_000);
     $backoff = Sentry::Internal::Transport::Backoff->new;
   };
 

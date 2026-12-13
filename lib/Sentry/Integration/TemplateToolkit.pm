@@ -2,35 +2,32 @@ package Sentry::Integration::TemplateToolkit;
 use Sentry::Internal::Base 'Sentry::Internal::Integration::Template';
 
 use Sentry::Instrumentation::Local qw(local_value);
-use Sentry::Internal::SpanStatus   ();
+use Sentry::Internal::SpanStatus ();
 
-use Hash::Util                                    qw(lock_hashref_recurse);
-use List::Util                                    qw(uniq);
-use Hash::Util::FieldHash                         qw(fieldhash);
-use Scalar::Util                                  qw(blessed);
-use File::Spec                                    ();
+use Hash::Util qw(lock_hashref_recurse);
+use List::Util qw(uniq);
+use Hash::Util::FieldHash qw(fieldhash);
+use Scalar::Util qw(blessed);
+use File::Spec ();
 use Sentry::Internal::Integration::TemplateFrames qw(
-  current_frames
-  INLINE_TEMPLATE
-  name_below
-  RENDER_OP
-  rendered_template_file
-  restore_throw_in_template
-  template_file
+  current_frames INLINE_TEMPLATE name_below RENDER_OP rendered_template_file
+  restore_throw_in_template template_file
 );
-use Sentry::Internal::CallContext                ();
-use Sentry::Internal::Exception                  ();
-use Sentry::Internal::Stacktrace                 ();
+use Sentry::Internal::CallContext ();
+use Sentry::Internal::Exception ();
+use Sentry::Internal::Stacktrace ();
 use Sentry::Internal::Stacktrace::LocalVariables ();
-use Sentry::Internal::Stacktrace::Registry       ();
-use Sentry::Internal::Try                        qw(try_catch);
-use Sub::Util                                    qw(set_subname subname);
-use Sentry::Internal::Process                    ();
+use Sentry::Internal::Stacktrace::Registry ();
+use Sentry::Internal::Try qw(try_catch);
+use Sub::Util qw(set_subname subname);
+use Sentry::Internal::Process ();
 
-sub origin ($self) {'auto.template.template_toolkit'}
+sub origin($self) {
+  'auto.template.template_toolkit';
+}
 
 has included_templates => (default => 1);
-has fix_stacktrace     => (default => 1);
+has fix_stacktrace => (default => 1);
 
 # BLOCKs are anonymous subroutines: named, stack traces can tell them apart
 use constant _BLOCK_PREFIX => 'Template::Document::BLOCK ';
@@ -45,12 +42,11 @@ Sentry::Internal::Exception->register_adapter(
   'Template::Exception',
   type => sub ($exception) {
     my $object = $exception->reported;
-    my $type   = $object->type;
-    return
-         defined $type
-      && !ref $type
-      && $type =~ /\A[\w.:-]{1,64}\z/ ? ref($object) . "[$type]" : undef;
-  }
+    my $type = $object->type;
+    return defined $type && !ref $type && $type =~ /\A[\w.:-]{1,64}\z/
+      ? ref($object) . "[$type]"
+      : undef;
+  },
 );
 
 # Without FILE_INFO, a compiled template's code is named "(eval N)" in
@@ -58,8 +54,10 @@ Sentry::Internal::Exception->register_adapter(
 Sentry::Internal::Stacktrace->register_template_package('Template::Document');
 
 # The packages compiled templates run in, see _template_files
-use constant _TEMPLATE_PACKAGES => lock_hashref_recurse(
-  { 'Template::Document' => 1, 'Template::Provider' => 1 });
+use constant _TEMPLATE_PACKAGES => lock_hashref_recurse({
+  'Template::Document' => 1,
+  'Template::Provider' => 1,
+});
 
 # The output a template has rendered so far may be big and hold any data
 # of the page
@@ -75,78 +73,75 @@ fieldhash my %Throw_of;
 my @Include_dirs;
 Sentry::Internal::Process->register_test_reset(
   Sentry::Internal::Process::RESET_RUNTIME,
-  __PACKAGE__, sub { @Include_dirs = () });
+  __PACKAGE__,
+  sub { @Include_dirs = () },
+);
 use constant _MAX_INCLUDE_DIRS => 64;
 
 # Set while Template::Service->process records a template: the context then
 # renders it as compiled document, which must not get a second span.
 # Dynamically scoped, and reset for everything the context renders, so that
 # it holds for that one call only.
-our $Service_records_document;    ## no critic (Variables::ProhibitPackageVars)
+our $Service_records_document; ## no critic (Variables::ProhibitPackageVars)
 
-sub install ($self) {
-
+sub install($self) {
   # What Template->process renders with. Its span also covers loading and
   # compiling the template, which fail before the context renders anything.
   # It returns the output, or undef and sets error instead of dying: a
   # scalar in any context.
-  $self->patch(
-    'Template::Service',
-    'Template::Service',
-    'process',
-    {
-      before         => \&_start_service,
-      after          => \&_service_done,
-      finally        => \&_end_render,
-      scalar_in_void => 1,
-    }
-  );
+  $self->patch('Template::Service', 'Template::Service', 'process', {
+    before => \&_start_service,
+    after => \&_service_done,
+    finally => \&_end_render,
+    scalar_in_void => 1,
+  });
 
   # Every error of Template Toolkit becomes a Template::Exception, which it
   # throws again at each level up to Template::Service: the stack of the
   # place the error came from, with the templates on it, is only seen here
-  $self->patch('Template::Exception', 'Template::Exception', 'new',
-    { before => \&_exception_info, after => \&_exception_made });
+  $self->patch('Template::Exception', 'Template::Exception', 'new', {
+    before => \&_exception_info,
+    after => \&_exception_made,
+  });
 
-  $self->patch('Template::Document', 'Template::Document', 'new',
-    { before => \&_fixing_stacktrace, after => \&_document_made });
+  $self->patch('Template::Document', 'Template::Document', 'new', {
+    before => \&_fixing_stacktrace,
+    after => \&_document_made,
+  });
 
   # INCLUDE, PROCESS and WRAPPER, and the PRE_PROCESS, POST_PROCESS and
   # WRAPPER templates of the configuration
-  $self->patch(
-    'Template::Context',
-    'Template::Context',
-    'process',
-    {
-      before    => \&_start_include,
-      arguments => \&_resolved_arguments,
-      after     => \&_include_done,
-      finally   => \&_end_render,
-    }
-  );
+  $self->patch('Template::Context', 'Template::Context', 'process', {
+    before => \&_start_include,
+    arguments => \&_resolved_arguments,
+    after => \&_include_done,
+    finally => \&_end_render,
+  });
 
-  Sentry::Internal::Stacktrace->set_frame_rewriter(__PACKAGE__,
-    \&_frame_rewriter);
+  Sentry::Internal::Stacktrace->set_frame_rewriter(
+    __PACKAGE__,
+    \&_frame_rewriter,
+  );
   return;
 }
 
-sub _start_service ($self, $context, $service, $template, @) {
+sub _start_service($self, $context, $service, $template, @) {
   my $records = local_value(\$Service_records_document, 1);
   _remember_include_dirs($service->context) if $self->fix_stacktrace;
   return {
-    service  => $service,
-    records  => $records,
+    service => $service,
+    records => $records,
     template => $self->_start_render(
       $self->instrumentation($context),
-      _description($template)
+      _description($template),
     ),
   };
 }
 
 # Failed first: a failed span is kept, also if quick
-sub _service_done ($self, $context, $state, $outcome) {
+sub _service_done($self, $context, $state, $outcome) {
   if ($outcome->has_returned && !defined $outcome->value) {
-    my $span    = $state->{template} && $state->{template}{span};
+    my $span = $state->{template} && $state->{template}{span};
     my $service = $state->{service};
     $span->set_status(Sentry::Internal::SpanStatus::ERROR) if $span;
     _restore_throw($service->context, $service->error) if $self->fix_stacktrace;
@@ -155,29 +150,29 @@ sub _service_done ($self, $context, $state, $outcome) {
   return;
 }
 
-sub _exception_info ($self, $context, $class, $type = undef, $info = undef, @) {
-  return if !$self->fix_stacktrace || exists _FLOW_CONTROL->{ $type // '' };
+sub _exception_info($self, $context, $class, $type = undef, $info = undef, @) {
+  return if !$self->fix_stacktrace || exists _FLOW_CONTROL->{$type // ''};
   return \$info;
 }
 
-sub _exception_made ($self, $context, $info, $outcome) {
+sub _exception_made($self, $context, $info, $outcome) {
   _remember_throw($outcome->value, $$info) if $outcome->has_returned;
   return;
 }
 
-sub _fixing_stacktrace ($self, $context, @) {
+sub _fixing_stacktrace($self, $context, @) {
   return $self->fix_stacktrace ? !!1 : ();
 }
 
-sub _document_made ($self, $context, $, $outcome) {
+sub _document_made($self, $context, $, $outcome) {
   my $document = $outcome->value;
   _name_blocks($document) if $outcome->has_returned && blessed $document;
   return;
 }
 
-sub _start_include ($self, $context, $tt_context, $templates, @) {
-  my $recorded
-    = $Service_records_document && ref $templates && ref $templates ne 'ARRAY';
+sub _start_include($self, $context, $tt_context, $templates, @) {
+  my $recorded =
+    $Service_records_document && ref $templates && ref $templates ne 'ARRAY';
   my $state = { records => local_value(\$Service_records_document, 0) };
   return $state if $recorded || !$self->included_templates;
   my $instrumentation = $self->instrumentation($context);
@@ -189,17 +184,25 @@ sub _start_include ($self, $context, $tt_context, $templates, @) {
   # A template that cannot be loaded fails again in the original, in its
   # span
   $state->{resolved} = $resolved;
-  $state->{template} = $self->_start_render($instrumentation,
-    $files ? _description($files) : _description($templates));
+  $state->{template} = $self->_start_render(
+    $instrumentation,
+    $files ? _description($files) : _description($templates),
+  );
   return $state;
 }
 
-sub _resolved_arguments ($self, $context, $state, $tt_context, $templates,
-  @args) {
+sub _resolved_arguments(
+  $self,
+  $context,
+  $state,
+  $tt_context,
+  $templates,
+  @args,
+) {
   return ($tt_context, $state->{resolved} // $templates, @args);
 }
 
-sub _include_done ($self, $context, $state, $outcome) {
+sub _include_done($self, $context, $state, $outcome) {
   $self->_render_done($context, $state->{template}, $outcome);
   return;
 }
@@ -207,10 +210,11 @@ sub _include_done ($self, $context, $state, $outcome) {
 # Frames are named when stack traces are built: those of every exception
 # thrown with templates on the stack, and live stacks taken while templates
 # run. The integration of the current client tells.
-sub _frame_rewriter () {
+sub _frame_rewriter() {
   return undef if !$INC{'Template/Document.pm'};
-  my $integration
-    = Sentry::Internal::CallContext->current->integration(__PACKAGE__);
+  my $integration = Sentry::Internal::CallContext->current->integration(
+    __PACKAGE__,
+  );
   return undef if !$integration || !$integration->fix_stacktrace;
   return \&_template_frames;
 }
@@ -218,13 +222,15 @@ sub _frame_rewriter () {
 # The state of a template rendered in its span, so that spans and errors of
 # the code it calls (nested templates, plugins, database queries) belong to
 # it. None outside of a span.
-sub _start_render ($self, $instrumentation, $description) {
+sub _start_render($self, $instrumentation, $description) {
   return undef if !$instrumentation->parent_span;
-  return $self->start_template($instrumentation,
-    { op => RENDER_OP, description => $description });
+  return $self->start_template($instrumentation, {
+    op => RENDER_OP,
+    description => $description,
+  });
 }
 
-sub _render_done ($self, $context, $template, $outcome) {
+sub _render_done($self, $context, $template, $outcome) {
   return if !$template;
 
   # [% STOP %] ends rendering by an exception, successfully
@@ -234,7 +240,7 @@ sub _render_done ($self, $context, $template, $outcome) {
   return;
 }
 
-sub _end_render ($self, $context, $state, $outcome) {
+sub _end_render($self, $context, $state, $outcome) {
   $self->end_template($context, $state->{template}, $outcome)
     if $state->{template};
   return;
@@ -245,20 +251,18 @@ sub _end_render ($self, $context, $state, $outcome) {
 # what to render instead of $templates, so that they are not loaded twice.
 # BLOCKs stay as they were given: passed compiled, a BLOCK would lose its
 # name, which `component.name` shows. Returns nothing if a template cannot be loaded.
-sub _resolve ($context, $templates) {
-  my $list     = ref $templates eq 'ARRAY';
-  my @given    = $list ? $templates->@* : $templates;
+sub _resolve($context, $templates) {
+  my $list = ref $templates eq 'ARRAY';
+  my @given = $list ? $templates->@* : $templates;
   my @compiled = try_catch(
-    sub {
-      map { $context->template($_) } @given;
-    },
-    sub ($) { () }
+    sub { map { $context->template($_) } @given },
+    sub ($) { () },
   ) or return;
 
   my (@files, @resolved);
   for my $i (keys @given) {
     my $is_block = _is_block($given[$i], $compiled[$i]);
-    push @files,    $compiled[$i] if !$is_block;
+    push @files, $compiled[$i] if !$is_block;
     push @resolved, $is_block ? $given[$i] : $compiled[$i];
   }
 
@@ -267,19 +271,20 @@ sub _resolve ($context, $templates) {
 
 # BLOCKs are code; those of the BLOCKS configuration given as text compile
 # to documents without a name
-sub _is_block ($given, $compiled) {
-  return ref $compiled eq 'CODE'
-    || (!ref $given && _description($compiled) eq INLINE_TEMPLATE);
+sub _is_block($given, $compiled) {
+  return (
+    ref $compiled eq 'CODE' ||
+    (!ref $given && _description($compiled) eq INLINE_TEMPLATE)
+  );
 }
 
-sub _is_stop ($error) {
-  return
-       blessed $error
-    && $error->isa('Template::Exception')
-    && $error->type eq 'stop';
+sub _is_stop($error) {
+  return blessed $error &&
+    $error->isa('Template::Exception') &&
+    $error->type eq 'stop';
 }
 
-sub _name_blocks ($document) {
+sub _name_blocks($document) {
   my $blocks = $document->{_DEFBLOCKS};
   for my $name (keys(($blocks // {})->%*)) {
     my $code = $blocks->{$name};
@@ -293,11 +298,10 @@ sub _name_blocks ($document) {
 # the stack of its throw, as the die handler recorded it. Exceptions
 # Template Toolkit raises itself (THROW, a missing template, a parse error)
 # are created where they are raised.
-sub _remember_throw ($exception, $info) {
-  my $frames = defined $info
-    && Sentry::Internal::Stacktrace::Registry->frames_for($info);
-  $Throw_of{$exception}
-    = $frames
+sub _remember_throw($exception, $info) {
+  my $frames =
+    defined $info && Sentry::Internal::Stacktrace::Registry->frames_for($info);
+  $Throw_of{$exception} = $frames
     ? [$frames, Sentry::Internal::Stacktrace::Registry->variables_for($info)]
     : [current_frames()];
   return;
@@ -305,40 +309,48 @@ sub _remember_throw ($exception, $info) {
 
 # Template::Service has handed the exception to the application, which
 # rethrows it from there, or captures or logs it
-sub _restore_throw ($context, $exception) {
+sub _restore_throw($context, $exception) {
   return if !blessed $exception || !$exception->isa('Template::Exception');
   my $throw = $Throw_of{$exception} or return;
   my ($frames, $variables) = $throw->@*;
 
   # A parse error happens before any code of the template runs. Its info
   # is the exception of Template::Provider, made a file error.
-  my ($name, $line)
-    = ($exception->type // '') eq 'file'
-    ? ($exception->info // '') =~ /\Aparse error - (.+?) line (\d+): /s
-    : ();
-  return
-    defined $name
-    ? restore_throw_in_template($exception, $frames, $variables,
-      _parsed_file($context, $name), $line)
-    : Sentry::Internal::Stacktrace::Registry->restore_throw($exception,
-      $frames, $variables);
+  my ($name, $line) =
+    ($exception->type // '') eq 'file'
+      ? ($exception->info // '') =~ /\Aparse error - (.+?) line (\d+): /s
+      : ();
+  return defined $name
+    ? restore_throw_in_template(
+      $exception,
+      $frames,
+      $variables,
+      _parsed_file($context, $name),
+      $line,
+    )
+    : Sentry::Internal::Stacktrace::Registry->restore_throw(
+      $exception,
+      $frames,
+      $variables,
+    );
 }
 
 # A parse error names the template only: its file is the first one of that
 # name in INCLUDE_PATH, as Template::Provider looks it up
-sub _parsed_file ($context, $name) {
+sub _parsed_file($context, $name) {
   return template_file(INLINE_TEMPLATE) if _is_text($name);
   return template_file($name, $name)
     if File::Spec->file_name_is_absolute($name);
 
   # RELATIVE: relative to the working directory, which may have changed
   return template_file($name) if $name =~ m{\A\.\.?/};
-  my ($path)
-    = grep {-f} map { File::Spec->catfile($_, $name) } _include_paths($context);
+  my ($path) = grep { -f }
+    map { File::Spec->catfile($_, $name) }
+    _include_paths($context);
   return template_file($name, $path);
 }
 
-sub _remember_include_dirs ($context) {
+sub _remember_include_dirs($context) {
   my @new = uniq _include_paths($context);
   my %new = map { ($_ => 1) } @new;
   @Include_dirs = ((grep { !$new{$_} } @Include_dirs), @new);
@@ -355,7 +367,7 @@ sub _remember_include_dirs ($context) {
 # which would put account/index.tt and shop/index.tt together. The file
 # stays the source of the frame. The function of a frame is the BLOCK it is
 # in, none for the template's body.
-sub _template_frames ($frames) {
+sub _template_frames($frames) {
   my %file_of = map { ($_ => _template_file($_)) } _template_files($frames);
   return $frames if !%file_of;
 
@@ -364,8 +376,8 @@ sub _template_frames ($frames) {
   my %containing;
   for my $i (keys @frames) {
     my $frame = $frames[$i];
-    next if !defined $frame->[1] || !exists $file_of{ $frame->[1] };
-    my $file = $file_of{ $frame->[1] };
+    next if !defined $frame->[1] || !exists $file_of{$frame->[1]};
+    my $file = $file_of{$frame->[1]};
     $frame->@[0, 1] = ($file->name, $file);
 
     # In caller() layout, the next outer frame names the code containing
@@ -375,8 +387,8 @@ sub _template_frames ($frames) {
   }
   for my $frame (@frames[keys %containing]) {
     my $subroutine = \$frame->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE];
-    $$subroutine
-      = ($$subroutine // '') =~ /\A\Q${\_BLOCK_PREFIX}\E(.*)\z/s ? $1 : '';
+    $$subroutine =
+      ($$subroutine // '') =~ /\A\Q${\_BLOCK_PREFIX}\E(.*)\z/s ? $1 : '';
   }
 
   return \@frames;
@@ -389,9 +401,9 @@ sub _template_frames ($frames) {
 # loaded from COMPILE_DIR, which also catches MACROs, wherever they are
 # called from. Never an application's module that happens to lie below
 # INCLUDE_PATH.
-sub _template_files ($frames) {
+sub _template_files($frames) {
   my $document = $INC{'Template/Document.pm'} // '';
-  my $context  = $INC{'Template/Context.pm'}  // '';
+  my $context = $INC{'Template/Context.pm'} // '';
   my $provider = $INC{'Template/Provider.pm'} // '';
   my %files;
   for my $i (keys $frames->@*) {
@@ -400,30 +412,31 @@ sub _template_files ($frames) {
     # Frames of templates named before are no files
     next if !defined $file || ref $file;
     $files{$file} = 1
-      if exists _TEMPLATE_PACKAGES->{ $package // '' }
-      && $file ne $document
-      && $file ne $provider;
+      if exists _TEMPLATE_PACKAGES->{$package // ''} &&
+        $file ne $document &&
+        $file ne $provider;
 
     my $inner = $i > 0 && $frames->[$i - 1][1];
     $files{$inner} = 1
-      if defined $inner
-      && !ref $inner
-      && (
-        $file eq $document
-        || ($file eq $context && ($subroutine // '') =~ /\A\Q${\_BLOCK_PREFIX}/)
-      );
+      if defined $inner &&
+        !ref $inner &&
+        ($file eq $document ||
+          ($file eq $context &&
+            ($subroutine // '') =~ /\A\Q${\_BLOCK_PREFIX}/));
   }
-  delete @files{ $document, $context };
+  delete @files{$document, $context};
 
   # Without FILE_INFO, templates have no #line directives: their code is
   # named after a counter of string evals, which differs in every process
   return grep { !/\A\(eval \d+\)/ } keys %files;
 }
 
-sub _is_eval_block ($frame) {
-  return ($frame->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] // '') eq
-    '(eval)'
-    && !defined $frame->[Sentry::Internal::Stacktrace::CALLER_EVALTEXT];
+sub _is_eval_block($frame) {
+  return (
+    ($frame->[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] // '') eq
+      '(eval)' &&
+    !defined $frame->[Sentry::Internal::Stacktrace::CALLER_EVALTEXT]
+  );
 }
 
 # Templates compiled from text are named after the kind of text and have no
@@ -431,36 +444,38 @@ sub _is_eval_block ($frame) {
 # file below several directories of INCLUDE_PATHs (e.g. tpl/ and tpl/mail/)
 # is named after the outermost: always the same, whichever rendered last,
 # and tpl/mail/x.tt stays apart from tpl/x.tt.
-sub _template_file ($file) {
+sub _template_file($file) {
   return template_file(INLINE_TEMPLATE) if _is_text($file);
-  my ($name)
-    = sort { length $b <=> length $a || $a cmp $b }
-    grep {defined} map { name_below($file, $_) } @Include_dirs;
+  my ($name) = sort { length $b <=> length $a || $a cmp $b }
+    grep { defined }
+    map { name_below($file, $_) }
+    @Include_dirs;
 
   # Compiled from that file: only Template Toolkit writes #line directives
   # naming files below INCLUDE_PATH, unless a template's Perl code does
   return rendered_template_file($name, $file) if defined $name;
 
   # Not read from INCLUDE_PATH: a provider's own name, unless absolute
-  return template_file($file,
-    File::Spec->file_name_is_absolute($file) ? $file : undef);
+  return template_file(
+    $file,
+    File::Spec->file_name_is_absolute($file) ? $file : undef,
+  );
 }
 
 # Template::Provider names templates from text after the kind of text
-sub _is_text ($name) {
+sub _is_text($name) {
   return $name =~ /\Ainput (?:text|file handle)\z/;
 }
 
-sub _include_paths ($context) {
-  return
-    map  { ($_->paths // [])->@* }
+sub _include_paths($context) {
+  return map { ($_->paths // [])->@* }
     grep { blessed $_ && $_->can('paths') }
     ($context->load_templates // [])->@*;
 }
 
 # Names of templates, never their content. Compiled templates keep the name
 # they were loaded by; text and file handles have none.
-sub _description ($templates) {
+sub _description($templates) {
   return join ', ', map { _description($_) } $templates->@*
     if ref $templates eq 'ARRAY';
   return $templates if defined $templates && !ref $templates;
@@ -469,9 +484,9 @@ sub _description ($templates) {
     if !blessed $templates || !$templates->isa('Template::Document');
 
   my $name = $templates->name;
-  return
-    defined $name
-    && $name !~ /\Ainput (?:text|file handle)\z/ ? $name : INLINE_TEMPLATE;
+  return defined $name && $name !~ /\Ainput (?:text|file handle)\z/
+    ? $name
+    : INLINE_TEMPLATE;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

@@ -1,12 +1,12 @@
 package Sentry::Instrumentation::Cache;
 use Sentry::Internal::Base;
 
-use Carp                           qw(croak);
-use Exporter                       qw(import);
-use List::Util                     qw(any);
-use POSIX                          qw(ceil);
-use Sentry::Internal::Clock        ();
-use Sentry::Internal::JSON         qw(false true);
+use Carp qw(croak);
+use Exporter qw(import);
+use List::Util qw(any);
+use POSIX qw(ceil);
+use Sentry::Internal::Clock ();
+use Sentry::Internal::JSON qw(false true);
 use Sentry::Internal::Parameterize qw(parameterize_key);
 
 our @EXPORT_OK = qw(
@@ -15,46 +15,46 @@ our @EXPORT_OK = qw(
 
 # The attributes of cache_outcome, and whether they are booleans
 my %OUTCOME = (
-  hit       => ['cache.hit',       !!1],
-  write     => ['cache.write',     !!1],
+  hit => ['cache.hit', !!1],
+  write => ['cache.write', !!1],
   item_size => ['cache.item_size', !!0],
-  ttl       => ['cache.ttl',       !!0],
+  ttl => ['cache.ttl', !!0],
 );
 
 # Spans of cache operations as Sentry's Caches insight reads them, see
 # https://develop.sentry.dev/sdk/telemetry/traces/modules/caches/. Ids in
 # keys only in cache.key: server-side scrubbing does not read span names.
-sub cache_span_context ($scrubber, $op, $keys, %data) {
+sub cache_span_context($scrubber, $op, $keys, %data) {
   my @keys = map { $scrubber->key($_) } $keys->@*;
   return {
-    op          => $op,
+    op => $op,
     description => join(', ', map { parameterize_key($_) } $keys->@*),
-    data        => { (@keys ? ('cache.key' => \@keys) : ()), %data },
+    data => { (@keys ? ('cache.key' => \@keys) : ()), %data },
   };
 }
 
 # What a cache operation did, as attributes; undef stands for unknown and
 # is left out
-sub cache_outcome (%outcome) {
+sub cache_outcome(%outcome) {
   my @unknown = sort grep { !$OUTCOME{$_} } keys %outcome;
   croak "Unknown cache outcome: @unknown" if @unknown;
-  return
-    map { _attribute($OUTCOME{$_}->@*, $outcome{$_}) }
-    sort grep { defined $outcome{$_} } keys %outcome;
+  return map { _attribute($OUTCOME{$_}->@*, $outcome{$_}) } sort grep {
+    defined $outcome{$_}
+  } keys %outcome;
 }
 
-sub _attribute ($name, $is_boolean, $value) {
+sub _attribute($name, $is_boolean, $value) {
   return ($name => $value) if !$is_boolean;
   return ($name => $value ? true : false);
 }
 
 # The size of the values as stored, in bytes. Unknown (undef) if one is a
 # reference, which the client serializes itself.
-sub byte_size (@values) {
-  return undef if any {ref} @values;
+sub byte_size(@values) {
+  return undef if any { ref } @values;
 
   my $size = 0;
-  for my $value (grep {defined} @values) {
+  for my $value (grep { defined } @values) {
     my $octets = $value;
     utf8::encode($octets) if utf8::is_utf8($octets);
     $size += length $octets;
@@ -65,9 +65,8 @@ sub byte_size (@values) {
 # https://getsentry.github.io/sentry-conventions/attributes/cache/#cache-ttl:
 # whole seconds from now, rounded up; 0 for an entry that expired already.
 # Of an expiry in seconds ($in) or at a Unix time ($at).
-sub ttl (%expiry) {
-  my $seconds
-    = exists $expiry{at}
+sub ttl(%expiry) {
+  my $seconds = exists $expiry{at}
     ? $expiry{at} - Sentry::Internal::Clock::now()
     : $expiry{in};
   return $seconds > 0 ? ceil($seconds) : 0;
@@ -75,16 +74,16 @@ sub ttl (%expiry) {
 
 # "host:port" or "[ipv6]:port"; anything else (e.g. a Unix socket) is no
 # network address
-sub host_and_port ($server) {
+sub host_and_port($server) {
   return () if !defined $server || ref $server;
-  my ($host, $port) = $server =~ /\A\[?([^\/\[\]]+?)\]?:([0-9]+)\z/
-    or return ();
-  return ($host, 0+ $port);
+  my ($host, $port) = $server =~ /\A\[?([^\/\[\]]+?)\]?:([0-9]+)\z/ or
+    return ();
+  return ($host, 0 + $port);
 }
 
 # The cache server as network peer, nothing without host, e.g. for an
 # address host_and_port tells nothing of
-sub network_peer ($host = undef, $port = undef) {
+sub network_peer($host = undef, $port = undef) {
   return () if !defined $host;
   return (
     'network.peer.address' => $host,

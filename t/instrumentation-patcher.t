@@ -5,57 +5,67 @@ use Local::Spec;
 use Sentry::Instrumentation::Patcher qw(when_loaded);
 
 # Local::Spec exports its own around()
-sub patch_around { Sentry::Instrumentation::Patcher::around(@_) }
+sub patch_around {
+  Sentry::Instrumentation::Patcher::around(@_);
+}
 use Fixture::InstrumentationPatcher ();
-use Local::Capture                  qw(stderr_of);
-use Local::Scopes                   qw(fresh_scopes);
-use List::Util                      ();
-use POSIX                           ();
-use Sentry::Scope                   ();
-use Sentry::SDK                     ();
-use Sentry::Internal::Stacktrace    ();
-use Sub::Util                       ();
-use Sentry::Transport::Memory       ();
-use Sentry::Internal::Process       ();
+use Local::Capture qw(stderr_of);
+use Local::Scopes qw(fresh_scopes);
+use List::Util ();
+use POSIX ();
+use Sentry::Scope ();
+use Sentry::SDK ();
+use Sentry::Internal::Stacktrace ();
+use Sub::Util ();
+use Sentry::Transport::Memory ();
+use Sentry::Internal::Process ();
 
 {
-
   package My::Counter;
   use Sentry::Internal::Base -base;
 
   has count => (is => 'rw', default => 0);
 
-  sub increment ($self, $by = 1) {
+  sub increment($self, $by = 1) {
     $self->count($self->count + $by);
     return wantarray ? ('list', $self->count) : $self->count;
   }
 }
 
 {
-
   # Like Redis: its commands call a dispatcher, which croaks
   package My::Client;
   use Sentry::Internal::Base -base;
   use Carp qw(croak);
 
-  sub command  ($self) { return $self->dispatch }
-  sub dispatch ($self) { croak 'failed' }
+  sub command($self) {
+    return $self->dispatch;
+  }
+  sub dispatch($self) {
+    croak 'failed';
+  }
 
   # Applications subclass it: Carp trusts their calls of its methods
   package My::SubClient;
   use Sentry::Internal::Base 'My::Client';
-  sub serve ($self) { return $self->dispatch }
+  sub serve($self) {
+    return $self->dispatch;
+  }
 
   # Calls back, like DBI's HandleError
   package My::Caller;
   use Sentry::Internal::Base -base;
-  sub call ($self, $cb) { return $cb->() }
+  sub call($self, $cb) {
+    return $cb->();
+  }
 
   # Wrappers of the SDK live in packages hidden from Carp
   package My::Integration;
   use Sentry::Internal::Base;
   Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
-  sub wrapper ($orig, @args) { return $orig->(@args) }
+  sub wrapper($orig, @args) {
+    return $orig->(@args);
+  }
 }
 
 # Where Fixture::InstrumentationPatcher calls the clients
@@ -68,13 +78,10 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     it 'wraps a method once and passes the original' => sub {
       my @calls;
       for (1 .. 2) {
-        patch_around(
-          'My::Counter',
-          increment => sub ($orig, @args) {
-            push @calls, 'wrapper';
-            return $orig->(@args);
-          }
-        );
+        patch_around('My::Counter', increment => sub ($orig, @args) {
+          push @calls, 'wrapper';
+          return $orig->(@args);
+        });
       }
 
       my $counter = My::Counter->new;
@@ -92,7 +99,7 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
             push @calls, $owner;
             return $orig->(@args);
           },
-          $owner
+          $owner,
         );
       }
 
@@ -107,7 +114,7 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
       patch_around(
         'My::Counter',
         increment => sub ($orig, @args) { $orig->(@args) },
-        $_
+        $_,
       ) for qw(first second);
       Sentry::Internal::Process->reset_for_tests;
 
@@ -116,10 +123,11 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
 
     it 'keeps the prototype of the wrapped sub' => sub {
       no strict 'refs';
-      *{'My::Counter::with_prototype'} = sub : prototype($) {1};
+      *{'My::Counter::with_prototype'} = sub :prototype($) { 1 };
       my $stderr = stderr_of {
-        patch_around('My::Counter', 'with_prototype',
-          sub ($orig, @args) { $orig->(@args) });
+        patch_around('My::Counter', 'with_prototype', sub ($orig, @args) {
+          $orig->(@args);
+        });
       };
 
       is_deeply [$stderr, prototype \&My::Counter::with_prototype], ['', '$'];
@@ -127,29 +135,35 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
 
     it 'wraps the copies imported before, if asked to' => sub {
       no strict 'refs';
-      *{'My::Exporter::greet'}         = sub {'hello'};
-      *{'My::Importer::greet'}         = \&My::Exporter::greet;
+      *{'My::Exporter::greet'} = sub { 'hello' };
+      *{'My::Importer::greet'} = \&My::Exporter::greet;
       *{'My::Importer::Nested::greet'} = \&My::Exporter::greet;
-      *{'My::Other::greet'}            = sub {'other'};
+      *{'My::Other::greet'} = sub { 'other' };
       patch_around(
         'My::Exporter',
         greet => sub ($orig, @args) { 'wrapped ' . $orig->(@args) },
-        '', imported => 1
+        '',
+        imported => 1,
       );
 
-      is_deeply [map { "${_}::greet"->() }
-          qw(My::Exporter My::Importer My::Importer::Nested My::Other)],
+      is_deeply
+        [
+          map { "${_}::greet"->() } qw(
+            My::Exporter My::Importer My::Importer::Nested My::Other
+          ),
+        ],
         ['wrapped hello', 'wrapped hello', 'wrapped hello', 'other'];
     };
 
     it 'restores the copies it wrapped' => sub {
       no strict 'refs';
-      *{'My::Exporter::part'} = sub {'part'};
+      *{'My::Exporter::part'} = sub { 'part' };
       *{'My::Importer::part'} = \&My::Exporter::part;
       patch_around(
         'My::Exporter',
-        part => sub ($orig, @) {'wrapped'},
-        '', imported => 1
+        part => sub ($orig, @) { 'wrapped' },
+        '',
+        imported => 1,
       );
       Sentry::Internal::Process->reset_for_tests;
 
@@ -160,9 +174,9 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     it 'keeps croak of modules calling their own wrapped methods' => sub {
       patch_around('My::Client', 'dispatch', \&My::Integration::wrapper);
 
-      my $error
-        = eval { Fixture::InstrumentationPatcher::command(My::Client->new) }
-        // $@;
+      my $error =
+        eval { Fixture::InstrumentationPatcher::command(My::Client->new) } //
+        $@;
 
       is $error, "failed at $FIXTURE line 8.\n";
     };
@@ -170,9 +184,9 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     it 'keeps croak of methods subclasses call' => sub {
       patch_around('My::Client', 'dispatch', \&My::Integration::wrapper);
 
-      my $error
-        = eval { Fixture::InstrumentationPatcher::serve(My::SubClient->new) }
-        // $@;
+      my $error =
+        eval { Fixture::InstrumentationPatcher::serve(My::SubClient->new) } //
+        $@;
 
       is $error, "failed at $FIXTURE line 12.\n";
     };
@@ -183,12 +197,12 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     it 'adds no named frame to the stack' => sub {
       my $named_callers = sub {
         my @names;
-        for (my $level = 1; my @caller = caller $level; $level++) {    ## no critic (ControlStructures::ProhibitCStyleForLoops)
+        for (my $level = 1; my @caller = caller $level; $level++) { ## no critic (ControlStructures::ProhibitCStyleForLoops)
           my $name = $caller[3];
           my ($package) = $name =~ /\A(.*)::/;
           push @names, $name
-            if $name !~ /::__ANON__\z|\A\(eval\)\z/
-            && !$Carp::Internal{ $package // '' };
+            if $name !~ /::__ANON__\z|\A\(eval\)\z/ &&
+              !$Carp::Internal{$package // ''};
         }
         return \@names;
       };
@@ -205,10 +219,11 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
       my $wrapper = My::Caller->can('call');
       Sentry::Internal::Stacktrace->name_anonymous_sub($wrapper, 'route');
 
-      is_deeply [
-        Sub::Util::subname($wrapper),
-        Sentry::Instrumentation::Patcher::wrapped_method($wrapper),
-        Sentry::Instrumentation::Patcher::wrapped_method(sub { })
+      is_deeply
+        [
+          Sub::Util::subname($wrapper),
+          Sentry::Instrumentation::Patcher::wrapped_method($wrapper),
+          Sentry::Instrumentation::Patcher::wrapped_method(sub {}),
         ],
         ['My::Caller::__ANON__', 'My::Caller::call', undef];
     };
@@ -224,11 +239,12 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
           $method,
           sub ($orig, @args) {
             $relayed{$method} = Sentry::Instrumentation::Patcher::is_relay(
-              Sub::Util::subname($orig));
+              Sub::Util::subname($orig),
+            );
             return $orig->(@args);
           },
           '',
-          relocate_messages => $method eq 'moved'
+          relocate_messages => $method eq 'moved',
         );
         My::Counter::->can($method)->([]);
       }
@@ -236,34 +252,41 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
       is_deeply \%relayed, { moved => !!1, kept => !!0 };
     };
 
-    it 'names the caller in messages of wrapped calls inside wrapped calls' =>
-      sub {
-        no strict 'refs';
-        *{"My::Counter::$_"} = \&List::Util::first for qw(outer inner);
-        patch_around('My::Counter', $_, sub ($orig, @args) { $orig->(@args) })
+    it 'names the caller in messages of wrapped calls inside wrapped calls' => sub {
+      no strict 'refs';
+      *{"My::Counter::$_"} = \&List::Util::first for qw(outer inner);
+      patch_around('My::Counter', $_, sub ($orig, @args) { $orig->(@args) })
         for qw(outer inner);
-        my (@handled, @warned);
-        local $SIG{__DIE__}  = sub ($message) { push @handled, $message };
-        local $SIG{__WARN__} = sub ($message) { push @warned,  $message };
-        my $error = eval {
-          My::Counter::outer(
-            sub {
-              My::Counter::inner(sub { warn "careful\n"; die "inner\n" }, 1);
-            },
-            1
-          );
-          1;
-        } ? undef : $@;
+      my (@handled, @warned);
+      local $SIG{__DIE__} = sub ($message) { push @handled, $message };
+      local $SIG{__WARN__} = sub ($message) { push @warned, $message };
+      my $error = eval {
+        My::Counter::outer(
+          sub {
+            My::Counter::inner(
+              sub {
+                warn "careful\n";
+                die "inner\n";
+              },
+              1,
+            );
+          },
+          1,
+        );
+        1;
+      }
+        ? undef
+        : $@;
 
-        is_deeply [$error, \@handled, \@warned],
+      is_deeply [$error, \@handled, \@warned],
         ["inner\n", ["inner\n"], ["careful\n"]];
-      };
+    };
 
     # As perl calls them without the SDK: caller() names the place the
     # message does, e.g. for Plack::Middleware::StackTrace
     describe 'calls the application\'s handlers' => sub {
       # Hints, warnings and hint hash of the fixture's statements
-      my @pragmas     = Fixture::InstrumentationPatcher::pragmas()->@*;
+      my @pragmas = Fixture::InstrumentationPatcher::pragmas()->@*;
       my $caller_seen = sub ($seen) {
         return sub ($message) {
           push @$seen, [(caller 0)[0 .. 2, 8 .. 10], $message];
@@ -274,18 +297,23 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
         no strict 'refs';
         no warnings 'redefine';
         *{'My::Counter::floor'} = \&POSIX::floor;
-        *{'My::Counter::sum'}   = \&List::Util::sum;
+        *{'My::Counter::sum'} = \&List::Util::sum;
         *{'My::Counter::first'} = \&List::Util::first;
         patch_around('My::Counter', $_, sub ($orig, @args) { $orig->(@args) })
           for qw(floor sum first);
       };
 
       it 'with their own handlers in %SIG during the call' => sub {
-        my ($die, $warn) = (sub { }, sub { });
+        my ($die, $warn) = (sub {}, sub {});
         local ($SIG{__DIE__}, $SIG{__WARN__}) = ($die, $warn);
         my @seen;
         My::Counter::first(
-          sub { push @seen, $SIG{__DIE__}, $SIG{__WARN__}; 0 }, 1);
+          sub {
+            push @seen, $SIG{__DIE__}, $SIG{__WARN__};
+            0;
+          },
+          1,
+        );
 
         is_deeply \@seen, [$die, $warn];
       };
@@ -293,10 +321,13 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
       it 'with the warnings the statement that called has on' => sub {
         my @warned;
         local $SIG{__WARN__} = sub ($message) { push @warned, $message };
-        { no warnings; My::Counter::sum('quiet') }
+        {
+          no warnings;
+          My::Counter::sum('quiet');
+        }
         My::Counter::sum('loud');
 
-        is_deeply [map {/"(\w+)"/} @warned], ['loud'];
+        is_deeply [map { /"(\w+)"/ } @warned], ['loud'];
       };
 
       # Per statement and its pragmas, e.g. calls per row
@@ -306,8 +337,10 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
           no strict 'refs';
           *{'My::Counter::reftype'} = \&Scalar::Util::reftype;
         }
-        patch_around('My::Counter', 'reftype',
-          sub ($orig, @args) { push @relays, $orig; $orig->(@args) });
+        patch_around('My::Counter', 'reftype', sub ($orig, @args) {
+          push @relays, $orig;
+          $orig->(@args);
+        });
         My::Counter::reftype([]) for 1 .. 2;
         My::Counter::reftype([]);
 
@@ -322,10 +355,15 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
         is_deeply [$@, $seen],
           [
             $message,
-            [[
-              'Fixture::InstrumentationPatcher',
-              $FIXTURE, 17, @pragmas, $message
-            ]]
+            [
+              [
+                'Fixture::InstrumentationPatcher',
+                $FIXTURE,
+                17,
+                @pragmas,
+                $message,
+              ],
+            ],
           ];
       };
 
@@ -333,27 +371,26 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
         local $SIG{__WARN__} = $caller_seen->(my $seen = []);
         Fixture::InstrumentationPatcher::sums('many');
 
-        my $message = qq{Argument "many" isn't numeric in subroutine entry}
-          . " at $FIXTURE line 21.\n";
-        is_deeply $seen,
-          [[
-            'Fixture::InstrumentationPatcher', $FIXTURE, 21, @pragmas, $message
-          ]];
+        my $message =
+          qq{Argument "many" isn't numeric in subroutine entry} .
+          " at $FIXTURE line 21.\n";
+        is_deeply $seen, [
+          ['Fixture::InstrumentationPatcher', $FIXTURE, 21, @pragmas, $message],
+        ];
       };
 
-      it 'with errors of the application\'s code where perl calls them' =>
-        sub {
-          local $SIG{__DIE__} = $caller_seen->(my $seen = []);
-          eval { Fixture::InstrumentationPatcher::calls_back_failing() };
+      it 'with errors of the application\'s code where perl calls them' => sub {
+        local $SIG{__DIE__} = $caller_seen->(my $seen = []);
+        eval { Fixture::InstrumentationPatcher::calls_back_failing() };
 
-          # The callback's pragmas differ from those of the file's subs
-          is_deeply [map { [$_->@[0 .. 2, -1]] } @$seen],
+        # The callback's pragmas differ from those of the file's subs
+        is_deeply [map { [$_->@[0 .. 2, -1]] } @$seen],
           [['Fixture::InstrumentationPatcher', $FIXTURE, 26, "failed\n"]];
-        };
+      };
       it 'with relocated errors from a file with a quote in its name' => sub {
         local $SIG{__DIE__} = $caller_seen->(my $seen = []);
-        eval qq{\n#line 7 odd"name.pl\nMy::Counter::floor(); 1}    ## no critic (BuiltinFunctions::ProhibitStringyEval)
-          and die 'no error';
+        eval qq{\n#line 7 odd"name.pl\nMy::Counter::floor(); 1} and ## no critic (BuiltinFunctions::ProhibitStringyEval)
+          die 'no error';
 
         my $message = qq{Usage: POSIX::floor(x) at odd"name.pl line 7.\n};
         is_deeply [map { [$_->@[1, 2, -1]] } @$seen],
@@ -368,12 +405,15 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
       patch_around(
         'My::Counter',
         'kind',
-        sub ($orig, $value) { push @wrapped, $value; $orig->($value) },
+        sub ($orig, $value) {
+          push @wrapped, $value;
+          $orig->($value);
+        },
         '',
-        records => sub ($value) { ref $value eq 'HASH' }
+        records => sub ($value) { ref $value eq 'HASH' },
       );
       my @values = ([], {});
-      my @kinds  = map { My::Counter::kind($_) } @values;
+      my @kinds = map { My::Counter::kind($_) } @values;
 
       is_deeply [\@kinds, \@wrapped], [['ARRAY', 'HASH'], [$values[1]]];
     };
@@ -385,16 +425,20 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
         *{"${package}::$method"} = $code;
       };
       my $wrap = sub ($package, $method, %options) {
-        patch_around($package, $method,
+        patch_around(
+          $package,
+          $method,
           sub ($orig, @args) { 'wrapped ' . $orig->(@args) },
-          '', %options);
+          '',
+          %options,
+        );
       };
 
       it 'calls what the parent defines at the time of the call' => sub {
         @My::Late::Child::ISA = ('My::Late::Parent');
-        $define->('My::Late::Parent', greet => sub ($class) {'early'});
+        $define->('My::Late::Parent', greet => sub ($class) { 'early' });
         $wrap->('My::Late::Child', 'greet');
-        $define->('My::Late::Parent', greet => sub ($class) {'late'});
+        $define->('My::Late::Parent', greet => sub ($class) { 'late' });
 
         is_deeply [My::Late::Child->greet, My::Late::Parent->greet],
           ['wrapped late', 'late'];
@@ -402,32 +446,28 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
 
       it 'does so for calls it does not record, too' => sub {
         @My::Skipped::Child::ISA = ('My::Skipped::Parent');
-        $define->('My::Skipped::Parent', greet => sub ($class, $who) {$who});
-        $wrap->('My::Skipped::Child', 'greet', records => sub (@) {0});
-        $define->(
-          'My::Skipped::Parent', greet => sub ($class, $who) {"late $who"}
-        );
+        $define->('My::Skipped::Parent', greet => sub ($class, $who) { $who });
+        $wrap->('My::Skipped::Child', 'greet', records => sub (@) { 0 });
+        $define->('My::Skipped::Parent', greet => sub ($class, $who) {
+          "late $who";
+        });
 
         is(My::Skipped::Child->greet('you'), 'late you');
       };
 
-      it
-        'leaves the method to the parent after Sentry::Internal::Process->reset_for_tests'
-        => sub {
-          @My::Restored::Child::ISA = ('My::Restored::Parent');
-          $define->('My::Restored::Parent', greet => sub ($class) {'early'});
-          $wrap->('My::Restored::Child', 'greet');
-          Sentry::Internal::Process->reset_for_tests;
-          $define->('My::Restored::Parent', greet => sub ($class) {'late'});
+      it 'leaves the method to the parent after Sentry::Internal::Process->reset_for_tests' => sub {
+        @My::Restored::Child::ISA = ('My::Restored::Parent');
+        $define->('My::Restored::Parent', greet => sub ($class) { 'early' });
+        $wrap->('My::Restored::Child', 'greet');
+        Sentry::Internal::Process->reset_for_tests;
+        $define->('My::Restored::Parent', greet => sub ($class) { 'late' });
 
-          is(My::Restored::Child->greet, 'late');
-        };
+        is(My::Restored::Child->greet, 'late');
+      };
     };
 
     it 'dies for unknown methods' => sub {
-      eval {
-        patch_around('My::Counter', nope => sub { });
-      };
+      eval { patch_around('My::Counter', nope => sub {}) };
       like $@, qr/no such method/;
     };
   };
@@ -443,18 +483,15 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
 
     it 'runs after the application loads the module' => sub {
       my @events;
-      when_loaded(
-        'Lazy::Module' => sub {
-          push @events, 'patched ' . Lazy::Module->hello;
-        }
-      );
+      when_loaded('Lazy::Module' => sub {
+        push @events, 'patched ' . Lazy::Module->hello;
+      });
       push @events, 'before require';
 
       require Lazy::Module;
       push @events, 'after require';
 
-      is_deeply [\@events,
-        $INC{'Lazy/Module.pm'} =~ m{t/lib/Lazy/Module.pm$}],
+      is_deeply [\@events, $INC{'Lazy/Module.pm'} =~ m{t/lib/Lazy/Module.pm$}],
         [['before require', 'patched hello', 'after require'], 1];
     };
 
@@ -463,24 +500,17 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     it 'waits for a module still compiling' => sub {
       my @events;
       when_loaded('Lazy::Derived' => sub { push @events, 'derived loaded' });
-      when_loaded(
-        'Lazy::Base' => sub {
-          when_loaded(
-            'Lazy::Derived' => sub {
-              push @events, 'patched ' . Lazy::Derived->derived_method;
-            }
-          );
-          when_loaded(
-            'Lazy::Base' => sub {
-              push @events, 'patched ' . Lazy::Base->base_method;
-            }
-          );
-        }
-      );
+      when_loaded('Lazy::Base' => sub {
+        when_loaded('Lazy::Derived' => sub {
+          push @events, 'patched ' . Lazy::Derived->derived_method;
+        });
+        when_loaded('Lazy::Base' => sub {
+          push @events, 'patched ' . Lazy::Base->base_method;
+        });
+      });
       require Lazy::Derived;
 
-      is_deeply \@events,
-        ['patched base', 'derived loaded', 'patched derived'];
+      is_deeply \@events, ['patched base', 'derived loaded', 'patched derived'];
     };
 
     it 'catches up with modules loaded past the hook' => sub {
@@ -496,7 +526,7 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
     it 'catches up with them when a root span starts' => sub {
       my $ran = 0;
       Sentry::SDK->init({
-        transport            => Sentry::Transport::Memory->new,
+        transport => Sentry::Transport::Memory->new,
         default_integrations => 0,
       });
       when_loaded('Lazy::BeforeRootSpan' => sub { $ran++ });
@@ -533,7 +563,10 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
 
       my $lived;
       my $stderr = stderr_of {
-        $lived = eval { Sentry::Instrumentation::Patcher::run_pending(); 1 };
+        $lived = eval {
+          Sentry::Instrumentation::Patcher::run_pending();
+          1;
+        };
       };
       ok $lived;
       like $stderr, qr/Instrumenting Lazy\/Failing\.pm failed/;

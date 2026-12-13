@@ -1,14 +1,14 @@
 package Sentry::Internal::Transport::Queue;
 use Sentry::Internal::Base;
 
-use Sentry::Internal::Deadline               ();
-use Sentry::Internal::Logger                 qw(logger);
-use List::Util                               qw(sum0);
-use Sentry::Internal::Process                ();
-use Sentry::Internal::Transport::Protocol    ();
+use Sentry::Internal::Deadline ();
+use Sentry::Internal::Logger qw(logger);
+use List::Util qw(sum0);
+use Sentry::Internal::Process ();
+use Sentry::Internal::Transport::Protocol ();
 use Sentry::Internal::Transport::Queue::Hold ();
-use Sentry::Internal::Transport::SenderHost  ();
-use Sentry::Internal::Try                    qw(try_catch);
+use Sentry::Internal::Transport::SenderHost ();
+use Sentry::Internal::Try qw(try_catch);
 
 # Envelopes held back while a request runs, so that the application does not
 # wait for Sentry before it has answered. Process-wide: a framework plugin
@@ -25,44 +25,44 @@ Sentry::Internal::Process->register_reset(
   Sentry::Internal::Process::RESET_TELEMETRY,
   __PACKAGE__,
   sub {
-    $Holds  = 0;
+    $Holds = 0;
     @Queued = ();
-  }
+  },
 );
 
 # Returns a Sentry::Internal::Transport::Queue::Hold. Sending is held until all holds
 # of the process are released.
-sub hold ($class) {
+sub hold($class) {
   Sentry::Internal::Process->detect_fork;
   $Holds++;
   return Sentry::Internal::Transport::Queue::Hold->new;
 }
 
-sub is_held ($class) {
+sub is_held($class) {
   Sentry::Internal::Process->detect_fork;
   return $Holds > 0;
 }
 
-sub size ($class) {
+sub size($class) {
   Sentry::Internal::Process->detect_fork;
   return scalar @Queued;
 }
 
 # The logs in the queued envelopes
-sub logs ($class) {
+sub logs($class) {
   Sentry::Internal::Process->detect_fork;
   return sum0 map { $_->[2] } @Queued;
 }
 
 # Returns false if the queue is full
-sub add ($class, $routes, $envelope, $limit) {
+sub add($class, $routes, $envelope, $limit) {
   Sentry::Internal::Process->detect_fork;
   return 0 if @Queued >= $limit;
-  push @Queued,
-    [
-      $routes, $envelope,
-      Sentry::Internal::Transport::Protocol->logs_in($envelope)
-    ];
+  push @Queued, [
+    $routes,
+    $envelope,
+    Sentry::Internal::Transport::Protocol->logs_in($envelope),
+  ];
   return 1;
 }
 
@@ -71,21 +71,22 @@ sub add ($class, $routes, $envelope, $limit) {
 # one request. Before the response (with before_response, e.g. the error
 # page of a request that died waits), the requests also end by then. What is
 # left goes with the next release, flush or at exit.
-sub release_hold ($class, $owner, %args) {
+sub release_hold($class, $owner, %args) {
   return if !Sentry::Internal::Process->owns($owner) || $Holds == 0;
   return if --$Holds;
 
   my $budget = _first_request_timeout();
   $class->drain(
     defined $budget ? Sentry::Internal::Deadline->after($budget) : undef,
-    !!$args{before_response});
+    !!$args{before_response},
+  );
 
   # What the sender process's socket did not take at once
   Sentry::Internal::Transport::SenderHost->pump_all;
   return;
 }
 
-sub _first_request_timeout () {
+sub _first_request_timeout() {
   my $routes = (($Queued[0] // [])->[0]) or return undef;
   return $routes->request_timeout;
 }
@@ -94,17 +95,19 @@ sub _first_request_timeout () {
 # Sentry::Envelope's has_event). No new request is started after $until (a
 # Sentry::Internal::Deadline, undef: none); with $bound, requests must also end by
 # then. Returns whether the queue is empty.
-sub drain ($class, $until = undef, $bound = 1) {
+sub drain($class, $until = undef, $bound = 1) {
   Sentry::Internal::Process->detect_fork;
   my %has_event = map { ($_ => $_->[1]->has_event) } @Queued;
-  @Queued
-    = ((grep { $has_event{$_} } @Queued), (grep { !$has_event{$_} } @Queued));
+  @Queued = (
+    (grep { $has_event{$_} } @Queued),
+    (grep { !$has_event{$_} } @Queued),
+  );
   while (@Queued) {
     last if $until && $until->has_passed;
     my ($routes, $envelope) = (shift @Queued)->@*;
     try_catch(
       sub { $routes->send_now($envelope, $bound ? $until : undef) },
-      sub ($error) { logger->error("Sending a held envelope failed: $error") }
+      sub ($error) { logger->error("Sending a held envelope failed: $error") },
     );
   }
   return !@Queued;

@@ -12,16 +12,19 @@ use Sentry::Transport::Memory;
 subtest 'hooks see the $@ of the caller, from the first event on' => sub {
   my %seen;
   my $seeing = sub ($name, $result = undef) {
-    return sub ($item, @) { $seen{$name} = $@; $result // $item };
+    return sub ($item, @) {
+      $seen{$name} = $@;
+      $result // $item;
+    };
   };
   Sentry::SDK->init({
-    transport             => Sentry::Transport::Memory->new,
+    transport => Sentry::Transport::Memory->new,
     auto_session_tracking => 0,
-    before_send           => $seeing->('before_send'),
-    before_breadcrumb     => $seeing->('before_breadcrumb'),
-    before_send_log       => $seeing->('before_send_log'),
-    before_send_span      => $seeing->('before_send_span'),
-    traces_sampler        => $seeing->(traces_sampler => 1),
+    before_send => $seeing->('before_send'),
+    before_breadcrumb => $seeing->('before_breadcrumb'),
+    before_send_log => $seeing->('before_send_log'),
+    before_send_span => $seeing->('before_send_span'),
+    traces_sampler => $seeing->(traces_sampler => 1),
   });
 
   local $@ = "earlier\n";
@@ -32,9 +35,10 @@ subtest 'hooks see the $@ of the caller, from the first event on' => sub {
   Sentry::SDK->flush;
 
   is_deeply \%seen, {
-    map { ($_ => "earlier\n") }
-      qw(before_send before_breadcrumb before_send_log before_send_span
-      traces_sampler)
+    map { ($_ => "earlier\n") } qw(
+      before_send before_breadcrumb before_send_log before_send_span
+      traces_sampler
+    ),
   };
 };
 

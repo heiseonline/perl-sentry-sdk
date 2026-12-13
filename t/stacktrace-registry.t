@@ -3,15 +3,15 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Internal::Stacktrace::Registry;
-use Scalar::Util              qw(refaddr);
+use Scalar::Util qw(refaddr);
 use Sentry::Internal::Process ();
 
 my $Registry = 'Sentry::Internal::Stacktrace::Registry';
 
 # Frames of `main::run -> My::outer -> My::inner -> die`
-my @Die      = ('My',   'My.pm',  3,  '__ANON__');
-my @In_inner = ('My',   'My.pm',  8,  'My::inner');
-my @Eval     = ('My',   'My.pm',  8,  '(eval)');
+my @Die = ('My', 'My.pm', 3, '__ANON__');
+my @In_inner = ('My', 'My.pm', 8, 'My::inner');
+my @Eval = ('My', 'My.pm', 8, '(eval)');
 my @In_outer = ('main', 'app.pl', 20, 'My::outer');
 
 describe 'Sentry::Internal::Stacktrace::Registry' => sub {
@@ -29,56 +29,47 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
   };
 
   it 'keeps the original frames on a rethrow from an outer frame' => sub {
-    $Registry->record("boom\n",
-      [['My', 'My.pm', 9, '__ANON__'], [@In_outer]]);
+    $Registry->record("boom\n", [['My', 'My.pm', 9, '__ANON__'], [@In_outer]]);
     is_deeply $Registry->frames_for("boom\n"), $original;
   };
 
-  it 'keeps the original frames on a rethrow from a Try::Tiny catch block' =>
-    sub {
-      $Registry->record(
-        "boom\n",
-        [
-          ['My',        'My.pm',       9,  '__ANON__'],
-          ['Try::Tiny', 'Try/Tiny.pm', 50, 'My::__ANON__'],
-          [@In_outer],
-        ]
-      );
-      is_deeply $Registry->frames_for("boom\n"), $original;
-    };
+  it 'keeps the original frames on a rethrow from a Try::Tiny catch block' => sub {
+    $Registry->record("boom\n", [
+      ['My', 'My.pm', 9, '__ANON__'],
+      ['Try::Tiny', 'Try/Tiny.pm', 50, 'My::__ANON__'],
+      [@In_outer],
+    ]);
+    is_deeply $Registry->frames_for("boom\n"), $original;
+  };
 
-  it 'keeps the original frames on a rethrow from a catch block of the SDK' =>
-    sub {
-      my @try_catch = ('My', 'My.pm', 8, 'Sentry::Internal::Try::try_catch');
-      my $thrown    = [
-        [@Die],
-        ['My',                    'My.pm',                  5,  'My::inner'],
-        ['Sentry::Internal::Try', 'Sentry/Internal/Try.pm', 20, 'My::__ANON__'],
-        ['Sentry::Internal::Try', 'Sentry/Internal/Try.pm', 17, '(eval)'],
-        [@try_catch],
-        [@In_outer],
-      ];
-      $Registry->record("thrown\n", $thrown);
-      $Registry->record(
-        "thrown\n",
-        [
-          ['My', 'My.pm', 9, '__ANON__'],
-          [
-            'Sentry::Internal::Try', 'Sentry/Internal/Try.pm',
-            26,                      'My::__ANON__'
-          ],
-          [@try_catch],
-          [@In_outer],
-        ]
-      );
-      is_deeply $Registry->frames_for("thrown\n"), $thrown;
-    };
+  it 'keeps the original frames on a rethrow from a catch block of the SDK' => sub {
+    my @try_catch = ('My', 'My.pm', 8, 'Sentry::Internal::Try::try_catch');
+    my $thrown = [
+      [@Die],
+      ['My', 'My.pm', 5, 'My::inner'],
+      ['Sentry::Internal::Try', 'Sentry/Internal/Try.pm', 20, 'My::__ANON__'],
+      ['Sentry::Internal::Try', 'Sentry/Internal/Try.pm', 17, '(eval)'],
+      [@try_catch],
+      [@In_outer],
+    ];
+    $Registry->record("thrown\n", $thrown);
+    $Registry->record("thrown\n", [
+      ['My', 'My.pm', 9, '__ANON__'],
+      ['Sentry::Internal::Try', 'Sentry/Internal/Try.pm', 26, 'My::__ANON__'],
+      [@try_catch],
+      [@In_outer],
+    ]);
+    is_deeply $Registry->frames_for("thrown\n"), $thrown;
+  };
 
   describe 'variables of the frames' => sub {
     my $taken;
     my $elsewhere = [[@Die], ['main', 'app.pl', 30, 'My::other']];
     my $variables = sub ($name) {
-      return sub { $taken++; [['My.pm', 3, { '$name' => $name }]] };
+      return sub {
+        $taken++;
+        [['My.pm', 3, { '$name' => $name }]];
+      };
     };
 
     before each => sub {
@@ -96,20 +87,20 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
       $Registry->record(
         "thrown\n",
         [['My', 'My.pm', 9, '__ANON__'], [@In_outer]],
-        $variables->('rethrown')
+        $variables->('rethrown'),
       );
       is_deeply [$Registry->variables_for("thrown\n"), $taken],
         [[['My.pm', 3, { '$name' => 'first' }]], 1];
     };
 
     it 'are restored with the throw' => sub {
-      my ($frames, $kept)
-        = map { $Registry->$_("thrown\n") } qw(frames_for variables_for);
+      my ($frames, $kept) =
+        map { $Registry->$_("thrown\n") } qw(frames_for variables_for);
       $Registry->record("thrown\n", $elsewhere, $variables->('new'));
       $Registry->restore_throw("thrown\n", $frames, $kept);
 
-      is_deeply [map { $Registry->$_("thrown\n") }
-          qw(frames_for variables_for)],
+      is_deeply
+        [map { $Registry->$_("thrown\n") } qw(frames_for variables_for)],
         [$original, [['My.pm', 3, { '$name' => 'first' }]]];
     };
   };
@@ -120,19 +111,25 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
     is_deeply $Registry->frames_for("boom\n"), $other;
   };
 
-  it 'replaces the frames of the same message thrown elsewhere in the same '
-    . 'subroutine' => sub {
-      my $other
-      = [['My', 'My.pm', 4, '__ANON__'], [@In_inner], [@Eval], [@In_outer]];
-      $Registry->record("boom\n", $other);
-      is_deeply $Registry->frames_for("boom\n"), $other;
-    };
+  it 'replaces the frames of the same message thrown elsewhere in the same ' .
+    'subroutine' => sub {
+    my $other = [
+      ['My', 'My.pm', 4, '__ANON__'],
+      [@In_inner],
+      [@Eval],
+      [@In_outer],
+    ];
+    $Registry->record("boom\n", $other);
+    is_deeply $Registry->frames_for("boom\n"), $other;
+  };
 
   it 'replaces the frames of a deeper throw of the same message' => sub {
     my $deeper = [
-      [@Die],      ['My', 'My.pm', 2, 'My::deeper'],
-      [@In_inner], [@Eval],
-      [@In_outer]
+      [@Die],
+      ['My', 'My.pm', 2, 'My::deeper'],
+      [@In_inner],
+      [@Eval],
+      [@In_outer],
     ];
     $Registry->record("boom\n", $deeper);
     is_deeply $Registry->frames_for("boom\n"), $deeper;
@@ -142,11 +139,13 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
   it 'keeps the original frames on a rethrow of a reference' => sub {
     my $exception = bless {}, 'My::Error';
     $Registry->record($exception, $original);
-    $Registry->record($exception,
-      [['My', 'My.pm', 9, '__ANON__'], [@In_outer]]);
+    $Registry->record($exception, [
+      ['My', 'My.pm', 9, '__ANON__'],
+      [@In_outer],
+    ]);
 
-    is_deeply [map { $Registry->frames_for($_) } $exception,
-      bless({}, 'My::Error')],
+    is_deeply
+      [map { $Registry->frames_for($_) } $exception, bless({}, 'My::Error')],
       [$original, undef];
   };
 
@@ -155,40 +154,36 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
   it 'keeps the original frames on a rethrow by croak' => sub {
     my $exception = bless {}, 'My::Error';
     $Registry->record($exception, $original);
-    $Registry->record(
-      $exception,
-      [
-        ['Carp', 'Carp.pm', 290, '__ANON__'],
-        ['My',   'My.pm',   9,   'Carp::croak'],
-        [@In_outer],
-      ]
-    );
+    $Registry->record($exception, [
+      ['Carp', 'Carp.pm', 290, '__ANON__'],
+      ['My', 'My.pm', 9, 'Carp::croak'],
+      [@In_outer],
+    ]);
 
     is_deeply $Registry->frames_for($exception), $original;
   };
 
   # Try::Tiny calls the try block: a die there is no part of the rethrow
-  it 'replaces the frames of a reference thrown again after Try::Tiny' =>
-    sub {
-      my $exception = bless {}, 'My::Error';
-      my $in_try    = [
-        [@Die],
-        ['Try::Tiny', 'Try/Tiny.pm', 100, 'My::__ANON__'],
-        ['Try::Tiny', 'Try/Tiny.pm', 98,  '(eval)'],
-        ['My',        'My.pm',       7,   'Try::Tiny::try'],
-        [@In_outer],
-      ];
-      my $thrown_again = [['My', 'My.pm', 8, '__ANON__'], [@In_outer]];
-      $Registry->record($exception, $in_try);
-      $Registry->record($exception, $thrown_again);
+  it 'replaces the frames of a reference thrown again after Try::Tiny' => sub {
+    my $exception = bless {}, 'My::Error';
+    my $in_try = [
+      [@Die],
+      ['Try::Tiny', 'Try/Tiny.pm', 100, 'My::__ANON__'],
+      ['Try::Tiny', 'Try/Tiny.pm', 98, '(eval)'],
+      ['My', 'My.pm', 7, 'Try::Tiny::try'],
+      [@In_outer],
+    ];
+    my $thrown_again = [['My', 'My.pm', 8, '__ANON__'], [@In_outer]];
+    $Registry->record($exception, $in_try);
+    $Registry->record($exception, $thrown_again);
 
-      is_deeply $Registry->frames_for($exception), $in_try;
-    };
+    is_deeply $Registry->frames_for($exception), $in_try;
+  };
 
   # E.g. an exception object kept in a constant
   it 'replaces the frames of the same reference thrown elsewhere' => sub {
     my $exception = bless {}, 'My::Error';
-    my $other     = [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']];
+    my $other = [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']];
     $Registry->record($exception, $original);
     $Registry->record($exception, $other);
 
@@ -208,18 +203,23 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
       my $object = bless {}, 'My::Wrapper';
       $Registry->record_wrapping($object, "boom\n");
 
-      is_deeply [
-        map { $Registry->wrapped($_) } $object,
-        "failed: boom\n",
-        bless({}, 'My::Wrapper'),
-        "boom\n", undef
+      is_deeply
+        [
+          map { $Registry->wrapped($_) }
+            $object,
+            "failed: boom\n",
+            bless({}, 'My::Wrapper'),
+            "boom\n",
+            undef,
         ],
         ["boom\n", $exception, undef, undef, undef];
     };
 
     it 'stay with a rethrown message' => sub {
-      $Registry->record("failed: boom\n",
-        [['My', 'My.pm', 9, '__ANON__'], [@In_outer]]);
+      $Registry->record("failed: boom\n", [
+        ['My', 'My.pm', 9, '__ANON__'],
+        [@In_outer],
+      ]);
       is $Registry->wrapped("failed: boom\n"), $exception;
     };
 
@@ -234,7 +234,7 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
 
     # Without its stack, the wrapper's is the better one
     it 'of a message count only while its throw is known' => sub {
-      $Registry->record("failed: inner\n",        $original);
+      $Registry->record("failed: inner\n", $original);
       $Registry->record("outer: failed: inner\n", $original);
       $Registry->record_wrapping("outer: failed: inner\n", "failed: inner\n");
       my $known = $Registry->wrapped("outer: failed: inner\n");
@@ -245,8 +245,11 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
     };
 
     it 'are forgotten when the message is thrown again elsewhere' => sub {
-      $Registry->record("failed: boom\n",
-        [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']]);
+      $Registry->record("failed: boom\n", [
+        [@Die],
+        [@In_inner],
+        ['main', 'app.pl', 30, 'My::other'],
+      ]);
       is $Registry->wrapped("failed: boom\n"), undef;
     };
   };
@@ -257,10 +260,11 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
     $Registry->record_wrapping("boom\n", $wrapped);
     my $unthrown = bless {}, 'My::Error';
 
-    is_deeply [
-      [map { refaddr $_ } $Registry->throws_of("boom\n")],
-      [$Registry->throws_of($unthrown)],
-      $Registry->throw_of($unthrown),
+    is_deeply
+      [
+        [map { refaddr $_ } $Registry->throws_of("boom\n")],
+        [$Registry->throws_of($unthrown)],
+        $Registry->throw_of($unthrown),
       ],
       [[map { refaddr $Registry->throw_of($_) } "boom\n", $wrapped], [], undef];
   };
@@ -268,13 +272,13 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
   # E.g. captured before it is thrown: its first die continues the throw
   it 'records a throw for an exception not thrown yet' => sub {
     my $unthrown = bless {}, 'My::Error';
-    my $throw    = $Registry->record_throw($unthrown);
+    my $throw = $Registry->record_throw($unthrown);
     $Registry->record($unthrown, $original);
 
-    is_deeply [
-      refaddr $Registry->throw_of($unthrown),
-      refaddr $Registry->record_throw($unthrown),
-      $throw->frames
+    is_deeply
+      [
+        refaddr $Registry->throw_of($unthrown),
+          refaddr $Registry->record_throw($unthrown), $throw->frames,
       ],
       [refaddr $throw, refaddr $throw, $original];
   };
@@ -284,28 +288,37 @@ describe 'Sentry::Internal::Stacktrace::Registry' => sub {
     $Registry->record($thrown, [[@Die]]);
     $Registry->record_throw($captured);
 
-    is_deeply [map { $Registry->knows($_) } "boom\n",
-      'x', $thrown, $captured, $other],
+    is_deeply
+      [map { $Registry->knows($_) } "boom\n", 'x', $thrown, $captured, $other],
       [!!1, !!0, !!1, !!1, !!0];
   };
 
   it 'finds the latest message naming its place a text ends with' => sub {
     my $older = "boom at My.pm line 3.\n";
-    my $boom  = "failed: boom at My.pm line 3.\n";
+    my $boom = "failed: boom at My.pm line 3.\n";
     $Registry->record($_, [[@Die]]) for $older, $boom;
 
-    is_deeply [
-      map { $Registry->message_ending($_) } "Request failed: $boom",
-      "failed:$older", $older, "boom\n", "x boom\n", "x$older"
+    is_deeply
+      [
+        map { $Registry->message_ending($_) }
+          "Request failed: $boom",
+          "failed:$older",
+          $older,
+          "boom\n",
+          "x boom\n",
+          "x$older",
       ],
       [$boom, undef, $older, "boom\n", undef, undef];
   };
 
   it 'forgets the oldest messages' => sub {
     $Registry->record("message $_\n", [[@Die]]) for 1 .. 20;
-    is_deeply [
-      map { defined $Registry->frames_for($_) } "boom\n",
-      "message 1\n", "message 20\n"
+    is_deeply
+      [
+        map { defined $Registry->frames_for($_) }
+          "boom\n",
+          "message 1\n",
+          "message 20\n",
       ],
       [!!0, !!1, !!1];
   };

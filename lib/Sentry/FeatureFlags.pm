@@ -1,28 +1,28 @@
 package Sentry::FeatureFlags;
 use Sentry::Internal::Base -base;
 
-use B                        ();
-use Scalar::Util             qw(blessed);
-use Sentry::Internal::JSON   qw(false true);
+use B ();
+use Scalar::Util qw(blessed);
+use Sentry::Internal::JSON qw(false true);
 use Sentry::Internal::Logger qw(logger);
-use Sentry::Internal::Value  qw(described);
+use Sentry::Internal::Value qw(described);
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#tracking-feature-flag-evaluations:
 # the flags evaluated last, at most CAPACITY.
 
 use constant CAPACITY => 100;
 
-has _results => (is => 'rw', default => sub { {} });    # flag => native boolean
+has _results => (is => 'rw', default => sub { {} }); # flag => native boolean
 # The flags, least recently evaluated first
 has _order => (is => 'rw', default => sub { [] });
 
-sub set ($self, $flag, $result) {
+sub set($self, $flag, $result) {
   $result = $self->checked($flag, $result) // return $self;
   my ($results, $order) = ($self->_results, $self->_order);
   $order->@* = grep { $_ ne $flag } $order->@* if exists $results->{$flag};
   push $order->@*, $flag;
   $results->{$flag} = $result;
-  delete $results->{ shift $order->@* } while $order->@* > CAPACITY;
+  delete $results->{shift $order->@*} while $order->@* > CAPACITY;
   return $self;
 }
 
@@ -32,58 +32,59 @@ sub set ($self, $flag, $result) {
 # (booleans elsewhere in the SDK) and 0 and 1 count; other text would be
 # true by Perl's truth, e.g. 'off'. Returns the result as native boolean,
 # or undef with a warning.
-sub checked ($class, $flag, $result) {
+sub checked($class, $flag, $result) {
   my $name = defined $flag && !ref $flag ? $flag : '';
   if (!length $name) {
     logger->warn('Ignoring a feature flag without name');
     return undef;
   }
   my $boolean = _boolean_of($result);
-  logger->warn("Ignoring the feature flag '$name': its result "
-      . described($result)
-      . ' is no boolean')
-    if !defined $boolean;
+  logger->warn(
+    "Ignoring the feature flag '$name': its result " .
+      described($result) .
+      ' is no boolean',
+  ) if !defined $boolean;
   return $boolean;
 }
 
-sub _boolean_of ($value) {
-  return undef                if !defined $value;
+sub _boolean_of($value) {
+  return undef if !defined $value;
   return _boolean_of($$value) if ref $value eq 'SCALAR' && !ref $$value;
-  return !!$value      if blessed $value && $value->isa('JSON::PP::Boolean');
-  return undef         if ref $value;
+  return !!$value if blessed $value && $value->isa('JSON::PP::Boolean');
+  return undef if ref $value;
   return $value eq '1' if $value eq '0' || $value eq '1';
 
   # The false of comparisons is '' and 0 at once: a number, unlike ''
   return !!0
-    if $value eq ''
-    && B::svref_2object(\$value)->FLAGS & (B::SVf_IOK | B::SVf_NOK);
+    if $value eq '' &&
+      B::svref_2object(\$value)->FLAGS & (B::SVf_IOK | B::SVf_NOK);
   return undef;
 }
 
-sub entries ($self) {
+sub entries($self) {
   my $results = $self->_results;
   return [map { +{ flag => $_, result => $results->{$_} } } $self->_order->@*];
 }
 
-sub clear ($self) {
+sub clear($self) {
   $self->_results({});
   $self->_order([]);
   return $self;
 }
 
-sub is_empty ($self) {
+sub is_empty($self) {
   return !$self->_order->@*;
 }
 
-sub clone ($self) {
+sub clone($self) {
   return Sentry::FeatureFlags->new(
     _results => { $self->_results->%* },
-    _order   => [$self->_order->@*],
+    _order => [$self->_order->@*],
   );
 }
 
 # The flags of later buffers count as evaluated after those of earlier ones
-sub merged ($class, @buffers) {
+sub merged($class, @buffers) {
   my $merged = $class->new;
   for my $buffer (@buffers) {
     $merged->set($_->{flag}, $_->{result}) for $buffer->entries->@*;
@@ -91,11 +92,12 @@ sub merged ($class, @buffers) {
   return $merged;
 }
 
-sub to_context ($self) {
+sub to_context($self) {
   return {
     values => [
-      map { +{ flag => $_->{flag}, result => $_->{result} ? true : false } }
-        $self->entries->@*
+      map {
+        +{ flag => $_->{flag}, result => $_->{result} ? true : false }
+      } $self->entries->@*,
     ],
   };
 }

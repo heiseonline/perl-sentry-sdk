@@ -15,30 +15,31 @@ use FindBin ();
 # run.pl --relative-inc: the SDK loaded through a relative @INC entry, as
 # with perl -Ilib, plackup -Ilib or Carton's -Ilocal/lib/perl5
 BEGIN {
-  chdir "$FindBin::RealBin/../.."
-    or die "chdir: $!\n"
+  chdir "$FindBin::RealBin/../.." or die "chdir: $!\n"
     if $ENV{BENCH_RELATIVE_INC};
 }
 use lib "$FindBin::RealBin/lib",
-    $ENV{BENCH_SDK_LIB}      ? $ENV{BENCH_SDK_LIB}
-  : $ENV{BENCH_RELATIVE_INC} ? 'lib'
-  :                            "$FindBin::RealBin/../../lib";
+  $ENV{BENCH_SDK_LIB}
+    ? $ENV{BENCH_SDK_LIB}
+    : $ENV{BENCH_RELATIVE_INC}
+      ? 'lib'
+      : "$FindBin::RealBin/../../lib";
 use Sentry::Internal::Base;
 
 use Bench::Cases qw(find_case);
 use constant OP_SECONDS => 0.0001;
 use Getopt::Long qw(GetOptions);
-use List::Util   qw(any);
-use Time::HiRes  qw(time);
+use List::Util qw(any);
+use Time::HiRes qw(time);
 
 # The environment must not configure the SDK behind the bench's back
-delete $ENV{$_} for grep {/^SENTRY_/} keys %ENV;
+delete $ENV{$_} for grep { /^SENTRY_/ } keys %ENV;
 
 # The SDK's API keeps $!, whose text perl looks up for any errno but 0:
 # what setup left there (e.g. a module searched along @INC, which differs
 # between revisions) must not count as the cost of an operation
-sub clear_errno () {
-  $! = 0;    ## no critic (Variables::RequireLocalizedPunctuationVars)
+sub clear_errno() {
+  $! = 0; ## no critic (Variables::RequireLocalizedPunctuationVars)
   return;
 }
 
@@ -48,13 +49,13 @@ die $usage if defined $option{ops} && $option{ops} < 1;
 my ($name, $mode, $seconds) = @ARGV;
 $seconds //= 0.5;
 my $case = find_case($name // q{}) or die $usage;
-any { $_ eq $mode } $case->{modes}->@*
-  or die "$name has no mode $mode (@{ $case->{modes} })\n";
+any { $_ eq $mode } $case->{modes}->@* or
+  die "$name has no mode $mode (@{ $case->{modes} })\n";
 
 if (defined $option{ops}) {
   require Sentry::Test::Clock;
   my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
-  my $op    = $case->{setup}->($mode);
+  my $op = $case->{setup}->($mode);
   clear_errno();
   for (1 .. $option{ops}) {
     $op->();

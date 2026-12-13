@@ -13,11 +13,12 @@ use Test::More;
 my $LINE = '__' . 'LINE__';
 
 # The files below the directories whose name matches $pattern, sorted
-sub files_below ($pattern, @dirs) {
+sub files_below($pattern, @dirs) {
   my @files;
   File::Find::find(
     { no_chdir => 1, wanted => sub { push @files, $_ if -f && /$pattern/ } },
-    @dirs);
+    @dirs,
+  );
   return sort @files;
 }
 

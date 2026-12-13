@@ -10,8 +10,7 @@ use Sentry::Test::Clock;
 my $Now = 1000;
 {
   no warnings qw(prototype redefine);
-  *Sentry::Internal::Clock::system_monotonic
-    = sub : prototype() { return $Now };
+  *Sentry::Internal::Clock::system_monotonic = sub :prototype() { return $Now };
 }
 
 describe 'Sentry::Internal::Deadline' => sub {
@@ -19,7 +18,7 @@ describe 'Sentry::Internal::Deadline' => sub {
 
   it 'counts down the seconds it was given' => sub {
     my $deadline = Sentry::Internal::Deadline->after(2.5);
-    my @seen     = ([$deadline->remaining, $deadline->has_passed]);
+    my @seen = ([$deadline->remaining, $deadline->has_passed]);
     $Now += 1;
     push @seen, [$deadline->remaining, $deadline->has_passed];
     $Now += 1.5;
@@ -32,7 +31,7 @@ describe 'Sentry::Internal::Deadline' => sub {
 
   # The application must not wait for good because a test froze the time
   it 'runs on while the clock of a test is frozen' => sub {
-    my $clock    = Sentry::Test::Clock->freeze(1_767_225_600);
+    my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
     my $deadline = Sentry::Internal::Deadline->after(1);
     $Now += 1;
 
@@ -50,13 +49,14 @@ describe 'Sentry::Internal::Deadline' => sub {
   it 'is the earliest of several, leaving out none' => sub {
     my ($late, $early) = (
       Sentry::Internal::Deadline->after(5),
-      Sentry::Internal::Deadline->after(1)
+      Sentry::Internal::Deadline->after(1),
     );
 
-    is_deeply [
-      Sentry::Internal::Deadline->earliest($late, undef, $early) == $early,
-      Sentry::Internal::Deadline->earliest(undef, $late) == $late,
-      Sentry::Internal::Deadline->earliest(undef),
+    is_deeply
+      [
+        Sentry::Internal::Deadline->earliest($late, undef, $early) == $early,
+        Sentry::Internal::Deadline->earliest(undef, $late) == $late,
+        Sentry::Internal::Deadline->earliest(undef),
       ],
       [!!1, !!1, undef];
   };
@@ -64,22 +64,28 @@ describe 'Sentry::Internal::Deadline' => sub {
   it 'needs seconds of at least 0' => sub {
     my @errors = map {
       my $seconds = $_;
-      eval { Sentry::Internal::Deadline->after($seconds); 1 };
+      eval {
+        Sentry::Internal::Deadline->after($seconds);
+        1;
+      };
       $@ =~ s/ at \S+ line .*//sr;
     } -1, 'inf', undef;
-    push @errors, map {
-      my $seconds = $_;
-      eval { Sentry::Internal::Deadline->after(1)->extended_by($seconds); 1 };
-      $@ =~ s/ at \S+ line .*//sr;
-    } -1;
+    push @errors,
+      map {
+        my $seconds = $_;
+        eval {
+          Sentry::Internal::Deadline->after(1)->extended_by($seconds);
+          1;
+        };
+        $@ =~ s/ at \S+ line .*//sr;
+      } -1;
 
-    is_deeply \@errors,
-      [
-        q{A deadline needs seconds of at least 0, not '-1'},
-        q{A deadline needs seconds of at least 0, not 'inf'},
-        q{A deadline needs seconds of at least 0, not 'undef'},
-        q{A deadline needs seconds of at least 0, not '-1'},
-      ];
+    is_deeply \@errors, [
+      q{A deadline needs seconds of at least 0, not '-1'},
+      q{A deadline needs seconds of at least 0, not 'inf'},
+      q{A deadline needs seconds of at least 0, not 'undef'},
+      q{A deadline needs seconds of at least 0, not '-1'},
+    ];
   };
 };
 

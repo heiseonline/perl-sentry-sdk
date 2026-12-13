@@ -3,11 +3,11 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Internal::SpanStatus ();
 
-use B                                        ();
-use List::Util                               qw(any);
-use mro                                      ();
+use B ();
+use List::Util qw(any);
+use mro ();
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
-use Sentry::Instrumentation::Patcher         ();
+use Sentry::Instrumentation::Patcher ();
 
 # Its wrappers sit between the application and PerlMagick: croak reports
 # the application's line, as without the SDK
@@ -18,11 +18,13 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 # fewer operations. Like those of the other integrations, the origin names
 # the module: traces show which of the two ran.
 use constant _ORIGINS => {
-  'Image::Magick'    => 'auto.image.image_magick',
+  'Image::Magick' => 'auto.image.image_magick',
   'Graphics::Magick' => 'auto.image.graphics_magick',
 };
 
-sub origins ($self) { sort values _ORIGINS->%* }
+sub origins($self) {
+  sort values _ORIGINS->%*;
+}
 
 # The methods recorded, by their op. Sentry has no ops for image
 # processing; these follow its category.action scheme. Each method has
@@ -31,11 +33,11 @@ sub origins ($self) { sort values _ORIGINS->%* }
 # Methods a module lacks (GraphicsMagick has no Fx or Layers, ImageMagick
 # no Transform) are skipped.
 use constant _OPS => {
-  image_read    => [qw(Read Ping BlobToImage)],
-  image_write   => [qw(Write ImageToBlob)],
+  image_read => [qw(Read Ping BlobToImage)],
+  image_write => [qw(Write ImageToBlob)],
   image_process => [qw(
-    Mogrify Montage Morph Mosaic Append Average Coalesce Transform
-    Compare CompareLayers Flatten Fx Layers Smush EvaluateImages ChannelFx
+    Mogrify Montage Morph Mosaic Append Average Coalesce Transform Compare
+    CompareLayers Flatten Fx Layers Smush EvaluateImages ChannelFx
   )],
 };
 
@@ -45,9 +47,10 @@ use constant _FILE_METHODS => { map { ($_ => 1) } qw(Read Ping Write) };
 # Formats whose argument names no file: built-in images, colors, patterns,
 # a file descriptor
 use constant _PSEUDO_FORMATS => {
-  map { ($_ => 1) }
-    qw(canvas fd fractal gradient granite hald logo magick netscape null
-    pattern plasma radial-gradient rose wizard xc)
+  map { ($_ => 1) } qw(
+    canvas fd fractal gradient granite hald logo magick netscape null pattern
+    plasma radial-gradient rose wizard xc
+  ),
 };
 
 # Formats whose argument is text drawn into the image: it may name anyone
@@ -57,10 +60,11 @@ use constant _TEXT_FORMATS => { map { ($_ => 1) } qw(caption label pango) };
 # codes from 400 on are errors, those below warnings
 use constant _ERROR_CODE => 400;
 
-sub install ($self) {
+sub install($self) {
   for my $module (sort keys _ORIGINS->%*) {
-    Sentry::Instrumentation::Patcher::when_loaded(
-      $module => sub { $self->_patch_module($module) });
+    Sentry::Instrumentation::Patcher::when_loaded($module => sub {
+      $self->_patch_module($module);
+    });
   }
   return;
 }
@@ -68,29 +72,30 @@ sub install ($self) {
 # Subclasses (e.g. adding methods GraphicsMagick lacks) inherit the
 # wrapped methods: each call of a module's method is one span, whether
 # the application or a method of the subclass calls it
-sub _patch_module ($self, $module) {
+sub _patch_module($self, $module) {
   my %method_of = _methods_by_xsub($module);
 
   # Packaged PerlMagick may define the methods in a class it inherits
   # from (e.g. Image::Magick::Q16)
-  my %names
-    = map { ($_ => 1) } map { _names_in($_) } mro::get_linear_isa($module)->@*;
+  my %names = map { ($_ => 1) }
+    map { _names_in($_) }
+    mro::get_linear_isa($module)->@*;
   for my $name (sort keys %names) {
-    my $method = $method_of{ _xsub($module->can($name)) } or next;
+    my $method = $method_of{_xsub($module->can($name))} or next;
     $self->_patch_alias($module, $name, $method);
   }
   return;
 }
 
-sub _names_in ($package) {
-  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+sub _names_in($package) {
+  no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
   return keys %{"${package}::"};
 }
 
 # The aliases of an XS method share its C function. A method listed may be
 # an alias of another one (GraphicsMagick's Compare is an operation of
 # Mogrify): the one listed first names them.
-sub _methods_by_xsub ($module) {
+sub _methods_by_xsub($module) {
   my %method_of;
   for my $op (sort keys _OPS->%*) {
     for my $method (_OPS->{$op}->@*) {
@@ -101,54 +106,51 @@ sub _methods_by_xsub ($module) {
   return %method_of;
 }
 
-sub _xsub ($code) {
+sub _xsub($code) {
   return $code ? B::svref_2object($code)->XSUB : 0;
 }
 
-sub _patch_alias ($self, $module, $name, $method) {
+sub _patch_alias($self, $module, $name, $method) {
   my ($canonical, $op) = $method->@*;
   my $origin = _ORIGINS->{$module};
 
-  $self->patch(
-    $module, $module, $name,
-    {
-      before => sub ($integration, $context, $image, @args) {
-        my $instrumentation = $integration->instrumentation($context);
-        my $parent          = $instrumentation->parent_span or return;
-        my $span            = $instrumentation->start_child_span(
-          $parent,
-          {
-            op          => $op,
-            origin      => $origin,
-            description => _description(
-              $instrumentation->scrubber, $name, $canonical, @args
-            ),
-          }
-        );
-        return { instrumentation => $instrumentation, span => $span };
-      },
-      after => sub ($integration, $context, $state, $outcome) {
-        $state->{span}->set_status(Sentry::Internal::SpanStatus::ERROR)
-          if $state->{span}
-          && $outcome->has_returned
-          && is_failure($outcome->result);
-      },
-      finally => sub ($integration, $context, $state, $outcome) {
-        $state->{instrumentation}->end_span($state->{span}, $outcome);
-      },
-    }
-  );
+  $self->patch($module, $module, $name, {
+    before => sub ($integration, $context, $image, @args) {
+      my $instrumentation = $integration->instrumentation($context);
+      my $parent = $instrumentation->parent_span or return;
+      my $span = $instrumentation->start_child_span($parent, {
+        op => $op,
+        origin => $origin,
+        description => _description(
+          $instrumentation->scrubber,
+          $name,
+          $canonical,
+          @args,
+        ),
+      });
+      return { instrumentation => $instrumentation, span => $span };
+    },
+    after => sub ($integration, $context, $state, $outcome) {
+      $state->{span}->set_status(Sentry::Internal::SpanStatus::ERROR)
+        if $state->{span} &&
+          $outcome->has_returned &&
+          is_failure($outcome->result);
+    },
+    finally => sub ($integration, $context, $state, $outcome) {
+      $state->{instrumentation}->end_span($state->{span}, $outcome);
+    },
+  });
   return;
 }
 
 # The method as called, with the files read or written or the operation
 # Mogrify applies. Never blobs or other arguments.
-sub _description ($scrubber, $name, $method, @args) {
+sub _description($scrubber, $name, $method, @args) {
   my @details = _details($scrubber, $name, $method, @args);
   return @details ? "$name " . join(', ', @details) : $name;
 }
 
-sub _details ($scrubber, $name, $method, @args) {
+sub _details($scrubber, $name, $method, @args) {
   if (_FILE_METHODS->{$method}) {
     return map { file_in_description($scrubber, $_) // () } _files(@args);
   }
@@ -161,19 +163,21 @@ sub _details ($scrubber, $name, $method, @args) {
 # only with send_default_pii. The path of a URL names files and people as
 # well: of a URL, scheme and host stay.
 # Spec: foundations/client/data-collection/#file-path-collection
-sub file_in_description ($scrubber, $name) {
-  if (my ($scheme, $host, $path)
-    = $name =~ m{\A([a-z][a-z0-9+.-]*)://(?:[^/?#@]*@)?([^/?#]*)([^?#]*)}i) {
+sub file_in_description($scrubber, $name) {
+  if (
+    my ($scheme, $host, $path) =
+      $name =~ m{\A([a-z][a-z0-9+.-]*)://(?:[^/?#@]*@)?([^/?#]*)([^?#]*)}i
+  ) {
     return file_in_description($scrubber, $path) if lc $scheme eq 'file';
     return "$scheme://$host/" . ($scrubber->file_name($path) // '');
   }
-  return $name if $name eq '-';    # standard input or output
+  return $name if $name eq '-'; # standard input or output
 
   # One letter is a drive of Windows
   if (my ($format, $argument) = $name =~ /\A([a-z0-9-]{2,}):(.*)\z/si) {
-    return $name if _PSEUDO_FORMATS->{ lc $format };
+    return $name if _PSEUDO_FORMATS->{lc $format};
     return "$format:" . ($scrubber->send_default_pii ? $argument : FILTERED)
-      if _TEXT_FORMATS->{ lc $format };
+      if _TEXT_FORMATS->{lc $format};
     return "$format:" . (file_in_description($scrubber, $argument) // '');
   }
 
@@ -183,22 +187,24 @@ sub file_in_description ($scrubber, $name) {
 }
 
 # Files are given as list or as filename option
-sub _files (@args) {
+sub _files(@args) {
   if (!(@args % 2)) {
     my %option = map { (lc $args[$_] => $args[$_ + 1]) }
-      grep { !($_ % 2) && _is_name($args[$_]) } keys @args;
+      grep { !($_ % 2) && _is_name($args[$_]) }
+      keys @args;
     return $option{filename} if _is_name($option{filename});
   }
   return grep { _is_name($_) } @args;
 }
 
-sub _is_name ($value) {
+sub _is_name($value) {
   return defined $value && !ref $value && length $value;
 }
 
-sub is_failure (@result) {
-  return
-    any { _is_name($_) && /\AException ([0-9]+)/ && $1 >= _ERROR_CODE } @result;
+sub is_failure(@result) {
+  return any {
+    _is_name($_) && /\AException ([0-9]+)/ && $1 >= _ERROR_CODE
+  } @result;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

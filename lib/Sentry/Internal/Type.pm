@@ -1,19 +1,20 @@
 package Sentry::Internal::Type;
 use Sentry::Internal::Base;
 
-use Exporter                qw(import);
-use List::Util              qw(any);
-use Scalar::Util            qw(blessed);
-use Sentry::Env             ();
+use Exporter qw(import);
+use List::Util qw(any);
+use Scalar::Util qw(blessed);
+use Sentry::Env ();
 use Sentry::Internal::Value qw(is_finite_number is_fraction);
 
 # Validators: code that returns the value to keep, or dies with the reason
 # ("not a ...\n"). Attributes take them as isa (see Sentry::Internal::Base),
 # options in their declaration (see Sentry::Options), which name the
 # attribute or option and the value in front of the reason.
-our @EXPORT_OK = qw(ARRAY CODE FLAG GZIP_LEVEL HASH NON_NEGATIVE_INTEGER
-  NON_NEGATIVE_NUMBER POSITIVE_INTEGER POSITIVE_NUMBER RATE STRING
-  can_do instance_of one_of);
+our @EXPORT_OK = qw(
+  ARRAY CODE FLAG GZIP_LEVEL HASH NON_NEGATIVE_INTEGER NON_NEGATIVE_NUMBER
+  POSITIVE_INTEGER POSITIVE_NUMBER RATE STRING can_do instance_of one_of
+);
 
 use constant {
   ARRAY => sub ($value) {
@@ -36,46 +37,43 @@ use constant {
   # Perl's booleans, JSON booleans from configuration files and the flag
   # words of the environment, as native booleans
   FLAG => sub ($value) {
-    Sentry::Env::flag($value)
-      // die "not a boolean or flag (${\ Sentry::Env::FLAG_WORDS })\n";
+    Sentry::Env::flag($value) //
+      die "not a boolean or flag (${\ Sentry::Env::FLAG_WORDS })\n";
   },
 
   NON_NEGATIVE_INTEGER => sub ($value) {
-    die "not a non-negative integer\n"
-      if ref $value || $value !~ /\A[0-9]+\z/;
-    0+ $value;
+    die "not a non-negative integer\n" if ref $value || $value !~ /\A[0-9]+\z/;
+    0 + $value;
   },
   POSITIVE_INTEGER => sub ($value) {
-    die "not a positive integer\n"
-      if ref $value || $value !~ /\A[1-9][0-9]*\z/;
-    0+ $value;
+    die "not a positive integer\n" if ref $value || $value !~ /\A[1-9][0-9]*\z/;
+    0 + $value;
   },
   NON_NEGATIVE_NUMBER => sub ($value) {
     die "not a non-negative number\n"
       if !(is_finite_number($value) && $value >= 0);
-    0+ $value;
+    0 + $value;
   },
   POSITIVE_NUMBER => sub ($value) {
-    die "not a positive number\n"
-      if !(is_finite_number($value) && $value > 0);
-    0+ $value;
+    die "not a positive number\n" if !(is_finite_number($value) && $value > 0);
+    0 + $value;
   },
 
   # gzip's levels; 0 means no compression
   GZIP_LEVEL => sub ($value) {
     die "not an integer from 0 to 9\n" if ref $value || $value !~ /\A[0-9]\z/;
-    0+ $value;
+    0 + $value;
   },
 
   # A sample rate or probability
   RATE => sub ($value) {
     die "not a number between 0 and 1\n" if !is_fraction($value);
-    0+ $value;
+    0 + $value;
   },
 };
 
 # An object of one of the classes (or a subclass)
-sub instance_of (@classes) {
+sub instance_of(@classes) {
   my $expected = join ' or ', @classes;
   return sub ($value) {
     die "not a $expected\n"
@@ -85,7 +83,7 @@ sub instance_of (@classes) {
 }
 
 # An object with the methods, e.g. one handed in by the application
-sub can_do (@methods) {
+sub can_do(@methods) {
   my $expected = join ' and ', @methods;
   return sub ($value) {
     die "not an object with the methods $expected\n"
@@ -95,8 +93,8 @@ sub can_do (@methods) {
 }
 
 # One of the strings
-sub one_of (@words) {
-  my %known    = map { ($_ => !!1) } @words;
+sub one_of(@words) {
+  my %known = map { ($_ => !!1) } @words;
   my $expected = join ', ', @words;
   return sub ($value) {
     die "not one of $expected\n" if ref $value || !$known{$value};

@@ -5,7 +5,7 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 # requests: without this, what it logs would wait for its exit. Its loop
 # calls idle_loop_hook whenever a child reports or check_for_waiting
 # seconds passed.
-sub install ($self) {
+sub install($self) {
   $self->patch(
     'Net::Server::PreForkSimple',
     'Net::Server::PreForkSimple',
@@ -14,23 +14,18 @@ sub install ($self) {
       before => sub ($integration, $context, @) {
         $context->core->send_due;
         return;
-      }
-    }
+      },
+    },
   );
 
   # Before every fork, the first ones included: each child would keep a
   # copy of the parent's connection
-  $self->patch(
-    'Net::Server',
-    'Net::Server',
-    'pre_fork_hook',
-    {
-      before => sub ($integration, $context, @) {
-        $context->core->disconnect;
-        return;
-      }
-    }
-  );
+  $self->patch('Net::Server', 'Net::Server', 'pre_fork_hook', {
+    before => sub ($integration, $context, @) {
+      $context->core->disconnect;
+      return;
+    },
+  });
   return;
 }
 

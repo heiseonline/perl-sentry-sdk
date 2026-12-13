@@ -3,5 +3,7 @@ use strict;
 
 # Loaded while Lazy::Derived compiles, like Net::Server for
 # Net::Server::PreForkSimple
-sub base_method { return 'base' }
+sub base_method {
+  return 'base';
+}
 1;

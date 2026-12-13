@@ -7,14 +7,17 @@ use Config;
 BEGIN {
   Test::More::plan(skip_all => 'Preforking needs a real fork')
     if $Config{d_pseudofork};
-  eval { require Plack::Runner; require Starman; 1 }
-    or Test::More::plan(skip_all => 'Starman is not installed');
+  eval {
+    require Plack::Runner;
+    require Starman;
+    1;
+  } or Test::More::plan(skip_all => 'Starman is not installed');
 }
 
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
 use Local::Wait qw(wait_for_exit wait_until);
-use POSIX       ();
+use POSIX ();
 use Sentry::Test::Server;
 
 use constant { _STARTUP_TIMEOUT => 20, _STOP_TIMEOUT => 20 };
@@ -33,23 +36,23 @@ PSGI
 my $Dir = tempdir(CLEANUP => 1);
 
 # Starman's own messages go there, too
-sub _slurp ($file) {
+sub _slurp($file) {
   open my $fh, '<', $file or return "$file: $!";
   local $/;
   return scalar <$fh>;
 }
 
-sub free_port () {
+sub free_port() {
   my $socket = IO::Socket::INET->new(
     LocalAddr => '127.0.0.1',
     LocalPort => 0,
-    Listen    => 1,
-    ReuseAddr => 1
+    Listen => 1,
+    ReuseAddr => 1,
   ) or die "Cannot listen: $!";
   return $socket->sockport;
 }
 
-sub start_server ($sentry, $port) {
+sub start_server($sentry, $port) {
   open my $fh, '>', "$Dir/app.psgi" or die $!;
   print {$fh} $PSGI;
   close $fh;
@@ -58,20 +61,33 @@ sub start_server ($sentry, $port) {
   if (!$pid) {
     POSIX::setpgid(0, 0);
     open STDERR, '>', "$Dir/server.err" or POSIX::_exit(1);
-    open STDOUT, '>', '/dev/null'       or POSIX::_exit(1);
+    open STDOUT, '>', '/dev/null' or POSIX::_exit(1);
     local $ENV{SENTRY_TEST_DSN} = $sentry->dsn;
     exec(
-      $^X, (map {"-I$_"} grep { !ref } @INC), '-MPlack::Runner', '-e',
-      'my $r = Plack::Runner->new; $r->parse_options(@ARGV); $r->run', '--',
-      '--server', 'Starman', '--workers', 2, '-E', 'deployment', '--listen',
-      "127.0.0.1:$port", "$Dir/app.psgi"
+      $^X,
+      (map { "-I$_" } grep { !ref } @INC),
+      '-MPlack::Runner',
+      '-e',
+      'my $r = Plack::Runner->new; $r->parse_options(@ARGV); $r->run',
+      '--',
+      '--server',
+      'Starman',
+      '--workers',
+      2,
+      '-E',
+      'deployment',
+      '--listen',
+      "127.0.0.1:$port",
+      "$Dir/app.psgi",
     ) or POSIX::_exit(1);
   }
 
-  if (!wait_until(
-    sub { IO::Socket::INET->new(PeerAddr => "127.0.0.1:$port") },
-    _STARTUP_TIMEOUT
-  )) {
+  if (
+    !wait_until(
+      sub { IO::Socket::INET->new(PeerAddr => "127.0.0.1:$port") },
+      _STARTUP_TIMEOUT,
+    )
+  ) {
     kill 'KILL', -$pid;
     waitpid $pid, 0;
     die 'The server did not start: ', _slurp("$Dir/server.err");
@@ -80,25 +96,26 @@ sub start_server ($sentry, $port) {
 }
 
 # Kills all of it if it takes too long
-sub stop_server ($pid) {
+sub stop_server($pid) {
   kill 'TERM', $pid;
   if (!wait_for_exit($pid, _STOP_TIMEOUT)) {
     kill 'KILL', -$pid;
     waitpid $pid, 0;
     die "The server did not stop\n";
   }
-  kill 'KILL', -$pid;    # workers left behind
+  kill 'KILL', -$pid; # workers left behind
   return;
 }
 
 describe 'Sentry::Integration::NetServer' => sub {
   it 'sends what the master of Starman logs while it runs, once' => sub {
     my $sentry = Sentry::Test::Server->start;
-    my $pid    = start_server($sentry, free_port());
-    my $logs   = sub {
+    my $pid = start_server($sentry, free_port());
+    my $logs = sub {
       return [
-        grep { $_->{envelope} && $_->{envelope}->items->[0]->type eq 'log' }
-          $sentry->requests->@*
+        grep {
+          $_->{envelope} && $_->{envelope}->items->[0]->type eq 'log'
+        } $sentry->requests->@*,
       ];
     };
 
@@ -109,26 +126,29 @@ describe 'Sentry::Integration::NetServer' => sub {
     # before it forks
     my $closed = sub {
       my ($log) = $logs->()->@*;
-      return $log && grep { $_ == $log->{connection} }
-        $sentry->closed_connections->@*;
+      return (
+        $log &&
+        grep { $_ == $log->{connection} } $sentry->closed_connections->@*
+      );
     };
     my $closed_before = !!$closed->();
-    my ($worker)      = split /\n/, `pgrep -P $pid`;
+    my ($worker) = split /\n/, `pgrep -P $pid`;
     kill 'KILL', $worker if $worker;
     $sentry->wait_until($closed, 10);
     my $closed_at_fork = !!$closed->();
     stop_server($pid);
 
-    is_deeply [
-      $sent_while_running,
-      $closed_before,
-      $closed_at_fork,
+    is_deeply
       [
-        map { $_->{body} }
-        map { $_->{envelope}->items->[0]->payload->{items}->@* }
-          $logs->()->@*
-      ],
-      [grep {/\[Sentry\]| line \d+/} split /\n/, _slurp("$Dir/server.err")]
+        $sent_while_running,
+        $closed_before,
+        $closed_at_fork,
+        [
+          map { $_->{body} }
+            map { $_->{envelope}->items->[0]->payload->{items}->@* }
+            $logs->()->@*,
+        ],
+        [grep { /\[Sentry\]| line \d+/ } split /\n/, _slurp("$Dir/server.err")],
       ],
       [1, !!0, !!1, ['master'], []];
   };

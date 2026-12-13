@@ -7,20 +7,23 @@ use strict;
 use warnings;
 
 use IO::Socket::UNIX;
-use POSIX  qw(dup2);
+use POSIX qw(dup2);
 use Socket qw(SOCK_STREAM);
 use Time::HiRes qw(sleep);
 
 my ($name, $count, @command) = @ARGV;
 die "usage: $0 <name> <count> <command...>\n" if !@command;
 
-umask 0111;    # nginx runs as another user
+umask 0111; # nginx runs as another user
 my %socket;
 for my $i (1 .. $count) {
   my $path = sprintf '/run/fcgi/%s-%02d.socket', $name, $i;
   unlink $path;
-  $socket{$i} = IO::Socket::UNIX->new(Type => SOCK_STREAM, Local => $path, Listen => 1)
-    or die "$path: $!\n";
+  $socket{$i} = IO::Socket::UNIX->new(
+    Type => SOCK_STREAM,
+    Local => $path,
+    Listen => 1,
+  ) or die "$path: $!\n";
 }
 
 my %child;

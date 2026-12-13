@@ -1,27 +1,29 @@
 package Sentry::Internal::Client::EventPipeline;
 use Sentry::Internal::Base -base;
 
-use Sentry::Internal::Type                           qw(instance_of);
-use List::Util                                       qw(any first);
-use POSIX                                            ();
-use Scalar::Util                                     qw(blessed reftype);
-use Sentry::Attachment                               ();
+use Sentry::Internal::Type qw(instance_of);
+use List::Util qw(any first);
+use POSIX ();
+use Scalar::Util qw(blessed reftype);
+use Sentry::Attachment ();
 use Sentry::Internal::Client::EventPipeline::Failure ();
-use Sentry::Internal::Clock                          ();
-use Sentry::DataScrubber                             ();
-use Sentry::Internal::Scope::Trace                   ();
-use Sentry::Envelope::Item                           ();
-use Sentry::Internal::Event                          ();
-use Sentry::Internal::Exception                      ();
-use Sentry::Internal::Hook                           qw(returned_event);
-use Sentry::Internal::Id::Event                      ();
-use Sentry::Internal::Logger                         qw(logger);
-use Sentry::Internal::Normalizer                     ();
-use Sentry::Internal::Random                         qw(random);
-use Sentry::Result                                   ();
-use Sentry::Scope                                    ();
-use Sentry::Internal::Transport::ClientReports qw(BEFORE_SEND CALLBACK_ERROR
-  EVENT_PROCESSOR INTERNAL_SDK_ERROR INVALID SAMPLE_RATE);
+use Sentry::Internal::Clock ();
+use Sentry::DataScrubber ();
+use Sentry::Internal::Scope::Trace ();
+use Sentry::Envelope::Item ();
+use Sentry::Internal::Event ();
+use Sentry::Internal::Exception ();
+use Sentry::Internal::Hook qw(returned_event);
+use Sentry::Internal::Id::Event ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Normalizer ();
+use Sentry::Internal::Random qw(random);
+use Sentry::Result ();
+use Sentry::Scope ();
+use Sentry::Internal::Transport::ClientReports qw(
+  BEFORE_SEND CALLBACK_ERROR EVENT_PROCESSOR INTERNAL_SDK_ERROR INVALID
+  SAMPLE_RATE
+);
 use Sentry::Internal::Try qw(try_catch);
 
 # What a client does with an event, from the capture to the envelope, as
@@ -40,58 +42,62 @@ use Sentry::Internal::Try qw(try_catch);
 # The client's options (Sentry::Options), its Sentry::Internal::Client::Sender,
 # Sentry::Internal::ReleaseHealth and integrations
 has options => (required => 1, isa => instance_of('Sentry::Options'));
-has sender =>
-  (required => 1, isa => instance_of('Sentry::Internal::Client::Sender'));
-has release_health =>
-  (required => 1, isa => instance_of('Sentry::Internal::ReleaseHealth'));
-has integrations =>
-  (required => 1, isa => instance_of('Sentry::Internal::Client::Integrations'));
+has sender => (
+  required => 1,
+  isa => instance_of('Sentry::Internal::Client::Sender'),
+);
+has release_health => (
+  required => 1,
+  isa => instance_of('Sentry::Internal::ReleaseHealth'),
+);
+has integrations => (
+  required => 1,
+  isa => instance_of('Sentry::Internal::Client::Integrations'),
+);
 
 # Of the item types: errors and messages, and feedback, which is neither
 # filtered nor sampled and gets no stack trace or grouping of errors
 my %STEPS_OF = (
-  Sentry::Internal::ItemType::EVENT->value => [
-    qw(defaults attach_stacktrace capture_context attachments scope
-      error_processors event_processors integrations global_processors
-      ignore_errors normalize scrub before_send grouping session sample_rate
-      send)
-  ],
-  Sentry::Internal::ItemType::FEEDBACK->value => [
-    qw(defaults capture_context attachments scope
-      event_processors integrations global_processors normalize scrub
-      before_send_feedback validate send)
-  ],
+  Sentry::Internal::ItemType::EVENT->value => [qw(
+    defaults attach_stacktrace capture_context attachments scope
+    error_processors event_processors integrations global_processors
+    ignore_errors normalize scrub before_send grouping session sample_rate send
+  )],
+  Sentry::Internal::ItemType::FEEDBACK->value => [qw(
+    defaults capture_context attachments scope event_processors integrations
+    global_processors normalize scrub before_send_feedback validate send
+  )],
 );
 
 # Resolved when the module is loaded: a step without its method fails
 # there, not with the first event
 my %PIPELINES = map { ($_ => _pipeline($_)) } keys %STEPS_OF;
 
-sub _pipeline ($type) {
+sub _pipeline($type) {
   return [map { _step($_) } $STEPS_OF{$type}->@*];
 }
 
 # Called by name: a subclass or a test may replace a step
-sub _step ($name) {
+sub _step($name) {
   my $method = "step_$name";
   die "No method for the event step $name\n" if !__PACKAGE__->can($method);
   return { name => $name, method => $method };
 }
 
 # The names of the steps events of the item $type (event or feedback) pass
-sub steps ($class, $type) {
+sub steps($class, $type) {
   return map { $_->{name} } $PIPELINES{$type}->@*;
 }
 
 # $event: a Sentry::Internal::Event, or its data (see Sentry::Internal::Event/from_hash).
 # Returns the event as sent, or undef if it was dropped. One try per event,
 # not per step: it pays for the results the steps return.
-sub run ($self, $given, $capture) {
+sub run($self, $given, $capture) {
   my $event = $self->_event_of($given) // return undef;
   my $step;
   my $dropped = try_catch(
     sub {
-      for my $next ($PIPELINES{ $event->item_type->value }->@*) {
+      for my $next ($PIPELINES{$event->item_type->value}->@*) {
         $step = $next;
         my $method = $step->{method};
         my $result = _result_of($self->$method($event, $capture));
@@ -105,31 +111,33 @@ sub run ($self, $given, $capture) {
         INTERNAL_SDK_ERROR,
         Sentry::Internal::Client::EventPipeline::Failure->new(
           culprit => $step->{name},
-          error   => $error
-        )
+          error => $error,
+        ),
       );
-    }
+    },
   );
   return $event if !defined $dropped;
   return $self->_discard($step->{name}, $dropped, $event);
 }
 
 # Data that is no event (e.g. given to capture_event) counts as error
-sub _event_of ($self, $given) {
+sub _event_of($self, $given) {
   return $given if blessed $given && $given->isa('Sentry::Internal::Event');
   return try_catch(
     sub { Sentry::Internal::Event->from_hash($given) },
     sub ($error) {
       logger->error("Dropping the event: $error");
-      $self->sender->record_lost_event(INVALID,
-        Sentry::Internal::DataCategory::ERROR);
+      $self->sender->record_lost_event(
+        INVALID,
+        Sentry::Internal::DataCategory::ERROR,
+      );
       return undef;
-    }
+    },
   );
 }
 
 # A step replaced by a subclass or a test may return anything
-sub _result_of ($result) {
+sub _result_of($result) {
   die "it returned no Sentry::Result\n"
     if !(blessed $result && $result->isa('Sentry::Result'));
   return $result;
@@ -137,18 +145,25 @@ sub _result_of ($result) {
 
 # Failures of the application's code and of the SDK are errors, the
 # developer's filters and sampling are not
-sub _discard ($self, $step, $dropped, $event) {
+sub _discard($self, $step, $dropped, $event) {
   my ($reason, $detail) = ($dropped->reason, $dropped->detail);
-  if (blessed $detail
-    && $detail->isa('Sentry::Internal::Client::EventPipeline::Failure')) {
+  if (
+    blessed $detail &&
+      $detail->isa('Sentry::Internal::Client::EventPipeline::Failure')
+  ) {
     logger->error(
-      $detail->culprit . ' failed, dropping the event: ' . $detail->error);
+      $detail->culprit . ' failed, dropping the event: ' . $detail->error,
+    );
   } else {
-    logger->log("Event discarded by $step: $reason"
-        . (defined $detail && $detail ne $step ? " ($detail)" : q{}));
+    logger->log(
+      "Event discarded by $step: $reason" .
+        (defined $detail && $detail ne $step ? " ($detail)" : q{}),
+    );
   }
-  $self->sender->record_lost_item($reason,
-    Sentry::Envelope::Item->new(type => $event->item_type));
+  $self->sender->record_lost_item(
+    $reason,
+    Sentry::Envelope::Item->new(type => $event->item_type),
+  );
   return undef;
 }
 
@@ -156,17 +171,16 @@ sub _discard ($self, $step, $dropped, $event) {
 
 # Ignored errors count as dropped by an event processor, as the spec of
 # client reports allows
-sub step_ignore_errors ($self, $event, $capture) {
+sub step_ignore_errors($self, $event, $capture) {
   my $ignored = $self->_ignored_by($event, $capture->hint);
-  return
-    defined $ignored
+  return defined $ignored
     ? Sentry::Result->fail(EVENT_PROCESSOR, "matches $ignored")
     : Sentry::Result->ok($event);
 }
 
 # After the session: errors dropped to save quota count for release health,
 # and a crash is sent without its event (see the step session)
-sub step_sample_rate ($self, $event, $capture) {
+sub step_sample_rate($self, $event, $capture) {
   my $rate = $self->options->{sample_rate};
   return Sentry::Result->ok($event) if $rate >= 1 || random() < $rate;
   my @session_update = $capture->session_update->@*;
@@ -175,24 +189,28 @@ sub step_sample_rate ($self, $event, $capture) {
 }
 
 # The data of the client: what the event has stays, but the sdk
-sub step_defaults ($self, $event, $capture) {
+sub step_defaults($self, $event, $capture) {
   my $options = $self->options;
   return Sentry::Result->ok(
-    $event->update(sdk => $self->_sdk_metadata, platform => 'perl')->fill(
-      event_id => $capture->hint->{event_id}
-        // Sentry::Internal::Id::Event->generate->to_string,
-      timestamp   => Sentry::Internal::Clock::now(),
-      environment => $options->environment,
-      dist        => $options->dist,
-      release     => $options->release || undef,
-      server_name => $options->server_name,
-    )->fill_contexts(_default_contexts())
+    $event
+      ->update(sdk => $self->_sdk_metadata, platform => 'perl')
+      ->fill(
+        event_id =>
+          $capture->hint->{event_id} //
+          Sentry::Internal::Id::Event->generate->to_string,
+        timestamp => Sentry::Internal::Clock::now(),
+        environment => $options->environment,
+        dist => $options->dist,
+        release => $options->release || undef,
+        server_name => $options->server_name,
+      )
+      ->fill_contexts(_default_contexts()),
   );
 }
 
 # A synthetic exception with the stack of the capture for messages, see
 # Sentry::Internal::Event::Error/with_synthetic_exception
-sub step_attach_stacktrace ($self, $event, $capture) {
+sub step_attach_stacktrace($self, $event, $capture) {
   return Sentry::Result->ok($event)
     if !$self->options->{attach_stacktrace} || !$event->lacks_stacktrace;
 
@@ -203,31 +221,31 @@ sub step_attach_stacktrace ($self, $event, $capture) {
 
 # The capture context (e.g. of capture_exception) applies to this event
 # only: to a copy of the scope
-sub step_capture_context ($self, $event, $capture) {
-  my $context = $capture->hint->{capture_context}
-    or return Sentry::Result->ok($event);
+sub step_capture_context($self, $event, $capture) {
+  my $context = $capture->hint->{capture_context} or
+    return Sentry::Result->ok($event);
   $capture->scope(
-    ($capture->scope // Sentry::Scope->new)->clone->update($context));
+    ($capture->scope // Sentry::Scope->new)->clone->update($context),
+  );
   return Sentry::Result->ok($event);
 }
 
 # Those given in the hint (e.g. to capture_feedback), then the scope's,
 # into the hint, where before_send sees them. One with
 # wrong arguments must not cost the event.
-sub step_attachments ($self, $event, $capture) {
+sub step_attachments($self, $event, $capture) {
   my ($hint, $scope) = ($capture->hint, $capture->scope);
   $hint->{attachments} = [
-    grep {defined} map { _attachment($_) } ($hint->{attachments} // [])->@*,
-    $scope ? $scope->attachments->@* : ()
+    grep { defined }
+      map { _attachment($_) }
+      ($hint->{attachments} // [])->@*, $scope ? $scope->attachments->@* : (),
   ];
   return Sentry::Result->ok($event);
 }
 
-sub step_scope ($self, $event, $capture) {
-  my $scope   = $capture->scope or return Sentry::Result->ok($event);
-  my $applied = $event->through(sub ($data) {
-    $scope->apply_to_event($data);
-  });
+sub step_scope($self, $event, $capture) {
+  my $scope = $capture->scope or return Sentry::Result->ok($event);
+  my $applied = $event->through(sub ($data) { $scope->apply_to_event($data) });
   return Sentry::Result->ok($applied);
 }
 
@@ -235,117 +253,133 @@ sub step_scope ($self, $event, $capture) {
 # the global ones: the error processors and event processors of the
 # scope, the integrations, the global event processors. Events captured
 # without scope pass the integrations only.
-sub step_error_processors ($self, $event, $capture) {
+sub step_error_processors($self, $event, $capture) {
   my $scope = $capture->scope;
   return Sentry::Result->ok($event) if !$scope || !$event->thrown_exceptions;
-  return _processed($event, $capture->hint, EVENT_PROCESSOR,
-    map { ['An error processor', $_] } $scope->error_event_processors->@*);
+  return _processed(
+    $event,
+    $capture->hint,
+    EVENT_PROCESSOR,
+    map { ['An error processor', $_] } $scope->error_event_processors->@*,
+  );
 }
 
-sub step_integrations ($self, $event, $capture) {
+sub step_integrations($self, $event, $capture) {
   my $client = $capture->core->client;
-  return _processed($event, $capture->hint, EVENT_PROCESSOR,
-    map { _integration_processor($_, $client) }
-      $self->integrations->overriding('process_event')->@*);
+  return _processed(
+    $event,
+    $capture->hint,
+    EVENT_PROCESSOR,
+    map { _integration_processor($_, $client) } $self->integrations->overriding(
+      'process_event',
+    )->@*,
+  );
 }
 
-sub _integration_processor ($integration, $client) {
+sub _integration_processor($integration, $client) {
   return [
     ref $integration,
-    sub ($event, $hint) {
-      $integration->process_event($event, $hint, $client);
-    }
+    sub ($event, $hint) { $integration->process_event($event, $hint, $client) },
   ];
 }
 
-sub step_event_processors ($self, $event, $capture) {
+sub step_event_processors($self, $event, $capture) {
   my $scope = $capture->scope or return Sentry::Result->ok($event);
-  return _processed($event, $capture->hint, EVENT_PROCESSOR,
-    map { ['An event processor', $_] } $scope->event_processors->@*);
+  return _processed(
+    $event,
+    $capture->hint,
+    EVENT_PROCESSOR,
+    map { ['An event processor', $_] } $scope->event_processors->@*,
+  );
 }
 
-sub step_global_processors ($self, $event, $capture) {
+sub step_global_processors($self, $event, $capture) {
   return Sentry::Result->ok($event) if !$capture->scope;
-  return _processed($event, $capture->hint, EVENT_PROCESSOR,
-    map { ['A global event processor', $_] }
-      Sentry::Scope::get_global_event_processors()->@*);
+  return _processed(
+    $event,
+    $capture->hint,
+    EVENT_PROCESSOR,
+    map {
+      ['A global event processor', $_]
+    } Sentry::Scope::get_global_event_processors()->@*,
+  );
 }
 
 # Each of [$name, $processor], in turn with the event as plain data, in
 # list context (hooks wrap themselves for scalar context). Undef drops the
 # event for $reason, naming the processor; one that dies or returns no
 # event is a callback error, named in the log (see _discard).
-sub _processed ($event, $hint, $reason, @processors) {
+sub _processed($event, $hint, $reason, @processors) {
   return Sentry::Result->ok($event) if !@processors;
   my ($dropping, $failure);
   my $processed = $event->through(sub ($data) {
     for my $processor (@processors) {
       ($dropping, my $process) = $processor->@*;
-      $data = try_catch(
-        sub { returned_event($process->($data, $hint)) },
-        sub ($error) {
-          $failure = Sentry::Internal::Client::EventPipeline::Failure->new(
-            culprit => $dropping,
-            error   => $error
-          );
-          return undef;
-        }
-      ) // return undef;
+      $data =
+        try_catch(
+          sub { returned_event($process->($data, $hint)) },
+          sub ($error) {
+            $failure = Sentry::Internal::Client::EventPipeline::Failure->new(
+              culprit => $dropping,
+              error => $error,
+            );
+            return undef;
+          },
+        ) // return undef;
     }
     return $data;
   });
   return Sentry::Result->fail(CALLBACK_ERROR, $failure) if $failure;
-  return
-    defined $processed
+  return defined $processed
     ? Sentry::Result->ok($processed)
     : Sentry::Result->fail($reason, $dropping);
 }
 
-sub step_normalize ($self, $event, $capture) {
-  return Sentry::Result->ok($event->normalize(
-    Sentry::Internal::Normalizer->for_event($self->options)
-  ));
+sub step_normalize($self, $event, $capture) {
+  return Sentry::Result->ok(
+    $event->normalize(Sentry::Internal::Normalizer->for_event($self->options)),
+  );
 }
 
-sub step_scrub ($self, $event, $capture) {
+sub step_scrub($self, $event, $capture) {
   my $scope = $capture->scope;
-  my $scrubber
-    = Sentry::DataScrubber->in_effect($self->options,
-      $scope ? $scope->session_cookie : ())
-    or return Sentry::Result->ok($event);
-  my $scrubbed = $event->through(sub ($data) {
-    $scrubber->event($data);
-  });
+  my $scrubber = Sentry::DataScrubber->in_effect(
+    $self->options,
+    $scope ? $scope->session_cookie : (),
+  ) or return Sentry::Result->ok($event);
+  my $scrubbed = $event->through(sub ($data) { $scrubber->event($data) });
   return Sentry::Result->ok($scrubbed);
 }
 
-sub step_before_send ($self, $event, $capture) {
+sub step_before_send($self, $event, $capture) {
   return $self->_hook(before_send => $event, $capture);
 }
 
-sub step_before_send_feedback ($self, $event, $capture) {
+sub step_before_send_feedback($self, $event, $capture) {
   return $self->_hook(before_send_feedback => $event, $capture);
 }
 
 # Feedback as it is sent, after the hooks. Invalid feedback is the
 # application's mistake: a warning, not only the debug log.
-sub step_validate ($self, $event, $capture) {
+sub step_validate($self, $event, $capture) {
   my $validated = $event->validate;
   logger->warn('Dropping feedback: ' . $validated->detail)
     if !$validated->is_ok;
   return $validated;
 }
 
-sub _hook ($self, $name, $event, $capture) {
+sub _hook($self, $name, $event, $capture) {
   my $hook = $self->options->$name or return Sentry::Result->ok($event);
-  return _processed($event, $capture->hint, BEFORE_SEND,
-    [$name, sub ($data, $hint) { scalar $hook->($data, $hint) }]);
+  return _processed($event, $capture->hint, BEFORE_SEND, [
+    $name,
+    sub ($data, $hint) { scalar $hook->($data, $hint) },
+  ]);
 }
 
 # Until Sentry groups perl by the code of the frames, as it does Python.
 # After before_send: a fingerprint it sets wins, source lines it removes
 # stay out.
-sub step_grouping ($self, $event, $capture) {
+sub step_grouping($self, $event, $capture) {
   return Sentry::Result->ok($event) if !$self->options->{group_by_context_line};
   return Sentry::Result->ok($event->group_by_context_lines);
 }
@@ -353,11 +387,13 @@ sub step_grouping ($self, $event, $capture) {
 # https://develop.sentry.dev/sdk/telemetry/sessions/#session-update-filtering:
 # errors dropped by sampling or rate limits count, those dropped by
 # processors, ignore_errors and before_send don't
-sub step_session ($self, $event, $capture) {
+sub step_session($self, $event, $capture) {
   $capture->session_update([
     $self->release_health->record_event(
-      $capture->scope, $event, message => $capture->is_message
-    )
+      $capture->scope,
+      $event,
+      message => $capture->is_message,
+    ),
   ]);
   return Sentry::Result->ok($event);
 }
@@ -366,43 +402,46 @@ sub step_session ($self, $event, $capture) {
 # added some as hashes, too) and, for an event linked by the scope's trace
 # (see Sentry::Scope/apply_to_event), its dynamic sampling context as
 # header: never a field of the event
-sub step_send ($self, $event, $capture) {
+sub step_send($self, $event, $capture) {
   my $max_size = $self->options->{max_attachment_size};
-  my @items    = (
+  my @items = (
     $capture->session_update->@*,
-    grep {defined}
+    grep { defined }
       map { _attachment_item($_, $max_size) }
-      ($capture->hint->{attachments} // [])->@*
+      ($capture->hint->{attachments} // [])->@*,
   );
   my $scope = $capture->scope;
 
   # Of the client capturing: no need to look its core up again
-  my $sampling_context
-    = $scope
-    && Sentry::Internal::Scope::Trace::dynamic_sampling_context_of($scope,
-      $capture->core, $event->trace_id);
+  my $sampling_context =
+    $scope &&
+    Sentry::Internal::Scope::Trace::dynamic_sampling_context_of(
+      $scope,
+      $capture->core,
+      $event->trace_id,
+    );
   $self->sender->send_event($event, $sampling_context, @items);
   return Sentry::Result->ok($event);
 }
 
-sub _attachment_item ($given, $max_size) {
+sub _attachment_item($given, $max_size) {
   my $attachment = _attachment($given) // return undef;
   return $attachment->to_envelope_item($max_size);
 }
 
-sub _attachment ($given) {
+sub _attachment($given) {
   return try_catch(
     sub { Sentry::Attachment->from($given) },
     sub ($error) {
       logger->warn("Ignoring an attachment: $error");
       return undef;
-    }
+    },
   );
 }
 
-sub _default_contexts () {
+sub _default_contexts() {
   state $os = do {
-    local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
+    local $@; ## no critic (Variables::RequireInitializationForLocalVars)
     my ($name, undef, $version) = eval { POSIX::uname() };
     +{ name => $name // $^O, version => $version };
   };
@@ -410,17 +449,17 @@ sub _default_contexts () {
   # Copies: before_send may change them
   return (
     runtime => { name => 'perl', version => sprintf('%vd', $^V) },
-    os      => {%$os},
+    os => { %$os },
   );
 }
 
 # A copy down to its packages: the sdk data of the event comes from the
 # read-only options, and hooks may change it. Only integrations that
 # instrument something are listed.
-sub _sdk_metadata ($self) {
+sub _sdk_metadata($self) {
   my @integrations = $self->integrations->active;
-  my %sdk          = ($self->sender->sdk // {})->%*;
-  $sdk{packages} = [map { ref eq 'HASH' ? +{%$_} : $_ } $sdk{packages}->@*]
+  my %sdk = ($self->sender->sdk // {})->%*;
+  $sdk{packages} = [map { ref eq 'HASH' ? +{ %$_ } : $_ } $sdk{packages}->@*]
     if ref $sdk{packages} eq 'ARRAY';
   $sdk{integrations} = [map { ref $_ } @integrations] if @integrations;
   return \%sdk;
@@ -428,21 +467,21 @@ sub _sdk_metadata ($self) {
 
 # The classes and the regexes of ignore_errors, asked for every error
 has _ignored_errors => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     my @ignored = $self->options->ignore_errors->@*;
     return {
-      classes  => [grep { ref ne 'Regexp' } @ignored],
+      classes => [grep { ref ne 'Regexp' } @ignored],
       patterns => [grep { ref eq 'Regexp' } @ignored],
     };
-  }
+  },
 );
 
 # The entry of ignore_errors the error matches, if any
-sub _ignored_by ($self, $event, $hint) {
+sub _ignored_by($self, $event, $hint) {
   my $exception = $event->captured_exception or return undef;
-  my $original  = $hint->{original_exception};
-  my $ignored   = $self->_ignored_errors;
+  my $original = $hint->{original_exception};
+  my $ignored = $self->_ignored_errors;
 
   # Classes of what the event reports, e.g. a string Mojolicious wrapped as
   # the string; isa() is also true for the reference type: "HASH" is meant
@@ -450,15 +489,15 @@ sub _ignored_by ($self, $event, $hint) {
   # DBIx::Class::Exception[40001]).
   my $thrown = defined $original
     ? Sentry::Internal::Exception->new(
-      thrown   => $original,
-      scrubber => Sentry::DataScrubber->of_options($self->options)
+      thrown => $original,
+      scrubber => Sentry::DataScrubber->of_options($self->options),
     )
     : undef;
   my $reported = $thrown && $thrown->reported;
-  my $class    = first {
+  my $class = first {
     blessed $reported
-      ? ($reported->isa($_) && $_ ne reftype $reported)
-      || ($exception->{type} // '') eq $_
+      ? ($reported->isa($_) && $_ ne reftype $reported) ||
+        ($exception->{type} // '') eq $_
       : ($exception->{type} // '') eq $_;
   } $ignored->{classes}->@*;
   return $class if defined $class;

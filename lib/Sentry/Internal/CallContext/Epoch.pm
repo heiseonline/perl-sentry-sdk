@@ -8,9 +8,11 @@ use Sentry::Internal::Base;
 # advances it.
 my $Epoch = 0;
 
-sub current () {$Epoch}
+sub current() {
+  $Epoch;
+}
 
-sub advance () {
+sub advance() {
   $Epoch++;
   return;
 }

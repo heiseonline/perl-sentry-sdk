@@ -6,12 +6,14 @@ use Sentry::Internal::JSON qw(encode_json);
 use Sentry::Internal::Text qw(base_name truncate trim);
 
 it 'truncate()' => sub {
-  is_deeply [
-    map { truncate(@$_) } ['abcdef', 5],
-    ['abcdef', 6],
-    ['abcdef', 2],
-    ['abcdef', 0],
-    [undef,    2]
+  is_deeply
+    [
+      map { truncate(@$_) }
+        ['abcdef', 5],
+        ['abcdef', 6],
+        ['abcdef', 2],
+        ['abcdef', 0],
+        [undef, 2],
     ],
     ['ab...', 'abcdef', 'ab', 'abcdef', undef];
 };
@@ -19,10 +21,11 @@ it 'truncate()' => sub {
 # Cutting the bytes of a character would make the rest look like Latin-1
 # (see Sentry::Internal::JSON)
 it 'truncate() counts the characters of UTF-8 bytes' => sub {
-  is_deeply [
-    map { truncate($_, 5) }
-      "\xc3\xa4\xc3\xb6\xc3\xbc\xc3\x9f\xc3\xa4\xc3\xb6",
-    "\xe4\xf6\xfc\xdf\xe4\xf6"
+  is_deeply
+    [
+      map { truncate($_, 5) }
+        "\xc3\xa4\xc3\xb6\xc3\xbc\xc3\x9f\xc3\xa4\xc3\xb6",
+        "\xe4\xf6\xfc\xdf\xe4\xf6",
     ],
     ["\x{e4}\x{f6}...", "\xe4\xf6..."];
 };
@@ -46,9 +49,17 @@ it 'trim()' => sub {
 };
 
 it 'base_name()' => sub {
-  is_deeply [
-    map { base_name($_) } '/srv/a.zip',
-    'C:\\Temp\\b.txt', 'dir/', 'c', '/', '', undef, "x/\nnew line"
+  is_deeply
+    [
+      map { base_name($_) }
+        '/srv/a.zip',
+        'C:\\Temp\\b.txt',
+        'dir/',
+        'c',
+        '/',
+        '',
+        undef,
+        "x/\nnew line",
     ],
     ['a.zip', 'b.txt', 'dir', 'c', undef, undef, undef, "\nnew line"];
 };

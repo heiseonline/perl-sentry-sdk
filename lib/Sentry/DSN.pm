@@ -1,88 +1,99 @@
 package Sentry::DSN;
 use Sentry::Internal::Base -base;
 
-use Socket                qw(AF_INET AF_INET6 inet_ntop inet_pton);
-use Sentry::Result        ();
+use Socket qw(AF_INET AF_INET6 inet_ntop inet_pton);
+use Sentry::Result ();
 use Sentry::Internal::URL ();
 
 # Why a string is no DSN: https://<key>@<host>/<project id>
 use constant {
-  NOT_HTTP      => 'not http or https',
-  NO_HOST       => 'no host',
+  NOT_HTTP => 'not http or https',
+  NO_HOST => 'no host',
   NO_PUBLIC_KEY => 'no public key',
   NO_PROJECT_ID => 'no project id',
 };
 
 # Loopback and private networks: a DSN pointing there is a local or
 # in-house relay. Only IP literals count, a host name may resolve anywhere.
-use constant _LOOPBACK_NETWORKS =>
-  ([AF_INET, '127.0.0.0', 8], [AF_INET6, '::1', 128]);
+use constant _LOOPBACK_NETWORKS => (
+  [AF_INET, '127.0.0.0', 8],
+  [AF_INET6, '::1', 128],
+);
 use constant _PRIVATE_NETWORKS => (
   _LOOPBACK_NETWORKS,
-  [AF_INET,  '10.0.0.0',    8],
-  [AF_INET,  '172.16.0.0',  12],
-  [AF_INET,  '192.168.0.0', 16],
-  [AF_INET,  '169.254.0.0', 16],
-  [AF_INET6, 'fc00::',      7],
-  [AF_INET6, 'fe80::',      10],
+  [AF_INET, '10.0.0.0', 8],
+  [AF_INET, '172.16.0.0', 12],
+  [AF_INET, '192.168.0.0', 16],
+  [AF_INET, '169.254.0.0', 16],
+  [AF_INET6, 'fc00::', 7],
+  [AF_INET6, 'fe80::', 10],
 );
 
-use constant
-  _IPV4_MAPPED_PREFIX => substr inet_pton(AF_INET6, '::ffff:0.0.0.0'),
-  0, 12;
+use constant _IPV4_MAPPED_PREFIX => substr
+  inet_pton(AF_INET6, '::ffff:0.0.0.0'),
+  0,
+  12;
 
 has '_url';
-has protocol =>
-  (is => 'lazy', default => sub ($self) { $self->_url->protocol });
+has protocol => (is => 'lazy', default => sub ($self) {
+  $self->_url->protocol;
+});
 has user => (
-  is      => 'lazy',
-  default => sub ($self) { $self->_parse_user($self->_url->userinfo // '') }
+  is => 'lazy',
+  default => sub ($self) { $self->_parse_user($self->_url->userinfo // '') },
 );
 has pass => (
-  is      => 'lazy',
-  default => sub ($self) { $self->_parse_pass($self->_url->userinfo // '') }
+  is => 'lazy',
+  default => sub ($self) { $self->_parse_pass($self->_url->userinfo // '') },
 );
 has host => (is => 'lazy', default => sub ($self) { $self->_url->host });
 has port => (is => 'lazy', default => sub ($self) { $self->_url->port });
 has path => (is => 'lazy', default => sub ($self) { $self->_path_parts->[0] });
-has project_id =>
-  (is => 'lazy', default => sub ($self) { $self->_path_parts->[1] });
-has host_port =>
-  (is => 'lazy', default => sub ($self) { $self->_url->host_port });
+has project_id => (is => 'lazy', default => sub ($self) {
+  $self->_path_parts->[1];
+});
+has host_port => (is => 'lazy', default => sub ($self) {
+  $self->_url->host_port;
+});
 
 # Sentry's SaaS hosts name the organization: o123.ingest.sentry.io
 has org_id => (
-  is      => 'lazy',
-  default => sub ($self) { ($self->host // '') =~ /\Ao(\d+)\./ ? $1 : undef }
+  is => 'lazy',
+  default => sub ($self) { ($self->host // '') =~ /\Ao(\d+)\./ ? $1 : undef },
 );
 
-sub parse ($package, $string) {
+sub parse($package, $string) {
   my $dsn = $package->new(_url => Sentry::Internal::URL->parse($string // ''));
-  my $reason
-    = ($dsn->protocol // '') !~ /\Ahttps?\z/ ? NOT_HTTP
-    : !length($dsn->host // '')              ? NO_HOST
-    : !length($dsn->user // '')              ? NO_PUBLIC_KEY
-    : !defined $dsn->project_id              ? NO_PROJECT_ID
-    :                                          undef;
-  return
-    defined $reason ? Sentry::Result->fail($reason) : Sentry::Result->ok($dsn);
+  my $reason =
+    ($dsn->protocol // '') !~ /\Ahttps?\z/
+      ? NOT_HTTP
+      : !length($dsn->host // '')
+        ? NO_HOST
+        : !length($dsn->user // '')
+          ? NO_PUBLIC_KEY
+          : !defined $dsn->project_id
+            ? NO_PROJECT_ID
+            : undef;
+  return defined $reason
+    ? Sentry::Result->fail($reason)
+    : Sentry::Result->ok($dsn);
 }
 
 # With the secret key, if any: for the SDK's own processes
-sub to_string ($self) {
+sub to_string($self) {
   return $self->_url->to_string;
 }
 
 # The secret key is deprecated and must not be sent along with events
-sub to_public_string ($self) {
+sub to_public_string($self) {
   my $userinfo = $self->_url->userinfo;
   return $self->_url->clone(
-    userinfo => defined $userinfo ? $userinfo =~ s/:.*//sr : undef)
-    ->to_string;
+    userinfo => defined $userinfo ? $userinfo =~ s/:.*//sr : undef,
+  )->to_string;
 }
 
 # Below /api/<project id>/: envelope, store, security, minidump ...
-sub is_endpoint ($self, $url) {
+sub is_endpoint($self, $url) {
   my $parsed = Sentry::Internal::URL->parse($url);
   return !!0 if lc($parsed->host // '') ne lc $self->host;
   return !!0 if _port($parsed) ne _port($self->_url);
@@ -90,31 +101,33 @@ sub is_endpoint ($self, $url) {
   return index($parsed->path // '', $prefix) == 0;
 }
 
-sub _port ($url) {
+sub _port($url) {
   return $url->port // $url->default_port // '';
 }
 
-sub is_on_private_network ($self) {
+sub is_on_private_network($self) {
   return $self->_is_in([_PRIVATE_NETWORKS]);
 }
 
 # The process's own host: where tests run their Sentry
-sub is_on_loopback ($self) {
+sub is_on_loopback($self) {
   return $self->_is_in([_LOOPBACK_NETWORKS]);
 }
 
-sub _is_in ($self, $networks) {
+sub _is_in($self, $networks) {
   my $host = $self->host;
-  return lc $host eq 'localhost'
-    || _is_address_in($host =~ s/\A\[(.*)\]\z/$1/r, $networks);
+  return (
+    lc $host eq 'localhost' ||
+    _is_address_in($host =~ s/\A\[(.*)\]\z/$1/r, $networks)
+  );
 }
 
 # The zone of a link-local IPv6 address (fe80::1%eth0, in URLs %25eth0)
 # does not change the network, nor does writing an IPv4 address as
 # IPv4-mapped IPv6 one (::ffff:10.0.0.1)
-sub _is_address_in ($host, $networks) {
+sub _is_address_in($host, $networks) {
   $host =~ s/%.*\z//s;
-  my $ipv6   = inet_pton(AF_INET6, $host);
+  my $ipv6 = inet_pton(AF_INET6, $host);
   my $length = length _IPV4_MAPPED_PREFIX;
   return _is_address_in(inet_ntop(AF_INET, substr $ipv6, $length), $networks)
     if defined $ipv6 && substr($ipv6, 0, $length) eq _IPV4_MAPPED_PREFIX;
@@ -122,19 +135,19 @@ sub _is_address_in ($host, $networks) {
   for my $network ($networks->@*) {
     my ($family, $address, $prefix_length) = $network->@*;
     my $packed = inet_pton($family, $host) // next;
-    my $mask   = pack 'B*', '1' x $prefix_length;
+    my $mask = pack 'B*', '1' x $prefix_length;
     $mask .= "\0" x (length($packed) - length $mask);
     return !!1 if ($packed & $mask) eq (inet_pton($family, $address) & $mask);
   }
   return !!0;
 }
 
-sub _parse_user ($self, $auth) {
+sub _parse_user($self, $auth) {
   my ($user) = split /:/, $auth, 2;
   return defined $user ? Sentry::Internal::URL::unescape($user) : undef;
 }
 
-sub _parse_pass ($self, $auth) {
+sub _parse_pass($self, $auth) {
   my (undef, $pass) = split /:/, $auth, 2;
   return defined $pass ? Sentry::Internal::URL::unescape($pass) : undef;
 }
@@ -142,13 +155,13 @@ sub _parse_pass ($self, $auth) {
 # The project id is the last segment, all digits, the path what comes
 # before it. A trailing slash is tolerated, as it always was.
 has _path_parts => (
-  is      => 'lazy',
+  is => 'lazy',
   default => sub ($self) {
     my $path = ($self->_url->path // '') =~ s{/\z}{}r;
     my ($prefix, $last) = $path =~ m{\A(.*)/([^/]*)\z}s;
     return [$prefix, $last] if defined $last && $last =~ /\A\d+\z/;
     return [$path, undef];
-  }
+  },
 );
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

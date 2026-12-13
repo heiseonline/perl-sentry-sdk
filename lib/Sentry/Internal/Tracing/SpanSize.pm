@@ -1,9 +1,9 @@
 package Sentry::Internal::Tracing::SpanSize;
 use Sentry::Internal::Base;
 
-use bytes                  ();
-use Exporter               qw(import);
-use List::Util             qw(sum0);
+use bytes ();
+use Exporter qw(import);
+use List::Util qw(sum0);
 use Sentry::Internal::Text qw(truncate);
 
 our @EXPORT_OK = qw(estimated_bytes fitted);
@@ -16,12 +16,11 @@ our @EXPORT_OK = qw(estimated_bytes fitted);
 use constant MAX_BYTES => 1_000_000;
 
 use constant {
-
   # Bytes estimated of a span and of each attribute besides key and value
-  _SPAN_BYTES      => 210,
+  _SPAN_BYTES => 210,
   _ATTRIBUTE_BYTES => 32,
-  _LINK_BYTES      => 80,    # trace and span id
-  _ELEMENT_BYTES   => 3,     # quotes and comma
+  _LINK_BYTES => 80, # trace and span id
+  _ELEMENT_BYTES => 3, # quotes and comma
 
   # What is left of a string cut to fit, at least
   _MIN_STRING_BYTES => 1024,
@@ -35,7 +34,7 @@ use constant {
 
 # $payload: a span as sent (typed attributes). Quick: one pass over the
 # strings, without encoding them.
-sub estimated_bytes ($payload) {
+sub estimated_bytes($payload) {
   my @links = ($payload->{links} // [])->@*;
   return
       _SPAN_BYTES
@@ -50,15 +49,15 @@ sub estimated_bytes ($payload) {
 # length, not below _MIN_STRING_BYTES; if that is not enough, the largest
 # lists go. A new hash then, $payload stays as it is. Name and links are
 # not cut: a span still too big then is sent as it is.
-sub fitted ($payload) {
+sub fitted($payload) {
   my $bytes = estimated_bytes($payload);
   return ($payload, $bytes) if $bytes <= MAX_BYTES;
 
   my %attributes = ($payload->{attributes} // {})->%*;
-  my %value_bytes
-    = map { ($_ => _value_bytes($attributes{$_}{value})) } keys %attributes;
+  my %value_bytes =
+    map { ($_ => _value_bytes($attributes{$_}{value})) } keys %attributes;
   my @strings = grep { $attributes{$_}{type} eq 'string' } keys %attributes;
-  my $over    = $bytes - MAX_BYTES;
+  my $over = $bytes - MAX_BYTES;
 
   # Cut by characters: the estimate of the cut strings decides whether
   # another round is needed, as characters take 1 to 6 bytes
@@ -67,8 +66,10 @@ sub fitted ($payload) {
     for my $key (grep { $value_bytes{$_} > $level } @strings) {
       my $value = $attributes{$key}{value};
       my $chars = int(length($value) * $level / $value_bytes{$key});
-      $attributes{$key}
-        = { $attributes{$key}->%*, value => truncate($value, $chars) };
+      $attributes{$key} = {
+        $attributes{$key}->%*,
+        value => truncate($value, $chars),
+      };
       $over -= $value_bytes{$key};
       $value_bytes{$key} = _value_bytes($attributes{$key}{value});
       $over += $value_bytes{$key};
@@ -77,7 +78,8 @@ sub fitted ($payload) {
   }
 
   my @lists = sort { $value_bytes{$b} <=> $value_bytes{$a} || $a cmp $b }
-    grep { ref $attributes{$_}{value} eq 'ARRAY' } keys %attributes;
+    grep { ref $attributes{$_}{value} eq 'ARRAY' }
+    keys %attributes;
   while ($over > 0 && @lists) {
     my $key = shift @lists;
     delete $attributes{$key};
@@ -89,12 +91,12 @@ sub fitted ($payload) {
 
 # The length (bytes) the largest strings are cut to so that $over bytes
 # go: _MIN_STRING_BYTES if that is not enough, undef if none is longer
-sub _level ($over, $sizes) {
+sub _level($over, $sizes) {
   my @sizes = sort { $b <=> $a } grep { $_ > _MIN_STRING_BYTES } $sizes->@*;
   return undef if !@sizes;
   my $cut = 0;
   for my $index (0 .. $#sizes) {
-    my $next  = $index < $#sizes ? $sizes[$index + 1] : _MIN_STRING_BYTES;
+    my $next = $index < $#sizes ? $sizes[$index + 1] : _MIN_STRING_BYTES;
     my $count = $index + 1;
 
     # Cutting the $count largest down to $next
@@ -107,15 +109,14 @@ sub _level ($over, $sizes) {
   return _MIN_STRING_BYTES;
 }
 
-sub _attributes_bytes ($attributes) {
+sub _attributes_bytes($attributes) {
   return 0 if ref $attributes ne 'HASH';
   return sum0 map {
-    _ATTRIBUTE_BYTES + _text_bytes($_)
-      + _value_bytes($attributes->{$_}{value})
+    _ATTRIBUTE_BYTES + _text_bytes($_) + _value_bytes($attributes->{$_}{value})
   } keys $attributes->%*;
 }
 
-sub _value_bytes ($value) {
+sub _value_bytes($value) {
   return _text_bytes($value) if ref $value ne 'ARRAY';
   return sum0 map { _ELEMENT_BYTES + _text_bytes($_) } $value->@*;
 }
@@ -123,10 +124,9 @@ sub _value_bytes ($value) {
 # In JSON: UTF-8, quotes, backslashes and control characters escaped.
 # Strings without UTF-8 flag count 2 bytes each beyond ASCII: exact for
 # Latin-1, more than UTF-8 encoded text takes.
-sub _text_bytes ($text) {
+sub _text_bytes($text) {
   return 0 if !defined $text;
-  my $bytes
-    = utf8::is_utf8($text)
+  my $bytes = utf8::is_utf8($text)
     ? bytes::length($text)
     : length($text) + ($text =~ tr/\x80-\xff//);
   return $bytes + ($text =~ tr/"\\\x08\x0c\n\r\t//)
