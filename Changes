@@ -99,6 +99,11 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Envelopes handed to a sender process that was stopped (e.g. before
+      a server forked its workers) and declined them only after
+      shutdown_timeout were lost. They are now sent without it with the
+      next request, envelope or flush after it declined.
+
     - Integrations called while perl destroys objects at exit (e.g. by a
       MongoDB client) logged "Sentry::SDK failed".
 

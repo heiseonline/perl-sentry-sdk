@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
+use Local::Fork    qw(in_child);
 use Local::HttpServer;
 use Local::SenderProcess            qw(:all);
 use Sentry::Internal::Client::Cores ();
@@ -98,35 +99,147 @@ describe_sender_process sub {
       is_deeply [sent($sentry), !!sender()->failed], [['declined'], !!1];
     };
 
-    # Once shutdown_timeout passed it cannot tell whether the sender will
-    # take them or decline: sending them again could send them twice.
-    # Telling a sender to drop what it got would race with its sending.
-    it 'sends itself what a sender declining past shutdown_timeout got' =>
-      { todo => 'undecidable without the sender confirming each envelope' } =>
-      sub {
-        my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
-        Sentry::SDK->init(sender_options($sentry, shutdown_timeout => 0.2));
-        my $transport = Sentry::Internal::Client::Cores->current->transport;
-        local @INC = (
-          sender_lib(<<~'PERL'),
-            select undef, undef, undef, 1;
-            do $REAL_MAIN or die $@ || $!;
-            no warnings 'redefine';
-            *Sentry::Internal::Transport::SenderProcess::Main::protocols
-              = sub { (2, 3) };
-            PERL
-          @INC
-        );
+    # Past shutdown_timeout, the sender still tells whether it takes what
+    # it got: it reads to the end of the socket, then ends
+    describe 'past shutdown_timeout' => sub {
+      my $transport;
 
-        stderr_of {
+      my %then = (
+        ready     => 'do $REAL_MAIN or die $@ || $!;',
+        declining => <<~'PERL',
+          do $REAL_MAIN or die $@ || $!;
+          no warnings 'redefine';
+          *Sentry::Internal::Transport::SenderProcess::Main::protocols
+            = sub { (2, 3) };
+          PERL
+        ending => 'CORE::exit(0);',
+      );
+
+      # Senders that start late, then are as %then says
+      my $slow_sender = sub ($sentry, $then, %options) {
+        Sentry::SDK->init(
+          sender_options($sentry, shutdown_timeout => 0.2, %options));
+        $transport = Sentry::Internal::Client::Cores->current->transport;
+        return sender_lib("select undef, undef, undef, 1;\n$then{$then}");
+      };
+
+      it 'sends itself what a declining sender got, once it told' => sub {
+        my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+        local @INC = ($slow_sender->($sentry, 'declining'), @INC);
+
+        my $stopping;
+        my $stderr = stderr_of {
           $transport->send_envelope(event('late'));
-          $transport->disconnect;
+          ($stopping) = timed(sub { $transport->disconnect });
           Time::HiRes::sleep(1.5);
           Sentry::Internal::Transport::SenderHost->pump_all;
         };
 
-        is_deeply sent($sentry), ['late'];
+        is_deeply [
+          sent($sentry),      $stopping < 1,
+          !!sender()->failed, [$stderr =~ /^(.*sender.*)$/mg]
+          ],
+          [
+            ['late'],
+            !!1,
+            !!1,
+            [
+                '[Sentry::Transport::SenderProcess] WARNING: The sender process'
+              . ' speaks protocols 2 to 3, this process 0 to 1; sending'
+              . ' without sender process'
+            ]
+          ];
       };
+
+      it 'sends itself what a sender ending before it was ready got' => sub {
+        my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+        local @INC = ($slow_sender->($sentry, 'ending'), @INC);
+
+        my $flushed;
+        my $stderr = stderr_of {
+          $transport->send_envelope(event('late'));
+          $transport->disconnect;
+          $flushed = Sentry::SDK->flush(5);
+        };
+
+        is_deeply [sent($sentry), $flushed, [$stderr =~ /^(.*sender.*)$/mg]],
+          [
+            ['late'],
+            !!1,
+            [
+                '[Sentry::Transport::SenderProcess] WARNING: The sender process'
+              . ' ended before it was ready; sending without sender process'
+            ]
+          ];
+      };
+
+      # Handed over as they came: the sender takes them as it reads them
+      it 'sends itself the sessions a declining sender got, once' => sub {
+        my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
+        local @INC
+          = ($slow_sender->($sentry, 'declining', release => 'app@1.0'), @INC);
+
+        stderr_of {
+          Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+            my $request
+              = Sentry::Instrumentation::Web::Request->begin(name => 'GET /');
+            $request->finish(200);
+            $request->release;
+          });
+          $transport->disconnect;
+          Sentry::SDK->flush(5);
+          Sentry::SDK->capture_message('after');
+          Sentry::SDK->flush(5);
+        };
+
+        is_deeply sent($sentry), [qw(sessions after)];
+      };
+
+      it 'waits at flush for a sender to tell' => sub {
+        my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+        local @INC = ($slow_sender->($sentry, 'declining'), @INC);
+
+        my $flushed;
+        stderr_of {
+          $transport->send_envelope(event('late'));
+          $transport->disconnect;
+          $flushed = Sentry::SDK->flush(5);
+        };
+
+        is_deeply [sent($sentry), $flushed], [['late'], !!1];
+      };
+
+      # E.g. the workers a server forked after it stopped the sender
+      it 'leaves what the sender of the parent got to the parent' => sub {
+        my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+        local @INC = ($slow_sender->($sentry, 'declining'), @INC);
+
+        my ($in_child, $flushed);
+        stderr_of {
+          $transport->send_envelope(event('late'));
+          $transport->disconnect;
+          ($in_child) = in_child(sub () {
+            my ($seconds) = timed(sub { Sentry::SDK->flush(5) });
+            return $seconds;
+          });
+          $flushed = Sentry::SDK->flush(5);
+        };
+
+        is_deeply [sent($sentry), $in_child < 1, $flushed],
+          [['late'], !!1, !!1];
+      };
+
+      it 'leaves what it got to a sender that gets ready' => sub {
+        my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+        local @INC = ($slow_sender->($sentry, 'ready'), @INC);
+
+        $transport->send_envelope(event('late'));
+        $transport->disconnect;
+        my $flushed = Sentry::SDK->flush(5);
+
+        is_deeply [sent($sentry), $flushed, discarded()], [['late'], !!1, []];
+      };
+    };
   };
 
   # Handed over before the sender declined: it took them as it read them
@@ -147,15 +260,17 @@ describe_sender_process sub {
       }
       Sentry::SDK->flush(5);
     };
-    my $exited
-      = sum0 map { $_->{exited} // 0 }
-      map        { decode_json($_->payload)->{aggregates}->@* }
-      grep       { $_->type eq 'sessions' }
-      map { Sentry::Envelope->parse((split /\r\n\r\n/, $_, 2)[1])->items->@* }
-      $sentry->finish->requests->@*;
-
-    is_deeply [$exited, !!sender()->failed], [3, !!1];
+    is_deeply [exited_sessions($sentry), !!sender()->failed], [3, !!1];
   };
 };
+
+# The request sessions that ended well, by what Sentry got
+sub exited_sessions ($sentry) {
+  return sum0 map { $_->{exited} // 0 }
+    map  { decode_json($_->payload)->{aggregates}->@* }
+    grep { $_->type eq 'sessions' }
+    map  { Sentry::Envelope->parse((split /\r\n\r\n/, $_, 2)[1])->items->@* }
+    $sentry->finish->requests->@*;
+}
 
 runtests;

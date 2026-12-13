@@ -498,8 +498,15 @@ describe 'Sentry::Internal::Transport::Routes' => sub {
           scalar $reports->calls->@*,
           $all_sent
         ],
-        [['envelope'], 1, !!1];
+        [[qw(envelope flush)], 1, !!1];
       };
+
+    it 'is false while a stopped sender process has not told' => sub {
+      with_sender_process(Local::FakeSenderProcess->new(flushed => !!0));
+      $routes->send(event('handed over'));
+
+      ok !$routes->flush(Sentry::Internal::Deadline->after(5));
+    };
 
     it 'is false while the sender process has not sent all' => sub {
       with_sender_process(

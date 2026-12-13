@@ -13,6 +13,8 @@ use Sentry::Internal::JSON qw(decode_json encode_json);
 use Sentry::Internal::Transport::SenderProcess::Frame
   qw(CONFIG DONE ENVELOPE FLUSH FLUSHED READY SESSIONS frame);
 use Sentry::Test::Server;
+use Socket      qw(SO_RCVBUF SO_SNDBUF SOL_SOCKET);
+use Time::HiRes ();
 
 # The sender process as its worker speaks to it: how it reads the frames
 # off the socket, and how they agree on the protocol between them, the
@@ -94,6 +96,22 @@ describe 'Sentry::Internal::Transport::SenderProcess::Main' => sub {
     my ($told, $logged) = $sender->abandon;
 
     is_deeply [$told, $logged], [[], ''];
+  };
+
+  # A worker that stopped it before it was ready reads its READY only, and
+  # not right away: what the sender tells after that must not block it
+  it 'ends while its worker reads nothing once it ended' => sub {
+    my $sentry = Sentry::Test::Server->start;
+    my $sender = Local::SenderMain->start(sub { Time::HiRes::sleep(0.5) });
+    setsockopt $sender->worker, SOL_SOCKET, SO_SNDBUF, 4 * 1024 * 1024;
+    setsockopt $sender->worker, SOL_SOCKET, SO_RCVBUF, 1024;
+    $sender->write_frames(config($sentry),
+      map { frame(FLUSH, $_ . ('x' x 1000)) } 1 .. 300);
+    shutdown $sender->worker, 1;
+    my $exited = wait_for_exit($sender->pid, 10);
+    close $sender->worker;
+
+    ok $exited;
   };
 
   describe 'with a worker' => sub {

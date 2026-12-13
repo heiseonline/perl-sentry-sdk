@@ -14,17 +14,17 @@ use Sentry::Internal::Transport::SenderProcess::Batches ();
 ## no perlimports
 use Sentry::Internal::Transport::SenderProcess::Command ();    # see command
 ## use perlimports
-use Sentry::Internal::Transport::SenderProcess::Frame qw(
+use Sentry::Internal::Transport::SenderProcess::Stopped ();
+use Sentry::Internal::Transport::SenderProcess::Frame   qw(
   BATCHED
   CONFIG
   config_payload
+  declined_because
   DONE
   ENVELOPE
   FLUSH
   FLUSHED
   frame
-  NEWEST_PROTOCOL
-  OLDEST_PROTOCOL
   parse_ready
   READ_END
   read_frames
@@ -124,6 +124,10 @@ has failed => (is => 'rw');
 # written when it ended
 has _unsent => (is => 'rw', default => sub { [] });
 
+# Senders stopped before they told whether they take what they got
+# (Sentry::Internal::Transport::SenderProcess::Stopped)
+has _stopped => (is => 'rw', default => sub { [] });
+
 sub is_supported ($class) {
   return $^O ne 'MSWin32' && !!$Config{d_fork};
 }
@@ -132,7 +136,7 @@ sub is_supported ($class) {
 # Sentry::Internal::Transport::SenderHost). Returns whether the sender left
 # envelopes to the caller (see take_lost, take_unsent).
 sub pump ($self) {
-  return !!0 if !$self->_socket;
+  $self->_hear_stopped;
   $self->_poll;
   return !!($self->_lost->@* || $self->_unsent->@*);
 }
@@ -237,38 +241,45 @@ sub take_lost ($self) {
 
 # The envelopes no sender got, for the caller to send
 sub take_unsent ($self) {
+  $self->_hear_stopped;
   my @unsent = $self->_unsent->@*;
   $self->_unsent([]);
   return @unsent;
 }
 
 # Waits until the sender has sent (or dropped) what it got so far, and its
-# client reports, until $deadline (a Sentry::Internal::Deadline). Returns whether it
-# has.
+# client reports, and senders stopped before they were ready told whether
+# they take what they got, until $deadline (a Sentry::Internal::Deadline).
+# Returns whether all have.
 sub flush ($self, $deadline) {
   $self->_poll;
-  return 1 if !$self->_socket;
-
-  my $flush = $self->_flushes + 1;
-  $self->_flushes($flush);
-  push $self->_out->@*, frame(FLUSH, $flush);
-
-  while (1) {
-    $self->_poll;
-    last if $self->_flushed >= $flush;
-    my $socket = $self->_socket or last;
-    last if $deadline->has_passed;
-
-    my $select = IO::Select->new($socket);
-    IO::Select->select($select, $self->_out->@* ? $select : undef,
-      undef, $deadline->remaining);
+  my $flush = $self->_flushes;
+  if ($self->_socket) {
+    $self->_flushes(++$flush);
+    push $self->_out->@*, frame(FLUSH, $flush);
   }
-  return $self->_flushed >= $flush;
+
+  # A socket that ended counts its flushes done (see _forget)
+  while (1) {
+    $self->_hear_stopped;
+    $self->_poll;
+    my $socket  = $self->_flushed < $flush ? $self->_socket : undef;
+    my @waiting = ((map { $_->socket } $self->_stopped->@*), $socket // ());
+    last if !@waiting || $deadline->has_passed;
+
+    IO::Select->select(
+      IO::Select->new(@waiting),
+      $socket && $self->_out->@* ? IO::Select->new($socket) : undef,
+      undef, $deadline->remaining
+    );
+  }
+  return !$self->_stopped->@* && $self->_flushed >= $flush;
 }
 
 # The sender ends once it has sent what it got (e.g. before a server forks
 # its workers). What it could not get yet is left to the caller, and what
-# it got if it declines: it is ready or declines within shutdown_timeout.
+# it got if it declines: it is ready or declines within shutdown_timeout,
+# else it tells later (see _hear_stopped).
 sub stop ($self) {
   $self->_poll;
   $self->_await_ready(
@@ -279,6 +290,27 @@ sub stop ($self) {
 
   # Not ended unexpectedly: the next envelope starts a new one at once
   $self->_started_at(undef);
+  return;
+}
+
+# Leaves to the caller what those that declined got
+# As one that declines or ends before it is ready in time (see _give_up),
+# unless another runs already: it would on the modules on disk, too
+sub _hear_stopped ($self) {
+  my $stopped = $self->_stopped;
+  return if !$stopped->@*;
+  my @silent;
+  for my $sender ($stopped->@*) {
+    if (!$sender->hear) { push @silent, $sender; next }
+    my $why = $sender->left_because // next;
+    push $self->_unsent->@*, $sender->got->@*;
+    if (!$self->_socket) {
+      $self->_fail($why);
+      next;
+    }
+    logger->warn("$why; sending what it got without it", __PACKAGE__);
+  }
+  $self->_stopped(\@silent);
   return;
 }
 
@@ -440,15 +472,9 @@ sub _poll ($self) {
 
 # Ready in a protocol of this process, or declining it for sharing none
 sub _greet ($self, $ready) {
-  my $protocol = $ready->{protocol};
-  return $self->_ready(1)->_child($ready->{pid})->_early_sessions([])
-    if defined $protocol
-    && $protocol >= OLDEST_PROTOCOL
-    && $protocol <= NEWEST_PROTOCOL;
-  my $theirs = join ' to ', ($ready->{protocols} // [])->@*;
-  return $self->_give_up(
-        "The sender process speaks protocols @{[$theirs || 'unknown']}, this"
-      . " process @{[OLDEST_PROTOCOL]} to @{[NEWEST_PROTOCOL]}");
+  my $declined = declined_because($ready);
+  return $self->_give_up($declined) if defined $declined;
+  return $self->_ready(1)->_child($ready->{pid})->_early_sessions([]);
 }
 
 sub _done ($self, $number) {
@@ -497,18 +523,31 @@ sub _write ($self) {
 # (e.g. perl cannot load the SDK). Else the caller sends what it did not
 # get, its last envelopes, whose frames are not (completely) written. What
 # it got, it sent unless it ended unexpectedly: possibly not, but sending
-# again could send twice; what it batched it had not sent. A new one starts
-# with the next envelope (see _RESTART_INTERVAL).
+# again could send twice; what it batched it had not sent. Stopped before
+# it was ready, it tells later whether it takes what it got. A new one
+# starts with the next envelope (see _RESTART_INTERVAL).
 sub _ended ($self, $why, $stopped = 0) {
   return $self->_give_up("The sender process could not start ($why)")
     if !$self->_ready && !$stopped;
-  my @inflight  = map  { $_->[1] } $self->_inflight->@*;
-  my @batched   = map  { $_->[1] } $self->_batched->@*;
-  my $unwritten = grep { substr($_, 0, 1) eq ENVELOPE } $self->_out->@*;
+  my $socket    = $self->_socket;
+  my @inflight  = map { $_->[1] } $self->_inflight->@*;
+  my @batched   = map { $_->[1] } $self->_batched->@*;
+  my @early     = $self->_early_sessions->@*;
+  my %unwritten = (ENVELOPE() => 0, SESSIONS() => 0);
+  $unwritten{ substr $_, 0, 1 }++ for $self->_out->@*;
+  $self->_early_sessions([]);
   $self->_forget;
 
-  my @got = splice @inflight, 0, @inflight - $unwritten;
+  my @got = splice @inflight, 0, @inflight - $unwritten{ +ENVELOPE };
   push $self->_unsent->@*, @inflight;
+  if ($stopped && !$self->_ready) {
+    push @got, splice @early, 0, @early - $unwritten{ +SESSIONS };
+    push $self->_unsent->@*, @early;
+    push $self->_stopped->@*,
+      Sentry::Internal::Transport::SenderProcess::Stopped->after_stop($socket,
+        @got)
+      if @got;
+  }
   return if $stopped;
 
   logger->warn("The sender process ended ($why)", __PACKAGE__);
@@ -528,20 +567,20 @@ sub _give_up ($self, $reason) {
   return;
 }
 
-# Closes the socket, forgetting what was handed over and told
+# Lets go of the socket, forgetting what was handed over and told
 sub _forget ($self) {
-  $self->detach;
+  $self->_socket(undef);
   $self->_inflight([])->_batched([]);
   $self->_out([])->_offset(0);
   $self->_in('')->_flushed($self->_flushes);
   return;
 }
 
-# Lets go of the socket without telling the sender, e.g. in a forked
-# child, whose parent's sender it is. Dropping the last reference closes
-# it.
+# Lets go of the sockets without telling the senders, e.g. in a forked
+# child, whose parent's senders they are. Dropping the last reference
+# closes them.
 sub detach ($self) {
-  $self->_socket(undef);
+  $self->_socket(undef)->_stopped([]);
   return;
 }
 
