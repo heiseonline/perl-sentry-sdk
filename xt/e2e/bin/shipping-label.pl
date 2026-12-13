@@ -8,6 +8,7 @@ use Sentry::SDK;
 my ($order, $run) = @ARGV;
 Sentry::SDK->init({ traces_sample_rate => 1 });
 Sentry::SDK->set_tag(e2e_run => $run) if $run;
+Sentry::SDK->set_attributes({ e2e_run => $run }) if $run;
 
 my $root = Sentry::SDK->start_span({
   name => 'shipping-label',

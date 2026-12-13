@@ -7,6 +7,7 @@ use Sentry::SDK;
 
 Sentry::SDK->init({ traces_sample_rate => 1 });
 Sentry::SDK->set_tag(e2e_run => $ENV{E2E_RUN}) if $ENV{E2E_RUN};
+Sentry::SDK->set_attributes({ e2e_run => $ENV{E2E_RUN} }) if $ENV{E2E_RUN};
 Sentry::SDK->set_transaction_name('price-export');
 
 export_prices('/srv/missing/prices.csv', [qw(BOOK-1 CD-2)]);

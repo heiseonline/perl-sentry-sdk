@@ -20,6 +20,7 @@ sub cgiapp_prerun {
   my ($self) = @_;
   my $run = $self->query->http('X-E2E-Run');
   Sentry::SDK->set_tag(e2e_run => $run) if $run;
+  Sentry::SDK->set_attributes({ e2e_run => $run }) if $run;
 }
 
 1;
