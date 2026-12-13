@@ -3,301 +3,144 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  What changes in Sentry
+
+    Less volume and noise
+
+    - Health checks (/health, /healthz, /ping, /ready ...) are no longer
+      traced; errors in them are still captured.
+    - Short included templates without spans of their own are no longer
+      sent (template_span_min_duration_ms, default 1 ms).
+    - Unmatched Mojolicious requests (e.g. scanners) are named after
+      the method: one transaction per method, not per path.
+    - Logs and metrics of Mojolicious servers and of FastCGI/PSGI
+      workers are batched across requests: far fewer envelopes.
+    - Test runs no longer send to a Sentry on another host.
+    - An exception the application captured itself and rethrew is no
+      longer reported a second time (Plack, CGI::Application).
+
+    One-time regrouping
+
+    - GraphQL::Client: server failures (5xx, 429, no response) group by
+      server and status instead of per operation; requests without
+      response no longer group with errors of a response.
+
+    New names and fields
+
+    - Redis spans: op db.query (db.system.name redis), not db.redis.
+    - MongoDB breadcrumbs: category mongodb, not query.
+    - Root spans no longer carry the scope's tags as attributes (errors
+      keep them); the request id stays as
+      http.request.header.x-request-id.
+    - Root spans gain http.route and code.function.name (the run mode
+      sub, controller method or callback that handled the request).
+    - Some transactions get new names once: regex routes of
+      CGI::Application route resolvers, unmatched Mojolicious requests.
+
+    More correct data
+
+    - Failed non-blocking requests (Mojo::UserAgent, AnyEvent::HTTP)
+      show the application's stack where the request was sent.
+    - Without a release option, the release is detected from the
+      deployment (REVISION, .git, CI variables), and with it release
+      health sessions are sent.
+    - Releases of digits are sent as strings; Sentry dropped sessions.
+    - Traces no longer break at the next service when the incoming
+      baggage header was already full.
+    - Oversized spans are trimmed instead of getting the whole trace's
+      spans rejected by Relay.
+    - Fewer lost envelopes and session counts when the sender process
+      is stopped, dies or gets SIGTERM with the service.
+
+    Privacy
+
+    - Outgoing HTTP requests: without send_default_pii, spans and
+      breadcrumbs carry only the names of query parameters, not values.
+    - Credentials whose name ends in a digit (pass2, pin1 ...) are
+      filtered too.
+
+    In the application
+
+    - init dies on a release or environment Sentry would strip and on
+      a transport without send_envelope; an invalid DSN names why.
+    - An integration whose setup dies is disabled with a warning
+      instead of making init die.
+    - The SDK no longer changes $!, $?, $@, %SIG, caller() in die/warn
+      handlers or sub names, and logs no "Sentry::SDK failed" at exit.
+    - Debug output says why an event is dropped, a trace not sampled
+      or a span left without parent.
+
+    Before rolling out
+
+    - Update searches, alerts and dashboards on span.op:db.redis, on
+      breadcrumb category query (MongoDB) and on tag-based span fields.
+    - Set trace_health_checks => 1 if you need health check traces.
+    - Check release and environment values; release => '' turns off
+      release detection and sessions.
+    - Tests that send to a non-local DSN need send_in_tests
+      (SENTRY_SEND_IN_TESTS).
+    - Custom integrations, transports and code using Sentry::Scope,
+      Sentry::Client or Sentry::DSN: see Incompatible changes.
+
   Incompatible changes
 
-    - MongoDB: breadcrumbs have the category mongodb instead of query;
-      filters on category query no longer match them. Sentry showed
-      those of category query as SQL, reformatted into broken JSON.
-
-    - Health checks (e.g. GET /health, /healthz, /ping, /ready) are no
-      longer traced, matched by the patterns of Sentry's health check
-      filter; dashboards and alerts on them go empty. The new option
-      trace_health_checks traces them again.
-
-    - Redis: the spans of commands have the op db.query (with
-      db.system.name redis) instead of db.redis, which Sentry's
-      conventions deprecate. Sentry tells Redis spans by db.system.name;
-      searches, alerts and dashboards filtering on span.op:db.redis no
-      longer match them.
-
-    - Tags are no longer copied to the root span of a request or job as
-      attributes. Streamed spans carry attributes whose keys follow
-      Sentry's conventions, and a tag named like one (e.g. server.address)
-      replaced the SDK's value. Errors keep their tags; to search spans by
-      a value of the application, set it with set_attributes. Among the
-      tags the root span no longer has are request_id (the
-      http.request.header.x-request-id attribute stays) and the run mode
-      tags of CGI::Application (runmode, cgiapp.class,
-      runmode.requested). Instead, the root span names the code that
-      handled the request in code.function.name: the subroutine the run
-      mode of CGI::Application ran (also one prerun_mode switched to),
-      the controller method or named callback of Mojolicious.
-
-    - init dies on a release or environment (also from SENTRY_RELEASE,
-      SENTRY_ENVIRONMENT) that Sentry strips from events, e.g. a release
-      with a slash or an environment named None.
-
-    - Sentry::DSN->parse validates the DSN and returns a Sentry::Result:
-      ->value is the Sentry::DSN (and dies for an invalid one), ->reason
-      says what is wrong; used as boolean it dies. An invalid dsn option
-      names the reason at init.
-
-    - init dies with a transport that does not implement send_envelope,
-      instead of losing the first event. Sentry::Transport defines
-      disconnect, sending_by and request_timeout for custom transports.
-
-    - Sentry::Integration::HTMLTemplatePro no longer takes fix_stacktrace,
-      which did nothing for it: passing it dies like any unknown argument.
-
-    - The accessors of the SDK's objects only read, unless the object is
-      meant to change: Sentry::Transport::Http takes its settings in new
-      only, validated like the options of the same name, and its
-      from_options takes the client's Sentry::Options, as for other
-      transports.
-
-    - get_options: options that turn something on or off hold native
-      booleans; an empty dsn stays an empty string.
-
-    - Custom integrations: patch takes phases instead of a wrapper,
-      { before => ..., after => ..., finally => ... }. The SDK calls the
-      original itself, outside of any eval, and runs each phase in an
-      eval of its own, so that no error of the integration reaches the
-      application and its exceptions pass untouched; { around => ... }
-      stays for what cannot be phased. Sentry::Instrumentation::Outcome
-      tells phases how the call ended, Sentry::Instrumentation::Local
-      takes the place of local, and start_span, start_active_span and
-      end_span start and end spans across phases (start_child_span
-      returns undef without parent or with tracing off). Phases get the
-      context of the client in effect (one per client, bound once) and
-      pass it to instrumentation($context). What a call does later (for
-      the response of a non-blocking request: its span, breadcrumb,
-      trace headers and failed-request event) follows the client that
-      made it. With it: Sentry::DataScrubber->from_current_client is
-      gone (from_options, of_options), cache_span_context takes the
-      scrubber first, RequestData's full, reduced and span_attributes
-      take the options, the DBI integration's record_operation becomes
-      start_operation, operation_done and end_operation,
-      Sentry::Instrumentation::HttpClient's with_request_details becomes
-      local_request_details, and a span's propagation_context is
-      read-only.
-
-    - The fix_stacktrace of Sentry::Integration::MojoTemplate and the
-      send_due_interval of Sentry::Integration::AnyEvent are given to new
-      only; their accessors no longer set them.
-
-    - Sentry::Client has only its public methods (is_active, get_options,
-      get_integration, flush, close, the capture methods). Those it
-      documented as internal (transport, send_due, disconnect ...) are gone.
-
-    - The accessors of Sentry::Scope (client, span, level, user,
-      breadcrumbs ...) only read; its methods (set_client, set_span,
-      set_level, set_user, add_breadcrumb ...) change it. breadcrumbs
-      returns a copy, and Sentry::Scope->new no longer takes
-      breadcrumbs, request, session or propagation_context. Custom web
-      instrumentation sets the request of the isolation scope with
-      Sentry::Instrumentation::Web::Request->begin.
+    - Redis span op is db.query: adjust filters on span.op:db.redis.
+    - MongoDB breadcrumbs have category mongodb: adjust filters.
+    - Health checks are not traced: trace_health_checks => 1 restores.
+    - Tags (incl. CGI::Application run mode tags) are no longer root
+      span attributes: use set_attributes to search spans by a value.
+    - init dies on a release or environment Sentry would strip (e.g. a
+      release with a slash, environment None), also from SENTRY_*.
+    - Under a test harness nothing is sent to a DSN on another host;
+      tests mocking the HTTP transport need send_in_tests.
+    - Sentry::DSN->parse returns a Sentry::Result: use ->value (dies if
+      invalid) or ->reason; using it as boolean dies.
+    - init dies with a transport lacking send_envelope.
+    - Accessors are read-only: Sentry::Transport::Http and the
+      fix_stacktrace of MojoTemplate / send_due_interval of AnyEvent are
+      set in new; Transport::Http->from_options takes Sentry::Options.
+      HTMLTemplatePro no longer accepts fix_stacktrace.
+    - Sentry::Scope changes only via set_*/add_breadcrumb; breadcrumbs
+      returns a copy; new takes no breadcrumbs, request, session or
+      propagation_context (requests: Web::Request->begin).
+    - Sentry::Client keeps only its public methods (is_active,
+      get_options, get_integration, flush, close, capture_*).
+    - get_options returns native booleans; an empty dsn stays ''.
+    - Custom integrations: patch takes phases (before, after, finally;
+      around remains) instead of a wrapper, helpers take the client's
+      context or options, and several helpers were renamed (e.g. DBI's
+      record_operation, HttpClient's with_request_details): see README.
 
   Fixes
 
-    - Sentry::Test->run cleared $@ of its caller and ran the case with an
-      empty $@; it now leaves $@ as it was, also for the case.
-
-    - The caller of CGI::Application's run and of FCGI's Accept, and a
-      PSGI server closing the body of a Mojolicious response, saw $! and
-      $? changed by the SDK (e.g. EAGAIN of the sender process's socket)
-      instead of what the application, Accept or the server left.
-
-    - flush during a request held back what the sender process left to
-      the worker (e.g. after it was stopped) and still returned true; it
-      now sends it, and returns false if it cannot.
-
-    - Session counts the worker had not yet written to a running sender
-      process when the sender was stopped or died were lost; the worker
-      now sends them itself.
-
-    - Plack and mod_perl servers saw $! and $? changed (e.g. EAGAIN of
-      the sender process's socket) after closing the body or running
-      the cleanup of a request whose events the SDK sent then. Custom
-      integrations get the same with guarded_callback of
-      Sentry::Instrumentation.
-
-    - Outgoing requests whose baggage header was already full (180
-      members or 8192 bytes, e.g. forwarded from upstream) lost Sentry's
-      entries at the next service; the last entries of others now make
-      room for them.
-
-    - Envelopes handed to a sender process that was stopped (e.g. before
-      a server forked its workers) and declined them only after
-      shutdown_timeout were lost. They are now sent without it with the
-      next request, envelope or flush after it declined.
-
-    - Integrations called while perl destroys objects at exit (e.g. by a
-      MongoDB client) logged "Sentry::SDK failed".
-
-    - Plack::Middleware::SentrySDK and the CGI::Application integration
-      reported an exception again that the application had captured
-      itself before rethrowing it.
-
-    - With CGI::Carp, an exception of an instrumented C method (e.g. a
-      failing DBI query) ending the program was stamped twice.
-
-    - The application's $SIG{__DIE__} and $SIG{__WARN__} handlers were
-      called from the SDK's code, so caller() in them did not name the
-      place of the message: Plack::Middleware::StackTrace showed it in
-      every error. caller() now names it, as without the SDK.
-
-    - The SDK no longer changes what the application observes: calls of
-      its API keep $!, $? and $@ (an uncaught die exited with 255 instead
-      of $!), %SIG shows the application's handlers during instrumented
-      C methods, whose warnings follow the caller's `no warnings`, and
-      anonymous Mojolicious routes and CGI::Application run modes keep
-      their names (Sentry's frames still name them).
-
-    - Failed requests of non-blocking Mojo::UserAgent and AnyEvent::HTTP
-      were captured with the event loop's stack, which showed no code of
-      the application. They now have the stack where the request was sent.
-
-    - Outgoing HTTP requests: without send_default_pii, spans and
-      breadcrumbs no longer carry the values of the query (url.full,
-      http.query), only the names, as the events of failed requests.
-      Parts without name (e.g. "?3f9a...") count as values there, too.
-
-    - Sending to Sentry left the application's $@ empty or set to the
-      error of the request, e.g. after Sentry::SDK->flush or close in
-      its error handling. $@ now stays as it was.
-
+    - flush during a request sends what the sender process handed back
+      and returns false if it cannot.
+    - With CGI::Carp, an exception of an instrumented C method was
+      stamped twice.
+    - max_value_length and normalize_max_breadth were not applied
+      exactly (TO_JSON dying, Latin-1, span attributes).
     - DBI: db.response.returned_rows of selectcol_arrayref with Columns
-      was sent as a double; the conventions of Sentry make it an integer.
+      is an integer.
+    - Sentry::Test::Server->stop hung in tests that catch SIGTERM.
+    - Sentry::Test->run cleared the caller's $@; it leaves it as it was.
 
-    - Sentry::Test::Server->stop no longer waits forever in tests that
-      catch SIGTERM, e.g. by loading Debian's FCGI.
+  New
 
-    - A sender process that got SIGTERM with its worker's process group
-      (e.g. systemd stopping the service) while it started was killed with
-      what the worker had handed over. It now sends that, too.
-
-    - After another init with the same options, what the sender process
-      could not take was sent by the transport of the first init, which
-      stayed alive with its connection to Sentry. Once the new transport
-      sends, it sends that, too.
-
-    - A release or environment made of digits could be sent as a number,
-      and Sentry then dropped sessions; user ids, span names and messages
-      of digits could be sent as numbers.
-
-    - Credentials whose name ends in a number (e.g. pass2, pin1,
-      session2, xHubSignature256) are filtered like those without.
-
-    - Attributes of spans that integrations record lost a key more than
-      normalize_max_breadth cut off.
-
-    - Strings were sent longer than max_value_length: those of objects
-      whose TO_JSON died. Latin-1 text cut to max_value_length could be
-      sent as other characters.
-
-  Grouping
-
-    - GraphQL::Client: a request that got no response (a timeout, a
-      refused connection) is titled and grouped apart from errors of a
-      response, with "(no response)" like "(HTTP 502)".
-
-    - GraphQL::Client: failures of the server (5xx, 429, no response) group
-      by server and status, titled "GraphQL request failed from <server>
-      (HTTP 502)", as failed HTTP requests: one outage made an issue per
-      operation. Such errors start new issues once.
-
-  Other changes
-
-    - An integration whose setup dies is turned off with a warning; init
-      and the other integrations go on. init died before.
-
-    - Sentry::Instrumentation::Cache gives cache integrations
-      cache_outcome and network_peer for the attributes Sentry's Caches
-      module reads.
-
-    - Sentry::SDK::Version holds the version of the SDK without loading
-      it, for tools.
-
-    - Sentry::Scope->dynamic_sampling_context_of is deprecated and warns
-      once: the spec hands out no such context; get_baggage carries it.
-
-    - record_lost_event of a transport ignores a data category Sentry
-      does not know, with a warning, instead of reporting it.
-
-    - Templates included by another (Template Toolkit, HTML::Template,
-      Mojo::Template) that took no longer than the new option
-      template_span_min_duration_ms (default 1) and have no spans of
-      their own are no longer sent; 0 sends them all.
-
-    - A transaction source Sentry does not know (set_transaction_name,
-      set_name or the attributes of spans) is taken as custom, with a
-      warning.
-
-    - A scope with a client of its own (Sentry::Scope->set_client)
-      captures with that client, and continue_trace on it follows that
-      client's org_id and strict_trace_continuation. Capturing on a scope
-      other than the current one (e.g. $scope->capture_message on a scope
-      kept for later) used the client in effect where it was called.
-      Captures through Sentry::SDK are unchanged.
-
-    - The root span of a request has the route that matched as
-      http.route, as the span spec asks of servers: the route of
-      Mojolicious, the rule of CGI::Application::Dispatch or the route
-      of a route resolver given to Sentry::Integration::CGIApplication.
-      Web integrations name requests after a route with set_route of
-      Sentry::Instrumentation::Web::Request, or begin's route.
-
-    - Without the option release or SENTRY_RELEASE, the release is read
-      from what the deployment tells: REVISION or the commit of .git in a
-      project_root given, else CI_COMMIT_SHA, GITHUB_SHA, SOURCE_VERSION
-      or HEROKU_SLUG_COMMIT. Not under a test harness. With a release,
-      release health sessions are sent; release => '' turns both off.
-
-    - While tests run under a test harness (HARNESS_ACTIVE), the SDK sends
-      nothing to a DSN on another host, so that a DSN in the environment
-      does not fill a project with test errors. Sentry::Test and DSNs on
-      localhost work as before; tests mocking the HTTP transport under
-      another DSN need send_in_tests (SENTRY_SEND_IN_TESTS).
-
-    - Debug output names the code whose calls get no span because no
-      span is active (no_parent_span), once per op and origin.
-
-    - Debug output names why an event is dropped and why a trace is not
-      sampled (e.g. a health check, backpressure), with the discard
-      reason the client reports count it as.
-
+    - A scope with its own client (set_client) captures with it.
+    - Web integrations: set_route and begin's route set http.route.
+    - Sentry::Instrumentation::Cache: cache_outcome, network_peer.
     - Custom integrations: compatibility returns a Sentry::Result
-      (requires_api checks methods), disable takes a failed one, and the
-      warning of a disabled integration names the reason.
-      incompatibility and missing_api are deprecated but still work.
-      Sentry::Result->message renders a failure for logs.
+      (requires_api); guarded_callback keeps $! and $?.
+    - Sentry::SDK::Version gives the version without loading the SDK.
 
-    - Exceptions with a get_message method but no message method have
-      its result as value, not their stringification.
+  Other
 
-    - Sentry::Scope and Sentry::Integration::Base list the methods
-      Sentry::Test and the SDK's tests use under FOR TESTS: not for
-      applications.
-
-    - CGI::Application: a regex the route resolver returns names the
-      request like the rules of CGI::Application::Dispatch::Regexp, without
-      anchors and the flags of qr//. Such transactions get new names once.
-
-    - Mojolicious: a request no route matches (e.g. a scanner's 404) is
-      named after its method alone (e.g. "GET"), no longer after its path,
-      which made a transaction per path asked for. One a bridge (under)
-      stops is named after its route.
-
-    - Spans: an envelope holds about 1 MB at most (was 5 MB), and a span
-      of about 1 MB or more is cut below the spec's limit of 1 MiB (its
-      largest attribute values first) instead of being sent whole: Relay
-      may reject such envelopes with all spans of the trace
-      (too_large:span).
-
-    - Logs and metrics of Mojolicious servers and of FastCGI and PSGI
-      workers with a sender process are batched across requests (up to
-      100, or after batch_flush_interval) instead of sent at the end of
-      every request: far fewer envelopes and connections to Sentry.
+    - Deprecated: Sentry::Scope->dynamic_sampling_context_of (use
+      get_baggage), incompatibility and missing_api of integrations.
+    - Unknown transaction sources become custom, unknown data
+      categories in record_lost_event are ignored (with a warning).
+    - Exceptions with get_message but no message method use its result
+      as value.
 
 2.1.4 2026-12-11T10:54:44Z
 
