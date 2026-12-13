@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Hash::Util             ();
 use Sentry::Internal::JSON qw(encode_json true);
 use Sentry::Internal::Normalizer;
 use Tie::Array ();
@@ -67,6 +68,15 @@ describe 'Sentry::Internal::Normalizer' => sub {
     is_deeply $normalizer->normalize([1, 2, 3]), [1, 2, '[MaxProperties ~]'];
   };
 
+  # Span attributes are normalized when set and again when sent
+  it 'keeps what it cut as it is when normalizing it again' => sub {
+    $normalizer = Sentry::Internal::Normalizer->new(max_breadth => 2);
+    my $cut = $normalizer->normalize({ b => 2, a => 1, c => 3 });
+
+    is_deeply [$cut, $normalizer->normalize($cut)],
+      [map { { a => 1, b => 2, '...' => '[MaxProperties ~]' } } 1 .. 2];
+  };
+
   it 'limits the length of strings, keeping numbers' => sub {
     $normalizer = Sentry::Internal::Normalizer->new(max_value_length => 5);
     my $number = 1234567;
@@ -100,6 +110,20 @@ describe 'Sentry::Internal::Normalizer' => sub {
         serializable => { id => 7, nested => "$data->{serializable}{nested}" },
       };
     ok encode_json($normalized);
+  };
+
+  # Reading a key they lack dies (Hash::Util, fields)
+  it 'normalizes restricted hashes' => sub {
+    my $restricted = Hash::Util::lock_hashref({ a => 1 });
+
+    is_deeply $normalizer->normalize({ restricted => $restricted }),
+      { restricted => { a => 1 } };
+  };
+
+  it 'cuts the string of an object whose TO_JSON dies' => sub {
+    $normalizer = Sentry::Internal::Normalizer->new(max_value_length => 10);
+
+    is $normalizer->normalize(My::Broken->new), 'My::Bro...';
   };
 
   it 'stringifies globs' => sub {
