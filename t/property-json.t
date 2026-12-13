@@ -24,7 +24,14 @@ sub json_data($random, $depth = 3) {
   return $random->one_of(
     @plain,
     sub ($r) { [$r->list($child, 5)] },
-    sub ($r) { +{ map { ($r->text(8) => $child->($r)) } 1 .. $r->below(6) } },
+    sub ($r) {
+      # Keys that read as the same text are one key in JSON
+      my %by_text = map {
+        my $key = $r->text(8);
+        (as_text($key) => [$key, $child->($r)]);
+      } 1 .. $r->below(6);
+      return +{ map { $_->@* } values %by_text };
+    },
   );
 }
 
