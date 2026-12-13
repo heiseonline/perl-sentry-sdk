@@ -9,6 +9,7 @@ use Sentry::Internal::Clock                             ();
 use Sentry::Internal::Deadline                          ();
 use Sentry::Internal::Logger                            qw(logger);
 use Sentry::Internal::Transport::ClientReports          qw(INTERNAL_SDK_ERROR);
+use Sentry::Envelope                                    ();
 use Sentry::Internal::Transport::Protocol               ();
 use Sentry::Internal::Transport::SenderProcess::Batches ();
 ## no perlimports
@@ -32,6 +33,7 @@ use Sentry::Internal::Transport::SenderProcess::Frame   qw(
   READ_SOME
   READY
   SESSIONS
+  take_frames
   THROTTLED_FOR
 );
 use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
@@ -533,16 +535,15 @@ sub _ended ($self, $why, $stopped = 0) {
   my @inflight  = map { $_->[1] } $self->_inflight->@*;
   my @batched   = map { $_->[1] } $self->_batched->@*;
   my @early     = $self->_early_sessions->@*;
-  my %unwritten = (ENVELOPE() => 0, SESSIONS() => 0);
-  $unwritten{ substr $_, 0, 1 }++ for $self->_out->@*;
+  my $unwritten = grep { substr($_, 0, 1) eq ENVELOPE } $self->_out->@*;
+  my @sessions  = $self->_unwritten_sessions;
   $self->_early_sessions([]);
   $self->_forget;
 
-  my @got = splice @inflight, 0, @inflight - $unwritten{ +ENVELOPE };
-  push $self->_unsent->@*, @inflight;
+  my @got = splice @inflight, 0, @inflight - $unwritten;
+  push $self->_unsent->@*, @inflight, @sessions;
   if ($stopped && !$self->_ready) {
-    push @got, splice @early, 0, @early - $unwritten{ +SESSIONS };
-    push $self->_unsent->@*, @early;
+    push @got, splice @early, 0, @early - @sessions;
     push $self->_stopped->@*,
       Sentry::Internal::Transport::SenderProcess::Stopped->after_stop($socket,
         @got)
@@ -553,6 +554,14 @@ sub _ended ($self, $why, $stopped = 0) {
   logger->warn("The sender process ended ($why)", __PACKAGE__);
   push $self->_lost->@*, map { [INTERNAL_SDK_ERROR, $_] } @batched, @got;
   return;
+}
+
+# The envelopes of session counts whose frames it did not (completely)
+# write: kept as frames only, as the sender takes the others as it reads
+# them
+sub _unwritten_sessions ($self) {
+  my $frames = join '', grep { substr($_, 0, 1) eq SESSIONS } $self->_out->@*;
+  return map { Sentry::Envelope->parse($_->[1]) } take_frames(\$frames);
 }
 
 # Not ready, the sender handled nothing: the caller sends what it had, also

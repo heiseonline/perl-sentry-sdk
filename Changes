@@ -99,6 +99,10 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Session counts the worker had not yet written to a running sender
+      process when the sender was stopped or died were lost; the worker
+      now sends them itself.
+
     - Plack and mod_perl servers saw $! and $? changed (e.g. EAGAIN of
       the sender process's socket) after closing the body or running
       the cleanup of a request whose events the SDK sent then. Custom

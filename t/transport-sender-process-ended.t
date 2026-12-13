@@ -6,7 +6,10 @@ use Local::Capture qw(stderr_of);
 use Local::HttpServer;
 use Mock::Sentry::Delivery;
 use Scalar::Util qw(weaken);
+use Local::Wait  qw(wait_until);
 use Sentry::DSN;
+use Sentry::Envelope;
+use Sentry::Envelope::Item;
 use Local::SenderProcess            qw(:all);
 use Sentry::Internal::Client::Cores ();
 use Sentry::Internal::Runtime       qw(FASTCGI);
@@ -24,6 +27,24 @@ sub transport_with ($sentry, $delivery) {
     delivery      => $delivery,
     loop_delivery => $delivery->loop,
   );
+}
+
+# Gone, or a zombie where nothing reaps the orphan (e.g. in a container
+# whose first process is the test). Not by ps: the SDK records commands.
+sub has_ended ($pid) {
+  open my $stat, '<', "/proc/$pid/stat" or return !kill 0, $pid;
+  return (split ' ', scalar readline $stat)[2] eq 'Z';
+}
+
+# An envelope of the session counts of a request
+sub sessions () {
+  return Sentry::Envelope->new->add_item(Sentry::Envelope::Item->new(
+    type    => 'sessions',
+    payload => {
+      attrs      => { release => 'app@1.0' },
+      aggregates => [{ started => '2026-12-13T10:00:00.000Z', exited => 1 }],
+    }
+  ));
 }
 
 # Senders that are killed or disconnected: what they got and what they did
@@ -157,6 +178,43 @@ describe_sender_process sub {
       kill 'KILL', $child;
 
       is_deeply [discarded(), sent($sentry)], [[], ['unwritten']];
+    };
+
+    # The sender counts sessions as it reads them: those it did not read
+    # are the worker's to send, once
+    describe 'the sessions a sender did not get' => sub {
+      my ($sentry, $delivery, $transport, $sender);
+      before each => sub {
+        $sentry   = Local::HttpServer->start(Local::HttpServer->ok);
+        $delivery = Mock::Sentry::Delivery->new;
+        ($transport, $sender)
+          = stopped_sender($sentry,
+            transport => transport_with($sentry, $delivery));
+        $transport->send_envelope(unwritable_event('unwritten'));
+        $transport->send_envelope(sessions());
+      };
+      my $sent = sub () {
+        [map { $_->{envelope}{items}[0]{header}{type} }
+            $delivery->requests->@*];
+      };
+
+      # It reads the rest of what it got, an envelope cut off, and ends
+      it 'are sent once it was disconnected, by this process only' => sub {
+        my $child = $sender->pid;
+        $transport->disconnect;
+        kill 'CONT', $child;
+        my $ended = wait_until(sub { has_ended($child) }, 10);
+
+        is_deeply [$sent->(), sent($sentry->finish(1)), !!$ended],
+          [[qw(event sessions)], [], !!1];
+      };
+
+      it 'are sent once it was killed' => sub {
+        kill_sender($sender);
+        stderr_of { Sentry::Internal::Transport::SenderHost->pump_all };
+
+        is_deeply $sent->(), [qw(event sessions)];
+      };
     };
 
     # E.g. before a preforking server forks its workers
