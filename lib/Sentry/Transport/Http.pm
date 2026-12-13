@@ -185,19 +185,13 @@ sub send_envelopes ($self, @envelopes) {
   return;
 }
 
-# For Sentry::Client's flush: what is sent while $code runs ends by
-# $deadline, a Sentry::Internal::Deadline. What it leaves no time for is
-# held back like during a request.
-sub sending_by ($self, $deadline, $code) {
+# For Sentry::Client's flush: what is sent while $code runs ends within
+# $timeout seconds. What it leaves no time for is held back like during a
+# request.
+sub sending_by ($self, $timeout, $code) {
   return $code->() if !$self->dsn;
-  return $self->_routes->sending_by($deadline, $code);
-}
-
-# Sends without holding back, the request ending by $deadline (a
-# Sentry::Internal::Deadline) at the latest
-sub send_now ($self, $envelope, $deadline = undef) {
-  $self->_routes->send_now($envelope, $deadline);
-  return;
+  return $self->_routes->sending_by(Sentry::Internal::Deadline->after($timeout),
+    $code);
 }
 
 # Closes the connection kept open for the next envelope, e.g. before a
@@ -281,17 +275,10 @@ C<transport_queue_size> of them.
 
 =head2 sending_by
 
-  $transport->sending_by($deadline, sub { ... });
+  $transport->sending_by($timeout, sub { ... });
 
-See L<Sentry::Transport/"sending_by">: what the code sends ends by
-C<$deadline>; what it leaves no time for waits for the next flush.
-
-=head2 send_now
-
-  $transport->send_now($envelope, $deadline);
-
-Internal: sends the envelope without holding it back; the request ends by
-C<$deadline>, a C<Sentry::Internal::Deadline>, at the latest, if given.
+See L<Sentry::Transport/"sending_by">: what the code sends ends within
+C<$timeout> seconds; what it leaves no time for waits for the next flush.
 
 =head2 request_timeout
 

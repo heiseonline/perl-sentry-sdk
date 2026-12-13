@@ -14,7 +14,6 @@ use Sentry::Envelope;
 use Sentry::Internal::Event;
 use Sentry::Envelope::Item;
 use Sentry::Internal::Logger qw(logger);
-use Sentry::Internal::Deadline;
 use Sentry::SDK;
 use Sentry::Test::Clock;
 use Sentry::Options;
@@ -433,16 +432,21 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'does not suspend sending for requests cut short by flush' => sub {
+      my $now = 0;
+      $http->clock(\$now);
+      $http->delay(1);
       $http->next_response(network_error());
-      stderr_of {
-        $transport->send_now(
-          Sentry::Internal::Event->from_hash({})
-            ->to_envelope($transport->dsn),
-          Sentry::Internal::Deadline->after(0)
-        ) for 1 .. 2;
-      };
-      $http->next_response(response());
-      send_event($transport, {});
+      with_system_clock(
+        \$now,
+        sub {
+          stderr_of {
+            $transport->sending_by(0.5, sub { send_event($transport, {}) })
+              for 1 .. 2;
+          };
+          $http->next_response(response());
+          send_event($transport, {});
+        }
+      );
 
       is scalar $http->requests->@*, 3;
     };
@@ -627,11 +631,7 @@ describe 'Sentry::Transport::Http' => sub {
           \$now,
           sub {
             send_event($transport, {});
-            $transport->send_now(
-              Sentry::Internal::Event->from_hash({})
-              ->to_envelope($transport->dsn),
-              Sentry::Internal::Deadline->after(0.2)
-            );
+            $transport->sending_by(0.2, sub { send_event($transport, {}) });
           }
         );
 
