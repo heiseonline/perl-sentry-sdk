@@ -12,7 +12,6 @@ exclude = CodeLayout::ProhibitParensWithBuiltins CodeLayout::RequireTidyCode
 allowed_values = -1 0 1 2
 
 [-Subroutines::ProhibitSubroutinePrototypes]
-[-CodeLayout::ProhibitParensWithBuiltins]
 [-CodeLayout::RequireTrailingCommas]
 [-ControlStructures::ProhibitPostfixControls]
 [-Documentation::RequirePodSections]
