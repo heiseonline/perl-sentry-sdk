@@ -1,5 +1,23 @@
 # Contributing
 
+## Formatting
+
+The code is formatted with [`perlier`](https://metacpan.org/dist/Perlier)
+1.2.0, the version the `cpanfile` pins; the CI job *perlier* runs
+`perlier --check .`. Format before committing:
+
+```sh
+perlier --write .
+```
+
+`./format-all` installs the pinned version into `local/` and runs it.
+Commits that only reformat are listed in `.git-blame-ignore-revs`; to have
+`git blame` skip them:
+
+```sh
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
 ## Tests
 
 Tests check what users of a module see: its public methods and functions,
@@ -22,7 +40,7 @@ and source lines around them) lives in a fixture file under
 files below `t/lib/Fixture/<Topic>/`. A test about the main program runs a
 fixture script as one. Tests assert the fixture's lines and source
 literally; whoever changes a fixture adjusts the tests asserting it.
-Fixtures keep their layout (`xt/author/tidy.t` skips them), so adding a
+Fixtures keep their layout (`.perlierignore` lists them), so adding a
 line to a test or reformatting it shifts nothing asserted. Tests do not
 measure lines with `__LINE__` (`xt/author/line-numbers.t`).
 

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Formats the code with the perlier version the cpanfile pins, as the CI job
+# perlier checks it.
+# Into local/, as CI does: the pins must not downgrade the tools of other
+# projects.
+set -e
+
+cpanm -nq -L local --installdeps --with-develop .
+PERL5LIB=local/lib/perl5 local/bin/perlier --write .

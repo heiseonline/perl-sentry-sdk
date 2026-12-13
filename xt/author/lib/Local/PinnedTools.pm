@@ -8,7 +8,7 @@ our @EXPORT_OK = qw(require_pinned);
 
 # The style tools judge differently from release to release, so their tests
 # only run them at the versions the cpanfile pins for development (installed
-# into local/ by tidy-all, or cpanm --installdeps --with-develop .). Else
+# into local/ by format-all, or cpanm --installdeps --with-develop .). Else
 # they skip; in CI, which installs the pins, they fail instead: a skip there
 # would hide that a check did not run.
 sub require_pinned (@modules) {

@@ -11,7 +11,7 @@ no warnings 'experimental::signatures';
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::PayloadSchema ();
-use Perl::Tidy           ();
+use Perlier              ();
 use Scalar::Util         qw(refaddr);
 
 use constant MODULE =>
@@ -116,28 +116,21 @@ use constant ENVELOPE_HEADERS => $envelope_perl;
 1;
 PERL
 
-# Twice: perltidy may break lines of its own output anew, and the tidy test
-# checks the module as perltidy leaves it
-my $tidy = $code;
-for (1 .. 2) {
-  Perl::Tidy::perltidy(
-    source      => \$tidy,
-    destination => \my $tidied,
-    perltidyrc  => "$FindBin::RealBin/../.perltidyrc",
-    argv        => [],
-  ) and die "perltidy failed\n";
-  $tidy = $tidied;
-}
+# As perlier --check expects the module
+my $result = Perlier->for_file(MODULE)->format_source($code, MODULE);
+die 'perlier refused ' . MODULE . ': ' . $result->reason . "\n"
+  if $result->is_refused;
+my $formatted = $result->output;
 
 if (grep { $_ eq '--check' } @ARGV) {
   open my $fh, '<:raw', MODULE or die MODULE . ": $!\n";
   my $current = do { local $/; <$fh> };
-  exit 0 if $current eq $tidy;
+  exit 0 if $current eq $formatted;
   say STDERR
     'xt/conformance/lib/Local/PayloadFields.pm is out of date: run make -C schema';
   exit 1;
 }
 
 open my $fh, '>:raw', MODULE or die MODULE . ": $!\n";
-print {$fh} $tidy;
+print {$fh} $formatted;
 close $fh or die MODULE . ": $!\n";

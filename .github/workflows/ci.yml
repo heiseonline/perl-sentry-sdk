@@ -165,8 +165,8 @@ jobs:
       - uses: ./.github/actions/develop-deps
       - run: .github/ci/prove-quietly -l xt/author/critic.t
 
-  tidy:
-    name: Perl::Tidy
+  perlier:
+    name: perlier
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -174,7 +174,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/develop-deps
-      - run: .github/ci/prove-quietly -l xt/author/tidy.t
+      - run: local/bin/perlier --check .
 
   imports:
     name: perlimports

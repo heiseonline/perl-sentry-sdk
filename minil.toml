@@ -11,7 +11,7 @@ name = "Sentry-SDK"
 # configuration and the pinned tool versions, and schema/ and xt/conformance/,
 # which check the payloads against schemas
 [FileGatherer]
-exclude_match = ['^tidy-all$', '^perlimports\.toml$', '^xt/author/', '^xt/mod_perl/', '^xt/e2e/', '^xt/bench/', '^sentry-spec-compliance\.json$', '^xt/cookbook/', '^xt/conformance/', '^schema/']
+exclude_match = ['^format-all$', '^perlimports\.toml$', '^xt/author/', '^xt/mod_perl/', '^xt/e2e/', '^xt/bench/', '^sentry-spec-compliance\.json$', '^xt/cookbook/', '^xt/conformance/', '^schema/']
 
 # Sentry::Internal:: is not public API: PAUSE and MetaCPAN leave it out
 [no_index]
