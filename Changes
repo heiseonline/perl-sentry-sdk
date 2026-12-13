@@ -99,6 +99,11 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Outgoing requests whose baggage header was already full (180
+      members or 8192 bytes, e.g. forwarded from upstream) lost Sentry's
+      entries at the next service; the last entries of others now make
+      room for them.
+
     - Envelopes handed to a sender process that was stopped (e.g. before
       a server forked its workers) and declined them only after
       shutdown_timeout were lost. They are now sent without it with the

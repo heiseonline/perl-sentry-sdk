@@ -48,6 +48,38 @@ describe 'Sentry::Internal::Tracing::Baggage' => sub {
         'other=1;prop,x=2,sentry-release=new%201%2C0,sentry-trace_id=abc';
     };
 
+    # https://www.w3.org/TR/baggage/#limits: the next service reads the
+    # first 180 members within 8192 bytes, so others make room
+    it 'drops the last entries of others to stay within 180 members' => sub {
+      my $header = with_sentry_entries(
+        (join ',', map {"o$_=1"} 1 .. 180),
+        { trace_id => 'abc', release => 'r' }
+      );
+
+      is_deeply [split /,/, $header],
+        [(map {"o$_=1"} 1 .. 178), 'sentry-release=r', 'sentry-trace_id=abc'];
+    };
+
+    it 'drops the last entries of others to stay within 8192 bytes' => sub {
+      my $other = 'o=' . ('x' x 8180);
+      my $header
+        = with_sentry_entries("a=1,$other,b=2", { trace_id => 'abc' });
+
+      is_deeply [$header, sentry_entries("$header,later=1")],
+        ['a=1,sentry-trace_id=abc', { trace_id => 'abc' }];
+    };
+
+    it 'keeps all entries of others that fit' => sub {
+      my $other = 'o=' . ('x' x (8192 - length(',sentry-trace_id=abc') - 2));
+      my $alone = 'o=' . ('x' x 8186) . ',p=1';
+
+      is_deeply [
+        with_sentry_entries($other, { trace_id => 'abc' }),
+        with_sentry_entries($alone, {})
+        ],
+        ["$other,sentry-trace_id=abc", $alone];
+    };
+
     it 'encodes UTF-8' => sub {
       is with_sentry_entries(undef, { transaction => "/caf\x{e9}" }),
         'sentry-transaction=%2Fcaf%C3%A9';

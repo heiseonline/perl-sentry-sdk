@@ -59,6 +59,21 @@ describe 'Sentry::Internal::Tracing::Baggage' => sub {
       };
   };
 
+  # https://www.w3.org/TR/baggage/#limits: a full header from upstream
+  it 'keeps the entries of Sentry within the limits of a full header' => sub {
+    for_all 'within limits', sub ($random) {
+      my $others = join ',',
+        map { 'x' . $random->string(TOKEN, 6) . '=' . $random->string(TOKEN) }
+        1 .. $random->between(1, 400);
+      ($others, sampling_context($random));
+    }, sub ($others, $context) {
+      my $header  = with_sentry_entries($others, $context);
+      my $members =()= split /,/, $header;
+      same [sentry_entries($header), $members <= 180,
+        length($header) <= 8192], [as_characters($context), !!1, !!1];
+    };
+  };
+
   it 'reads any header without dying, at most 180 entries' => sub {
     for_all 'garbage', sub ($random) {
       $random->chance(0.2)

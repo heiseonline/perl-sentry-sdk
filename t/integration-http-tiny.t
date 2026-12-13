@@ -15,6 +15,7 @@ use Sentry::Client;
 use Sentry::Internal::JSON qw(true);
 use Sentry::Integration::HttpTiny;
 use Sentry::Scope;
+use Sentry::Internal::Tracing::Baggage qw(sentry_entries);
 use Sentry::Test::Clock;
 use Sentry::Internal::Transport::Connection;
 use Sentry::Transport::Memory;
@@ -235,6 +236,20 @@ describe 'Sentry::Integration::HttpTiny' => sub {
         ->get($server->url('/'));
 
       like header($server->requests->[0], 'baggage'), qr/\Aother=1,sentry-/;
+    };
+
+    # E.g. one forwarded from upstream, at the limits of the W3C
+    it 'keeps the entries of Sentry within the limits of baggage' => sub {
+      my $server = Local::HttpServer->start(OK, OK);
+      my $full   = join ',', map {"other$_=1"} 1 .. 180;
+      my $http   = HTTP::Tiny->new;
+      $http->get($server->url('/'), { headers => { baggage => $full } });
+      $http->get($server->url('/'));
+
+      my ($from_full, $alone)
+        = map { sentry_entries(header($_, 'baggage')) } $server->requests->@*;
+      is_deeply [$from_full, $from_full->{trace_id}],
+        [$alone, $span->trace_id];
     };
 
     it 'adds them only to requests to matching URLs of a redirect chain' =>

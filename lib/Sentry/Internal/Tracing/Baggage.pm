@@ -26,15 +26,24 @@ sub sentry_entries ($header) {
 }
 
 # The baggage header for an outgoing request: the entries of other vendors
-# in $header stay as they are, those of Sentry are replaced by $context
+# in $header stay as they are, those of Sentry are replaced by $context.
+# Within the limits the next service reads: others are kept up to the
+# first that leaves no room for Sentry's, as the next service would read
+# them up to the limits.
 sub with_sentry_entries ($header, $context) {
-  my @members = grep {
-    my ($key) = _key_value($_);
-    !defined $key || index($key, _PREFIX) != 0;
-  } _members($header);
-  push @members,
-    map { _PREFIX . "$_=" . _encode($context->{$_}) } sort keys $context->%*;
-  return join ',', @members;
+  my @sentry
+    = map { _PREFIX . "$_=" . _encode($context->{$_}) } sort keys $context->%*;
+  my $members = @sentry;
+  my $bytes   = length join ',', @sentry;
+  my @others;
+  for my $member (_members($header)) {
+    my ($key) = _key_value($member);
+    next if defined $key && index($key, _PREFIX) == 0;
+    $bytes += ($members ? 1 : 0) + length $member;
+    last if ++$members > _MAX_MEMBERS || $bytes > _MAX_BYTES;
+    push @others, $member;
+  }
+  return join ',', @others, @sentry;
 }
 
 sub _members ($header) {
