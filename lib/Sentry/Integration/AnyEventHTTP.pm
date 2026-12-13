@@ -44,8 +44,8 @@ sub install ($self) {
   return;
 }
 
-sub incompatibility ($self, $module) {
-  return Sentry::Integration::Base::missing_api(['AnyEvent::Util', 'guard']);
+sub compatibility ($self, $module) {
+  return Sentry::Integration::Base::requires_api(['AnyEvent::Util', 'guard']);
 }
 
 # http_request($method, $url, key => value, ..., $cb): other arguments fail
@@ -273,9 +273,9 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 See L<Sentry::Integration::Base/"install">. The application's copies of
 C<http_request> imported before L<Sentry::SDK/"init"> are wrapped, too.
 
-=head2 incompatibility
+=head2 compatibility
 
-See L<Sentry::Integration::Base/"incompatibility">: relies on
+See L<Sentry::Integration::Base/"compatibility">: relies on
 C<guard> of L<AnyEvent::Util>.
 
 =head2 instrumentation_class

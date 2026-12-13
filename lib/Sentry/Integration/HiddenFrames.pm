@@ -8,6 +8,7 @@ use Sentry::Internal::Phases         ();
 use Sentry::Scope                    ();
 use Sentry::Internal::Stacktrace     ();
 use Sentry::Internal::SdkIo          qw(is_sdk_io);
+use Sentry::Result                   ();
 
 # caller() layout: the place of the call (package, file, line), the call
 # (subroutine to is_require), the pragmas in effect at the place
@@ -87,10 +88,11 @@ sub install ($self) {
 # is folded once per message. These are internals of Carp, so only the
 # versions the tests ran with are changed.
 sub _install_carp () {
+  my $check = _carp_compatibility();
   return logger->log(__PACKAGE__
-      . ": Carp $Carp::VERSION is none of the versions known, its messages"
-      . " keep the SDK's frames")
-    if !_CARP_VERSIONS->{ $Carp::VERSION // '' };
+      . ": Carp's messages keep the SDK's frames, "
+      . $check->message)
+    if !$check->is_ok;
 
   # Not phased: the frames Carp reads are counted from the wrapper's
   for my $entry (_CARP_ENTRIES) {
@@ -112,6 +114,14 @@ sub _install_carp () {
   return;
 }
 
+sub _carp_compatibility () {
+  my $version = $Carp::VERSION // 'without version';
+  return _CARP_VERSIONS->{$version}
+    ? Sentry::Integration::Base::COMPATIBLE
+    : Sentry::Result->fail(Sentry::Integration::Base::UNSUPPORTED_VERSION,
+      "Carp $version");
+}
+
 sub _wrap ($package, $method, $wrapper) {
   Sentry::Instrumentation::Patcher::when_loaded(
     $package => sub { _around($package, $method, $wrapper) });
@@ -128,9 +138,11 @@ sub _wrap_phased ($package, $method, $phases) {
 }
 
 sub _around ($package, $method, $wrapper) {
+  my $check = Sentry::Integration::Base::requires_api([$package, $method]);
   return logger->warn(__PACKAGE__
-      . ": $package has no $method, its stack traces keep the SDK's frames")
-    if !$package->can($method);
+      . ": the stack traces of $package keep the SDK's frames, "
+      . $check->message)
+    if !$check->is_ok;
   Sentry::Instrumentation::Patcher::around($package, $method, $wrapper,
     __PACKAGE__);
   return;

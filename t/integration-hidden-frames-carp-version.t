@@ -74,8 +74,8 @@ describe 'Sentry::Integration::HiddenFrames with a version of Carp unknown' =>
       },
       {
         log => [
-            '[Sentry] Sentry::Integration::HiddenFrames: Carp 0.01 is none of'
-          . " the versions known, its messages keep the SDK's frames"
+            "[Sentry] Sentry::Integration::HiddenFrames: Carp's messages keep"
+          . " the SDK's frames, unsupported version: Carp 0.01"
         ],
         patched => !!0,
         seen    => {

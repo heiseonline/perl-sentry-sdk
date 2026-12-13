@@ -3,6 +3,7 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use List::Util                             qw(any);
 use Sentry::Internal::HttpStatus           qw(FIRST_SERVER_ERROR);
+use Sentry::Internal::Integration          ();
 use Sentry::Internal::Logger               qw(logger);
 use Sentry::Internal::Runtime              qw(MOD_PERL);
 use Sentry::Scope                          ();
@@ -10,6 +11,7 @@ use Sentry::Scope::Context                 ();
 use Sentry::Internal::ReportedExceptions   ();
 use Sentry::Internal::Unhandled            ();
 use Sentry::Internal::Stacktrace::Registry ();
+use Sentry::Result                         ();
 use Sentry::Internal::Try                  qw(try_catch);
 use Sentry::Instrumentation                qw(guarded guarded_callback);
 use Sentry::Instrumentation::Web::Request  qw(http_transaction_name);
@@ -52,8 +54,8 @@ sub origin ($self) {'auto.http.mod_perl'}
 sub setup_once ($self) {
   return if !Sentry::Internal::Runtime->is_mod_perl2;
 
-  my $problem = _load_api();
-  return $self->disable($problem) if defined $problem;
+  my $check = _load_api();
+  return $self->disable($check) if !$check->is_ok;
 
   # Also the parent process of the workers, which serves no request
   Sentry::Internal::Runtime->runs_web_application;
@@ -127,15 +129,22 @@ sub handler ($r) {
   return _post_read_request($r);
 }
 
+# Whether mod_perl's API is there: Sentry::Integration::Base::COMPATIBLE,
+# or a failed Sentry::Result
 sub _load_api () {
   for my $module (_API_MODULES) {
-    my $loaded = try_catch(sub { require(($module =~ s{::}{/}gr) . '.pm'); 1 },
-      sub ($error) {undef});
-    return "cannot load $module" if !$loaded;
+    my $unloadable = try_catch(
+      sub { require(($module =~ s{::}{/}gr) . '.pm'); undef },
+      sub ($error) {
+        Sentry::Result->fail(Sentry::Internal::Integration::UNLOADABLE,
+          "$module: $error");
+      }
+    );
+    return $unloadable if defined $unloadable;
   }
   Apache2::Const->import(-compile => qw(OK DECLINED));
 
-  return Sentry::Integration::Base::missing_api(
+  return Sentry::Integration::Base::requires_api(
     ['Apache2::ServerUtil', qw(server)],
     [
       'Apache2::ServerRec',

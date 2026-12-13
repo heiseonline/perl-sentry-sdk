@@ -4,7 +4,7 @@ use Local::Spec;
 
 use File::Basename                         qw(basename);
 use JSON::PP                               ();
-use Local::Capture                         qw(capture);
+use Local::Capture                         qw(capture stderr_of);
 use Local::Mock                            qw(stub stub_env);
 use Sentry::Internal::Client::Integrations ();
 use Sentry::Internal::Integration          ();
@@ -202,7 +202,7 @@ describe 'The default integrations' => sub {
 
       is_deeply [
         $run->{reports},
-        $run->{stderr} =~ s/missing Net::FTP::\w+/missing Net::FTP::.../r
+        $run->{stderr} =~ s/(missing methods: Net::FTP::)\w+/${1}.../r
       ],
       [
         [[
@@ -215,7 +215,7 @@ describe 'The default integrations' => sub {
           'disabled'
         ]],
         "[Sentry] WARNING: Sentry::Integration::NetFTP disabled: missing"
-        . " Net::FTP::...\n"
+        . " methods: Net::FTP::...\n"
       ];
     };
 
@@ -335,6 +335,27 @@ describe 'Sentry::Internal::Client::Integrations' => sub {
 };
 
 describe 'Sentry::Internal::Integration' => sub {
+
+  # E.g. a module it uses is not installed: the application goes on
+  it 'tells why it cannot load an integration, logging it once' => sub {
+    my @loaded;
+    my $stderr = stderr_of {
+      push @loaded, Sentry::Internal::Integration->load('My::Unloadable')
+        for 1, 2;
+    };
+
+    is_deeply [
+      (map { [$_->is_ok, $_->reason, $_->detail =~ /\A([^(]+)/] } @loaded),
+      scalar(() = $stderr =~ /ERROR: Cannot load My::Unloadable: /g)
+      ],
+      [
+        ([
+          !!0, 'cannot load',
+          "My::Unloadable: Can't locate My/Unloadable.pm in \@INC "
+        ]) x 2,
+        1
+      ];
+  };
 
   # What loads an integration must be what it instruments: a module missing
   # would leave it unloaded

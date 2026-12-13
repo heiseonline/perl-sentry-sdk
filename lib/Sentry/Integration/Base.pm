@@ -2,6 +2,7 @@ package Sentry::Integration::Base;
 use Sentry::Internal::Base -base;
 
 use Carp                             qw(croak);
+use Scalar::Util                     qw(blessed);
 use Sentry::Instrumentation          ();
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::CallContext    ();
@@ -9,11 +10,24 @@ use Sentry::Internal::Logger         qw(logger);
 use Sentry::Internal::Phases         ();
 use Sentry::Internal::Process        ();
 use Sentry::Internal::SdkIo          qw(is_sdk_io);
+use Sentry::Result                   ();
 
 # Its wrappers sit between the application and the code it calls: carp,
 # croak and DBIx::Class report the application's frames, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 Sentry::Internal::Base::hide_from_dbix_class_carp(__PACKAGE__);
+
+# Why an integration cannot work: the reasons of failed compatibility
+# checks (see compatibility). The SDK disables an integration for others
+# as well, e.g. a setup that died (see Sentry::Internal::Integration).
+use constant {
+  INCOMPATIBLE        => 'incompatible',
+  MISSING_API         => 'missing methods',
+  UNSUPPORTED_VERSION => 'unsupported version',
+};
+
+# What a compatibility check that passes returns: one for all
+use constant COMPATIBLE => Sentry::Result->ok(!!1);
 
 has breadcrumbs => (default => !!1);
 has tracing     => (default => !!1);
@@ -91,8 +105,8 @@ sub instrumentation ($self, $context = Sentry::Internal::CallContext->current) {
   return $context->instrumentation($configured);
 }
 
-# Integrations whose preconditions failed, with the reason: their wrappers
-# call the original code only
+# Integrations whose preconditions failed, with why (see disable): their
+# wrappers call the original code only
 my %Disabled;
 
 # Integrations that instrumented something in this process, e.g. once the
@@ -136,11 +150,11 @@ sub patch ($self, $module, $package, $method, $phases, %options) {
 
   Sentry::Instrumentation::Patcher::when_loaded(
     $module => sub {
-      return if $Disabled{$class};
+      return if exists $Disabled{$class};
 
-      my $problem = $self->incompatibility($module)
-        // missing_api([$package, $method]);
-      return $self->disable($problem) if defined $problem;
+      my $check = $self->compatibility($module);
+      $check = requires_api([$package, $method]) if $check->is_ok;
+      return $self->disable($check) if !$check->is_ok;
 
       Sentry::Instrumentation::Patcher::around($package, $method, $wrapper,
         $class, %options);
@@ -154,7 +168,7 @@ sub patch ($self, $module, $package, $method, $phases, %options) {
 # The context of a call the integration $class records, if it does
 sub _recording ($class) {
   return
-       !$Disabled{$class}
+       !exists $Disabled{$class}
     && !is_sdk_io()
     && ${^GLOBAL_PHASE} ne 'DESTRUCT'
     && Sentry::Internal::CallContext->current;
@@ -167,7 +181,7 @@ sub _phased ($class, $phases) {
   return sub {
     my $orig = shift;
     my $context
-      = !$Disabled{$class}
+      = !exists $Disabled{$class}
       && !is_sdk_io()
       && ${^GLOBAL_PHASE} ne 'DESTRUCT'
       && Sentry::Internal::CallContext->current;
@@ -203,26 +217,50 @@ sub _around ($class, $name, $phases) {
   };
 }
 
-# Why the integration cannot work with the loaded $module, if it can't.
-# Integrations relying on more than the patched method (private methods,
-# internals of other classes) check it here.
-sub incompatibility ($self, $module) {
-  return undef;
+# Whether the integration can work with the loaded $module: COMPATIBLE,
+# or a failed Sentry::Result telling why not. Integrations relying on more
+# than the patched method (private methods, internals of other classes)
+# check it here. Asks incompatibility, which integrations written before
+# overrode.
+sub compatibility ($self, $module) {
+  my $problem = $self->incompatibility($module);
+  return
+    defined $problem
+    ? Sentry::Result->fail(INCOMPATIBLE, $problem)
+    : COMPATIBLE;
 }
 
-# Turns the integration off for the process, the application keeps running
-sub disable ($self, $reason) {
-  my $class = ref $self || $self;
-  return if $Disabled{$class};
+# Deprecated: override compatibility. Callers of the integrations that
+# overrode it before still get their answer.
+sub incompatibility ($self, $module) {
+  return undef if $self->can('compatibility') == \&compatibility;
+  my $check = $self->compatibility($module);
+  return $check->is_ok ? undef : $check->message;
+}
 
-  chomp $reason;
-  $Disabled{$class} = $reason;
-  logger->warn("$class disabled: $reason");
+# Turns the integration off for the process, the application keeps
+# running. $why: a failed Sentry::Result (e.g. of compatibility), or a
+# description.
+sub disable ($self, $why) {
+  my $class = ref $self || $self;
+  croak "$class->disable takes a failed Sentry::Result or a description"
+    if !defined $why
+    || (blessed $why && $why->isa('Sentry::Result') && $why->is_ok);
+  return if exists $Disabled{$class};
+
+  $Disabled{$class} = $why;
+  logger->warn(
+    "$class disabled: "
+      . (
+        blessed $why
+        && $why->isa('Sentry::Result') ? $why->message : $why =~ s/\n\z//r
+      )
+  );
   return;
 }
 
 sub is_disabled ($self) {
-  return !!$Disabled{ ref $self || $self };
+  return exists $Disabled{ ref $self || $self };
 }
 
 # For integrations instrumenting without `patch`: call it once they have
@@ -238,14 +276,21 @@ sub is_active ($self) {
   return !!$Active{ ref $self || $self } && !$self->is_disabled;
 }
 
-# A description of the methods missing of [$class, @methods], if any
-sub missing_api (@api) {
+# Whether the classes have the methods of [$class, @methods]: COMPATIBLE,
+# or the failure MISSING_API naming those missing
+sub requires_api (@api) {
   my @missing;
   for my $class_methods (@api) {
     my ($class, @methods) = $class_methods->@*;
     push @missing, map {"${class}::$_"} grep { !$class->can($_) } @methods;
   }
-  return @missing ? "missing @missing" : undef;
+  return @missing ? Sentry::Result->fail(MISSING_API, "@missing") : COMPATIBLE;
+}
+
+# Deprecated: a description of the methods missing, for incompatibility
+sub missing_api (@api) {
+  my $check = requires_api(@api);
+  return $check->is_ok ? undef : 'missing ' . $check->detail;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
@@ -502,7 +547,7 @@ The name of the integration, its class name.
 
 Wraps C<$package::$method> once C<$module> is loaded, whether that happens
 before or after C<init>. The module is never loaded by the SDK. If the
-method is missing or L</"incompatibility"> reports a problem, the
+method is missing or L</"compatibility"> reports a problem, the
 integration is disabled instead. C<$context> is what the call works with,
 resolved once when it starts: pass it to L</instrumentation>, whose
 L<Sentry::Instrumentation/"context"> tells its client and options.
@@ -592,23 +637,34 @@ C<relocate_messages =E<gt> 0>.
 For functions the module exports: copies packages imported before the
 wrapper was installed (e.g. before C<init>) are wrapped, too.
 
-=head2 incompatibility
+=head2 compatibility
 
-  sub incompatibility ($self, $module) {
-    return missing_api(['Foo::Internal', qw(_fetch)]);
+  sub compatibility ($self, $module) {
+    return Sentry::Integration::Base::requires_api(
+      ['Foo::Internal', qw(_fetch)]);
   }
 
 Override to check what the integration relies on when C<$module> has been
-loaded, beyond the patched method, which is always checked: return why it
-cannot work, or undef. If it cannot, the integration is disabled with one
-warning and the application runs as without it.
+loaded, beyond the patched method, which is always checked: return
+L</COMPATIBLE>, or a failed L<Sentry::Result> telling why it cannot work,
+e.g. C<< Sentry::Result->fail(Sentry::Integration::Base::UNSUPPORTED_VERSION,
+"Foo $Foo::VERSION") >>.
+If it cannot, the integration is disabled with one warning naming the
+reason and the application runs as without it.
+
+=head2 incompatibility
+
+Deprecated, override L</compatibility> instead. Returns why the
+integration cannot work, or undef; L</compatibility> fails with
+C<INCOMPATIBLE> and that as detail.
 
 =head2 disable
 
-  $integration->disable($reason);
+  $integration->disable($check);    # a failed Sentry::Result
+  $integration->disable($reason);   # a description
 
 Disables the integration for the process: its wrappers call the original
-code only. Warns once.
+code only. Warns once, with the reason and detail of a failed result.
 
 =head2 is_disabled
 
@@ -628,12 +684,30 @@ Whether the integration instruments something in the process and is not
 disabled. Only active integrations are listed in the C<sdk.integrations> of
 events.
 
-=head2 missing_api
+=head2 requires_api
 
-  my $problem = Sentry::Integration::Base::missing_api(
+  my $check = Sentry::Integration::Base::requires_api(
     ['Foo', qw(fetch store)], ['Foo::Item', qw(key)]);
 
-Describes the methods missing of the given classes, or returns undef.
+L</COMPATIBLE> if the given classes have the methods, else the failure
+C<MISSING_API> with the methods missing as detail.
+
+=head2 missing_api
+
+Deprecated, use L</requires_api>. Describes the methods missing of the
+given classes, or returns undef.
+
+=head1 CONSTANTS
+
+=head2 COMPATIBLE
+
+What a compatibility check that passes returns: C<< Sentry::Result->ok >>.
+
+=head2 INCOMPATIBLE, MISSING_API, UNSUPPORTED_VERSION
+
+Reasons of failed compatibility checks: told by L</incompatibility>,
+methods missing (see L</requires_api>), a version of the instrumented
+code the integration does not support.
 
 =head2 instrumentation
 

@@ -59,8 +59,8 @@ sub install ($self) {
   return;
 }
 
-sub incompatibility ($self, $module) {
-  return Sentry::Integration::Base::missing_api(
+sub compatibility ($self, $module) {
+  return Sentry::Integration::Base::requires_api(
     ['GraphQL::Client', qw(url unpack transport)]);
 }
 
@@ -535,8 +535,8 @@ Gives errors and messages the GraphQL request that failed as context
 C<graphql_request>. See
 L<Sentry::Integration::Base/"process_event">.
 
-=head2 incompatibility
+=head2 compatibility
 
-See L<Sentry::Integration::Base/"incompatibility">.
+See L<Sentry::Integration::Base/"compatibility">.
 
 =cut

@@ -264,8 +264,8 @@ sub _template_name ($name) {
 }
 
 # What the wrapper uses of templates and their exceptions
-sub incompatibility ($self, $module) {
-  return Sentry::Integration::Base::missing_api(
+sub compatibility ($self, $module) {
+  return Sentry::Integration::Base::requires_api(
     ['Mojo::Template',  qw(namespace name compiled render_file)],
     ['Mojo::Exception', qw(frames)],
   );
@@ -390,9 +390,9 @@ templates rendered (the namespace of their code => { name in their code
 
 See L<Sentry::Integration::Base/"install">.
 
-=head2 incompatibility
+=head2 compatibility
 
-See L<Sentry::Integration::Base/"incompatibility">.
+See L<Sentry::Integration::Base/"compatibility">.
 
 =head1 SPAN ORIGIN
 

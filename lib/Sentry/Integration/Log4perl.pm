@@ -51,8 +51,8 @@ sub setup_once ($self) {
     'Log::Log4perl::Logger' => sub {
       return if $self->is_disabled;
 
-      my $problem = $self->incompatibility('Log::Log4perl::Logger');
-      return $self->disable($problem) if defined $problem;
+      my $check = $self->compatibility('Log::Log4perl::Logger');
+      return $self->disable($check) if !$check->is_ok;
 
       # Also without a client: loggers configured before init get the
       # appender, which checks for one per message. Not by patch, which
@@ -89,8 +89,8 @@ sub setup_once ($self) {
 # Internals of Log4perl's logger, stable since its first releases. The
 # functions the tracing methods hand over to are not checked: without them,
 # their lines are recorded only when the call ends.
-sub incompatibility ($self, $module) {
-  return Sentry::Integration::Base::missing_api([
+sub compatibility ($self, $module) {
+  return Sentry::Integration::Base::requires_api([
     'Log::Log4perl::Logger',
     qw(generate_coderef reset_all_output_methods),
     keys _TRACING_CALLS->%*
@@ -278,9 +278,9 @@ The C<sentry.origin> of its Sentry logs, C<auto.log.log4perl>.
 
 See L<Sentry::Integration::Base/"setup_once">.
 
-=head2 incompatibility
+=head2 compatibility
 
-See L<Sentry::Integration::Base/"incompatibility">.
+See L<Sentry::Integration::Base/"compatibility">.
 
 =head2 process_event
 

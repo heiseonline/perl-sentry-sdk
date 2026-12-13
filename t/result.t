@@ -41,6 +41,15 @@ describe 'Sentry::Result' => sub {
       [!!0, 'no header', 'X-Trace', 'fallback', [['no header', 'X-Trace']]];
   };
 
+  it 'renders a failure for logs, an error without its newline' => sub {
+    is_deeply [
+      map { $_->message } Result->ok('x'),
+      Result->fail('no header'),
+      Result->fail('setup failed', "oops\n"),
+      ],
+      [undef, 'no header', 'setup failed: oops'];
+  };
+
   it 'dies with reason and detail when asked for the value of a failure' =>
     sub {
       is_deeply [

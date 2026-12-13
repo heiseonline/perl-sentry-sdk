@@ -82,7 +82,7 @@ sub instance ($self, $class) {
   my ($index)
     = grep { !ref $slots->[$_] && $slots->[$_] eq $class } 0 .. $slots->$#*;
   return $self->get($class) if !defined $index;
-  return undef              if !Sentry::Internal::Integration->load($class);
+  return undef if !Sentry::Internal::Integration->load($class)->is_ok;
 
   delete $self->{_overriding};
   return $self->{_by_class}{$class} = $slots->[$index] = $class->new;

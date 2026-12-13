@@ -80,9 +80,9 @@ sub install ($self) {
   Sentry::Instrumentation::Patcher::when_loaded(
     'MongoDB::MongoClient' => sub {
       return if $self->is_disabled;
-      my $problem = Sentry::Integration::Base::missing_api(
+      my $check = Sentry::Integration::Base::requires_api(
         ['MongoDB::MongoClient', qw(BUILD monitoring_callback)]);
-      return $self->disable($problem) if defined $problem;
+      return $self->disable($check) if !$check->is_ok;
 
       my $phases = Sentry::Internal::Phases->new(
         $class,

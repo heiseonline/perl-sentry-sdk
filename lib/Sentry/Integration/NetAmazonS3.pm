@@ -113,8 +113,8 @@ sub _with_recorder ($integration, $context, $state, $s3, $operation, %params) {
   return ($s3, $operation, %params);
 }
 
-sub incompatibility ($self, $module) {
-  return Sentry::Integration::Base::missing_api(
+sub compatibility ($self, $module) {
+  return Sentry::Integration::Base::requires_api(
     ['Net::Amazon::S3', qw(error_handler)]);
 }
 
@@ -227,9 +227,9 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 
 See L<Sentry::Integration::Base/"install">.
 
-=head2 incompatibility
+=head2 compatibility
 
-See L<Sentry::Integration::Base/"incompatibility">.
+See L<Sentry::Integration::Base/"compatibility">.
 
 =head1 SPAN ORIGIN
 

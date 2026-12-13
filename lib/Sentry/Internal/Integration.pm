@@ -10,6 +10,7 @@ use Sentry::Internal::Logger         qw(logger);
 use Sentry::Internal::Process        ();
 use Sentry::Internal::Runtime        ();
 use Sentry::Internal::Try            qw(try_catch);
+use Sentry::Result                   ();
 
 # The default integrations, each with what it instruments: the modules
 # whose loading loads it, or a condition of the process. The code of the
@@ -89,7 +90,15 @@ my %Installed;
 # field hash: an entry goes with its client
 my %Waiting;
 
-# Integrations that failed to compile, logged once
+# Why an integration is turned off by the SDK: it cannot be compiled (e.g.
+# a module it needs is not installed), or its setup died
+use constant {
+  UNLOADABLE        => 'cannot load',
+  SETUP_ONCE_FAILED => 'setup_once failed',
+  SETUP_FAILED      => 'setup failed',
+};
+
+# Integrations that failed to compile, logged once: class => failure
 my %Unloadable;
 
 # Integrations whose setup died, turned off
@@ -125,7 +134,7 @@ sub modules ($package, $class) {
 # this process now
 sub is_due ($package, $class) {
   my $instruments = $Instruments{$class} // return !!0;
-  return !!0 if $Unloadable{$class};
+  return !!0 if exists $Unloadable{$class};
   return
     ref $instruments eq 'CODE'
     ? $instruments->()
@@ -133,15 +142,18 @@ sub is_due ($package, $class) {
 }
 
 # Compiles the integration $class, whose failure must not take the
-# application down: false then
+# application down: a Sentry::Result of the class, or the failure
+# UNLOADABLE
 sub load ($package, $class) {
-  return !!0 if $Unloadable{$class};
-  return try_catch(
-    sub { require(_module_file($class)); !!1 },
+  return $Unloadable{$class} // try_catch(
+    sub {
+      require(_module_file($class));
+      Sentry::Result->ok($class);
+    },
     sub ($error) {
       logger->error("Cannot load $class: $error");
-      $Unloadable{$class} = 1;
-      !!0;
+      return $Unloadable{$class}
+        = Sentry::Result->fail(UNLOADABLE, "$class: $error");
     }
   );
 }
@@ -168,7 +180,7 @@ sub defer ($package, $class, $client) {
 sub _loaded ($package, $class) {
   my $waiting = delete $Waiting{$class} or return;
   my @clients = grep {defined} values $waiting->%*;
-  return if !@clients || !$package->load($class);
+  return if !@clients || !$package->load($class)->is_ok;
 
   for my $client (@clients) {
     my $integration
@@ -193,18 +205,24 @@ sub setup ($package, $integrations, $client = undef) {
   return;
 }
 
+use constant _STEP_FAILED =>
+  { setup_once => SETUP_ONCE_FAILED, setup => SETUP_FAILED };
+
 # An integration failing to set up must not take init and the other
-# integrations down: it is turned off for the process, and says so once
+# integrations down: it is turned off for the process, and says so once.
+# Those of the option integrations need not be Sentry::Integration::Base.
 sub _run_step ($integration, $step, @arguments) {
   try_catch(
     sub { $integration->$step(@arguments) },
     sub ($error) {
       my $class = ref $integration;
       return if $Failed{$class}++;
-      my $reason = "its $step failed: $error";
-      return $integration->disable($reason) if $integration->can('disable');
-      chomp $reason;
-      logger->error("$class $reason");
+      my $failure = Sentry::Result->fail(_STEP_FAILED->{$step}, $error);
+      return $integration->disable($failure)
+        if $integration->isa('Sentry::Integration::Base');
+      return $integration->disable($failure->message)
+        if $integration->can('disable');
+      logger->error("$class disabled: " . $failure->message);
     }
   );
   return;

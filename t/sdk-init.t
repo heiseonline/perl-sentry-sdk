@@ -101,8 +101,8 @@ describe 'Sentry::SDK->init' => sub {
         2,
         ['sent'],
         [
-          'My::FailingInstall disabled: its setup_once failed: cannot patch',
-          'My::FailingSetup disabled: its setup failed: cannot set up'
+          'My::FailingInstall disabled: setup_once failed: cannot patch',
+          'My::FailingSetup disabled: setup failed: cannot set up'
         ]
       ];
   };
