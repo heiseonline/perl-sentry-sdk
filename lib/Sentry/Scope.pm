@@ -550,7 +550,9 @@ sub _span_scope ($self, $client) {
 # The name of the session cookie of the request being served, if its
 # framework tells it; none otherwise
 sub session_cookie ($self) {
-  my $data = $self->request && $self->request->data;
+  my $unit    = $self->{unit_of_work};
+  my $request = $unit    && $unit->request;
+  my $data    = $request && $request->data;
   return $data ? grep {defined} $data->session_cookie : ();
 }
 
