@@ -109,7 +109,8 @@ my %FIELDS = (
   unit_of_work => {
     clone => 'share',
     merge => sub ($, $context) {
-      Sentry::Internal::Scope::UnitOfWork->merged($context->{scopes}->@*);
+      Sentry::Internal::Scope::UnitOfWork->merged(
+        map { $_->{unit_of_work} // () } $context->{scopes}->@*);
     },
     clear => 0,
   },

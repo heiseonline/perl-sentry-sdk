@@ -202,7 +202,6 @@ my %API = (
         [set_client           => undef],
         [set_transaction_name => 'work'],
         [add_breadcrumb       => { message => 'm' }],
-        [add_breadcrumb_by    => Sentry::Client::NoOp->new, { message => 'm' }],
         [
           adopt_transaction_name => work =>
             Sentry::Internal::TransactionSource::TASK

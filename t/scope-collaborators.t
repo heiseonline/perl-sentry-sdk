@@ -186,19 +186,30 @@ describe 'Sentry::Internal::Scope::UnitOfWork' => sub {
       ];
   };
 
-  it 'merges the request and session of the last scope that has one' => sub {
-    my $other = bless {}, 'My::Request';
-    my @scopes
-      = map { Sentry::Scope->new(unit_of_work => $_) }
+  it 'merges the request and session of the last unit that has one' => sub {
+    my $other  = bless {}, 'My::Request';
+    my $merged = Sentry::Internal::Scope::UnitOfWork->merged(
       Sentry::Internal::Scope::UnitOfWork->new(request => $other),
       Sentry::Internal::Scope::UnitOfWork->new(
         request => $request,
         session => $session
       ),
-      Sentry::Internal::Scope::UnitOfWork->new;
-    my $merged = Sentry::Internal::Scope::UnitOfWork->merged(@scopes);
+      Sentry::Internal::Scope::UnitOfWork->new,
+    );
 
-    is_deeply [$merged->request, $merged->session], [$request, $session];
+    is_deeply $merged,
+      bless({ is_started => !!0, request => $request, session => $session },
+        'Sentry::Internal::Scope::UnitOfWork');
+  };
+
+  it 'merges to none if no unit has a request or session' => sub {
+    is_deeply [
+      Sentry::Internal::Scope::UnitOfWork->merged(
+        Sentry::Internal::Scope::UnitOfWork->new
+      ),
+      Sentry::Internal::Scope::UnitOfWork->merged,
+      ],
+      [undef, undef];
   };
 };
 

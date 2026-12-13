@@ -46,17 +46,19 @@ sub begun ($self, %data) {
 }
 
 # Of the scope events are captured with: the request and session of the
-# last of the scopes in effect that has one
-sub merged ($class, @scopes) {
-  my %data;
-  for my $scope (reverse @scopes) {
-    $data{$_} //= $scope->$_ for qw(request session);
+# last of the units of work (of the scopes in effect) that has one
+sub merged ($class, @units) {
+  my ($request, $session);
+  for my $unit (reverse @units) {
+    $request //= $unit->{request};
+    $session //= $unit->{session};
   }
 
   # Logs take it by the thousand: none if there is nothing. Blessed, not
   # checked by new: every event of a request merges one.
-  return undef if !defined $data{request} && !defined $data{session};
-  return bless { is_started => !!0, %data }, $class;
+  return undef if !defined $request && !defined $session;
+  return bless { is_started => !!0, request => $request, session => $session },
+    $class;
 }
 
 1;
@@ -96,8 +98,9 @@ the integration data of this one, but for those given.
 
 =head2 merged
 
-  my $unit = Sentry::Internal::Scope::UnitOfWork->merged(@scopes);
+  my $unit = Sentry::Internal::Scope::UnitOfWork->merged(@units);
 
-The request and session of the last of the scopes that has one.
+The request and session of the last of the units that has one, C<undef>
+if none has either.
 
 =cut

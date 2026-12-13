@@ -309,14 +309,6 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   return $self;
 }
 
-# By the options of the client given, e.g. that of the call an integration
-# records the breadcrumb of. None while it is not active, as the spec says.
-sub add_breadcrumb_by ($self, $client, $breadcrumb, $hint = undef) {
-  $self->breadcrumb_buffer->add($breadcrumb, $hint, $client->get_options)
-    if $client->is_active;
-  return $self;
-}
-
 # A copy of the breadcrumbs of this scope, oldest first
 sub breadcrumbs ($self) {
   my $buffer = $self->{breadcrumb_buffer} or return [];
@@ -550,7 +542,9 @@ sub _span_scope ($self, $client) {
 # The name of the session cookie of the request being served, if its
 # framework tells it; none otherwise
 sub session_cookie ($self) {
-  my $data = $self->request && $self->request->data;
+  my $unit    = $self->{unit_of_work};
+  my $request = $unit    && $unit->request;
+  my $data    = $request && $request->data;
   return $data ? grep {defined} $data->session_cookie : ();
 }
 
@@ -819,14 +813,6 @@ The span of this scope.
   $scope->add_breadcrumb(\%breadcrumb, \%hint);
 
 Like L<Sentry::SDK/"add_breadcrumb">, but adds to this scope.
-
-=head2 add_breadcrumb_by
-
-  $scope->add_breadcrumb_by($client, \%breadcrumb, \%hint);
-
-Internal: like C<add_breadcrumb>, by the options of the client given
-(C<before_breadcrumb>, C<max_breadcrumbs>), e.g. that of the call an
-integration records.
 
 =head2 add_feature_flag
 

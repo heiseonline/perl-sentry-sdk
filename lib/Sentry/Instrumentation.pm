@@ -302,6 +302,11 @@ sub scrubbed_attributes ($self, $attributes) {
 # Does nothing if the integration records no breadcrumbs.
 sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   return if !$self->breadcrumbs;
+
+  # None while the call's client is not active, as the spec says
+  my $context = $self->context;
+  return if !$context->client->is_active;
+
   my %breadcrumb    = $breadcrumb->%*;
   my $parameterized = delete $breadcrumb{parameterized} // {};
   my $scrubbed      = $self->scrubber->breadcrumb(\%breadcrumb);
@@ -315,8 +320,8 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   }
   # By the options of the call's client (before_breadcrumb,
   # max_breadcrumbs), even if a later part of it runs under another
-  Sentry::Scope->get_isolation_scope->add_breadcrumb_by($self->context->client,
-    $scrubbed, $hint);
+  Sentry::Scope->get_isolation_scope->breadcrumb_buffer->add($scrubbed, $hint,
+    $context->options);
   return;
 }
 
