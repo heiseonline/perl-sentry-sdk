@@ -27,14 +27,24 @@ my $Missing = eval {
   1;
 } ? undef : 'DBD::SQLite not installed';
 
+# The servers and frameworks of scenarios, by the scenario's prefix
+my %Needs = (
+  plack  => 'Plack::Util',
+  cgiapp => 'CGI::Application',
+  fcgi   => 'FCGI',
+  mojo   => 'Mojolicious',
+);
+
 describe 'The application observes itself as without the SDK' =>
   { skip => $Missing } => sub {
     # What it logs about failing to send is the SDK's
     it_each '%s, sending' =>
     [qw(end-sees monitor span-block monitor-fails span-block-fails sender
-      callback-release plack-close plack-cleanup)] => sub ($scenario) {
-      return pass 'needs Plack'
-      if $scenario =~ /\Aplack-/ && !eval { require Plack::Util; 1 };
+      callback-release plack-close plack-cleanup mojo-psgi-close cgiapp-run
+      fcgi-accept)] => sub ($scenario) {
+      my ($prefix) = $scenario =~ /\A([a-z]+)/;
+      my $needs = $Needs{$prefix};
+      return pass "needs $needs" if $needs && !eval "require $needs; 1";
       my ($with, $without) = map { host($_, $scenario) } 1, 0;
       delete $_->{stderr} for $with, $without;
       is_deeply [$with, ref $with->{stdout}], [$without, 'HASH'];

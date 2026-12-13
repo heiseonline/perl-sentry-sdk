@@ -99,6 +99,11 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - The caller of CGI::Application's run and of FCGI's Accept, and a
+      PSGI server closing the body of a Mojolicious response, saw $! and
+      $? changed by the SDK (e.g. EAGAIN of the sender process's socket)
+      instead of what the application, Accept or the server left.
+
     - flush during a request held back what the sender process left to
       the worker (e.g. after it was stopped) and still returned true; it
       now sends it, and returns false if it cannot.

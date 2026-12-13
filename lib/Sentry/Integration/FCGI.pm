@@ -11,7 +11,7 @@ use Sentry::Scope                                  ();
 use Sentry::Scope::Context                         ();
 use Sentry::Internal::Try                          qw(try_catch);
 use Sentry::Instrumentation::Web::CGIHeader        ();
-use Sentry::Instrumentation                        qw(guarded);
+use Sentry::Instrumentation                        qw(guarded guarded_callback);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
 use Sentry::Internal::TransactionSource            ();
@@ -101,8 +101,9 @@ sub _accept ($orig, $fcgi, @args) {
   # before the events are sent
   $fcgi->Finish if _serving($fcgi) || _adopted();
 
+  # The caller of Accept sees $! and $? as Accept left them
   my $status = $orig->($fcgi, @args);
-  guarded(sub { _start($fcgi) })
+  guarded_callback(sub { _start($fcgi) })
     if $status >= 0
     && !__PACKAGE__->is_disabled
     && Sentry::Scope->get_client->get_integration(__PACKAGE__);

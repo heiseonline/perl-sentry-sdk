@@ -18,7 +18,7 @@ use Sentry::Internal::Unhandled                    ();
 use Sentry::Internal::Stacktrace::Registry         ();
 use Sentry::Internal::TransactionSource            ();
 use Sentry::Internal::Try                          qw(try_catch);
-use Sentry::Instrumentation                        qw(guarded);
+use Sentry::Instrumentation                        qw(guarded guarded_callback);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::CGI ();
 
@@ -245,21 +245,23 @@ sub _end_request ($state) {
   return;
 }
 
-sub _release_request ($state) {
-  return if !$state->{request};
-  _flush_response();
-  _release($state);
-  return;
-}
-
 # A PSGI server writes the response after run returned: with a cleanup
-# phase, the events are sent then
-sub _release ($state) {
-  my $request = $state->{request};
-  my $cleanup = $state->{cleanup} or return $request->release;
-  push $cleanup->@*, sub (@) {
-    guarded(sub { $request->release });
-  };
+# phase, the events are sent then. The caller of run, or the server
+# calling the cleanup, sees $! and $? as without the SDK, not as sending
+# leaves them.
+sub _release_request ($state) {
+  my $request = $state->{request} or return;
+  if (my $cleanup = $state->{cleanup}) {
+    _flush_response();
+    push $cleanup->@*, sub (@) {
+      guarded_callback(sub { $request->release });
+    };
+    return;
+  }
+  guarded_callback(sub {
+    _flush_response();
+    $request->release;
+  });
   return;
 }
 

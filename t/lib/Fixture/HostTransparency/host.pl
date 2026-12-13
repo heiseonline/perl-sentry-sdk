@@ -26,6 +26,12 @@
 #   plack-close, plack-cleanup  $! and $? of a PSGI server after it closed
 #                the body, or ran the cleanup handlers, of a request the
 #                middleware sends the events of then
+#   mojo-psgi-close  the same for Mojolicious under a PSGI server, whose
+#                closing of the body ends the request
+#   cgiapp-run   $! and $? a run mode of CGI::Application left, after run
+#                returned in a FastCGI worker, whose events go to its
+#                sender process then
+#   fcgi-accept  $! and $? after FCGI's Accept, which begins a request
 #   callback-release  the same after guarded_callback releases a request,
 #                as integrations do in a cleanup of the server (mod_perl's
 #                in t/integration-mod-perl.t)
@@ -62,7 +68,7 @@ if ($with_sdk) {
   ($!, $@) = (2, "earlier\n");    # e.g. a failed open, before init
   %options = (
     release => 'my-app@1',
-    $scenario =~ /\A(?:end-sees|monitor|span-block|sender|plack|callback)/
+    $scenario =~ /\A(?:end-sees|monitor|span-block|sender|plack|callback|cgiapp|fcgi|mojo)/
     ? (
       dsn                => "http://key\@127.0.0.1:$port/1",
       shutdown_timeout   => 1,
@@ -154,6 +160,71 @@ if (my ($step) = $scenario =~ /\Aplack-(close|cleanup)\z/) {
     $_->($env) for $env->{'psgix.cleanup.handlers'}->@*;
   }
   print $json->encode({ seen => [0+ $!, $?] });
+  exit;
+}
+
+if ($scenario eq 'mojo-psgi-close') {
+  require Mojolicious;
+  require Mojo::Server::PSGI;
+  if ($with_sdk) {
+    require Sentry::Internal::Runtime;
+    Sentry::Internal::Runtime->serves_requests('psgi');
+  }
+  my $app = Mojolicious->new;
+  $app->log->level('fatal');
+  $app->plugin('SentrySDK') if $with_sdk;
+  $app->routes->get(
+    '/' => sub {
+      Sentry::SDK->capture_message('in the request') if $with_sdk;
+      shift->render(text => 'ok');
+    }
+  );
+  my $psgi = Mojo::Server::PSGI->new(app => $app)->to_psgi_app;
+  my $body = $psgi->({
+    REQUEST_METHOD    => 'GET',
+    PATH_INFO         => '/',
+    SERVER_NAME       => 'localhost',
+    SERVER_PORT       => 80,
+    SERVER_PROTOCOL   => 'HTTP/1.1',
+    'psgi.url_scheme' => 'http',
+    'psgi.input'      => do { open my $in, '<', \''; $in },
+  })->[2];
+  1 while defined $body->getline;
+  ($!, $?) = (5, 256);
+  $body->close;
+  print $json->encode({ seen => [0+ $!, $?] });
+  exit;
+}
+
+if ($scenario eq 'cgiapp-run') {
+  require Sentry::Internal::Runtime if $with_sdk;
+  Sentry::Internal::Runtime->serves_requests('fastcgi') if $with_sdk;
+  require CGI::Application;
+  {
+    package My::HostApp;
+    our @ISA = ('CGI::Application');
+    sub setup { shift->run_modes(start => 'start') }
+    sub start {
+      Sentry::SDK->capture_message('in the run mode') if $with_sdk;
+      ($!, $?) = (5, 256);
+      return 'ok';
+    }
+  }
+  local $ENV{CGI_APP_RETURN_ONLY} = 1;
+  local $ENV{REQUEST_METHOD}      = 'GET';
+  My::HostApp->new->run;
+  print $json->encode({ seen => [0+ $!, $?] });
+  exit;
+}
+
+if ($scenario eq 'fcgi-accept') {
+  require FCGI;
+  open STDIN, '<', '/dev/null' or die "STDIN: $!";
+  local $ENV{REQUEST_METHOD} = 'GET';
+  my $request = FCGI::Request();
+  ($!, $?) = (5, 256);
+  my $status = $request->Accept;
+  print $json->encode({ seen => [0+ $!, $?, $status] });
   exit;
 }
 
