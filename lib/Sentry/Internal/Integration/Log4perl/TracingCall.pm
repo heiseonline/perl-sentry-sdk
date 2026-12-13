@@ -41,7 +41,7 @@ sub close ($self) {
   my @stack = map {s/\A\t//r} $lines->@*;
   return if !@message && !@stack;
 
-  local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
+  # Sentry::Integration::Logging's record keeps $! and $?
   guarded(sub {
     $self->{on_message}->(
       $self->@{qw(category level)},
