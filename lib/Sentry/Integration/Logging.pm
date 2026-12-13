@@ -116,6 +116,7 @@ sub record($self, $logger, $severity, $parts, $separator, %options) {
   # Capturing must not change what the application checks after logging,
   # e.g. `open ... or do { $log->error(...); die "...: $!" }`
   local ($!, $?); ## no critic (Variables::RequireInitializationForLocalVars)
+  # local, not a guard of Sentry::Internal::Reentrancy: once per message
   local $Recording = true; ## no critic (Variables::ProhibitLocalVars)
   guarded(sub {
     my $instrumentation = $self->instrumentation(

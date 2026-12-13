@@ -8,6 +8,7 @@ use List::Util qw(any);
 use mro ();
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Process ();
+use Sentry::Internal::Reentrancy qw(enter);
 use Scalar::Util qw(set_prototype);
 use Sub::Util qw(set_subname);
 use Sentry::Internal::Try qw(try_catch);
@@ -335,12 +336,12 @@ sub _install_hook() {
 }
 
 sub _inc_hook($hook, $file) {
-  return if !$Pending{$file} || $Loading{$file};
+  return if !$Pending{$file};
 
   # Load the module through the rest of @INC, then patch it. Errors of the
   # module itself propagate to the application's require.
   {
-    local $Loading{$file} = true; ## no critic (Variables::ProhibitLocalVars)
+    my $loading = enter(\$Loading{$file}) // return;
     require $file;
   }
   _run_callbacks($file);

@@ -9,6 +9,7 @@ use Sentry::Internal::Hook qw(call_hook);
 use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Normalizer ();
+use Sentry::Internal::Reentrancy qw(enter);
 use Sentry::Scope ();
 use Sentry::Internal::Scope::Attributes ();
 use Sentry::Internal::Transport::ClientReports qw(
@@ -174,14 +175,14 @@ sub _normalized($options, $attributes) {
 # is dropped. A metric recorded in before_send_log is
 # no recursion and is sent.
 sub _buffer($self, $type, $telemetry) {
-  my $in_hook = $self->_in_hook;
   my $hook_name = _HOOK->{$type};
-  if ($in_hook->{$type}) {
-    logger->log("Dropping a $type captured in $hook_name");
-    return $self->_record_lost(IGNORED, $type, $telemetry);
-  }
   if (my $hook = $self->options->$hook_name) {
-    local $in_hook->{$type} = true; ## no critic (Variables::ProhibitLocalVars)
+    my $in_hook =
+      enter(\$self->_in_hook->{$type}) //
+      do {
+        logger->log("Dropping a $type captured in $hook_name");
+        return $self->_record_lost(IGNORED, $type, $telemetry);
+      };
     my $returned = call_hook($hook_name, $hook, $telemetry, {}, 'it');
     return $self->_discard($returned->reason, $type, $telemetry)
       if !$returned->is_ok;

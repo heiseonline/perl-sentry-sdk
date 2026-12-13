@@ -4,7 +4,7 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation::Cache qw(
   byte_size cache_outcome cache_span_context host_and_port network_peer ttl
 );
-use Sentry::Instrumentation::Local qw(local_value);
+use Sentry::Internal::Reentrancy qw(enter);
 use Sentry::Internal::Try qw(try_catch);
 use Storable ();
 
@@ -33,7 +33,7 @@ my %EXPIRES = map { $_ => true } qw(set add replace);
 use constant _MAX_RELATIVE_EXPIRY => 30 * 24 * 60 * 60;
 
 # Set while an operation is recorded: get calls get_multi
-our $In_operation; ## no critic (Variables::ProhibitPackageVars)
+our $In_operation = false; ## no critic (Variables::ProhibitPackageVars)
 
 sub origin($self) {
   'auto.cache.memcached';
@@ -43,8 +43,9 @@ sub install($self) {
   for my $method (sort keys %OP) {
     $self->patch('Cache::Memcached', 'Cache::Memcached', $method, {
       before => sub ($integration, $context, $memd, @args) {
-        return if $In_operation;
+        my $nested = enter(\$In_operation) // return;
         return $integration->_start(
+          $nested,
           $integration->instrumentation($context),
           $method,
           $memd,
@@ -64,8 +65,7 @@ sub install($self) {
   return;
 }
 
-sub _start($self, $instrumentation, $method, $memd, $args) {
-  my $nested = local_value(\$In_operation, true);
+sub _start($self, $nested, $instrumentation, $method, $memd, $args) {
   my $span_context = _span_context(
     $instrumentation->scrubber,
     $method,

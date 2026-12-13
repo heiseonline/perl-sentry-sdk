@@ -1,7 +1,7 @@
 package Sentry::Integration::ArchiveZip;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Instrumentation::Local qw(local_value);
+use Sentry::Internal::Reentrancy qw(enter);
 use Sentry::Internal::SpanStatus ();
 
 sub origin($self) {
@@ -65,8 +65,7 @@ sub install($self) {
 sub _phases($operation) {
   return {
     before => sub ($integration, $context, @args) {
-      return if $In_operation;
-      my $nested = local_value(\$In_operation, true);
+      my $nested = enter(\$In_operation) // return;
       my $instrumentation = $integration->instrumentation($context);
       my ($op, $file) = $operation->(@args);
       my $name = $instrumentation->scrubber->file_name($file);

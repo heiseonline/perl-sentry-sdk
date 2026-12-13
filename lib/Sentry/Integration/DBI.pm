@@ -6,6 +6,7 @@ use Sentry::Internal::SpanStatus ();
 
 use List::Util qw(sum0);
 use Sentry::Internal::Exception ();
+use Sentry::Internal::Reentrancy qw(enter);
 use Sentry::Instrumentation::Db ();
 use Sentry::Instrumentation::Local qw(local_value);
 use Sentry::Instrumentation::Db::Sql qw(parameterize_sql sql_operation);
@@ -92,7 +93,7 @@ my %SELECTED_ROWS = (
 # Set while a statement is recorded, so that e.g. selectall_arrayref
 # calling execute internally results in one span. Dynamically scoped, so that
 # it is reset however the statement ends.
-our $In_statement; ## no critic (Variables::ProhibitPackageVars)
+our $In_statement = false; ## no critic (Variables::ProhibitPackageVars)
 
 # Set by integrations of modules that run statements through DBI (e.g.
 # DBIx::Class) while one of theirs runs, see local_statement_context
@@ -131,9 +132,10 @@ sub _patch_database_method($self, $method) {
     # The arguments go to the driver as given: an attribute left out is
     # not the same as one passed as undef to every driver
     before => sub ($integration, $context, $dbh, @args) {
-      return if $In_statement;
+      my $nested = enter(\$In_statement) // return;
       my $statement = $args[0];
       return $integration->_start_statement(
+        $nested,
         $integration->instrumentation($context),
         $dbh,
         ref $statement ? $statement->{Statement} : $statement,
@@ -150,8 +152,10 @@ sub _patch_database_method($self, $method) {
 sub _patch_execute($self) {
   $self->patch('DBI', 'DBI::st', 'execute', {
     before => sub ($integration, $context, $sth, @bind) {
-      return if $In_statement;
+      # What the SDK reads of the handles is no statement either
+      my $nested = enter(\$In_statement) // return;
       return $integration->_start_statement(
+        $nested,
         $integration->instrumentation($context),
         $sth->{Database},
         $sth->{Statement},
@@ -302,10 +306,8 @@ sub _rows_of_hash($hash, $key_fields) {
 # The state of a statement being recorded: its span and what its
 # breadcrumb tells. $rows: { of => counting the rows of the result,
 # arguments }.
-sub _start_statement($self, $db, $dbh, $sql, $bind, $rows = undef) {
-  # What the SDK reads of the handles below is no statement either
-  my $nested = local_value(\$In_statement, true);
-
+# $nested: the guard of $In_statement, held until the statement ends.
+sub _start_statement($self, $nested, $db, $dbh, $sql, $bind, $rows = undef) {
   # Bind values may be credentials or personal data and, unlike request
   # parameters, have no names a scrubber could judge them by
   my %params = $db->context->options->record_sql_params
@@ -382,8 +384,7 @@ sub _statement_done($self, $context, $state, $outcome) {
 # the state of the operation, or nothing inside a statement; the phases
 # after and finally of the operation are operation_done and end_operation.
 sub start_operation($self, $context, $dbh, $operation, $description = undef) {
-  return if $In_statement;
-  my $nested = local_value(\$In_statement, true);
+  my $nested = enter(\$In_statement) // return;
 
   $description //= $operation;
   my $db = $self->instrumentation($context);

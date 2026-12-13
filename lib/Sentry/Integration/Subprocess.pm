@@ -5,7 +5,8 @@ use Sentry::Instrumentation qw(guarded);
 use Sentry::Internal::SpanStatus ();
 
 use Exporter qw(import);
-use Sentry::Instrumentation::Local qw(local_elements local_value);
+use Sentry::Instrumentation::Local qw(local_elements);
+use Sentry::Internal::Reentrancy qw(enter);
 use Sentry::Internal::CallContext ();
 use Sentry::Internal::Phases ();
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
@@ -67,7 +68,7 @@ sub origins($self) {
 
 # Set while a command runs that is recorded as a whole (IPC::Cmd): the
 # process it starts through IPC::Open3 gets no second span
-our $In_command; ## no critic (Variables::ProhibitPackageVars)
+our $In_command = false; ## no critic (Variables::ProhibitPackageVars)
 
 # An override of readpipe that was there before this one, which this one
 # calls instead of perl's
@@ -152,9 +153,10 @@ sub _status(@) {
 sub _phases($command) {
   return {
     before => sub ($integration, $context, @args) {
-      return if $In_command;
+      my $nested = enter(\$In_command) // return;
       my ($origin, $words, $outcome) = $command->(@args) or return;
       return $integration->_start(
+        $nested,
         $integration->instrumentation($context),
         $origin,
         $words,
@@ -238,8 +240,7 @@ sub _current() {
 # The span of a command: the process it starts continues its trace (see
 # _trace_env), and gets no second span (IPC::Cmd starting it through
 # IPC::Open3)
-sub _start($self, $instrumentation, $origin, $command, $outcome) {
-  my $nested = local_value(\$In_command, true);
+sub _start($self, $nested, $instrumentation, $origin, $command, $outcome) {
   my $description = command_description($instrumentation->scrubber, $command);
   my $span = $instrumentation->start_span({
     op => _OP,
