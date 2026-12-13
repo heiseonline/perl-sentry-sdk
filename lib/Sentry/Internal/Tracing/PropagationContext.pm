@@ -1,15 +1,17 @@
 package Sentry::Internal::Tracing::PropagationContext;
 use Sentry::Internal::Base -base;
 
-use Exporter                                  qw(import);
-use Sentry::Internal::Id::Span                ();
-use Sentry::Internal::Id::Trace               ();
-use Sentry::Internal::Random                  qw(random);
-use Sentry::Internal::Text                    qw(truncate);
-use Sentry::Result                            ();
-use Sentry::Internal::Tracing::Baggage        qw(sentry_entries);
-use Sentry::Internal::Tracing::SamplingMethod ();
-use Sentry::Internal::Value                   qw(is_fraction);
+use Exporter                                    qw(import);
+use Sentry::Internal::Id::Span                  ();
+use Sentry::Internal::Id::Trace                 ();
+use Sentry::Internal::Random                    qw(random);
+use Sentry::Internal::Text                      qw(truncate);
+use Sentry::Result                              ();
+use Sentry::Internal::Tracing::Baggage          qw(sentry_entries);
+use Sentry::Internal::Tracing::SamplingCause    ();
+use Sentry::Internal::Tracing::SamplingDecision ();
+use Sentry::Internal::Tracing::SamplingMethod   ();
+use Sentry::Internal::Value                     qw(is_fraction);
 
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
 
@@ -259,12 +261,12 @@ sub dynamic_sampling_context ($self, $core) {
 
   # Its own decision goes into a context frozen before (e.g. an incoming
   # one without decision), as a root span's would
-  $self->adopt_sampling_decision({
-    sample_rate     => 0,
-    sampled         => $sampled,
-    sampling_method => Sentry::Internal::Tracing::SamplingMethod->Rate,
-  })
-    if !defined $self->parent_sampled;
+  $self->adopt_sampling_decision(
+    Sentry::Internal::Tracing::SamplingDecision->of(
+      $sampled, Sentry::Internal::Tracing::SamplingCause::TRACES_SAMPLE_RATE,
+      0,        Sentry::Internal::Tracing::SamplingMethod->Rate,
+    )
+  ) if !defined $self->parent_sampled;
   my ($rate, $decision) = $sampled ? (1, 'true') : (0, 'false');
   return $self->freeze_dynamic_sampling_context(
     $core,
@@ -281,12 +283,13 @@ sub dynamic_sampling_context ($self, $core) {
 # sample_rand < sample_rate must tell sampled.
 sub adopt_sampling_decision ($self, $decision) {
   my $frozen = $self->_dynamic_sampling_context or return;
+  my $rate   = $decision->sample_rate;
   return
-    if !defined $decision->{sample_rate}
-    || $decision->{sampling_method} eq
+    if !defined $rate
+    || $decision->sampling_method eq
     Sentry::Internal::Tracing::SamplingMethod->Inheritance;
-  $frozen->{sample_rate} = "$decision->{sample_rate}";
-  $frozen->{sampled}     = $decision->{sampled} ? 'true' : 'false';
+  $frozen->{sample_rate} = "$rate";
+  $frozen->{sampled}     = $decision->sampled ? 'true' : 'false';
   return;
 }
 
@@ -424,9 +427,10 @@ never arrive. The frozen context itself is left as it is.
 
 =head2 adopt_sampling_decision
 
-  $propagation->adopt_sampling_decision(\%decision);
+  $propagation->adopt_sampling_decision($decision);
 
-Takes the decision of a root span (see L<Sentry::Internal::Tracing::Sampling>) into
+Takes the decision of a root span (a
+L<Sentry::Internal::Tracing::SamplingDecision>) into
 a frozen dynamic sampling context, e.g. the incoming one: its sample rate
 and whether it is sampled, so that C<sample_rand> and rate still tell the
 decision (see

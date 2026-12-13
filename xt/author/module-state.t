@@ -76,7 +76,8 @@ my %EXEMPT = (
     '@Values' => REGISTRY,
     '$Dying'  => 'the process dies: nothing comes after',
   },
-  'lib/Sentry/Internal/Random.pm' =>
+  'lib/Sentry/Internal/Tracing/SamplingDecision.pm' => { '%Shared' => CACHE },
+  'lib/Sentry/Internal/Random.pm'                   =>
     { '$urandom' => CACHE, '$device' => CACHE, '$path' => TRANSIENT },
   'lib/Sentry/Internal/Release.pm'           => { '%Of_root' => CACHE },
   'lib/Sentry/Internal/Scope/Breadcrumbs.pm' => { '$Added'   => COUNTER },

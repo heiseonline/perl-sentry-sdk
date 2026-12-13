@@ -3,14 +3,13 @@ use Sentry::Internal::Base;
 
 use Sentry::Internal::Client::Cores               ();
 use Sentry::Internal::Logger                      qw(logger);
-use Sentry::Internal::Tracing::HealthChecks       qw(is_health_check);
 use Sentry::Internal::Tracing::IgnoreSpans        ();
 use Sentry::Internal::Tracing::PropagationContext ();
 use Sentry::Internal::TransactionSource           ();
-use Sentry::Internal::Tracing::Sampling           qw(decide_sampling);
-use Sentry::Internal::Transport::ClientReports    ();
-use Sentry::Tracing::NoopSpan                     ();
-use Sentry::Tracing::Span                         ();
+use Sentry::Internal::Tracing::Sampling qw(decide_sampling root_ignore_cause);
+use Sentry::Internal::Transport::ClientReports ();
+use Sentry::Tracing::NoopSpan                  ();
+use Sentry::Tracing::Span                      ();
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans
 # A child of parent_span if given, of the active span if not, a root span
@@ -82,7 +81,8 @@ sub _child_span ($client, $parent, $name, $attributes) {
     reason => Sentry::Internal::Transport::ClientReports::IGNORED
     )
     if $root->is_ignored
-    || _is_ignored($client->get_options, $name, $attributes);
+    || Sentry::Internal::Tracing::IgnoreSpans->in_options($client->get_options,
+      $name, $attributes);
   return $parent->new_child($name);
 }
 
@@ -100,51 +100,39 @@ sub _root_span ($client, $name, $attributes, %internal) {
     = Sentry::Internal::TransactionSource->of(
       $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE })->value;
 
-  my $options = $client->get_options;
-  if (ignores_root_span($options, $name, $attributes)) {
-
-    # Its trace is not recorded here: callees should not record it either
-    return Sentry::Tracing::NoopSpan->new(
-      propagation_context => $propagation,
-      name                => $name,
-      $options->is_tracing_enabled
-      ? (
-        reason => Sentry::Internal::Transport::ClientReports::IGNORED,
-        propagated_sampled => !!0
-        )
-      : (),
-    );
-  }
-
-  my %decision = decide_sampling(
-    $options,
+  my $decision = decide_sampling(
+    $client->get_options,
     name                => $name,
     attributes          => $attributes,
     propagation_context => $propagation,
     sampling_context    => $internal{sampling_context},
     downsample_factor   => $core->downsample_factor,
   );
-
-  $propagation->adopt_sampling_decision(\%decision);
+  $propagation->adopt_sampling_decision($decision);
 
   my %root = (
     propagation_context => $propagation,
     trace_id            => $propagation->trace_id,
     parent_span_id      => $propagation->parent_span_id,
-    sample_rate         => $decision{sample_rate},
-    sampling_method     => $decision{sampling_method},
+    sample_rate         => $decision->sample_rate,
+    sampling_method     => $decision->sampling_method,
   );
   return Sentry::Tracing::Span->new(
     %root,
     name        => $name,
     name_source =>
       $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE }
-  ) if $decision{sampled};
+  ) if $decision->sampled;
+
+  # A trace sampled out or ignored here is not recorded by callees either
+  my $reason = $decision->discard_reason;
+  logger->log("Not sampling '$name': " . $decision->explanation, 'Tracing')
+    if defined $reason && logger->is_logging('Tracing');
   return Sentry::Tracing::NoopSpan->new(
     %root,
     name               => $name,
-    reason             => $decision{reason},
-    propagated_sampled => defined $decision{reason} ? !!0 : undef,
+    reason             => $reason,
+    propagated_sampled => defined $reason ? !!0 : undef,
   );
 }
 
@@ -153,17 +141,7 @@ sub _root_span ($client, $name, $attributes, %internal) {
 # calls get the negative decision; one a route names otherwise (GET
 # /users/up for GET /users/:name) is dropped as well.
 sub ignores_root_span ($options, $name, $attributes) {
-  return _is_ignored($options, $name, $attributes)
-    || (!$options->trace_health_checks && is_health_check($name));
-}
-
-sub _is_ignored ($options, $name, $attributes) {
-  my $patterns = $options->ignore_spans;
-  return
-       $patterns
-    && $patterns->@*
-    && Sentry::Internal::Tracing::IgnoreSpans->of($patterns)
-    ->matches($name, $attributes);
+  return defined root_ignore_cause($options, $name, $attributes);
 }
 
 1;
