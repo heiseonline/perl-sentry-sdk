@@ -5,7 +5,7 @@ use warnings;
 # Loads nothing: the sender process and tools read the version without the
 # SDK. The release bumps it with Sentry::SDK's; t/sdk-version.t checks that
 # both agree.
-our $VERSION = '2.1.4';
+our $VERSION = '2.2.0';
 
 1;
 

@@ -128,17 +128,20 @@ Children of an ignored span become children of its parent.
 A span is sent once it has ended, after ["before\_send\_span"](#before_send_span). Ended spans
 wait in a buffer per trace, which is sent once the root span of the trace
 has ended (e.g. as a request ends), once it holds 1000 spans or about
-5 MB, and all of it once its oldest span has waited
+1 MB, and all of it once its oldest span has waited
 ["batch\_flush\_interval"](#batch_flush_interval) (5 seconds by default). Perl has no flusher
 thread: the interval is checked whenever a span ends and where
-integrations wait for work (see ["send\_due" in Sentry::Client](https://metacpan.org/pod/Sentry%3A%3AClient#send_due)), and
+integrations wait for work, and
 ["flush"](#flush) and ["close"](#close) (also at exit) send what is left. An envelope carries spans of one trace only, with
 its dynamic sampling context frozen when they are sent, and at most 1000
-spans and about 5 MB (a bigger span goes alone): Relay rejects all spans
-of an envelope beyond its size limit. Strings of attributes (also of logs
-and metrics) are cut after 100,000 characters, not after
-["max\_value\_length"](#max_value_length): Relay trims spans and logs to their size itself,
-but rejects one beyond its limit (10 MiB a span, 2 MiB a log) whole.
+spans and about 1 MB: Relay rejects all spans of an envelope beyond its
+size limit, 1 MiB for a span item by the
+[spec](https://develop.sentry.dev/sdk/foundations/envelopes/#size-limits).
+A span of about 1 MB or more is cut to fit: the largest strings of its
+attributes to the same length, then its largest lists are left out (its
+name and links are not cut).
+Strings of attributes (also of logs and metrics) are cut after 100,000
+characters anyway, not after ["max\_value\_length"](#max_value_length).
 
 Without transactions, ["before\_send"](#before_send) no longer sees the traces of
 requests; what it dropped by URL, header or tag is decided elsewhere.
@@ -150,7 +153,8 @@ scrubbed: `http.request.method`, `url.full`, `url.path`,
 ["ignore\_spans"](#ignore_spans) drops spans by name and these attributes;
 ["traces\_sampler"](#traces_sampler) gets them, too, and the request unscrubbed with all its
 headers, and can return 0. Requests of method `OPTIONS` get no root span
-(see ["trace\_options\_requests"](#trace_options_requests)), and ["trace\_ignore\_status\_codes"](#trace_ignore_status_codes) drops
+(see ["trace\_options\_requests"](#trace_options_requests)), health checks are ignored (see
+["trace\_health\_checks"](#trace_health_checks)), and ["trace\_ignore\_status\_codes"](#trace_ignore_status_codes) drops
 those answered with a status of no interest. A decision taken
 later, e.g. once the run mode of a request is known, ignores the request's
 spans with ["ignore\_current\_request"](#ignore_current_request).
@@ -623,7 +627,8 @@ says:
 
 - a span (op `http.client`, while a span is active), named
 `METHOD scheme://host/path`, with the attributes `url.full` (the whole
-URL), `http.query` (with its `?`), `http.request.method`,
+URL), `http.query` (with its `?`; the values of both only with
+["send\_default\_pii"](#send_default_pii)), `http.request.method`,
 `server.address`, `server.port`, `http.response.status_code` and
 `http.response.body.size`; its status is `error` from 400 on and for a
 request that failed without response. A request outside of any span gets
@@ -703,8 +708,7 @@ configuration (["auto\_session\_tracking"](#auto_session_tracking)).
     meanwhile. Its state is sent as `session` items: its start a minute
     after it began (by then a program serving requests has told so), and from
     then on with each event that changes it, and at exit (or by ["close"](#close)).
-    The SDK has no timer: event loops send the start while they wait (see
-    ["send\_due" in Sentry::Client](https://metacpan.org/pod/Sentry%3A%3AClient#send_due)), else the next event or ["flush"](#flush) does. A
+    The SDK has no timer: event loops send the start while they wait, else the next event or ["flush"](#flush) does. A
     crash goes with the event of the exception at once: both arrive, also if
     sending at exit fails. Sentry takes no update of a session that started
     more than five days before, so the session of a long-running program (a
@@ -789,10 +793,17 @@ Logs are not sent one by one but in batches of up to 100, the most the
 [spec](https://develop.sentry.dev/sdk/telemetry/logs/#buffering) allows
 per envelope. A batch is sent when it is full, when the next log comes
 ["batch\_flush\_interval"](#batch_flush_interval) seconds (default 5) or more after the first of the
-batch, when a request ends (the framework
-and server integrations; after the response, like events), at ["flush"](#flush)
-and ["close"](#close), and when the process exits. Without a thread there is no
-timer: a script that idles keeps what it collected until one of these. A
+batch, at ["flush"](#flush) and ["close"](#close), and when the process exits. Servers
+that wait for requests send it once due: Mojolicious' event loop checks
+every few seconds, the sender process of FastCGI and PSGI workers (see
+["SENDING"](#sending)) gets the logs of each request as it ends and batches those
+of many requests. A killed process (e.g. by SIGKILL) loses its batch: a
+Mojolicious worker the logs of up to one ["batch\_flush\_interval"](#batch_flush_interval), a
+sender process those it holds, which the client reports count. Under other servers (CGI, mod\_perl without
+["background\_sender"](#background_sender)) a request sends what it collected as it ends,
+after the response, like events: nothing else would until the next
+request. Without a thread there is no timer: a script that idles keeps
+what it collected until one of these. A
 forked child does not send what its parent collected. Batches take the
 same way to Sentry as events (see ["SENDING"](#sending)); Sentry's rate limits for
 logs apply, discarded logs are counted in the client reports.
@@ -823,13 +834,18 @@ let a framework plugin do it ([Mojolicious::Plugin::SentrySDK](https://metacpan.
 [Sentry::SDK::Manual](https://metacpan.org/pod/Sentry%3A%3ASDK%3A%3AManual) shows the setup for each kind of application.
 
 Calling `init` again replaces the client; the previous one is flushed
-and closed.
+and closed. The new client, its transport and integrations are built
+before it replaces the one in effect: code running meanwhile (e.g. a
+request) keeps using the previous client, and if `init` dies, that one
+stays in effect. An integration whose setup dies is turned off for the
+process, with a warning; the other integrations and the client work on.
 
 Options not given are read from `SENTRY_*` environment variables where
 noted (`SENTRY_DSN`, `SENTRY_RELEASE`, `SENTRY_ENVIRONMENT`,
 `SENTRY_DIST`, `SENTRY_SERVER_NAME`, `SENTRY_SAMPLE_RATE`,
 `SENTRY_TRACES_SAMPLE_RATE`, `SENTRY_MAX_BREADCRUMBS`,
-`SENTRY_SEND_DEFAULT_PII`, `SENTRY_ENABLE_LOGS`; `SENTRY_DEBUG` see
+`SENTRY_SEND_DEFAULT_PII`, `SENTRY_SEND_IN_TESTS`, `SENTRY_ENABLE_LOGS`;
+`SENTRY_DEBUG` see
 ["debug"](#debug)), and validated
 like options; empty ones count as unset. Variables missing from `%ENV`,
 e.g. in a FastCGI request, whose parameters replace `%ENV`, are taken from
@@ -864,7 +880,7 @@ The options by topic:
 - Basics
 
     ["dsn"](#dsn), ["release"](#release), ["environment"](#environment), ["dist"](#dist), ["server\_name"](#server_name),
-    ["debug"](#debug), ["auto\_session\_tracking"](#auto_session_tracking)
+    ["debug"](#debug), ["auto\_session\_tracking"](#auto_session_tracking), ["send\_in\_tests"](#send_in_tests)
 
 - Errors
 
@@ -878,8 +894,9 @@ The options by topic:
 - Tracing
 
     ["traces\_sample\_rate"](#traces_sample_rate), ["traces\_sampler"](#traces_sampler), ["before\_send\_span"](#before_send_span),
-    ["ignore\_spans"](#ignore_spans), ["trace\_ignore\_status\_codes"](#trace_ignore_status_codes),
-    ["trace\_options\_requests"](#trace_options_requests), ["functions\_to\_trace"](#functions_to_trace),
+    ["ignore\_spans"](#ignore_spans), ["trace\_health\_checks"](#trace_health_checks), ["trace\_ignore\_status\_codes"](#trace_ignore_status_codes),
+    ["trace\_options\_requests"](#trace_options_requests), ["template\_span\_min\_duration\_ms"](#template_span_min_duration_ms),
+    ["functions\_to\_trace"](#functions_to_trace),
     ["enable\_db\_query\_source, db\_query\_source\_threshold\_ms"](#enable_db_query_source-db_query_source_threshold_ms),
     ["enable\_http\_request\_source, http\_request\_source\_threshold\_ms"](#enable_http_request_source-http_request_source_threshold_ms),
     ["trace\_propagation\_targets"](#trace_propagation_targets), ["propagate\_traceparent"](#propagate_traceparent), ["org\_id"](#org_id),
@@ -924,17 +941,56 @@ Where to send the events, as shown in the project's settings in Sentry
 Without a DSN (and without ["transport"](#transport)) the SDK captures and sends
 nothing; an empty string turns it off on purpose, without a warning.
 
+### send\_in\_tests
+
+    Sentry::SDK->init({ dsn => ..., send_in_tests => 1 });
+
+While tests run under a test harness (`prove` and `yath` set
+`HARNESS_ACTIVE`), the SDK sends nothing to a DSN on another host, so that
+a DSN in the environment of a developer or of CI does not fill a project
+with the errors of tests: it is disabled, as without DSN
+([disabled SDK](https://develop.sentry.dev/sdk/foundations/client/#concepts)),
+and debug output says why. [Sentry::Test](https://metacpan.org/pod/Sentry%3A%3ATest), a ["transport"](#transport) of the test's
+own and a DSN on `localhost` or a loopback address (as of
+[Sentry::Test::Server](https://metacpan.org/pod/Sentry%3A%3ATest%3A%3AServer)) work as ever; tests that mock the HTTP transport
+(or HTTP::Tiny) under a DSN of another host see nothing sent, and
+`capture_*` return `undef`. Set to true, also with the environment
+variable `SENTRY_SEND_IN_TESTS`, to send all the same, e.g. from
+end-to-end tests to a Sentry of their own or to a mock: the SDK then acts
+as deployed, and also detects the ["release"](#release).
+
 ### release
 
 The version of the application, e.g. a version number or a commit id, so
 that Sentry can tell in which release an error appeared and when it was
-fixed. Defaults to the `SENTRY_RELEASE` environment variable.
+fixed. Defaults to the `SENTRY_RELEASE` environment variable, else to
+what the deployment tells: with ["project\_root"](#project_root) given (as by
+[Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK)), the first line of its `REVISION` file
+(as Capistrano writes it), else the commit checked out in its `.git`
+(read from git's files, without running git); else the commit CI systems
+and platforms set in `CI_COMMIT_SHA`, `GITHUB_SHA`, `SOURCE_VERSION` or
+`HEROKU_SLUG_COMMIT` (commit ids only). The files are read once per
+process and `project_root`: a worker keeps the release of the code it
+loaded when a deploy switches the directory. Debug output says where the
+release came from, or why a source was passed over. Under a test harness
+none is detected (see ["send\_in\_tests"](#send_in_tests)): events of tests stay the same in
+a checkout and in CI. With a release, ["RELEASE HEALTH"](#release-health) sessions are
+sent; an empty `release` sets none and detects none. Sentry strips
+releases with control characters (e.g. newlines, tabs), slashes or
+backslashes, longer than 200 bytes of UTF-8, or named `.`, `..` or
+`latest` from events (see
+[sentry-release-parser](https://github.com/getsentry/sentry-release-parser)):
+init dies on such a `release` or `SENTRY_RELEASE`.
 
 ### environment
 
-A free-form name such as `production` or `staging`, to tell events of
-the same release in different deployments apart. Defaults to the
-`SENTRY_ENVIRONMENT` environment variable, else `production`.
+A name such as `production` or `staging`, to tell events of the same
+release in different deployments apart. Defaults to the
+`SENTRY_ENVIRONMENT` environment variable, else `production`. Sentry
+strips environments with control characters, slashes or backslashes,
+longer than 64 bytes of UTF-8, or named `.`, `..` or `None` (in any
+case) from events: init dies on such an `environment` or
+`SENTRY_ENVIRONMENT`.
 
 ### dist
 
@@ -1312,7 +1368,8 @@ counts as below it also if only their real paths say so (symbolic links
 resolved, once per directory). Defaults to the working directory at
 `init`; when [Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK) initializes the SDK, to
 the application's home. Below the root directory `/`, the working
-directory of many daemons, every file is, and names stay absolute.
+directory of many daemons, every file is, and names stay absolute. Given,
+it is also where the ["release"](#release) is detected.
 
 ### http\_proxy, https\_proxy
 
@@ -1619,6 +1676,30 @@ option introduced in a minor release; the spec recommends
 `[[301, 303], [305, 399], [401, 404]]` for most frameworks, which scanning
 bots fill with requests of no use for debugging.
 
+### trace\_health\_checks
+
+    Sentry::SDK->init({ trace_health_checks => 1 });
+
+Whether root spans named like health checks are recorded; off by
+default. The names are those Sentry's inbound filter for health checks
+matches (where a project enables it), which dynamic sampling
+deprioritizes as well (see
+[Deprioritize Health Checks](https://develop.sentry.dev/application-architecture/dynamic-sampling/biases/#deprioritize-health-checks)):
+matched as a whole and ignoring case by the patterns `*healthcheck*`,
+`*health-check*`, `*heartbeat*`, `*/health`, `*/healthy`,
+`*/healthz`, `*/health_check`, `*/_health`, `*/[_health]`,
+`*/live`, `*/livez`, `*/ready`, `*/readyz`, `*/ping`, `*/up`
+(each also with a trailing `/`), `*/actuator/health` and
+`*/manage/health` (also with a path after them), e.g. `GET /healthz` or
+`GET /api/ping/`. Such root spans are ignored like those of
+["ignore\_spans"](#ignore_spans), as they start and when a request is renamed to its
+route: nothing in them is recorded, they pass on a negative sampling
+decision and count as `ignored` in the client reports. Errors are
+captured as in any other request. A request is matched by its path as
+it starts, so that the services it calls are told: one a route names
+otherwise is dropped as well (`GET /sign/up`, even as `GET
+/sign/:step`).
+
 ### trace\_options\_requests
 
     Sentry::SDK->init({ trace_options_requests => 1 });
@@ -1630,6 +1711,18 @@ Without one, nothing in such a request is recorded or counted as
 discarded; errors are captured as in any other request, and outgoing
 requests pass on the caller's sampling decision, if any, else leave it to
 the services they call.
+
+### template\_span\_min\_duration\_ms
+
+    Sentry::SDK->init({ template_span_min_duration_ms => 5 });
+
+Templates included by another (e.g. `INCLUDE` of Template Toolkit,
+`include` of Mojolicious, or templates rendered by code a template calls)
+whose span took no longer than this many milliseconds and has no children
+are not sent: a list rendering a partial per row would make a span per row
+that tells nothing. Templates that failed are always sent. Default 1; 0
+sends them all. The client reports count the spans left out as
+`ignored`, as those of ["ignore\_spans"](#ignore_spans).
 
 ### before\_breadcrumb
 
@@ -1745,8 +1838,9 @@ suggests: shorter gets them to Sentry sooner, longer sends fewer envelopes.
 A number of seconds above 0, at most 30: longer would trouble Sentry in
 grouping the spans of a trace
 ([spec](https://develop.sentry.dev/sdk/foundations/processing/batch-processor/)).
-A due batch is sent with the next log or metric value, at the end of a
-request, or when an integration checks while the loop waits (see
+A due batch is sent with the next log or metric value, by the sender
+process, at the end of a request where nothing else would send it, or
+when an integration checks while the loop waits (see
 [Sentry::Integration::AnyEvent](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AAnyEvent), [Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK)); a
 script that idles sends it at exit.
 
@@ -1764,8 +1858,9 @@ Capture responses of outgoing HTTP requests with a status of
 errors, as
 [HTTP client errors](https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors):
 with the exception `HTTPClientError` (`HTTP Client Error with status
-code: 503 from https://api.example.com`, with the stack of the call),
-the request (method, URL as spans record it, query) and the `response`
+code: 503 from https://api.example.com`, with the stack of the call; of a
+non-blocking request, whose response arrives in the event loop, the stack
+where it was sent), the request (method, URL as spans record it, query) and the `response`
 context (status code, body size).
 
 Server errors and throttling (5xx, 429), the backend's, group by server
@@ -2087,7 +2182,8 @@ issue with its type and value. The type is the class of an object (with
 the type of a [Template::Exception](https://metacpan.org/pod/Template%3A%3AException), e.g. `Template::Exception[file]`),
 `Error` for a string and the reference type (e.g. `HASH`) for an
 unblessed reference. The value is the message (of objects: their
-`message` method, else their stringification) without what the frames
+`message` method, else `get_message`, else their stringification)
+without what the frames
 show and what differs per call: the place perl appends (` at FILE line
 N.`, also with `, <FH> line N`, and without the dot as [autodie](https://metacpan.org/pod/autodie)
 appends it), on the last line only, `...propagated`
@@ -2232,7 +2328,8 @@ See ["SCOPES"](#scopes) and [Sentry::Scope](https://metacpan.org/pod/Sentry%3A%3
     Sentry::SDK->set_tags({ page_locale => 'de-at', tenant => 'acme' });
 
 Sets tags on the isolation scope. Tags are indexed by Sentry and can be
-searched and filtered by.
+searched and filtered by. They go with events only; spans, logs and
+metrics get the scope's attributes instead (["set\_attributes"](#set_attributes)).
 
 ## set\_extra, set\_extras
 
@@ -2378,7 +2475,7 @@ cannot know. Its spans wait in a buffer until it ends (see ["TRACING"](#tracing)
 those not sent yet are dropped, and so are the spans ending later;
 children started later are not recorded. Each is counted as `ignored` in
 the client reports. Children sent already, after
-["batch\_flush\_interval"](#batch_flush_interval) (5 seconds) or with 1000 spans or 5 MB waiting,
+["batch\_flush\_interval"](#batch_flush_interval) (5 seconds) or with 1000 spans or 1 MB waiting,
 cannot be recalled: Sentry shows them without the span of the unit of
 work. Until it ends, outgoing requests pass on a negative sampling
 decision (`sentry-trace` ending in `-0`, baggage with
@@ -2617,7 +2714,7 @@ phases, see ["RELEASE HEALTH"](#release-health); ["init"](#init) starts the firs
 What applications may use, and what changes incompatibly only with a new
 major version, is what the documentation of these modules describes:
 
-- this module, [Sentry::SDK::Auto](https://metacpan.org/pod/Sentry%3A%3ASDK%3A%3AAuto) and the plugins
+- this module, [Sentry::SDK::Version](https://metacpan.org/pod/Sentry%3A%3ASDK%3A%3AVersion), [Sentry::SDK::Auto](https://metacpan.org/pod/Sentry%3A%3ASDK%3A%3AAuto) and the plugins
 [Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK), [CGI::Application::Plugin::Sentry](https://metacpan.org/pod/CGI%3A%3AApplication%3A%3APlugin%3A%3ASentry) and
 [Plack::Middleware::SentrySDK](https://metacpan.org/pod/Plack%3A%3AMiddleware%3A%3ASentrySDK);
 - the classes applications get from the SDK or hand to it:
@@ -2626,7 +2723,8 @@ major version, is what the documentation of these modules describes:
 [Sentry::Options](https://metacpan.org/pod/Sentry%3A%3AOptions), [Sentry::DataScrubber](https://metacpan.org/pod/Sentry%3A%3ADataScrubber), [Sentry::Attachment](https://metacpan.org/pod/Sentry%3A%3AAttachment),
 [Sentry::LogEntry](https://metacpan.org/pod/Sentry%3A%3ALogEntry), [Sentry::FeatureFlags](https://metacpan.org/pod/Sentry%3A%3AFeatureFlags), [Sentry::Logs](https://metacpan.org/pod/Sentry%3A%3ALogs),
 [Sentry::Metrics](https://metacpan.org/pod/Sentry%3A%3AMetrics), [Sentry::Severity](https://metacpan.org/pod/Sentry%3A%3ASeverity), [Sentry::Unit](https://metacpan.org/pod/Sentry%3A%3AUnit), [Sentry::Env](https://metacpan.org/pod/Sentry%3A%3AEnv),
-[Sentry::DSN](https://metacpan.org/pod/Sentry%3A%3ADSN), [Sentry::Envelope](https://metacpan.org/pod/Sentry%3A%3AEnvelope), [Sentry::Envelope::Item](https://metacpan.org/pod/Sentry%3A%3AEnvelope%3A%3AItem) and the
+[Sentry::DSN](https://metacpan.org/pod/Sentry%3A%3ADSN), [Sentry::Result](https://metacpan.org/pod/Sentry%3A%3AResult), [Sentry::Envelope](https://metacpan.org/pod/Sentry%3A%3AEnvelope),
+[Sentry::Envelope::Item](https://metacpan.org/pod/Sentry%3A%3AEnvelope%3A%3AItem) and the
 transports [Sentry::Transport](https://metacpan.org/pod/Sentry%3A%3ATransport), [Sentry::Transport::Http](https://metacpan.org/pod/Sentry%3A%3ATransport%3A%3AHttp) and
 [Sentry::Transport::Memory](https://metacpan.org/pod/Sentry%3A%3ATransport%3A%3AMemory);
 - the integrations (`Sentry::Integration::*`, see ["INTEGRATIONS"](#integrations)) and

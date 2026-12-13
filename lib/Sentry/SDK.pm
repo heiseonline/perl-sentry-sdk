@@ -20,7 +20,7 @@ use Sentry::Scope ();
 
 # Bumped by the release together with Sentry::SDK::Version, which holds it
 # for code that must not load the SDK
-our $VERSION = version->declare('2.1.4');
+our $VERSION = version->declare('2.2.0');
 
 # A facade: each function checks its arguments and hands the call to the
 # scopes, the client or the internal module doing it. New logic goes there.
