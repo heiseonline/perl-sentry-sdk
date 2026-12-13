@@ -154,6 +154,10 @@ Revision history for Sentry-SDK
     - Attributes of spans that integrations record lost a key more than
       normalize_max_breadth cut off.
 
+    - Strings were sent longer than max_value_length: those of objects
+      whose TO_JSON died. Latin-1 text cut to max_value_length could be
+      sent as other characters.
+
   Grouping
 
     - GraphQL::Client: a request that got no response (a timeout, a
