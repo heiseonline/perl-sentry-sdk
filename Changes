@@ -88,7 +88,10 @@ Revision history for Sentry-SDK
     - The accessors of Sentry::Scope (client, span, level, user,
       breadcrumbs ...) only read; its methods (set_client, set_span,
       set_level, set_user, add_breadcrumb ...) change it. breadcrumbs
-      returns a copy.
+      returns a copy, and Sentry::Scope->new no longer takes
+      breadcrumbs, request, session or propagation_context. Custom web
+      instrumentation sets the request of the isolation scope with
+      Sentry::Instrumentation::Web::Request->begin.
 
   Fixes
 
