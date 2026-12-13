@@ -12,6 +12,7 @@ use Sentry::Instrumentation::Db::Sql qw(parameterize_sql sql_operation);
 use Sentry::Internal::Stacktrace::Registry ();
 use Scalar::Util qw(blessed);
 use Sentry::Internal::Text qw(trim);
+use Sentry::Internal::Try qw(try_catch);
 
 # Spans and breadcrumbs for SQL statements, following
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/
@@ -444,10 +445,12 @@ sub _note_error($handle, $error) {
   # Each method call makes its handle the one $DBI::err and friends read:
   # the last one is called again with a method keeping its error
   my $last = _last_handle();
-  local $@; ## no critic (Variables::RequireInitializationForLocalVars)
-  my ($err, $errstr, $state, $driver) = eval {
-    ($handle->err, $handle->errstr, $handle->state, _driver_name($handle));
-  };
+  my ($err, $errstr, $state, $driver) = try_catch(
+    sub {
+      ($handle->err, $handle->errstr, $handle->state, _driver_name($handle));
+    },
+    sub ($) { () },
+  );
   guarded(sub { $last->FETCH('Type') }) if $last;
 
   # Warnings and information (err 0 or "") are no errors; a message that
@@ -591,7 +594,8 @@ sub _first($pairs, @keys) {
 }
 
 # Handles of foreign drivers may die on attribute access. The application
-# may inspect $@ of an earlier eval after the statement.
+# may inspect $@ of an earlier eval after the statement. Read per
+# statement: eval costs less than try_catch's two closures.
 sub _attribute($dbh, @path) {
   local $@; ## no critic (Variables::RequireInitializationForLocalVars)
   return eval {
@@ -604,8 +608,7 @@ sub _attribute($dbh, @path) {
 # Like _attribute, for the handle STORE gets: DBI's inner one, whose hash
 # lacks the attributes kept by DBI and drivers
 sub _fetch($handle, $key) {
-  local $@; ## no critic (Variables::RequireInitializationForLocalVars)
-  return eval { $handle->FETCH($key) };
+  return try_catch(sub { $handle->FETCH($key) }, sub ($) { undef });
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

@@ -3,6 +3,7 @@ use Sentry::Internal::Base;
 
 use B ();
 use Exporter qw(import);
+use Sentry::Internal::Try qw(try_catch);
 
 our @EXPORT_OK = qw(is_skipped_running signal_handler);
 
@@ -27,11 +28,13 @@ use constant _SKIPS_RUNNING => do {
   my $probe;
   $probe = sub (@) { CORE::die "probe\n" if !$calls++ };
   local $SIG{__DIE__} = $probe;
-  local $@; ## no critic (Variables::RequireInitializationForLocalVars)
-  eval {
-    $probe->();
-    1;
-  } and die "The probe of die handlers did not die\n";
+  try_catch(
+    sub {
+      $probe->();
+      true;
+    },
+    sub ($) { false },
+  ) and die "The probe of die handlers did not die\n";
   undef $probe;
   $calls == 1;
 };

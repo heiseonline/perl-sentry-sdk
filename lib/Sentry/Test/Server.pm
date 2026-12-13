@@ -345,14 +345,17 @@ sub _child($parent, $listener, $control, $ack, $notify, $path) {
   local $SIG{__DIE__} = 'DEFAULT';
   local $SIG{__WARN__} = sub {};
   local $SIG{PIPE} = 'IGNORE';
-  my $ok = eval {
-    open my $records, '>>:raw', $path or die "$path: $!"; ## no critic (InputOutput::RequireBriefOpen)
-    _keep_only($records, $listener, $control, $ack, $notify);
-    $records->autoflush(1);
-    $notify->blocking(0);
-    _serve($parent, $listener, $control, $ack, $notify, $records);
-    1;
-  };
+  my $ok = try_catch(
+    sub {
+      open my $records, '>>:raw', $path or die "$path: $!"; ## no critic (InputOutput::RequireBriefOpen)
+      _keep_only($records, $listener, $control, $ack, $notify);
+      $records->autoflush(1);
+      $notify->blocking(0);
+      _serve($parent, $listener, $control, $ack, $notify, $records);
+      true;
+    },
+    sub ($) { false },
+  );
   POSIX::_exit($ok ? 0 : 1);
 }
 

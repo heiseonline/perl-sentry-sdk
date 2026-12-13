@@ -4,6 +4,7 @@ use Sentry::Internal::Base -base;
 use Carp qw(croak);
 use Sentry::Internal::Client::Cores ();
 use Sentry::Internal::Clock ();
+use Sentry::Internal::Try qw(try_catch);
 use Sentry::Scope ();
 use Sentry::Scope::Context ();
 use Sentry::SDK ();
@@ -66,26 +67,27 @@ sub run($class, $options, $cb) {
   my $global = Sentry::Scope->get_global_scope;
   my $before = Sentry::Scope::Context->swap(Sentry::Scope::Context->active);
   _fresh_scopes();
-  my $self = eval { $class->start($options) };
-  my $ok =
-    $self &&
-    eval {
+  my ($self, @errors);
+  try_catch(
+    sub {
+      $self = $class->start($options);
       $cb->($self);
-      1;
-    };
-  my $error = $@;
+    },
+    sub ($error) { push @errors, $error },
+  );
 
   # A failing clean-up must not hide why the case failed
-  my $cleaned = eval {
-    Sentry::Scope::Context->swap($before);
-    # stop closes the client of the global scope: the case's, not the one
-    # before, which start closed
-    $global->set_client(Sentry::Scope->replace_global_scope($global)->client);
-    $class->stop;
-    1;
-  };
-  die $error if !$ok;
-  die $@ if !$cleaned;
+  try_catch(
+    sub {
+      Sentry::Scope::Context->swap($before);
+      # stop closes the client of the global scope: the case's, not the one
+      # before, which start closed
+      $global->set_client(Sentry::Scope->replace_global_scope($global)->client);
+      $class->stop;
+    },
+    sub ($error) { push @errors, $error },
+  );
+  die $errors[0] if @errors;
   return $self;
 }
 

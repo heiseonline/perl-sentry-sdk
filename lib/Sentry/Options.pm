@@ -15,6 +15,7 @@ use Sentry::Internal::Process ();
 use Sentry::Internal::Release ();
 use Sentry::Internal::StatusCodes ();
 use Sentry::Internal::Tracing::IgnoreSpans ();
+use Sentry::Internal::Try qw(try_catch);
 use Sentry::Transport ();
 use Sys::Hostname ();
 use Sentry::Internal::Option ();
@@ -505,7 +506,7 @@ sub transport_settings($self) {
 
 # hostname() dies if it finds no name, which must not break init
 sub _hostname() {
-  return eval { Sys::Hostname::hostname() };
+  return try_catch(sub { Sys::Hostname::hostname() }, sub ($) { undef });
 }
 
 # The logging integrations whose messages become Sentry logs (see

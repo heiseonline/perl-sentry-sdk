@@ -263,7 +263,8 @@ sub _unwound(
 }
 
 # after, finally and result (once the original returned, replacing
-# @$result), in one eval: one failing, the next ones run in a new one
+# @$result), in one eval (inline, as in call): one failing, the next ones
+# run in a new one
 sub _end($self, $integration, $context, $state, $outcome, $result = undef) {
   local ($@, $SIG{__DIE__}); ## no critic (Variables::RequireInitializationForLocalVars)
   my $ending = $result ? $self->[_RETURNED] : $self->[_UNWOUND];

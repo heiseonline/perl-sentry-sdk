@@ -21,6 +21,7 @@ use Sentry::Internal::Transport::SenderProcess::Frame qw(
   frame parse_ready READ_END read_frames READ_NOTHING_YET READ_SOME READY
   SESSIONS take_frames THROTTLED_FOR
 );
+use Sentry::Internal::Try qw(try_catch);
 use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
 
 # Spec: foundations/transport/#background-sending. A process serving
@@ -378,10 +379,10 @@ sub _run_detached($mine, $theirs, $worker_mask, $environment, @command) {
 
   # Whatever dies here must not return into the worker's code: this copy
   # would serve its request a second time
-  eval {
-    _exec($mine, $theirs, $worker_mask, $environment, @command);
-    1;
-  } or POSIX::_exit(_EXEC_FAILED);
+  try_catch(
+    sub { _exec($mine, $theirs, $worker_mask, $environment, @command) },
+    sub ($) { undef },
+  );
   POSIX::_exit(_EXEC_FAILED);
 }
 

@@ -21,12 +21,13 @@ my $Source;
 
 # A system without a monotonic clock (CLOCK_MONOTONIC) has only the wall
 # clock
-use constant _MONOTONIC => eval {
-  Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC());
-  1;
-}
-  ? Time::HiRes::CLOCK_MONOTONIC()
-  : undef;
+use constant _MONOTONIC => try_catch(
+  sub {
+    Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC());
+    Time::HiRes::CLOCK_MONOTONIC();
+  },
+  sub ($) { undef },
+);
 
 # The prototypes let `Sentry::Internal::Clock::now - $start` parse as a subtraction
 sub now :prototype() () {

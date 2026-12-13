@@ -4,6 +4,7 @@ use Sentry::Internal::Base;
 use Exporter qw(import);
 use List::Util qw(max min);
 use Sentry::Internal::JSON qw(decode_json encode_json);
+use Sentry::Internal::Try qw(try_catch);
 
 # The messages between the transport and its sender process: a type byte,
 # the length of the payload (32 bit), the payload. Messages travel both
@@ -130,7 +131,7 @@ sub ready_payload($pid, $protocol, $oldest, $newest) {
 sub parse_ready($payload) {
   return { pid => $payload, protocol => 0, protocols => [0, 0] }
     if $payload =~ /\A\d+\z/;
-  my $ready = eval { decode_json($payload) };
+  my $ready = try_catch(sub { decode_json($payload) }, sub ($) { undef });
   return ref $ready eq 'HASH' ? $ready : {};
 }
 

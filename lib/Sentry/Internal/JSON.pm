@@ -18,15 +18,17 @@ our @EXPORT_OK = qw(decode_json encode_json json_false json_true);
 my ($Codec, $True, $False);
 
 BEGIN {
-  my $class = eval {
-    require Cpanel::JSON::XS;
-    Cpanel::JSON::XS->VERSION('3.0201');
-  }
-    ? 'Cpanel::JSON::XS'
-    : do {
+  my $class = try_catch(
+    sub {
+      require Cpanel::JSON::XS;
+      Cpanel::JSON::XS->VERSION('3.0201');
+      'Cpanel::JSON::XS';
+    },
+    sub ($) {
       require JSON::PP;
       'JSON::PP';
-    };
+    },
+  );
   $Codec = $class->new;
   $Codec->$_(1) for qw(utf8 canonical allow_nonref);
   ($True, $False) = ($Codec->decode('true'), $Codec->decode('false'));
@@ -41,7 +43,8 @@ use constant _MAX_DEPTH => 500;
 sub encode_json($data) {
   my $jsonable = _jsonable($data, _MAX_DEPTH, {});
 
-  # A failure is the SDK's own, for no handler of the application
+  # A failure is the SDK's own, for no handler of the application. eval,
+  # not try_catch: it runs for every payload.
   local ($@, $SIG{__DIE__}); ## no critic (Variables::RequireInitializationForLocalVars)
   my $json;
   return $json if eval {

@@ -191,8 +191,7 @@ sub _os($scope) {
   my $os = ($scope->contexts // {})->{os};
   return $os if ref $os eq 'HASH';
   state $system = do {
-    local $@; ## no critic (Variables::RequireInitializationForLocalVars)
-    my ($name, undef, $version) = eval { uname() };
+    my ($name, undef, $version) = try_catch(sub { uname() }, sub ($) { () });
     +{ name => $name // $^O, version => $version };
   };
   return $system;

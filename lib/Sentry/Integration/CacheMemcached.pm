@@ -5,6 +5,7 @@ use Sentry::Instrumentation::Cache qw(
   byte_size cache_outcome cache_span_context host_and_port network_peer ttl
 );
 use Sentry::Instrumentation::Local qw(local_value);
+use Sentry::Internal::Try qw(try_catch);
 use Storable ();
 
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
@@ -154,8 +155,7 @@ sub _stored_size(@values) {
 }
 
 sub _frozen($value) {
-  local $@; ## no critic (Variables::RequireInitializationForLocalVars)
-  return eval { Storable::nfreeze($value) } // $value;
+  return try_catch(sub { Storable::nfreeze($value) }, sub ($) { $value });
 }
 
 # As the client sends it, a whole number: 0 never expires, a negative one

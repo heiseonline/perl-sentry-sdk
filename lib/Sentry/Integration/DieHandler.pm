@@ -161,16 +161,14 @@ sub _is_mojolicious($code) {
 }
 
 sub _wrapping_by_mojolicious($code, $exception, @rest) {
-  my ($ok, $replacement);
-  {
-    local $@; ## no critic (Variables::RequireInitializationForLocalVars)
-    $ok = eval {
-      $code->($exception, @rest);
-      1;
-    };
-    $replacement = $@;
-  }
-  return if $ok;
+  my $replacement =
+    try_catch(
+      sub {
+        $code->($exception, @rest);
+        undef;
+      },
+      sub ($error) { $error },
+    ) // return;
 
   guarded(sub {
     Sentry::Internal::Stacktrace::Registry->record_wrapping(

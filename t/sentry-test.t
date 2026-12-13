@@ -430,6 +430,12 @@ describe 'Sentry::Test' => sub {
         [[['hello', { case => 1 }]], ['held by the client']];
     };
 
+    it 'leaves $@ of its caller as it was' => sub {
+      local $@ = "the caller's\n";
+      Sentry::Test->run({}, sub ($) { die "the case's\n" if !$@ });
+      is $@, "the caller's\n";
+    };
+
     describe 'the scopes before the case' => sub {
       my $before;
 

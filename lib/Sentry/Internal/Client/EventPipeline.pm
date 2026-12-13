@@ -441,8 +441,10 @@ sub _attachment($given) {
 
 sub _default_contexts() {
   state $os = do {
-    local $@; ## no critic (Variables::RequireInitializationForLocalVars)
-    my ($name, undef, $version) = eval { POSIX::uname() };
+    my ($name, undef, $version) = try_catch(
+      sub { POSIX::uname() },
+      sub ($) { () },
+    );
     +{ name => $name // $^O, version => $version };
   };
 

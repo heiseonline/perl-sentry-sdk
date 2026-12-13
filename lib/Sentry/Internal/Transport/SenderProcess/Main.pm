@@ -185,7 +185,10 @@ sub _next($self) {
 # Parsed once; one that cannot be parsed fails when sent
 sub _has_event($message) {
   $message->{envelope} //=
-    eval { Sentry::Envelope->parse($message->{payload}) } // false;
+    try_catch(
+      sub { Sentry::Envelope->parse($message->{payload}) },
+      sub ($) { undef },
+    ) // false;
   return $message->{envelope} && $message->{envelope}->has_event;
 }
 
