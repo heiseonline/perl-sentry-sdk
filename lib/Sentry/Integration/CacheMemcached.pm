@@ -2,10 +2,9 @@ package Sentry::Integration::CacheMemcached;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation::Cache
-  qw(byte_size cache_span_context host_and_port ttl);
+  qw(byte_size cache_outcome cache_span_context network_peer ttl);
 use Sentry::Instrumentation::Local qw(local_value);
 use Storable                       ();
-use Sentry::Internal::JSON         qw(false true);
 
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
@@ -109,15 +108,11 @@ sub _span_context ($scrubber, $method, $memd, $args) {
   my $servers = $memd->{servers};
   my ($server)
     = ref $servers eq 'ARRAY' && $servers->@* == 1 ? $servers->[0] : ();
-  my ($host, $port) = host_and_port(ref $server ? $server->[0] : $server);
 
   my $context = cache_span_context(
-    $scrubber,
-    $OP{$method},
+    $scrubber, $OP{$method},
     [map { ref $_ ? $_->[1] : $_ } grep {defined} @keys],
-    defined $host
-    ? ('network.peer.address' => $host, 'network.peer.port' => $port)
-    : (),
+    network_peer(ref $server ? $server->[0] : $server),
   );
   $context->{description} ||= $method;
   return $context;
@@ -129,21 +124,18 @@ sub _outcome ($method, $args, $result, $recorded) {
   if ($OP{$method} eq 'cache.get') {
     my @values = grep {defined}
       $method eq 'get_multi' ? values(($result // {})->%*) : $result;
-    my $size = $recorded && @values ? _stored_size(@values) : undef;
-    return (
-      'cache.hit' => @values ? true : false,
-      defined $size ? ('cache.item_size' => $size) : (),
+    return cache_outcome(
+      hit       => !!@values,
+      item_size => $recorded && @values ? _stored_size(@values) : undef,
     );
   }
 
   my $written = $COUNTER{$method}                   ? defined $result : $result;
   my $value   = $recorded && $STORES_VALUE{$method} ? $args->[1]      : undef;
-  my $size    = defined $value                 ? _stored_size($value) : undef;
-  my $ttl     = $recorded && $EXPIRES{$method} ? _ttl($args->[2])     : undef;
-  return (
-    'cache.write' => $written ? true : false,
-    defined $size ? ('cache.item_size' => $size) : (),
-    defined $ttl  ? ('cache.ttl' => $ttl)        : (),
+  return cache_outcome(
+    write     => !!$written,
+    item_size => defined $value                 ? _stored_size($value) : undef,
+    ttl       => $recorded && $EXPIRES{$method} ? _ttl($args->[2])     : undef,
   );
 }
 

@@ -7,13 +7,12 @@ use Sentry::Internal::SpanStatus ();
 use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
 use Sentry::Instrumentation::Cache
-  qw(byte_size cache_span_context host_and_port ttl);
+  qw(byte_size cache_outcome cache_span_context host_and_port network_peer ttl);
 use Sentry::Internal::DataScrubber::Filtered qw(FILTERED);
 use Sentry::Internal::Clock                  ();
 use Sentry::Internal::Guard                  ();
 use Sentry::Instrumentation::Patcher         ();
 use Sentry::Internal::Phases                 ();
-use Sentry::Internal::JSON                   qw(false true);
 use Sentry::Internal::Parameterize           qw(parameterize_key);
 
 # Its wrappers sit between the application and Redis: croak of the client
@@ -287,7 +286,8 @@ sub _describe ($self, $db, $client, $redis, $name, $args, $spans) {
   return \%command if !$spans;
   my %text = ('db.query.text' => $query);
 
-  my ($host, $port) = host_and_port($CLIENT{$client}{server}->($redis));
+  my $server = $CLIENT{$client}{server}->($redis);
+  my ($host, $port) = host_and_port($server);
   my $database = $CLIENT{$client}{database}->($redis) // 0;
   $command{db} = {
     op          => 'db.query',
@@ -311,13 +311,8 @@ sub _describe ($self, $db, $client, $redis, $name, $args, $spans) {
   my $prefixes = $self->cache_prefixes;
   $command{cache} = {
     cache_span_context(
-      $db->scrubber,
-      $op,
-      \@keys,
-      $as_is ? () : %text,
-      defined $host
-      ? ('network.peer.address' => $host, 'network.peer.port' => $port)
-      : ()
+      $db->scrubber,       $op, \@keys,
+      $as_is ? () : %text, network_peer($server),
     )->%*,
     parameterized => $as_is ? \%text : {},
     }
@@ -344,25 +339,26 @@ sub _safe_command ($name, $args, $shown) {
 # misses would be wrong
 sub _set_cache_data ($span, $name, $args, $failed, $reply) {
   return if $failed;
-  my $op = $CACHE_OP{$name};
+  $span->set_attributes({ _cache_outcome($name, $args, $reply) });
+  return;
+}
 
+sub _cache_outcome ($name, $args, $reply) {
+  my $op = $CACHE_OP{$name};
   if ($op eq 'cache.get') {
     my @values = grep {defined} $name eq 'MGET' ? ($reply // [])->@* : $reply;
-    $span->set_attribute('cache.hit'       => @values ? true : false);
-    $span->set_attribute('cache.item_size' => byte_size(@values)) if @values;
-  } elsif ($op eq 'cache.put') {
-    my $written = _written($name, $args, $reply);
-    $span->set_attribute('cache.write' => $written ? true : false)
-      if defined $written;
-    my $value = $args->[$VALUE_INDEX{$name}];
-    $span->set_attribute('cache.item_size' => byte_size($value))
-      if defined $value;
-    my $ttl = _ttl($name, $args);
-    $span->set_attribute('cache.ttl' => $ttl) if defined $ttl;
-  } else {
-    $span->set_attribute('cache.write' => $reply ? true : false);
+    return cache_outcome(
+      hit       => !!@values,
+      item_size => @values ? byte_size(@values) : undef,
+    );
   }
-  return;
+  return cache_outcome(write => !!$reply) if $op ne 'cache.put';
+  my $value = $args->[$VALUE_INDEX{$name}];
+  return cache_outcome(
+    write     => _written($name, $args, $reply),
+    item_size => defined $value ? byte_size($value) : undef,
+    ttl       => _ttl($name, $args),
+  );
 }
 
 # Of the expiry a write sets; none for a key that never expires or keeps

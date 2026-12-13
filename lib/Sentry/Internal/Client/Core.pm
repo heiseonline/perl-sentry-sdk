@@ -466,10 +466,10 @@ sub record_lost_event ($self, $reason, $category, $quantity = 1) {
 # HTTP::Tiny, Mojo::IOLoop) catches its failures with eval
 sub flush ($self, $timeout = undef) {
   local $@ = $@;
-  my $deadline = Sentry::Internal::Deadline->after(max 0,
-    $timeout // $self->_options->shutdown_timeout);
+  $timeout = max 0, $timeout // $self->_options->shutdown_timeout;
+  my $deadline  = Sentry::Internal::Deadline->after($timeout);
   my $transport = $self->transport;
-  $transport->sending_by($deadline,
+  $transport->sending_by($timeout,
     sub { $self->hooks->emit(Sentry::Internal::Client::Hooks::FLUSH) });
   return $transport->flush($deadline->remaining);
 }

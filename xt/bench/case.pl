@@ -34,6 +34,14 @@ use Time::HiRes  qw(time);
 # The environment must not configure the SDK behind the bench's back
 delete $ENV{$_} for grep {/^SENTRY_/} keys %ENV;
 
+# The SDK's API keeps $!, whose text perl looks up for any errno but 0:
+# what setup left there (e.g. a module searched along @INC, which differs
+# between revisions) must not count as the cost of an operation
+sub clear_errno () {
+  $! = 0;    ## no critic (Variables::RequireLocalizedPunctuationVars)
+  return;
+}
+
 my $usage = "usage: $0 CASE MODE [SECONDS] | $0 --ops N CASE MODE\n";
 GetOptions(\my %option, 'ops=i') or die $usage;
 die $usage if defined $option{ops} && $option{ops} < 1;
@@ -47,6 +55,7 @@ if (defined $option{ops}) {
   require Sentry::Test::Clock;
   my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
   my $op    = $case->{setup}->($mode);
+  clear_errno();
   for (1 .. $option{ops}) {
     $op->();
     $clock->advance(OP_SECONDS);
@@ -55,6 +64,7 @@ if (defined $option{ops}) {
 }
 
 my $op = $case->{setup}->($mode);
+clear_errno();
 
 # Warm-up, which also finds how many operations take about $seconds:
 # caches, lazily loaded modules and first-request work are not timed

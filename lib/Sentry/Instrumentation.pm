@@ -22,7 +22,7 @@ use Sentry::Internal::Process                  ();
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 Sentry::Internal::Base::hide_from_dbix_class_carp(__PACKAGE__);
 
-our @EXPORT_OK = qw(guarded run_in_span);
+our @EXPORT_OK = qw(guarded guarded_callback run_in_span);
 
 # Of the integration recording with it (see Sentry::Integration::Base)
 has origin      => (default => 'auto');
@@ -58,6 +58,17 @@ sub guarded ($code) {
       return undef;
     }
   );
+}
+
+# For SDK code a server or the application calls back, e.g. when it closes
+# the body of a response: guarded, and $! and $? stay what the caller left,
+# as it may check them after its call. Not every guarded code does this:
+# reading $! costs a strerror, and the SDK's API and wrappers keep them
+# already. Copied first: local would clear them.
+sub guarded_callback ($code) {
+  my @caller = (0+ $!, $?);
+  local ($!, $?) = @caller;
+  return guarded($code);
 }
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#client-reports: an
@@ -453,6 +464,17 @@ Record breadcrumbs. Default: true.
 
 Runs SDK code on behalf of the application: an error is logged, not
 thrown, and the result is undef.
+
+=head2 guarded_callback
+
+  my $body = My::Body->new(on_close => sub {
+    guarded_callback(sub { $request->release });
+  });
+
+Like L</guarded>, for code a server or the application calls back (e.g.
+when it closes the body of a response, or in a cleanup handler):
+afterwards, C<$!> and C<$?> are what the caller left, whatever the code
+left in them, as the caller may check them after its call.
 
 =head1 METHODS
 

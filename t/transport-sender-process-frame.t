@@ -9,6 +9,7 @@ use Sentry::Internal::Transport::SenderProcess::Frame qw(
   BATCHED
   CONFIG
   config_payload
+  declined_because
   DONE
   ENVELOPE
   FLUSH
@@ -136,6 +137,22 @@ describe 'Sentry::Internal::Transport::SenderProcess::Frame' => sub {
           { pid => 4242, protocol  => 0, protocols => [0, 0] },
           { pid => 4242, protocol  => 1, protocols => [0, 1] },
           { pid => 4242, protocols => [2, 3] },
+        ];
+    };
+
+    it 'tells why a sender declines, nothing where it agreed' => sub {
+      is_deeply [
+        map { declined_because($_) } { protocol => 1 },
+        { protocol  => 0 },
+        { protocol  => 2, protocols => [2, 3] },
+        { protocols => [2, 3] }, {}
+        ],
+        [
+          undef,
+          undef,
+          ('The sender process speaks protocols 2 to 3, this process 0 to 1')
+          x 2,
+          'The sender process speaks protocols unknown, this process 0 to 1'
         ];
     };
   };

@@ -31,12 +31,14 @@ describe 'The application observes itself as without the SDK' =>
   { skip => $Missing } => sub {
     # What it logs about failing to send is the SDK's
     it_each '%s, sending' =>
-    [qw(end-sees monitor span-block monitor-fails span-block-fails sender)] =>
-    sub ($scenario) {
+    [qw(end-sees monitor span-block monitor-fails span-block-fails sender
+      callback-release plack-close plack-cleanup)] => sub ($scenario) {
+      return pass 'needs Plack'
+      if $scenario =~ /\Aplack-/ && !eval { require Plack::Util; 1 };
       my ($with, $without) = map { host($_, $scenario) } 1, 0;
       delete $_->{stderr} for $with, $without;
       is_deeply [$with, ref $with->{stdout}], [$without, 'HASH'];
-    };
+      };
 
     # What it prints as JSON, as a hash
     it_each '%s' => [qw(api sig no-warnings dash-w input-line)] =>

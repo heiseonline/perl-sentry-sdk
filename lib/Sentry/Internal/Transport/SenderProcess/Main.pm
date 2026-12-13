@@ -341,6 +341,10 @@ sub _read ($self, $wait) {
       logger->error("Reading envelopes failed: $!", __PACKAGE__)
         if $read eq READ_FAILED && !$!{ECONNRESET};
       $self->_socket_ended(Sentry::Internal::Deadline->after(0));
+
+      # A worker that stopped it before it was ready reads its READY, if
+      # anything: what it cannot take now is dropped, not waited for
+      $self->worker_socket->blocking(0);
       return;
     }
     for my $frame (@frames) {

@@ -14,7 +14,7 @@ our @EXPORT_OK = qw(
   BATCHED CONFIG DONE ENVELOPE FLUSH FLUSHED READY SESSIONS THROTTLED_FOR
   READ_SOME READ_NOTHING_YET READ_END READ_FAILED
   OLDEST_PROTOCOL NEWEST_PROTOCOL agreed_protocol
-  config_payload parse_config ready_payload parse_ready
+  config_payload parse_config ready_payload parse_ready declined_because
 );
 
 # To the sender process: the configuration (first), envelopes, flushes, and
@@ -131,6 +131,19 @@ sub parse_ready ($payload) {
     if $payload =~ /\A\d+\z/;
   my $ready = eval { decode_json($payload) };
   return ref $ready eq 'HASH' ? $ready : {};
+}
+
+# Why the sender declines this worker, as parse_ready tells: undef if it
+# agreed on a protocol of this worker
+sub declined_because ($ready) {
+  my $protocol = $ready->{protocol};
+  return undef
+    if defined $protocol
+    && $protocol >= OLDEST_PROTOCOL
+    && $protocol <= NEWEST_PROTOCOL;
+  my $theirs = join ' to ', ($ready->{protocols} // [])->@*;
+  return "The sender process speaks protocols @{[$theirs || 'unknown']}, this"
+    . " process @{[OLDEST_PROTOCOL]} to @{[NEWEST_PROTOCOL]}";
 }
 
 1;

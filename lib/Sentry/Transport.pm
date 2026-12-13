@@ -32,9 +32,9 @@ sub flush ($self, $timeout = undef) {
   return 1;
 }
 
-# What $code sends ends by $deadline (a Sentry::Internal::Deadline); a
-# transport that sends right away has nothing to hold back
-sub sending_by ($self, $deadline, $code) {
+# What $code sends ends within $timeout seconds; a transport that sends
+# right away has nothing to hold back
+sub sending_by ($self, $timeout, $code) {
   return $code->();
 }
 
@@ -174,10 +174,10 @@ are delivered and returns whether all were. The default returns true.
 
 =head2 sending_by
 
-  $transport->sending_by($deadline, sub { ... });
+  $transport->sending_by($timeout, sub { ... });
 
-Runs the code, whose envelopes should be sent by C<$deadline>, a
-C<Sentry::Internal::Deadline>; returns what the code returns.
+Runs the code, whose envelopes should be sent within C<$timeout> seconds
+(a number of at least 0); returns what the code returns.
 L<Sentry::Client/"flush"> sends what is buffered within it. The default
 just runs the code: right for transports that send at once or hand
 envelopes over without waiting.

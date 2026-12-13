@@ -82,6 +82,17 @@ my $ABS_FIXTURE = File::Spec->rel2abs($INC{'Fixture/Client.pm'});
     return;
   }
 
+  # One that sends in its own time: it learns from sending_by how long
+  # what the client hands over may take
+  package My::Transport::Timed;
+  use Sentry::Internal::Base 'My::Transport::Minimal';
+  has sending_within => (is => 'lazy', default => sub { [] });
+
+  sub sending_by ($self, $timeout, $code) {
+    push $self->sending_within->@*, $timeout;
+    return $code->();
+  }
+
   package My::Integration::Dropping;
   use Sentry::Internal::Base 'Sentry::Integration::Base';
   has 'failure';
@@ -1432,6 +1443,13 @@ describe 'Sentry::Client' => sub {
       my $flushed = $client->flush(3);
 
       is_deeply [$flushed, $transport->flushes], [1, [3]];
+    };
+
+    it 'tells the transport in seconds how long sending may take' => sub {
+      my $timed = My::Transport::Timed->new;
+      Sentry::Client->new(transport => $timed)->flush(3);
+
+      is_deeply $timed->sending_within, [3];
     };
 
     # E.g. in the application's error handling. A transport may catch its

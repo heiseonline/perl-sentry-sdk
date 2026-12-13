@@ -194,10 +194,15 @@ sub _flush_sender_process ($self, $deadline) {
   my $route    = $self->sender_process;
   my $protocol = $self->protocol;
   my $process  = $route->existing;
+
+  # One stopped before it was ready may still tell whether it takes what
+  # it got: waiting for it comes last
   if (!$process || !$process->is_running) {
     $self->settle($process)                  if $process;
     $protocol->send_client_report($deadline) if !$deadline->has_passed;
-    return !!1;
+    my $told = !$process || $process->flush($deadline);
+    $self->settle($process) if $process;
+    return $told;
   }
   $self->settle($process);
   my $report = Sentry::Envelope->new;

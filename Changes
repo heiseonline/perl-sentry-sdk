@@ -99,6 +99,22 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Plack and mod_perl servers saw $! and $? changed (e.g. EAGAIN of
+      the sender process's socket) after closing the body or running
+      the cleanup of a request whose events the SDK sent then. Custom
+      integrations get the same with guarded_callback of
+      Sentry::Instrumentation.
+
+    - Outgoing requests whose baggage header was already full (180
+      members or 8192 bytes, e.g. forwarded from upstream) lost Sentry's
+      entries at the next service; the last entries of others now make
+      room for them.
+
+    - Envelopes handed to a sender process that was stopped (e.g. before
+      a server forked its workers) and declined them only after
+      shutdown_timeout were lost. They are now sent without it with the
+      next request, envelope or flush after it declined.
+
     - Integrations called while perl destroys objects at exit (e.g. by a
       MongoDB client) logged "Sentry::SDK failed".
 
@@ -178,6 +194,10 @@ Revision history for Sentry-SDK
 
     - An integration whose setup dies is turned off with a warning; init
       and the other integrations go on. init died before.
+
+    - Sentry::Instrumentation::Cache gives cache integrations
+      cache_outcome and network_peer for the attributes Sentry's Caches
+      module reads.
 
     - Sentry::SDK::Version holds the version of the SDK without loading
       it, for tools.
