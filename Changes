@@ -148,6 +148,9 @@ Revision history for Sentry-SDK
       and Sentry then dropped sessions; user ids, span names and messages
       of digits could be sent as numbers.
 
+    - Credentials whose name ends in a number (e.g. pass2, pin1,
+      session2, xHubSignature256) are filtered like those without.
+
     - Attributes of spans that integrations record lost a key more than
       normalize_max_breadth cut off.
 

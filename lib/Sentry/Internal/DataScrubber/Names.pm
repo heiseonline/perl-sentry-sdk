@@ -35,17 +35,19 @@ use constant _SENSITIVE_SUBSTRINGS => qr/
 # credentials
 use constant _SENSITIVE_WORDS => qr/
     _(?:auth|authentication|authorization|dsn|jwt|otp|totp|hotp|pass|pin|pw
-    |pwd|hmac|cvv|cvv2|cvc|cvc2|iban|ssn)_
+    |pwd|hmac|cvv|cvc|iban|ssn)_
   | _conn(?:ection)?_?str(?:ing)?_
   # Too generic in other positions: "session_count", "signature_version",
   # "pem_file". A number may follow: "X-Hub-Signature-256".
   | _(?:session|sid|signature|sig|nonce|pem|ticket|tkt)_(?:[0-9]+_)?\z
   # Cookies hold session ids and login tokens, as the Cookie header does,
   # whatever follows ("cookie_data", "cookie2"), unless it is a setting
-  # or about consent ("cookie_domain", "cookie_name", "cookies_enabled")
-  | _cookies?[0-9]*_(?!(?:names?|domain|path|lifetime|ttl|expires|expiry
-    |max_age|secure|http_only|httponly|same_site|samesite|consent|enabled
-    |disabled|count|policy|banner|notice|prefix|options|settings|config)_)
+  # or about consent ("cookie_domain", "cookie_name", "cookies_enabled",
+  # "cookie2_path")
+  | _cookies?(?>(?:_[0-9]+)?)_(?!(?:names?|domain|path|lifetime|ttl
+    |expires|expiry|max_age|secure|http_only|httponly|same_site|samesite
+    |consent|enabled|disabled|count|policy|banner|notice|prefix|options
+    |settings|config)_)
   # Only on their own: API keys in URLs ("sort_key" is no credential), the
   # session cookie of Symfony
   | \A_(?:key|symfony)_\z
@@ -73,10 +75,13 @@ use constant _OAUTH_FLOW_NAMES =>
 use constant _PERSONAL_KEYS =>
   lock_hashref_recurse({ map { ($_ => 1) } qw(ipaddress remoteaddr) });
 
-# "X-Api-Key", "HTTP_X_API_KEY" and "xApiKey" all become "_x_api_key_"
+# "X-Api-Key", "HTTP_X_API_KEY" and "xApiKey" all become "_x_api_key_".
+# Digits after letters begin a word of their own: "pass2" as "pass_2".
 sub words ($name) {
-  my $words = $name =~ s/([[:lower:][:digit:]])([[:upper:]])/$1_$2/gr
-    =~ s/([[:upper:]]+)([[:upper:]][[:lower:]])/$1_$2/gr;
+  my $words
+    = $name =~ s/([[:lower:][:digit:]])([[:upper:]])/$1_$2/gr
+    =~ s/([[:upper:]]+)([[:upper:]][[:lower:]])/$1_$2/gr
+    =~ s/([[:alpha:]])([[:digit:]])/$1_$2/gr;
   return '_' . join('_', grep {length} split /[^[:alnum:]]+/, lc $words) . '_';
 }
 
