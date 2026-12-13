@@ -177,7 +177,7 @@ sub step_sample_rate ($self, $event, $capture) {
 # The data of the client: what the event has stays, but the sdk
 sub step_defaults ($self, $event, $capture) {
   my $options = $self->options;
-  return $event->sdk($self->_sdk_metadata)->platform('perl')->fill(
+  return $event->update(sdk => $self->_sdk_metadata, platform => 'perl')->fill(
     event_id => $capture->hint->{event_id}
       // Sentry::Internal::Id::Event->generate->to_string,
     timestamp   => Sentry::Internal::Clock::now(),

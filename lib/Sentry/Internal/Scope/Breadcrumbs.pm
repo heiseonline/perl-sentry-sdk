@@ -1,5 +1,5 @@
 package Sentry::Internal::Scope::Breadcrumbs;
-use Sentry::Internal::Base;
+use Sentry::Internal::Base -base;
 
 use Hash::Util::FieldHash    qw(fieldhash);
 use Scalar::Util             qw(refaddr);
@@ -10,19 +10,28 @@ use Sentry::Internal::Value  qw(is_finite_number);
 
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/breadcrumbs/
 
+# The breadcrumbs of a scope: a buffer of at most max_breadcrumbs, filled
+# by add only, so that each passes before_breadcrumb.
+
 # When each breadcrumb was added, across the scopes: they are merged in
 # that order, never by timestamp, as the spec says. Keyed by the
-# breadcrumb, which copies of a scope share; gone with it.
+# breadcrumb, which copies of a buffer share; gone with it.
 fieldhash my %Added;
 my $Added = 0;
 
+# Oldest first
+has _items => (is => 'lazy', default => sub { [] });
+
+# Breadcrumbs of other scopes that clear hid from the events of this one,
+# by address. Holding them keeps the address from being reused by a new
+# breadcrumb.
+has _hidden => (is => 'lazy', default => sub { {} });
+
 # Breadcrumbs added directly to a scope (e.g. in configure_scope) get the
 # same treatment as those of Sentry::SDK->add_breadcrumb: before_breadcrumb
-# may have to scrub personal data. None while the SDK is disabled, as the
-# spec says. The oldest go once there are more than max_breadcrumbs.
-sub add ($scope, $breadcrumb, $hint, $client) {
-  return if !$client->is_active;
-  my $options = $client->get_options;
+# may have to scrub personal data. The oldest go once there are more than
+# max_breadcrumbs. $options: those of the client adding it.
+sub add ($self, $breadcrumb, $hint, $options) {
   $breadcrumb
     = { timestamp => Sentry::Internal::Clock::now(), $breadcrumb->%* };
 
@@ -39,46 +48,57 @@ sub add ($scope, $breadcrumb, $hint, $client) {
         return undef;
       }
     );
-    return if !$breadcrumb;
+    return $self if !$breadcrumb;
   }
 
-  # Fetched after the hook, which may have replaced them (clear_breadcrumbs)
-  my $breadcrumbs = $scope->breadcrumbs;
-  push $breadcrumbs->@*, $breadcrumb;
+  my $items = $self->{_items} //= [];
+  push $items->@*, $breadcrumb;
   $Added{$breadcrumb} = ++$Added;
-  _keep_last($breadcrumbs, $options->max_breadcrumbs);
-  return;
+  _keep_last($items, $options->max_breadcrumbs);
+  return $self;
 }
 
-# The breadcrumbs of other scopes, which clearing a scope hides from its
-# events, by address
-sub hidden (@breadcrumbs) {
-  return { map { (refaddr $_ => $_) } @breadcrumbs };
+# A copy, oldest first
+sub items ($self) {
+  return [$self->_items->@*];
 }
 
-# Those of all scopes, in the order they were added, without those hidden
-sub merged ($scopes, $max) {
-  my %hidden = map { $_->hidden_breadcrumbs->%* } $scopes->@*;
-  my @breadcrumbs
+sub is_empty ($self) {
+  return !$self->_items->@*;
+}
+
+# Empties the buffer, and hides the breadcrumbs of the other buffers given
+# (those of the scopes below) from the events of its scope. Breadcrumbs
+# added to them later show up.
+sub clear ($self, @others) {
+  $self->_items->@* = ();
+  $self->_hidden->%*
+    = map { (refaddr $_ => $_) } map { $_->_items->@* } @others;
+  return $self;
+}
+
+# Copies of the lists, not of the breadcrumbs
+sub clone ($self) {
+  return
+    ref($self)
+    ->new(_items => [$self->_items->@*], _hidden => { $self->_hidden->%* },);
+}
+
+# Those of the buffers of the scopes in effect, in the order they were
+# added, without those hidden, the last $max of them
+sub merged ($class, $buffers, $max) {
+  my %hidden = map { $_->_hidden->%* } $buffers->@*;
+  my @items
     = map { $_->[1] }
     sort  { $a->[0] <=> $b->[0] }
     grep  { !$hidden{ refaddr $_->[1] } }
-    map   { _ordered($_->breadcrumbs) } $scopes->@*;
-  _keep_last(\@breadcrumbs, $max);
-  return \@breadcrumbs;
+    map   { [$Added{$_} // 0, $_] } map { $_->_items->@* } $buffers->@*;
+  _keep_last(\@items, $max);
+  return $class->new(_items => \@items);
 }
 
-# Pairs of sort key and breadcrumb. Breadcrumbs that were not added (e.g.
-# given to new) stay behind their predecessor in the scope; without one,
-# they come before the breadcrumbs of all scopes.
-sub _ordered ($breadcrumbs) {
-  my $added = 0;
-  return map { [$added = $Added{$_} // $added, $_] } $breadcrumbs->@*;
-}
-
-sub _keep_last ($breadcrumbs, $max) {
-  splice $breadcrumbs->@*, 0, $breadcrumbs->@* - $max
-    if $breadcrumbs->@* > $max;
+sub _keep_last ($items, $max) {
+  splice $items->@*, 0, $items->@* - $max if $items->@* > $max;
   return;
 }
 
@@ -88,34 +108,44 @@ sub _keep_last ($breadcrumbs, $max) {
 
 =head1 NAME
 
-Sentry::Internal::Scope::Breadcrumbs - Internal: the breadcrumbs of scopes
+Sentry::Internal::Scope::Breadcrumbs - Internal: the breadcrumbs of a scope
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. Adds
-breadcrumbs to the list of a L<Sentry::Scope> and merges those of the
-scopes in effect in the order they were added.
+Internal; not part of the public API, may change without notice. The
+breadcrumb buffer of a L<Sentry::Scope>: bounded by C<max_breadcrumbs>,
+filled through C<before_breadcrumb>, merged with those of the other
+scopes in effect in the order the breadcrumbs were added.
 
-=head1 FUNCTIONS
+=head1 METHODS
 
 =head2 add
 
-  Sentry::Internal::Scope::Breadcrumbs::add($scope, $breadcrumb, $hint,
-    $client);
+  $breadcrumbs->add($breadcrumb, $hint, $options);
 
-Adds a breadcrumb to the scope as the options of the client say: not at all while it is
-not active, after C<before_breadcrumb>, at most C<max_breadcrumbs>.
+Adds a breadcrumb as the options of the client say: after
+C<before_breadcrumb>, at most C<max_breadcrumbs>.
 
-=head2 hidden
+=head2 items
 
-The addresses of breadcrumbs that L<Sentry::Scope/"clear_breadcrumbs">
-hides.
+A copy of the list, oldest first.
+
+=head2 is_empty
+
+=head2 clear
+
+  $breadcrumbs->clear(@buffers_of_the_scopes_below);
+
+Empties the buffer and hides the breadcrumbs the given buffers hold now
+from the events of its scope, see L<Sentry::Scope/"clear_breadcrumbs">.
+
+=head2 clone
 
 =head2 merged
 
-  my $breadcrumbs = Sentry::Internal::Scope::Breadcrumbs::merged(\@scopes, $max);
+  my $merged = Sentry::Internal::Scope::Breadcrumbs->merged(\@buffers, $max);
 
-The breadcrumbs of the scopes in the order they were added, the last
-C<$max> of them.
+The breadcrumbs of the buffers in the order they were added, the last
+C<$max> of them, without those hidden.
 
 =cut

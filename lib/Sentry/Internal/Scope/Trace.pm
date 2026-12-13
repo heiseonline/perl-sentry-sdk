@@ -2,35 +2,12 @@ package Sentry::Internal::Scope::Trace;
 use Sentry::Internal::Base;
 
 use Sentry::Internal::Logger                      qw(logger);
-use Sentry::Internal::Process                     ();
 use Sentry::Internal::Tracing::PropagationContext ();
 
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
 
-# The trace of a unit of work (e.g. a request), see
-# Sentry::Internal::Tracing::PropagationContext. Read from the isolation
-# scope; integrations call continue_trace or set_new_propagation_context
-# where a new unit of work begins. A forked child (e.g. a prefork worker)
-# is a unit of work of its own: outside of requests, its events must not
-# join the trace of its parent and siblings. A trace the parent continued
-# (e.g. from SENTRY_TRACE) goes on in the child.
-sub propagation_context ($scope, @value) {
-  if (@value) {
-    $scope->{propagation_context} = $value[0];
-    $scope->trace_owner(Sentry::Internal::Process->id)
-      if defined $scope->trace_owner;
-    return $scope;
-  }
-
-  my $context = $scope->{propagation_context};
-  my $owner   = $scope->trace_owner;
-  if (defined $owner && !Sentry::Internal::Process->owns($owner)) {
-    $scope->trace_owner(Sentry::Internal::Process->id);
-    undef $context if $context && !$context->is_continued;
-  }
-  return $scope->{propagation_context} = $context
-    // Sentry::Internal::Tracing::PropagationContext->new;
-}
+# Which trace the data of a scope belongs to. The propagation context of
+# a scope is in its Sentry::Internal::Scope::TraceState.
 
 # The trace of incoming headers, or a new one if there is none (or none to
 # continue)
@@ -102,11 +79,6 @@ trace the data of a L<Sentry::Scope> belongs to: the propagation context
 of its unit of work, or its span while tracing is enabled.
 
 =head1 FUNCTIONS
-
-=head2 propagation_context
-
-The accessor of L<Sentry::Scope/"propagation_context">: a forked child
-gets a trace of its own, unless the parent continued one.
 
 =head2 continued
 

@@ -187,10 +187,12 @@ sub call {    ## no critic (Subroutines::RequireArgUnpacking)
 }
 
 # For Sentry::Instrumentation::Patcher::around, where the phases run
-# whatever the client: with $integration if given, without context
+# whatever the client: with $integration if given, without context. Not in
+# global destruction, as guarded (see Sentry::Instrumentation).
 sub wrapper ($self, $integration = undef) {
   return sub {
     my $orig = shift;
+    return $orig->(@_) if ${^GLOBAL_PHASE} eq 'DESTRUCT';
     unshift @_, $self, $integration, undef, $orig;
     goto &call;
   };
@@ -198,10 +200,12 @@ sub wrapper ($self, $integration = undef) {
 
 # For Sentry::Instrumentation::Patcher::around, where the integration and
 # context are found per call: $resolve returns them, or nothing for a call
-# the phases leave alone
+# the phases leave alone. Not in global destruction, as guarded (see
+# Sentry::Instrumentation).
 sub resolving_wrapper ($self, $resolve) {
   return sub {
     my $orig = shift;
+    return $orig->(@_) if ${^GLOBAL_PHASE} eq 'DESTRUCT';
     my ($integration, $context) = $resolve->() or return $orig->(@_);
     unshift @_, $self, $integration, $context, $orig;
     goto &call;

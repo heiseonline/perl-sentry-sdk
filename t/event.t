@@ -124,6 +124,36 @@ describe 'Sentry::Internal::Event' => sub {
     };
   };
 
+  describe 'update()' => sub {
+    it 'is the only way to set fields, checked as from_hash checks them' =>
+      sub {
+        my $event = Sentry::Internal::Event->from_hash({ message => 'm' });
+        my $read_only
+        = !eval { $event->message('changed'); 1 } && $@ =~ /read-only/;
+        my $stderr = stderr_of {
+          $event->update(
+            fingerprint => 'one',
+            user        => 'no hash',
+            level       => 'info'
+          );
+        };
+
+        is_deeply [$read_only, $event->to_hash, $stderr],
+        [
+          !!1,
+          { message => 'm', fingerprint => ['one'], level => 'info' },
+          "[Sentry] WARNING: Leaving out the event field user, which is no hash\n"
+        ];
+      };
+
+    it 'dies on names that are no field' => sub {
+      my $event = Sentry::Internal::Event->from_hash({});
+
+      is eval { $event->update(mesage => 'typo'); 1 } ? undef : $@,
+        "Sentry::Internal::Event::Error has no field mesage\n";
+    };
+  };
+
   describe 'to_hash()' => sub {
     it 'has the stack traces as sent, in copies of the values' => sub {
       my $value = { type => 'Error', stacktrace => My::Stacktrace->new };

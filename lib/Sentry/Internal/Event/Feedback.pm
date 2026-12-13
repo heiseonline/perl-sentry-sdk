@@ -68,10 +68,12 @@ sub validate ($self) {
   return $self if !defined $associated;
   my $id = Sentry::Internal::Id::Event->parse($associated)
     // return (undef, "its associated_event_id '$associated' is no event id");
-  return $self->contexts({
-    $self->contexts->%*,
-    feedback => { $feedback->%*, associated_event_id => $id->to_string }
-  });
+  return $self->update(
+    contexts => {
+      $self->contexts->%*,
+      feedback => { $feedback->%*, associated_event_id => $id->to_string }
+    }
+  );
 }
 
 # The message has the limit of the spec (see validate), not
@@ -80,10 +82,12 @@ sub normalize ($self, $normalizer) {
   my $message = $self->feedback->{message};
   $self->SUPER::normalize($normalizer);
   return $self if !defined $message || ref $message;
-  return $self->contexts({
-    $self->contexts->%*,
-    feedback => { $self->feedback->%*, message => $message }
-  });
+  return $self->update(
+    contexts => {
+      $self->contexts->%*,
+      feedback => { $self->feedback->%*, message => $message }
+    }
+  );
 }
 
 1;

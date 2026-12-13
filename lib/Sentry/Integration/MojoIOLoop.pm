@@ -363,7 +363,7 @@ sub _in_child ($child, $trace) {
   return sub (@args) {
     local $In_child_callback = 1;    ## no critic (Variables::ProhibitLocalVars)
     return Sentry::Scope->with_isolation_scope(sub ($isolation) {
-      $isolation->propagation_context($trace);
+      $isolation->set_propagation_context($trace);
       return Sentry::Internal::Guard->call(sub { $child->(@args) },
         \&_flush, \&_flush);
     });

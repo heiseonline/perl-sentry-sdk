@@ -121,8 +121,10 @@ sub begin ($class, %args) {
   my $isolation = Sentry::Scope->get_isolation_scope;
   my $current   = Sentry::Scope->get_current_scope;
   $_->set_span(undef)->set_transaction_name(undef) for $isolation, $current;
-  $isolation->clear_breadcrumbs->last_event_id(undef);
-  $isolation->request($self)->start_unit_of_work;
+  $isolation->clear_breadcrumbs->forget_last_event_id->start_unit_of_work(
+    request => $self,
+    session => undef
+  );
   weaken($self->_isolation($isolation)->{_isolation});
   $self->session(_start_session($context, $isolation));
 
@@ -141,7 +143,7 @@ sub begin ($class, %args) {
     : $args{name} // '<unlabeled request>',
     $source
   );
-  $isolation->transaction_name($name)->transaction_source($source->value);
+  $isolation->adopt_transaction_name($name, $source);
 
   # Also without incoming trace: errors outside the span belong to its trace
   $self->span(
@@ -261,7 +263,6 @@ sub _start_attributes ($self, $options) {
 # one, the errors of the request would count for the session of the process.
 sub _start_session ($context, $isolation) {
   my $core = $context->core;
-  $isolation->session(undef);
   return undef if !$context->options->auto_session_tracking;
   return try_catch(
     sub { $core->start_session($isolation, REQUEST) },
@@ -430,8 +431,7 @@ sub _rename ($self, $name, $source) {
   my $current   = Sentry::Internal::TransactionSource->parse(
     $isolation->transaction_source);
   return undef if $current && $current->outranks($source);
-  $isolation->transaction_name(_parameterize($name, $source))
-    ->transaction_source($source->value);
+  $isolation->adopt_transaction_name(_parameterize($name, $source), $source);
   my $span = $self->span or return undef;
   $span->set_name($isolation->transaction_name, $source->value);
   return $span;

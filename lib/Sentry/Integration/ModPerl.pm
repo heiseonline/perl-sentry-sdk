@@ -187,7 +187,8 @@ sub _start ($r) {
 
   # Only once the cleanup is sure to restore them
   my $context = Sentry::Scope::Context->active->clone;
-  $context->isolation->request(undef);
+  # Shared with the scopes before, whose request is not this one
+  $context->isolation->start_unit_of_work(request => undef);
   $state->{token} = Sentry::Scope::Context->enter($context);
 
   my $data = $state->{data}

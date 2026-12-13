@@ -85,7 +85,15 @@ Revision history for Sentry-SDK
       get_integration, flush, close, the capture methods). Those it
       documented as internal (transport, send_due, disconnect ...) are gone.
 
+    - The accessors of Sentry::Scope (client, span, level, user,
+      breadcrumbs ...) only read; its methods (set_client, set_span,
+      set_level, set_user, add_breadcrumb ...) change it. breadcrumbs
+      returns a copy.
+
   Fixes
+
+    - Integrations called while perl destroys objects at exit (e.g. by a
+      MongoDB client) logged "Sentry::SDK failed".
 
     - Plack::Middleware::SentrySDK and the CGI::Application integration
       reported an exception again that the application had captured

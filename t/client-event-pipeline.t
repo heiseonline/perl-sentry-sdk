@@ -101,7 +101,7 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
       );
       my $trace_id = 'a' x 32;
       my $scope    = Sentry::Scope->new(client => $client);
-      $scope->propagation_context(
+      $scope->set_propagation_context(
         Sentry::Internal::Tracing::PropagationContext->from_incoming(
           sentry_trace => "$trace_id-bbbbbbbbbbbbbbbb-1",
           baggage      => "sentry-trace_id=$trace_id,sentry-public_key="

@@ -54,7 +54,8 @@ sub fields ($class) {
   );
 }
 
-has [keys %{ { __PACKAGE__->fields } }] => (is => 'rw');
+# Read-only: update sets them, checked as from_hash checks them
+has [keys %{ { __PACKAGE__->fields } }] => (is => 'ro');
 
 # The fields the SDK does not act on, as given
 has _other => (is => 'lazy', default => sub { {} });
@@ -78,12 +79,12 @@ sub from_hash ($class, $data) {
     : 'Sentry::Internal::Event::Error'
     if $class eq __PACKAGE__;
 
-  my %kinds   = $class->fields;
+  my $kinds   = _kinds($class);
   my %implied = $class->implied_fields;
   my (%fields, %other);
   for my $name (keys $data->%*) {
     next if exists $implied{$name};
-    my $kind = $kinds{$name};
+    my $kind = $kinds->{$name};
     if (!$kind) {
       $other{$name} = $data->{$name};
       next;
@@ -123,11 +124,11 @@ sub _checked ($kind, $name, $value) {
 # threads in { values => [...] } with their stack traces as sent, the
 # breadcrumbs a list. A copy, which they may change.
 sub to_hash ($self) {
-  my %kinds = $self->fields;
+  my $kinds = _kinds(ref $self);
   my %data  = ($self->_other->%*, $self->implied_fields);
-  for my $name (keys %kinds) {
+  for my $name (keys $kinds->%*) {
     my $value = $self->{$name} // next;
-    my $kind  = $kinds{$name};
+    my $kind  = $kinds->{$name};
     $data{$name}
       = $kind eq VALUES_FIELD
       ? { values => [map { _with_serialized_stacktrace($_) } $value->@*] }
@@ -153,19 +154,35 @@ sub through ($self, $code) {
   return ref($self)->from_hash($data);
 }
 
-# Sets the fields that have no value yet, to those of %defaults with one
-sub fill ($self, %defaults) {
-  for my $name (keys %defaults) {
-    $self->$name($defaults{$name})
-      if !defined $self->$name && defined $defaults{$name};
+# The fields of a class by name: asked several times for every event
+{
+  my %Kinds;
+
+  sub _kinds ($class) {
+    return $Kinds{$class} //= { $class->fields };
+  }
+}
+
+# Sets fields of the class, dying on others: a misspelt name would be
+# lost. Values of the wrong shape are left out with a warning.
+sub update ($self, %fields) {
+  my $kinds = _kinds(ref $self);
+  for my $name (keys %fields) {
+    my $kind = $kinds->{$name} // die ref($self) . " has no field $name\n";
+    $self->{$name} = _checked($kind, $name, $fields{$name});
   }
   return $self;
 }
 
+# Sets the fields that have no value yet, to those of %defaults with one
+sub fill ($self, %defaults) {
+  return $self->update(map { ($_ => $defaults{$_}) }
+    grep { !defined $self->$_ && defined $defaults{$_} } keys %defaults);
+}
+
 # Contexts of the event win over those given
 sub fill_contexts ($self, %contexts) {
-  $self->contexts({ %contexts, ($self->contexts // {})->%* });
-  return $self;
+  return $self->update(contexts => { %contexts, ($self->contexts // {})->%* });
 }
 
 # https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/contexts/#trace-context
@@ -184,14 +201,13 @@ sub trace_id ($self) {
 # must not break serialization or bloat the event, e.g. SQL statements of
 # breadcrumbs or header values (see Sentry::Internal::Normalizer)
 sub normalize ($self, $normalizer) {
-  for my $name (qw(contexts extra request user)) {
-    my $value = $self->$name // next;
-    $self->$name($normalizer->normalize($value));
-  }
+  $self->update(map { ($_ => $normalizer->normalize($self->$_)) }
+    grep { defined $self->$_ } qw(contexts extra request user));
 
   # Each item on its own: the depth limit is meant for the data inside
   my $breadcrumbs = $self->breadcrumbs;
-  $self->breadcrumbs([map { $normalizer->normalize($_) } $breadcrumbs->@*])
+  $self->update(
+    breadcrumbs => [map { $normalizer->normalize($_) } $breadcrumbs->@*])
     if $breadcrumbs;
   return $self;
 }
@@ -288,7 +304,9 @@ event of L<Sentry::Internal::Client::EventPipeline>: its fields, checked and
 normalized when it is made of data (C<from_hash>), and what the steps do
 with them. Hooks and processors keep getting plain data: C<to_hash> is
 the event as they see it, C<through($code)> passes it to them and makes
-an event of what they return. C<to_envelope> and C<to_envelope_item> are
+an event of what they return. Its fields are read-only but for
+C<update(%fields)>, which checks them as C<from_hash> does and dies on a
+name that is no field. C<to_envelope> and C<to_envelope_item> are
 the event as sent: the dynamic sampling context given is the C<trace>
 header if it is of the trace the event is linked by.
 L<Sentry::Internal::Event::Error> holds errors and messages,

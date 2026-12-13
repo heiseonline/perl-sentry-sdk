@@ -20,9 +20,14 @@ use Sentry::Scope;
 use Sentry::Internal::TransactionSource;
 use Sentry::Internal::Client::Cores ();
 use Sentry::Internal::Scope::Attributes;
-use Sentry::Internal::Scope::Trace ();
+use Sentry::Internal::Scope::Breadcrumbs ();
+use Sentry::Internal::Scope::Trace       ();
+use Sentry::Internal::Scope::TraceState  ();
+use Sentry::Internal::Scope::UnitOfWork  ();
+use Sentry::Options                      ();
 use Sentry::Severity;
-use Local::Fork qw(in_child);
+use Local::Fork                  qw(in_child);
+use Fixture::AtGlobalDestruction qw(output_at_global_destruction);
 use Sentry::Internal::Tracing::PropagationContext;
 use Sentry::Tracing::Span;
 use Sentry::Transport::Memory;
@@ -287,7 +292,7 @@ describe 'Sentry::Scope' => sub {
         is_deeply [
           in_child(sub {
             my $own = Sentry::Internal::Tracing::PropagationContext->new;
-            $process->propagation_context($own);
+            $process->set_propagation_context($own);
             $process->propagation_context == $own;
           })
           ],
@@ -386,16 +391,21 @@ describe 'Sentry::Scope' => sub {
 
   describe 'attributes' => sub {
     my %given;
+    my $context;
 
     before each => sub {
       my $flags = Sentry::FeatureFlags->new;
       $flags->set('new-checkout' => 1);
-      %given = (
+      $context = Sentry::Internal::Tracing::PropagationContext->new;
+      %given   = (
         attachments =>
           [Sentry::Attachment->new(bytes => 'x', filename => 'a.txt')],
         attributes =>
           Sentry::Internal::Scope::Attributes->new->set('app.tenant' => 'acme'),
-        breadcrumbs            => [{ message => 'crumb', timestamp => 1 }],
+        breadcrumb_buffer => Sentry::Internal::Scope::Breadcrumbs->new->add(
+          { message => 'crumb', timestamp => 1 }, undef,
+          Sentry::Options->new
+        ),
         client                 => Sentry::Client::NoOp->new,
         contexts               => { order => { id => 42 } },
         error_event_processors => [sub { $_[0] }],
@@ -405,24 +415,25 @@ describe 'Sentry::Scope' => sub {
         fingerprint            => ['{{ default }}', 'import'],
         last_event_id          => 'c0ffee',
         level                  => Sentry::Severity::FATAL,
-        propagation_context    =>
-          Sentry::Internal::Tracing::PropagationContext->new,
-        request            => bless({}, 'My::Request'),
-        integration_data   => { 'My::Plugin' => { a => 1 } },
-        session            => bless({}, 'My::Session'),
-        span               => $span,
-        tags               => { tenant => 'acme' },
+        span                   => $span,
+        tags                   => { tenant => 'acme' },
+        trace_state            =>
+          Sentry::Internal::Scope::TraceState->new->with_propagation_context(
+            $context),
         transaction_name   => 'import',
         transaction_source =>
           Sentry::Internal::TransactionSource::TASK->value,
-        user               => { id => 1 },
-        hidden_breadcrumbs => { 1  => { message => 'hidden' } },
-        trace_owner        => Sentry::Internal::Process->id,
-        unit_of_work       => \my $unit,
+        unit_of_work => Sentry::Internal::Scope::UnitOfWork->new(
+          request          => bless({}, 'My::Request'),
+          session          => bless({}, 'My::Session'),
+          integration_data => { 'My::Plugin' => { a => 1 } },
+        ),
+        user => { id => 1 },
       );
     };
 
-    # What happened to each value: the same, a copy, or another one
+    # What happened to each value: the same, a copy, or another one. Read
+    # from the object: an accessor makes defaults.
     my $compared = sub ($scope) {
       return {
         map {
@@ -446,12 +457,23 @@ describe 'Sentry::Scope' => sub {
         [Sentry::Internal::Base::attributes('Sentry::Scope')];
     };
 
+    it 'are read-only' => sub {
+      my $scope = Sentry::Scope->new;
+      is_deeply [
+        map {
+          my $name = $_;
+          eval { $scope->$name($given{$name}); 1 } ? $name : ();
+        } sort keys %given
+        ],
+        [];
+    };
+
     it 'are copied, cloned, shared or left out by clone()' => sub {
       is_deeply $compared->(Sentry::Scope->new(%given)->clone),
         {
           attachments            => 'copy',
           attributes             => 'copy',
-          breadcrumbs            => 'copy',
+          breadcrumb_buffer      => 'copy',
           client                 => 'same',
           contexts               => 'copy',
           error_event_processors => 'copy',
@@ -459,53 +481,50 @@ describe 'Sentry::Scope' => sub {
           extra                  => 'copy',
           feature_flags          => 'copy',
           fingerprint            => 'copy',
-          integration_data       => 'copy',
           last_event_id          => 'same',
           level                  => 'same',
-          propagation_context    => 'same',
-          request                => 'same',
-          session                => 'same',
           span                   => 'same',
           tags                   => 'copy',
+          trace_state            => 'same',
           transaction_name       => 'same',
           transaction_source     => 'same',
-          user                   => 'copy',
-          hidden_breadcrumbs     => 'copy',
-          trace_owner            => 'none',
           unit_of_work           => 'same',
+          user                   => 'copy',
         };
     };
 
     it 'are removed by clear(), except those of integrations' => sub {
       my $scope = Sentry::Scope->new(%given)->clear;
 
-      is_deeply $compared->($scope),
-        {
-          attachments            => 'none',
-          attributes             => 'none',
-          breadcrumbs            => 'other',
-          client                 => 'same',
-          contexts               => 'none',
-          error_event_processors => 'same',
-          event_processors       => 'same',
-          extra                  => 'none',
-          feature_flags          => 'none',
-          fingerprint            => 'none',
-          integration_data       => 'same',
-          last_event_id          => 'same',
-          level                  => 'none',
-          propagation_context    => 'none',
-          request                => 'same',
-          session                => 'same',
-          span                   => 'none',
-          tags                   => 'none',
-          transaction_name       => 'none',
-          transaction_source     => 'none',
-          user                   => 'none',
-          hidden_breadcrumbs     => 'other',
-          trace_owner            => 'same',
-          unit_of_work           => 'same',
-        };
+      is_deeply [
+        $compared->($scope), $scope->breadcrumbs,
+        $scope->propagation_context == $context
+        ],
+        [
+          {
+            attachments            => 'none',
+            attributes             => 'none',
+            breadcrumb_buffer      => 'same',
+            client                 => 'same',
+            contexts               => 'none',
+            error_event_processors => 'same',
+            event_processors       => 'same',
+            extra                  => 'none',
+            feature_flags          => 'none',
+            fingerprint            => 'none',
+            last_event_id          => 'same',
+            level                  => 'none',
+            span                   => 'none',
+            tags                   => 'none',
+            trace_state            => 'other',
+            transaction_name       => 'none',
+            transaction_source     => 'none',
+            unit_of_work           => 'same',
+            user                   => 'none',
+          },
+          [],
+          !!0
+        ];
     };
 
     it 'are merged for events, but for those of a single scope' => sub {
@@ -515,18 +534,27 @@ describe 'Sentry::Scope' => sub {
       my $merged = $client->scope;
 
       is_deeply {
-        $merged->%*,
-        propagation_context => $merged->{propagation_context}
+        (
+          map { ($_ => $merged->$_) }
+            qw(attachments attributes breadcrumbs client contexts
+            error_event_processors event_processors extra feature_flags
+            fingerprint level request session span tags transaction_name
+            transaction_source user)
+        ),
+        propagation_context => $merged->propagation_context
           == Sentry::Scope->get_isolation_scope->propagation_context,
         },
         {
           (
             map { ($_ => $given{$_}) }
-            qw(attachments attributes breadcrumbs contexts error_event_processors
-            event_processors extra feature_flags fingerprint level request
-            session span tags transaction_name transaction_source user)
+            qw(attachments attributes contexts error_event_processors
+            event_processors extra feature_flags fingerprint level span tags
+            transaction_name transaction_source user)
           ),
+          breadcrumbs         => $given{breadcrumb_buffer}->items,
           client              => $client,
+          request             => $given{unit_of_work}->request,
+          session             => $given{unit_of_work}->session,
           propagation_context => !!1,
         };
     };
@@ -784,7 +812,7 @@ describe 'Sentry::Scope' => sub {
 
   describe 'breadcrumbs of events' => sub {
     before each => sub {
-      $scope->client(Sentry::Client->new);
+      $scope->set_client(Sentry::Client->new);
       $scope->add_breadcrumb({ message => 'crumb', timestamp => 1 });
     };
 
@@ -911,21 +939,6 @@ describe 'Sentry::Scope' => sub {
           []
         ];
     };
-
-    # Breadcrumbs given to a scope instead of added: behind their
-    # predecessor in the scope, without one before all others
-    it 'keep breadcrumbs that were not added in the place of their scope' =>
-      sub {
-        Sentry::Scope->get_global_scope->add_breadcrumb(crumb('global', 1));
-        Sentry::Scope->get_current_scope->breadcrumbs([crumb('given', 2)]);
-        push Sentry::Scope->get_current_scope->breadcrumbs->@*,
-        crumb('pushed', 4);
-
-        Sentry::Scope->get_current_scope->capture_message('given');
-
-        is_deeply sent_event($transport)->{breadcrumbs},
-        crumbs(crumb('given', 2), crumb('pushed', 4), crumb('global', 1));
-      };
 
     it 'link errors by the propagation context of the isolation scope' =>
       sub {
@@ -1115,6 +1128,21 @@ describe 'Sentry::Scope' => sub {
       is_deeply [$from_isolation == $own,
         Sentry::Scope->get_client == $global],
         [1, 1];
+    };
+
+    # As in global destruction, when integrations' callbacks (e.g. of a
+    # MongoDB client's DEMOLISH) still ask for the client
+    it 'resolve the client of the global scope once none are in effect' =>
+      sub {
+        my $global = Sentry::Scope->get_global_scope->client;
+        local $Sentry::Scope::Context::Frame;    ## no critic (Variables::ProhibitLocalVars)
+
+        is(Sentry::Scope->get_client, $global);
+      };
+
+    it 'resolve a client also once perl destroyed the SDK\'s objects' => sub {
+      is output_at_global_destruction(
+        q{print "none\n" if !Sentry::Scope->get_client}), '';
     };
   };
 

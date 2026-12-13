@@ -241,8 +241,8 @@ describe 'Sentry::SDK->logger' => sub {
   # Spec: telemetry/logs/#default-attributes
   it 'tells whether the request being served is from localhost' => sub {
     my $served = sub ($address) {
-      Sentry::Scope->get_isolation_scope->request(
-        Sentry::Instrumentation::Web::Request->new(
+      Sentry::Scope->get_isolation_scope->start_unit_of_work(
+        request => Sentry::Instrumentation::Web::Request->new(
           data => Sentry::Instrumentation::Web::RequestData::Env->new(
             environment =>
               { HTTP_HOST => 'example.com', REMOTE_ADDR => $address }
