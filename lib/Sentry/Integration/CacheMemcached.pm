@@ -20,13 +20,13 @@ my %OP = (
 );
 
 # Methods returning the new value, undef if there was none
-my %COUNTER = map { $_ => 1 } qw(incr decr);
+my %COUNTER = map { $_ => true } qw(incr decr);
 
 # Methods storing their second argument
-my %STORES_VALUE = map { $_ => 1 } qw(set add replace append prepend);
+my %STORES_VALUE = map { $_ => true } qw(set add replace append prepend);
 
 # Methods whose third argument is the expiry
-my %EXPIRES = map { $_ => 1 } qw(set add replace);
+my %EXPIRES = map { $_ => true } qw(set add replace);
 
 # Memcached takes expiry times beyond 30 days as Unix time
 use constant _MAX_RELATIVE_EXPIRY => 30 * 24 * 60 * 60;
@@ -57,14 +57,14 @@ sub install($self) {
 
       # Cache::Memcached returns one value in any context. Called in void
       # context, its result still tells whether there was a hit or a write.
-      scalar_in_void => 1,
+      scalar_in_void => true,
     });
   }
   return;
 }
 
 sub _start($self, $instrumentation, $method, $memd, $args) {
-  my $nested = local_value(\$In_operation, 1);
+  my $nested = local_value(\$In_operation, true);
   my $span_context = _span_context(
     $instrumentation->scrubber,
     $method,

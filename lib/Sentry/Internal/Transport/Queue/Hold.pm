@@ -7,7 +7,7 @@ use Sentry::Internal::Process ();
 
 # A forked child must not release the hold of its parent's request
 has owner => (is => 'lazy', default => sub { Sentry::Internal::Process->id });
-has _released => (is => 'rw', default => 0);
+has _released => (is => 'rw', default => false);
 
 sub new($class, @args) {
   my $self = $class->SUPER::new(@args);
@@ -19,7 +19,7 @@ sub new($class, @args) {
 # before_response (see Sentry::Internal::Transport::Queue/release_hold).
 sub release($self, %args) {
   return if $self->_released;
-  $self->_released(1);
+  $self->_released(true);
   Sentry::Internal::Transport::Queue->release_hold($self->owner, %args);
   return;
 }

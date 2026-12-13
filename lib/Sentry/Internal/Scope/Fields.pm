@@ -30,7 +30,7 @@ my %FIELDS = (
     default => sub { [] },
     clone => 'list',
     merge => 'concat',
-    clear => 1,
+    clear => true,
   },
 
   # Of logs, metrics and spans: a Sentry::Internal::Scope::Attributes
@@ -42,7 +42,7 @@ my %FIELDS = (
         map { $_->attributes } $context->{scopes}->@*,
       );
     },
-    clear => 1,
+    clear => true,
   },
   # A Sentry::Internal::Scope::Breadcrumbs
   breadcrumb_buffer => {
@@ -59,31 +59,31 @@ my %FIELDS = (
   client => {
     clone => 'share',
     merge => sub ($, $context) { $context->{client} },
-    clear => 0,
+    clear => false,
   },
   contexts => {
     default => sub { {} },
     clone => 'hash',
     merge => 'combine',
-    clear => 1,
+    clear => true,
   },
   error_event_processors => {
     default => sub { [] },
     clone => 'list',
     merge => 'concat',
-    clear => 0, # set up by integrations, not by the application
+    clear => false, # set up by integrations, not by the application
   },
   event_processors => {
     default => sub { [] },
     clone => 'list',
     merge => 'concat',
-    clear => 0,
+    clear => false,
   },
   extra => {
     default => sub { {} },
     clone => 'hash',
     merge => 'combine',
-    clear => 1,
+    clear => true,
   },
   feature_flags => {
     default => sub { Sentry::FeatureFlags->new },
@@ -93,7 +93,7 @@ my %FIELDS = (
         map { $_->feature_flags } $context->{scopes}->@*,
       );
     },
-    clear => 1,
+    clear => true,
   },
   fingerprint => {
     default => sub { [] },
@@ -103,10 +103,10 @@ my %FIELDS = (
         first { $_->@* } reverse map { $_->fingerprint } $context->{scopes}->@*
       ) // [];
     },
-    clear => 1,
+    clear => true,
   },
-  last_event_id => { clone => 'share', merge => 'none', clear => 0 },
-  level => { clone => 'share', merge => 'last', clear => 1 },
+  last_event_id => { clone => 'share', merge => 'none', clear => false },
+  level => { clone => 'share', merge => 'last', clear => true },
 
   # A Sentry::Internal::Scope::TraceState: the trace of the unit of work,
   # the isolation scope's for events
@@ -131,22 +131,22 @@ my %FIELDS = (
         map { $_->{unit_of_work} // () } $context->{scopes}->@*,
       );
     },
-    clear => 0,
+    clear => false,
   },
 
-  span => { clone => 'share', merge => 'last', clear => 1 },
+  span => { clone => 'share', merge => 'last', clear => true },
   tags => {
     default => sub { {} },
     clone => 'hash',
     merge => 'combine',
-    clear => 1,
+    clear => true,
   },
-  transaction_name => { clone => 'share', merge => 'last', clear => 1 },
+  transaction_name => { clone => 'share', merge => 'last', clear => true },
 
   # How transaction_name was made (see Sentry::Scope->set_transaction_name),
   # also while the root span is not recorded
-  transaction_source => { clone => 'share', merge => 'last', clear => 1 },
-  user => { clone => 'hash', merge => 'last', clear => 1 },
+  transaction_source => { clone => 'share', merge => 'last', clear => true },
+  user => { clone => 'hash', merge => 'last', clear => true },
 );
 
 my %CLONE = (
@@ -169,7 +169,7 @@ my %MERGE = (
 );
 
 # Shared as they are, unread: reading would make what a scope lacks
-my %Share = map { ($_ => !!1) }
+my %Share = map { ($_ => true) }
   grep { $FIELDS{$_}{clone} eq 'share' }
   keys %FIELDS;
 

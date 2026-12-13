@@ -1,19 +1,19 @@
 package Sentry::Instrumentation::HttpClient::Request;
 use Sentry::Internal::Base -base;
 
-has method => (required => 1);
-has url => (required => 1); # a Sentry::Internal::URL, scrubbed
+has method => (required => true);
+has url => (required => true); # a Sentry::Internal::URL, scrubbed
 has 'operation';
 has attributes => (is => 'lazy', default => sub { {} });
 has 'take_breadcrumb';
-has requested_url => (required => 1);
-has records_failure => (default => !!1);
+has requested_url => (required => true);
+has records_failure => (default => true);
 
 # Its response arrives in an event loop, not where it was sent
-has asynchronous => (default => !!0);
+has asynchronous => (default => false);
 
 # Its span names the code that sent it, if slow (enable_http_request_source)
-has records_source => (default => !!0);
+has records_source => (default => false);
 
 # The frames of the code sending it (see Sentry::Internal::Stacktrace->frames_from_caller),
 # with enable_http_request_source and of asynchronous requests

@@ -27,7 +27,7 @@ has 'reason';
 # was sampled out here), see to_trace_parent
 has 'propagated_sampled';
 
-has _ended => (is => 'rw', default => !!0);
+has _ended => (is => 'rw', default => false);
 
 # Its ids are those of its trace: a root given none starts its own trace,
 # rather than taking its trace from its ids as a recorded span does
@@ -64,7 +64,7 @@ sub drop_reason($self) {
 sub start_untraced($class, $core, %args) {
   my ($isolation, $current) = (delete $args{scopes})->@*;
   $core->before_start_root_span;
-  return $class->new(%args)->start_in($isolation, $current, !!1);
+  return $class->new(%args)->start_in($isolation, $current, true);
 }
 # A span of the tree of $root that is not recorded
 sub in_tree_of($class, $root) {
@@ -72,10 +72,10 @@ sub in_tree_of($class, $root) {
 }
 
 sub sampled($self) {
-  !!0;
+  false;
 }
 sub is_recording($self) {
-  !!0;
+  false;
 }
 
 # The root of its tree: of the span an ignored child stands in for
@@ -104,7 +104,7 @@ sub get_status($self) {
   Sentry::Internal::SpanStatus::OK->value;
 }
 sub has_status($self) {
-  !!0;
+  false;
 }
 sub get_attributes($self) {
   {};
@@ -153,7 +153,7 @@ sub add_links($self, @) {
 # Counted for the client reports, one per span
 sub end($self, @) {
   return if $self->_ended;
-  $self->_ended(!!1);
+  $self->_ended(true);
   $self->release_scopes;
   my $reason = $self->reason // return;
   return if !$self->is_own;

@@ -13,7 +13,7 @@ use Local::Recorded qw(
 use Local::Scopes qw(fresh_scopes);
 use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
-use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::JSON qw(json_true);
 use Sentry::Integration::HttpTiny;
 use Sentry::Scope;
 use Sentry::Internal::Tracing::Baggage qw(sentry_entries);
@@ -338,7 +338,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
             connection => 'close',
           },
         },
-        { type => 'auto.http.http_tiny', handled => true },
+        { type => 'auto.http.http_tiny', handled => json_true },
         $response,
         [qw(headers method url)],
       ];

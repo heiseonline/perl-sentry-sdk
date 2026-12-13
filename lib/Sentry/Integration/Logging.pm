@@ -23,14 +23,14 @@ has 'event_level';
 has logs_level => (default => Sentry::Severity::INFO);
 
 # Whether enable_logs of the client names it, asked for each message logged
-has _logs_enabled => (is => 'rw', default => !!0);
+has _logs_enabled => (is => 'rw', default => false);
 
 # Logger name patterns => regex, for all logging integrations
 my %Ignored;
 
 # Set while a message is recorded: whatever the SDK logs meanwhile (e.g. a
 # before_send logging through the application's logger) is not recorded
-our $Recording = 0; ## no critic (Variables::ProhibitPackageVars)
+our $Recording = false; ## no critic (Variables::ProhibitPackageVars)
 
 sub ignore_logger($class, $pattern) {
   my $regex = join '.*', map { quotemeta } split /\*/, $pattern, -1;
@@ -74,7 +74,7 @@ sub setup($self, $client) {
 # Whether a message of $severity would be recorded: logging integrations
 # ask before they do any work for a message
 sub wants($self, $severity) {
-  $severity = Sentry::Internal::Severity->parse($severity) // return 0;
+  $severity = Sentry::Internal::Severity->parse($severity) // return false;
   return !!(_reaches($severity, $self->event_level) ||
     ($self->breadcrumbs && _reaches($severity, $self->level)) ||
     $self->_sends_log($severity));
@@ -88,14 +88,14 @@ sub _sends_log($self, $severity) {
 
 # Unknown thresholds, like undef, are never reached
 sub _reaches($severity, $threshold) {
-  $threshold = Sentry::Internal::Severity->parse($threshold) // return !!0;
+  $threshold = Sentry::Internal::Severity->parse($threshold) // return false;
   return $severity->reaches($threshold);
 }
 
 use constant _RECORD_OPTIONS => {
-  breadcrumb_only => 1,
-  stack => 1,
-  context => 1,
+  breadcrumb_only => true,
+  stack => true,
+  context => true,
 };
 
 # Records a message the application's logger wrote: an event from
@@ -116,7 +116,7 @@ sub record($self, $logger, $severity, $parts, $separator, %options) {
   # Capturing must not change what the application checks after logging,
   # e.g. `open ... or do { $log->error(...); die "...: $!" }`
   local ($!, $?); ## no critic (Variables::RequireInitializationForLocalVars)
-  local $Recording = 1; ## no critic (Variables::ProhibitLocalVars)
+  local $Recording = true; ## no critic (Variables::ProhibitLocalVars)
   guarded(sub {
     my $instrumentation = $self->instrumentation(
       $options{context} // Sentry::Internal::CallContext->current,
@@ -193,7 +193,7 @@ sub _capture(
       ->context
       ->core
       ->event_from_exception($exception, {
-        mechanism => { type => $self->origin, handled => !!1 },
+        mechanism => { type => $self->origin, handled => true },
       })
     : {};
   Sentry::Internal::ReportedExceptions->mark(

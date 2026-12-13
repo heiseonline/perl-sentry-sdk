@@ -25,8 +25,8 @@ sub origin($self) {
   'auto.function.mojo_ioloop';
 }
 
-has async_context => (default => 1);
-has capture_errors => (default => 1);
+has async_context => (default => true);
+has capture_errors => (default => true);
 
 use constant _MECHANISM_TYPE => 'auto.function.mojo_reactor';
 
@@ -62,7 +62,7 @@ Sentry::Internal::Process->register_test_reset(
 # the child never returns from the fork, so it keeps them.
 ## no critic (Variables::ProhibitPackageVars)
 our $Forking;
-our $In_child_callback = 0;
+our $In_child_callback = false;
 ## use critic
 
 # The child resets its loop before its callback starts. With Mojolicious
@@ -325,11 +325,11 @@ sub _capture_reactor_error($message, $thrown, $failed) {
       Sentry::Internal::Unhandled->capture(
         $error,
         _MECHANISM_TYPE,
-        capture_site_stack => !!0,
+        capture_site_stack => false,
       );
     });
   });
-  return 1;
+  return true;
 }
 
 # The reactor passes on a text ("I/O watcher failed: $@"): the exception
@@ -371,7 +371,7 @@ sub _is_wrapping($caught, $error) {
 }
 
 sub _reports($message, $error) {
-  return !!0 if !defined $error;
+  return false if !defined $error;
   my $text = "$error";
   return (
     length $text &&
@@ -386,7 +386,7 @@ sub _reports($message, $error) {
 # process would start one of its own.
 sub _in_child($child, $trace) {
   return sub (@args) {
-    local $In_child_callback = 1; ## no critic (Variables::ProhibitLocalVars)
+    local $In_child_callback = true; ## no critic (Variables::ProhibitLocalVars)
     return Sentry::Scope->with_isolation_scope(sub ($isolation) {
       $isolation->set_propagation_context($trace);
       return Sentry::Internal::Guard->call(

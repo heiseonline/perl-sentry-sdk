@@ -69,7 +69,7 @@ my %Hidden;
 # For integrations: variables of code in $package that are not worth their
 # cost, e.g. the output a template engine has rendered so far
 sub hide_variables($class, $package, @names) {
-  $Hidden{$package}{$_} = 1 for @names;
+  $Hidden{$package}{$_} = true for @names;
   return;
 }
 
@@ -82,7 +82,7 @@ sub hide_variables($class, $package, @names) {
 # admit.
 sub capture($self, $frames) {
   return undef if $self->_counts_over('_thrown', _MAX_THROWS_PER_SECOND);
-  return $self->_guarded_capture($frames, skip_sdk_callers => !!0);
+  return $self->_guarded_capture($frames, skip_sdk_callers => false);
 }
 
 # Like capture, for $frames of the place where the SDK was called to capture
@@ -90,7 +90,7 @@ sub capture($self, $frames) {
 # are no throw of its own. Counted, as the event takes them.
 sub capture_from_caller($self, $frames) {
   return undef if $self->_counts_over('_sent', _MAX_SENT_PER_SECOND);
-  return $self->_guarded_capture($frames, skip_sdk_callers => !!1);
+  return $self->_guarded_capture($frames, skip_sdk_callers => true);
 }
 
 # The variables taken at a throw, for an event: undef once too many were
@@ -281,7 +281,7 @@ sub _own_names($subroutine) {
   return $known->[1] if $known && $known->[0] && $known->[0] == $code;
 
   %Own_names = () if keys %Own_names >= _MAX_REMEMBERED_CODE;
-  my %names = map { ($_ => 1) }
+  my %names = map { ($_ => true) }
     grep { /\A[\$\@%]/ }
     keys PadWalker::peek_sub($code)->%*;
   $Own_names{$subroutine} = [$code, \%names];
@@ -361,7 +361,7 @@ sub _hash($hash, $budget, $text, $depth) {
   my %values;
   for my $key (@keys) {
     if ($$text <= 0) {
-      $more = 1;
+      $more = true;
       last;
     }
     my $value = $hash->{$key};

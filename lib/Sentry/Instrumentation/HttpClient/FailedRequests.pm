@@ -14,7 +14,7 @@ use Sentry::Scope ();
 # options capture_failed_requests, failed_request_status_codes (codes and
 # [min, max] ranges) and failed_request_targets (matched like
 # trace_propagation_targets)
-has enabled => (default => !!0);
+has enabled => (default => false);
 has status_codes => (is => 'lazy', default => sub {
   Sentry::Internal::StatusCodes->new;
 });

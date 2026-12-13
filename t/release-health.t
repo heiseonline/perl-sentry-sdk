@@ -8,7 +8,7 @@ use Local::HttpServer;
 use Local::Mock qw(stub);
 use Local::Scopes qw(fresh_scopes);
 use Sentry::Internal::Client::Cores ();
-use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json json_false json_true);
 use Sentry::Internal::Runtime;
 use Sentry::Internal::TransactionSource;
 use Sentry::Internal::ReleaseHealth::Session qw(CRASHED);
@@ -70,7 +70,7 @@ sub envelopes() {
 sub application_session($n = 1, %payload) {
   my %session = (
     sid => Sentry::Test::Ids->session_id($n),
-    init => true,
+    init => json_true,
     started => '2026-01-01T00:00:30.000Z',
     timestamp => '2026-01-01T00:00:30.000Z',
     duration => 0,

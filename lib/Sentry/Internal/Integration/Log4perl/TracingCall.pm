@@ -12,13 +12,13 @@ sub new($class, $on_message, $category, $level) {
     category => $category,
     level => $level,
     lines => [],
-    open => 1,
+    open => true,
   }, $class;
 }
 
 # Whether the message is a line of the call's
 sub take($self, $category, $level, $parts) {
-  return 0
+  return false
     if !$self->{open} ||
       $category ne $self->{category} ||
       $level ne $self->{level};
@@ -28,13 +28,13 @@ sub take($self, $category, $level, $parts) {
       $Log::Log4perl::JOIN_MSG_ARRAY_CHAR // '',
       map { $_ // '' } $parts->@*,
     ) =~ s/\n+\z//r;
-  return 1;
+  return true;
 }
 
 # Records the lines taken and takes no more
 sub close($self) {
   return if !$self->{open};
-  $self->{open} = 0;
+  $self->{open} = false;
 
   # Carp indents the frames of its stack trace, the message's lines are
   # as given

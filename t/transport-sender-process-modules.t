@@ -23,7 +23,7 @@ use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
 
 use constant SENTRY_MODULES => [
   map { "Sentry/$_.pm" } qw(
-    DSN Env Envelope Envelope/Item Internal/Base Internal/Clock
+    DSN Env Envelope Envelope/Item Internal/Base Internal/Boolean Internal/Clock
     Internal/DataCategory Internal/DataScrubber/Filtered Internal/Deadline
     Internal/Enum Internal/HttpStatus Internal/HttpTiny Internal/ItemType
     Internal/JSON Internal/Logger Internal/Process Internal/Process/Value

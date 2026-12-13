@@ -38,16 +38,16 @@ has cache_prefixes => (is => 'lazy', default => sub { [] });
 use constant _MAX_ARGS => 10;
 
 # Commands whose first argument is no key, but a credential
-my %SECRET_ARGS = map { $_ => 1 } qw(AUTH);
+my %SECRET_ARGS = map { $_ => true } qw(AUTH);
 
 # Commands whose first argument is a subcommand, e.g. OBJECT ENCODING key
-my %CONTAINER = map { $_ => 1 } qw(
+my %CONTAINER = map { $_ => true } qw(
   ACL CLIENT CLUSTER COMMAND CONFIG FUNCTION LATENCY MEMORY MODULE OBJECT PUBSUB
   SCRIPT SLOWLOG XGROUP XINFO
 );
 
 # Commands whose arguments are all keys
-my %MULTI_KEY = map { $_ => 1 } qw(DEL MGET TOUCH UNLINK);
+my %MULTI_KEY = map { $_ => true } qw(DEL MGET TOUCH UNLINK);
 
 my %CACHE_OP = (
   GET => 'cache.get',
@@ -106,7 +106,7 @@ use constant _COMMAND_PHASES => {
   arguments => \&_with_reply_callback,
   after => \&_record_reply,
   finally => \&_end_spans,
-  scalar_in_void => 1,
+  scalar_in_void => true,
 };
 
 sub install($self) {
@@ -422,9 +422,9 @@ sub _ttl($name, $args) {
 # SET with NX or XX replies nil if it did not write; with GET, it replies the
 # old value instead, which tells nothing then
 sub _written($name, $args, $reply) {
-  return 1 if $name ne 'SET';
-  my %options = map { (uc($_ // '') => 1) } $args->@[2 .. $#$args];
-  return 1 if !$options{NX} && !$options{XX};
+  return true if $name ne 'SET';
+  my %options = map { (uc($_ // '') => true) } $args->@[2 .. $#$args];
+  return true if !$options{NX} && !$options{XX};
   return undef if $options{GET};
   return defined $reply;
 }

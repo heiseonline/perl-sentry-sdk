@@ -8,7 +8,7 @@ use Sentry::Internal::Clock ();
 use Sentry::FeatureFlags ();
 use Sentry::Internal::Id::Span ();
 use Sentry::Internal::Id::Trace ();
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Process ();
 use Sentry::Internal::SpanStatus ();
@@ -94,7 +94,7 @@ has _drop_reason => (is => 'rw');
 # logs, outgoing requests, also those of ignored children standing in
 # for it). The parent, held weakly, counts its children.
 has _kept_children => (is => 'rw', default => 0);
-has _referenced => (is => 'rw', default => !!0);
+has _referenced => (is => 'rw', default => false);
 has '_parent';
 
 sub new($class, @args) {
@@ -162,10 +162,10 @@ sub took_longer_than($self, $milliseconds) {
 
 # Recorded spans are sampled; see Sentry::Tracing::NoopSpan for the others
 sub sampled($self) {
-  !!1;
+  true;
 }
 sub is_recording($self) {
-  !!1;
+  true;
 }
 
 sub root_span($self) {
@@ -372,7 +372,7 @@ sub set_flag($self, $flag, $result) {
   return $self
     if !exists $attributes->{$key} && $self->_flag_count >= MAX_FLAGS;
   $self->_flag_count($self->_flag_count + 1) if !exists $attributes->{$key};
-  $attributes->{$key} = $result ? true : false;
+  $attributes->{$key} = $result ? json_true : json_false;
   return $self;
 }
 
@@ -395,7 +395,7 @@ sub _link($link) {
   return {
     trace_id => "@{[ $link->trace_id ]}",
     span_id => "@{[ $link->span_id ]}",
-    sampled => $link->sampled ? true : false,
+    sampled => $link->sampled ? json_true : json_false,
   } if blessed $link && $link->can('span_id');
   my %link = ref $link eq 'HASH' ? $link->%* : ();
   # Objects that stringify to hex (ids of other libraries) count as hex
@@ -413,7 +413,8 @@ sub _link($link) {
     return;
   }
   @link{qw(trace_id span_id)} = ("$trace_id", "$span_id");
-  $link{sampled} = $link{sampled} ? true : false if exists $link{sampled};
+  $link{sampled} = $link{sampled} ? json_true : json_false
+    if exists $link{sampled};
   return \%link;
 }
 
@@ -526,7 +527,7 @@ sub _waits_for($span, $self) {
 # The trace context of events. Ids as plain strings: events are data for
 # before_send and JSON encoders.
 sub get_trace_context($self) {
-  $self->_referenced(!!1);
+  $self->_referenced(true);
   my $attributes = $self->_attributes;
   return {
     trace_id => "@{[ $self->trace_id ]}",
@@ -546,7 +547,7 @@ sub get_trace_context($self) {
 # spans whose parents are never sent. Requests sent before cannot be
 # recalled.
 sub to_trace_parent($self, $core = undef) {
-  $self->_referenced(!!1);
+  $self->_referenced(true);
   return join '-', $self->trace_id, $self->span_id, $self->is_ignored ? 0 : 1;
 }
 
@@ -583,7 +584,7 @@ sub to_payload($self) {
       : (),
     name => length $self->name ? $self->name : '<unlabeled span>',
     status => $self->get_status,
-    is_segment => $self->is_root_span ? true : false,
+    is_segment => $self->is_root_span ? json_true : json_false,
     start_timestamp => $self->start_timestamp,
     end_timestamp => $self->end_timestamp,
     attributes => $self->get_attributes,

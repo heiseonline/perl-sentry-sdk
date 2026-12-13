@@ -75,7 +75,7 @@ use constant _OAUTH_FLOW_NAMES => qw(
 # Keys of personal data, filtered in the application's event data without
 # send_default_pii, besides the headers
 use constant _PERSONAL_KEYS => lock_hashref_recurse({
-  map { ($_ => 1) } qw(ipaddress remoteaddr),
+  map { ($_ => true) } qw(ipaddress remoteaddr),
 });
 
 # "X-Api-Key", "HTTP_X_API_KEY" and "xApiKey" all become "_x_api_key_".

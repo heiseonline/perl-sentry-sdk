@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Hash::Util ();
-use Sentry::Internal::JSON qw(encode_json true);
+use Sentry::Internal::JSON qw(encode_json json_true);
 use Sentry::Internal::Normalizer;
 use Tie::Array ();
 use Tie::Hash ();
@@ -34,10 +34,10 @@ describe 'Sentry::Internal::Normalizer' => sub {
   it 'keeps plain data and booleans' => sub {
     is_deeply
       $normalizer->normalize({
-        a => [1, 'two', undef, \1, true],
+        a => [1, 'two', undef, \1, json_true],
         b => { c => 'd' },
       }),
-      { a => [1, 'two', undef, \1, true], b => { c => 'd' } };
+      { a => [1, 'two', undef, \1, json_true], b => { c => 'd' } };
   };
 
   it 'breaks cycles' => sub {

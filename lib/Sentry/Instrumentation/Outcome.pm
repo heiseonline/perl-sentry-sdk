@@ -13,11 +13,11 @@ use constant {
 # Made per instrumented call that has phases after it: an array, as cheap
 # as it gets
 sub returned($class, $want, $replaced, $result) {
-  return bless [!!1, !!0, undef, $want, $result, !!$replaced], $class;
+  return bless [true, false, undef, $want, $result, !!$replaced], $class;
 }
 
 sub unwound($class, $failed, $error, $want, $replaced) {
-  return bless [!!0, !!$failed, $error, $want, [], !!$replaced], $class;
+  return bless [false, !!$failed, $error, $want, [], !!$replaced], $class;
 }
 
 sub has_returned($self) {
@@ -42,6 +42,8 @@ sub value($self) {
 sub has_replaced_arguments($self) {
   $self->[_REPLACED];
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

@@ -7,6 +7,7 @@ no warnings 'experimental::signatures'; ## no critic (TestingAndDebugging::Prohi
 use B ();
 use Carp qw(croak);
 use mro ();
+use Sentry::Internal::Boolean qw(true);
 use Sub::Util qw(set_subname);
 
 # Only what the SDK uses; a bundle like ':5.16' would bring `switch`, which
@@ -28,12 +29,16 @@ sub import($class, $base = undef) {
   return if $class ne __PACKAGE__;
 
   my $caller = caller;
+  {
+    no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
+    *{"${caller}::$_"} = \&{"Sentry::Internal::Boolean::$_"} for qw(false true);
+  }
 
   if (defined $base) {
     $base = __PACKAGE__ if $base eq '-base';
     require (($base =~ s{::}{/}gr) . '.pm') unless $base->can('new');
 
-    $Declared{$caller} = !!1;
+    $Declared{$caller} = true;
     %Check = ();
     no strict 'refs'; ## no critic (TestingAndDebugging::ProhibitNoStrict)
     push @{"${caller}::ISA"}, $base;
@@ -75,7 +80,7 @@ sub clean_namespace($package) {
 
 # A named subroutine of another package, or the declarator `has`
 sub _is_import($package, $name, $code) {
-  return !!1 if $name eq 'has';
+  return true if $name eq 'has';
   my $gv = B::svref_2object($code)->GV;
   return $gv->NAME eq $name && $gv->STASH->NAME ne $package;
 }
@@ -173,7 +178,7 @@ sub _check($class) {
       last;
     }
     # Not asked of classes taking anything: theirs may mean another thing
-    my %known = $policy ? map { ($_ => !!1) } $class->arguments : ();
+    my %known = $policy ? map { ($_ => true) } $class->arguments : ();
 
     my %spec = _specs($class);
     my @names = sort keys %spec;
@@ -211,7 +216,7 @@ sub _check($class) {
     delete $self->@{@unknown};
     my $key = "$class @unknown";
     return if $warned{$key} || keys %warned >= _MAX_WARNINGS;
-    $warned{$key} = !!1;
+    $warned{$key} = true;
     require Sentry::Internal::Logger; # a class itself
     Sentry::Internal::Logger::logger()->warn(
       "$class: ignoring unknown arguments @unknown",
@@ -245,8 +250,8 @@ sub _defines($class, $name) {
   return defined &{"${class}::$name"};
 }
 
-use constant _IS => { map { ($_ => !!1) } qw(ro rw lazy) };
-use constant _SPEC_KEYS => { map { ($_ => !!1) } qw(is required isa default) };
+use constant _IS => { map { ($_ => true) } qw(ro rw lazy) };
+use constant _SPEC_KEYS => { map { ($_ => true) } qw(is required isa default) };
 
 # is: ro (default), rw, or lazy: read-only, the default built when first
 # read. A default is a constant or a code ref called with the object: in
@@ -280,7 +285,7 @@ sub _attr($class, $names, $spec) {
       croak qq{Attribute "$name" has an accessor of its own, it takes no default}
         if exists $spec{default};
       %Check = ();
-      $Attributes{$class}{$name} = { %spec, own => !!1 };
+      $Attributes{$class}{$name} = { %spec, own => true };
       next;
     }
 
@@ -325,6 +330,9 @@ sub _accessor($class, $name, $spec) {
   };
 }
 
+# Its subclasses would inherit them as methods
+clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
@@ -339,7 +347,7 @@ Sentry::Internal::Base - Internal: base class and pragmas of the SDK's modules
   use Sentry::Internal::Base -base;    # or: use Sentry::Internal::Base 'Sentry::Parent';
 
   has 'name';                                        # read-only
-  has dsn     => (required => 1, isa => instance_of('Sentry::DSN'));
+  has dsn     => (required => true, isa => instance_of('Sentry::DSN'));
   has timeout => (isa => POSITIVE_NUMBER, default => 2);
   has items   => (is => 'lazy', default => sub ($self) { [] });
   has count   => (is => 'rw',   default => 0);
@@ -352,7 +360,8 @@ Sentry::Internal::Base - Internal: base class and pragmas of the SDK's modules
 
 Internal. Enables C<strict>, C<warnings> and the features C<signatures>
 (without the experimental warning of perls before 5.36), C<state> and
-C<unicode_strings> and, with C<-base> or a base class, makes the caller a class with a constructor and C<has>.
+C<unicode_strings> and imports C<true> and C<false> (see
+L<Sentry::Internal::Boolean>); with C<-base> or a base class, makes the caller a class with a constructor and C<has>.
 
 C<Sentry::Internal::Base::attributes($class)> returns the names of the attributes
 the class and its ancestors declared with C<has>, sorted.

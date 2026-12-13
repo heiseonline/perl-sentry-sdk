@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Internal::Attributes qw(typed_attributes);
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 
 describe 'Sentry::Internal::Attributes' => sub {
   describe 'typed_attributes()' => sub {
@@ -22,7 +22,7 @@ describe 'Sentry::Internal::Attributes' => sub {
           text => { value => 'a', type => 'string' },
           int => { value => 42, type => 'integer' },
           float => { value => 0.5, type => 'double' },
-          flag => { value => false, type => 'boolean' },
+          flag => { value => json_false, type => 'boolean' },
           list => { value => [1, 2], type => 'array' },
           mixed => { value => '[1,"a"]', type => 'string' },
           hash => { value => '{"a":1}', type => 'string' },
@@ -41,7 +41,7 @@ describe 'Sentry::Internal::Attributes' => sub {
         {
           duration => { value => 3600, type => 'integer', unit => 'second' },
           sizes => { value => [1, 2], type => 'array', unit => 'byte' },
-          plain => { value => true, type => 'boolean' },
+          plain => { value => json_true, type => 'boolean' },
           other => {
             value => '{"type":"integer","unit":"second","value":1}',
             type => 'string',

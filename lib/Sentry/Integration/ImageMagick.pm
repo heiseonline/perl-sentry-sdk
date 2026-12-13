@@ -42,19 +42,19 @@ use constant _OPS => {
 };
 
 # Methods whose arguments name files; those of the others may be blobs
-use constant _FILE_METHODS => { map { ($_ => 1) } qw(Read Ping Write) };
+use constant _FILE_METHODS => { map { ($_ => true) } qw(Read Ping Write) };
 
 # Formats whose argument names no file: built-in images, colors, patterns,
 # a file descriptor
 use constant _PSEUDO_FORMATS => {
-  map { ($_ => 1) } qw(
+  map { ($_ => true) } qw(
     canvas fd fractal gradient granite hald logo magick netscape null pattern
     plasma radial-gradient rose wizard xc
   ),
 };
 
 # Formats whose argument is text drawn into the image: it may name anyone
-use constant _TEXT_FORMATS => { map { ($_ => 1) } qw(caption label pango) };
+use constant _TEXT_FORMATS => { map { ($_ => true) } qw(caption label pango) };
 
 # PerlMagick reports errors as return values: "Exception <code>: ...",
 # codes from 400 on are errors, those below warnings
@@ -77,7 +77,7 @@ sub _patch_module($self, $module) {
 
   # Packaged PerlMagick may define the methods in a class it inherits
   # from (e.g. Image::Magick::Q16)
-  my %names = map { ($_ => 1) }
+  my %names = map { ($_ => true) }
     map { _names_in($_) }
     mro::get_linear_isa($module)->@*;
   for my $name (sort keys %names) {

@@ -29,24 +29,24 @@ use Sentry::Internal::Type qw(instance_of);
 use constant _MAX_WAITING_LOGS => 900;
 
 has protocol => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Transport::Protocol'),
 );
 
 has event_loop => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Transport::Route::EventLoop'),
 );
 has sender_process => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Transport::Route::SenderProcess'),
 );
 has held_queue => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Transport::Route::HeldQueue'),
 );
 has inline => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Transport::Route::Inline'),
 );
 

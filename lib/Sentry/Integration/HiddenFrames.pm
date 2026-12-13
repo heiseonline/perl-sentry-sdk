@@ -23,7 +23,7 @@ use constant _READER_DEPTH => 3;
 
 # The versions of Carp whose internals (_cgc, the entries below) the tests
 # run with: those of the perls 5.30 to 5.44 and of CPAN
-use constant _CARP_VERSIONS => { map { ($_ => 1) } qw(1.50 1.52 1.54) };
+use constant _CARP_VERSIONS => { map { ($_ => true) } qw(1.50 1.52 1.54) };
 
 # The entries of Carp's messages: carp, croak, confess, cluck, longmess and
 # shortmess all call one of them by name
@@ -167,7 +167,7 @@ sub _carp_caller($stack, $caller) {
     my $height = $_[0] // 0;
 
     # One frame below Carp's code. The wrapper calls the entry.
-    my ($own, $entry_found) = (0, !!0);
+    my ($own, $entry_found) = (0, false);
     while (my @frame = $caller ? $caller->($own + 1) : caller($own + 1)) {
       $entry_found = ($frame[0] // '') eq __PACKAGE__ and last;
       $own++;

@@ -47,7 +47,7 @@ sub decide_sampling($options, %root) {
   return Sentry::Internal::Tracing::SamplingDecision::UNTRACED
     if !$options->is_tracing_enabled;
   my $ignored = root_ignore_cause($options, $root->@{qw(name attributes)});
-  return Sentry::Internal::Tracing::SamplingDecision->of(!!0, $ignored)
+  return Sentry::Internal::Tracing::SamplingDecision->of(false, $ignored)
     if $ignored;
 
   my $propagation = $root->{propagation_context};
@@ -72,7 +72,7 @@ sub decide_sampling($options, %root) {
         $returned->reason,
       );
       return Sentry::Internal::Tracing::SamplingDecision->of(
-        !!0,
+        false,
         $cause,
         0,
         $method,
@@ -90,7 +90,7 @@ sub decide_sampling($options, %root) {
     $cause = Sentry::Internal::Tracing::SamplingCause::TRACES_SAMPLE_RATE;
   }
   return Sentry::Internal::Tracing::SamplingDecision->of(
-    !!0,
+    false,
     $cause,
     $sample_rate,
     $method,

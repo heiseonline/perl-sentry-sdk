@@ -20,7 +20,7 @@ use constant _PERLIO_F_UTF8 => 0x8000;
 # top of. $reader->($output) returns true once it has read enough. Returns
 # whether the layer was pushed.
 sub watch($class, $handle, $reader) {
-  return !!0 if any { $_ eq 'utf8' } PerlIO::get_layers($handle);
+  return false if any { $_ eq 'utf8' } PerlIO::get_layers($handle);
 
   $Next = { reader => $reader, handle => $handle };
   my $pushed = binmode $handle, ":via($class)";

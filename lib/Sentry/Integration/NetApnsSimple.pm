@@ -26,7 +26,7 @@ sub install($self) {
     before => \&_new_notification,
     arguments => \&_with_response_callback,
     after => \&_prepared,
-    scalar_in_void => 1,
+    scalar_in_void => true,
   });
   $self->patch('Net::APNS::Simple', 'Net::APNS::Simple', notify => {
     before => \&_sending,

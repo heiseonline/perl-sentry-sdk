@@ -26,7 +26,7 @@ has sender => (isa => instance_of('Sentry::Internal::Client::Sender'));
 
 # Seconds a batch of logs or metrics, or a trace's spans, waits for more
 # (the option)
-has batch_flush_interval => (required => 1, isa => POSITIVE_NUMBER);
+has batch_flush_interval => (required => true, isa => POSITIVE_NUMBER);
 
 # For the span buffer: the dynamic sampling context of a root span's trace
 has sampling_context_of => (isa => CODE);
@@ -62,7 +62,7 @@ sub get($self, $name) {
 }
 
 # Sends the buffer if it is due or $send_now
-sub add($self, $name, $item, $send_now = !!0) {
+sub add($self, $name, $item, $send_now = false) {
   my $buffer = $self->get($name);
   $self->_send($buffer)
     if $buffer->add($item) ||
@@ -74,7 +74,7 @@ sub add($self, $name, $item, $send_now = !!0) {
 # The named buffers, else those that must not wait for the next request
 sub send_buffered($self, @names) {
   if (@names) {
-    $self->_send($self->get($_), all => !!1) for @names;
+    $self->_send($self->get($_), all => true) for @names;
     return;
   }
   $self->_send($self->get($_))
@@ -127,7 +127,7 @@ sub send_due($self) {
 }
 
 sub send_all($self) {
-  $self->_send($self->get($_), all => !!1) for _NAMES;
+  $self->_send($self->get($_), all => true) for _NAMES;
   return;
 }
 
@@ -138,7 +138,7 @@ sub _send($self, $buffer, %args) {
     try_catch(
       sub { $sender->send_items_in_trace($batch->{trace}, @items) },
       sub ($error) {
-        my %types = map { ($_->type => 1) } @items;
+        my %types = map { ($_->type => true) } @items;
         logger->error(
           "Sending buffered @{[ sort keys %types ]} failed: $error",
         );

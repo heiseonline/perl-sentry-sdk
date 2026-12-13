@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Local::Property qw(characters dumped for_all same);
 use Scalar::Util qw(blessed);
-use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json json_false json_true);
 use Sentry::Internal::Value qw(is_number);
 
 # Encoding never fails on data and keeps what JSON can hold: see the
@@ -15,7 +15,7 @@ use Sentry::Internal::Value qw(is_number);
 sub json_data($random, $depth = 3) {
   my @plain = (
     sub ($) { undef },
-    sub ($r) { $r->chance(0.5) ? true : false },
+    sub ($r) { $r->chance(0.5) ? json_true : json_false },
     sub ($r) { $r->between(-2 ** 40, 2 ** 40) },
     sub ($r) { $r->text },
   );

@@ -5,7 +5,7 @@ use Local::Spec;
 use Local::Capture qw(stderr_of);
 use Sentry::FeatureFlags;
 use Sentry::Internal::Logger qw(logger);
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
@@ -63,8 +63,8 @@ describe 'Sentry::FeatureFlags' => sub {
       ->set(string_one => '1')
       ->set(native_false => !!0)
       ->set(native_true => !!1)
-      ->set(json_false => false)
-      ->set(json_true => true)
+      ->set(json_false => json_false)
+      ->set(json_true => json_true)
       ->set(ref_false => \0)
       ->set(ref_true => \1);
 
@@ -145,8 +145,8 @@ describe 'Sentry::FeatureFlags' => sub {
 
     is_deeply $flags->to_context, {
       values => [
-        { flag => 'a', result => true },
-        { flag => 'b', result => false },
+        { flag => 'a', result => json_true },
+        { flag => 'b', result => json_false },
       ],
     };
   };
@@ -162,8 +162,8 @@ describe 'Sentry::Tracing::Span->set_flag' => sub {
     $span->set_attribute(other => 'x');
 
     is_deeply $span->get_attributes, {
-      'flag.evaluation.a' => true,
-      'flag.evaluation.b' => false,
+      'flag.evaluation.a' => json_true,
+      'flag.evaluation.b' => json_false,
       other => 'x',
       'sentry.segment.name.source' => 'custom',
     };
@@ -177,10 +177,10 @@ describe 'Sentry::Tracing::Span->set_flag' => sub {
 
     is_deeply $child->get_attributes, {
       (
-        map { ("flag.evaluation.flag$_" => true) } 2 ..
+        map { ("flag.evaluation.flag$_" => json_true) } 2 ..
           Sentry::Tracing::Span::MAX_FLAGS
       ),
-      'flag.evaluation.flag1' => false,
+      'flag.evaluation.flag1' => json_false,
     };
   };
 
@@ -193,7 +193,7 @@ describe 'Sentry::Tracing::Span->set_flag' => sub {
 
     is_deeply [$child->get_attributes, $warning],
       [
-        { 'flag.evaluation.b' => true },
+        { 'flag.evaluation.b' => json_true },
         "[Sentry] WARNING: Ignoring the feature flag 'a': its result 'off' is no boolean\n",
       ];
   };
@@ -237,9 +237,9 @@ describe 'Feature flags of scopes' => sub {
 
     is_deeply flag_context($sentry->last_event), {
       values => [
-        { flag => 'isolation', result => true },
-        { flag => 'global', result => false },
-        { flag => 'current', result => true },
+        { flag => 'isolation', result => json_true },
+        { flag => 'global', result => json_false },
+        { flag => 'current', result => json_true },
       ],
     };
   };
@@ -252,7 +252,7 @@ describe 'Feature flags of scopes' => sub {
     });
 
     is_deeply flag_context($sentry->last_event), {
-      values => [{ flag => 'a', result => true }],
+      values => [{ flag => 'a', result => json_true }],
       other => 1,
     };
   };
@@ -278,11 +278,11 @@ describe 'Feature flags of scopes' => sub {
       [
         {
           values => [
-            { flag => 'before', result => true },
-            { flag => 'inside', result => true },
+            { flag => 'before', result => json_true },
+            { flag => 'inside', result => json_true },
           ],
         },
-        { values => [{ flag => 'before', result => true }] },
+        { values => [{ flag => 'before', result => json_true }] },
       ];
   };
 
@@ -319,8 +319,8 @@ describe 'Feature flags of scopes' => sub {
 
     is_deeply flag_context($sentry->last_event), {
       values => [
-        { flag => 'global', result => true },
-        { flag => 'current', result => true },
+        { flag => 'global', result => json_true },
+        { flag => 'current', result => json_true },
       ],
     };
   };
@@ -341,7 +341,7 @@ describe 'Feature flags of scopes' => sub {
 
     is_deeply
       [map { $_->{attributes}{'flag.evaluation.a'} } $sentry->spans->@*],
-      [{ type => 'boolean', value => true }, undef];
+      [{ type => 'boolean', value => json_true }, undef];
   };
 };
 

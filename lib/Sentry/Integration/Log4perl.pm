@@ -214,9 +214,9 @@ sub _may_die($integration, $severity) {
 
   my $depth = 1;
   while (my $sub = (caller $depth++)[_CALLER_SUB]) {
-    return 1 if $sub =~ _DYING_CALLS;
+    return true if $sub =~ _DYING_CALLS;
   }
-  return 0;
+  return false;
 }
 
 # Levels of Log::Log4perl::Logger::create_custom_level (e.g. NOTICE between
@@ -238,7 +238,7 @@ sub log($self, $params, $category, $level) {
   Sentry::Instrumentation::guarded(sub {
     $self->{on_log}->($category, $level, $params->{message});
   });
-  return 0;
+  return Sentry::Internal::Boolean::false;
 }
 
 Sentry::Internal::Base::clean_namespace('Sentry::Integration::Log4perl');

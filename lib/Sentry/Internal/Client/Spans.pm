@@ -7,7 +7,7 @@ use Sentry::Internal::Attributes qw(
   request_attributes typed_attributes user_agent
 );
 use Sentry::Internal::Hook qw(call_hook);
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Normalizer ();
 use Sentry::Internal::DataCategory ();
@@ -30,11 +30,11 @@ use Sentry::Internal::Value qw(deep_copy);
 
 # The client's options (read-only), its Sentry::Internal::Client::Sender and
 # Sentry::Internal::Client::Scheduler; its Sentry::Internal::Client::Integrations
-has options => (required => 1, isa => instance_of('Sentry::Options'));
+has options => (required => true, isa => instance_of('Sentry::Options'));
 has sender => (isa => instance_of('Sentry::Internal::Client::Sender'));
 has scheduler => (isa => instance_of('Sentry::Internal::Client::Scheduler'));
 has integrations => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Client::Integrations'),
 );
 
@@ -132,7 +132,7 @@ sub _common_attributes($self, $root, $scope, $request) {
     'sentry.platform' => 'perl',
     'sentry.release' => $options->release,
     'sentry.environment' => $options->environment,
-    'sentry.is_localhost' => _is_localhost($scope) ? true : false,
+    'sentry.is_localhost' => _is_localhost($scope) ? json_true : json_false,
     'os.name' => _os($scope)->{name},
     'user.id' => defined $user->{id} ? "$user->{id}" : undef,
     'user.email' => $user->{email},

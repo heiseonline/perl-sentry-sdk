@@ -25,16 +25,16 @@ use constant MAX_APPLICATION_SESSION_AGE => 24 * 60 * 60;
 use constant _START_DELAY => Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL;
 
 # The client's options (read-only) and Sentry::Internal::Client::Scheduler
-has options => (required => 1, isa => instance_of('Sentry::Options'));
+has options => (required => true, isa => instance_of('Sentry::Options'));
 has scheduler => (isa => instance_of('Sentry::Internal::Client::Scheduler'));
 
 has _application_session => (is => 'rw');
 
 # Set when the client closes: sessions end with it
-has _closed => (is => 'rw', default => !!0);
+has _closed => (is => 'rw', default => false);
 
 sub close($self) {
-  $self->_closed(!!1);
+  $self->_closed(true);
   return;
 }
 
@@ -178,11 +178,11 @@ sub capture_session($self, $session) {
 }
 
 sub _may_send($self, $session) {
-  return !!0 if $self->_closed;
-  return !!1 if $session->may_be_sent;
+  return false if $self->_closed;
+  return true if $session->may_be_sent;
   logger->log('Not sending the session of a web application')
     if $session->belongs_to_this_process;
-  return !!0;
+  return false;
 }
 
 1;

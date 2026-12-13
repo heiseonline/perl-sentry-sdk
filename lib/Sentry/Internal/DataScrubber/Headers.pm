@@ -13,7 +13,7 @@ our @EXPORT_OK = qw(
 # authenticating proxies (oauth2-proxy, load balancers and gateways of
 # cloud providers, Apache) pass on, client certificates included
 use constant _PII_HEADERS => lock_hashref_recurse({
-  map { ($_ => 1) }
+  map { ($_ => true) }
     qw(
       cf-connecting-ip cf-connecting-ipv6 client-ip fastly-client-ip
       fly-client-ip forwarded forwarded-for true-client-ip x-appengine-user-ip
@@ -37,12 +37,12 @@ use constant _PII_HEADERS => lock_hashref_recurse({
 # once, the request's cookies are sent apart, scrubbed by name
 # Spec: foundations/client/data-collection/#cookies-and-url-query-params
 use constant _COOKIE_HEADERS => lock_hashref_recurse({
-  map { $_ => 1 } qw(cookie set-cookie),
+  map { $_ => true } qw(cookie set-cookie),
 });
 
 # Their query strings may carry credentials, like the request URL itself
 use constant _URL_HEADERS => lock_hashref_recurse({
-  map { $_ => 1 } qw(
+  map { $_ => true } qw(
     origin referer x-original-url x-rewrite-url x-original-uri x-forwarded-uri
     x-forwarded-url
   ),

@@ -197,24 +197,24 @@ sub _wait($self, $name, $condition, $timeout) {
   my $notify = IO::Select->new($self->{notify});
   while (1) {
     my $result = $condition->();
-    return $result || !!0 if $result || $until->has_passed;
+    return $result || false if $result || $until->has_passed;
     sysread $self->{notify}, my $ignored, _READ_SIZE
       if $notify->can_read($until->remaining);
   }
 }
 
 sub hold($self) {
-  return $self->_command({ hold => !!1 });
+  return $self->_command({ hold => true });
 }
 
 sub release($self) {
-  return $self->_command({ release => !!1 });
+  return $self->_command({ release => true });
 }
 
 # The response to the requests from now on; without arguments the default
 # again, a 200 with the event's id as Sentry answers
 sub respond_with($self, %response) {
-  my %known = map { ($_ => 1) } _RESPONSE_FIELDS;
+  my %known = map { ($_ => true) } _RESPONSE_FIELDS;
   my @unknown = grep { !$known{$_} } sort keys %response;
   croak "respond_with takes status, headers and body, not @unknown" if @unknown;
   my $status = $response{status} // OK;
@@ -285,10 +285,10 @@ sub _answered($self) {
   while (!$until->has_passed) {
     next if !$select->can_read($until->remaining);
     my $read = sysread $self->{ack}, my $byte, 1;
-    return !!1 if $read;
-    return !!0 if defined $read || !$!{EINTR}; # gone, or broken
+    return true if $read;
+    return false if defined $read || !$!{EINTR}; # gone, or broken
   }
-  return !!0;
+  return false;
 }
 
 # The records the child appended since the last read. One may be half
@@ -360,7 +360,7 @@ sub _child($parent, $listener, $control, $ack, $notify, $path) {
 # other servers and of the parent's end) would keep their peers waiting
 # for EOF as long as the server lives
 sub _keep_only(@handles) {
-  my %keep = map { (fileno($_) => 1) } @handles;
+  my %keep = map { (fileno($_) => true) } @handles;
   open STDIN, '<', '/dev/null' or die "/dev/null: $!";
   open STDOUT, '>', '/dev/null' or die "/dev/null: $!";
   open STDERR, '>', '/dev/null' or die "/dev/null: $!";
@@ -400,10 +400,10 @@ sub _serve($parent, $listener, $control, $ack, $notify, $records) {
         my $length = unpack 'N', $commands;
         my $command = Storable::thaw(substr $commands, _LENGTH_SIZE, $length);
         substr $commands, 0, _LENGTH_SIZE + $length, '';
-        $holding = !!1 if $command->{hold};
+        $holding = true if $command->{hold};
         $response = $command->{respond} if exists $command->{respond};
         if ($command->{release}) {
-          $holding = !!0;
+          $holding = false;
           _write($_->@*) for @held;
           @held = ();
         }

@@ -72,7 +72,9 @@ sub _env_names($scheme) {
 
 sub _bypasses_proxy($self) {
   my $no_proxy =
-    Sentry::Env::get('no_proxy') // Sentry::Env::get('NO_PROXY') // return 0;
+    Sentry::Env::get('no_proxy') //
+    Sentry::Env::get('NO_PROXY') //
+    return false;
   my $host = lc($self->_url->host // '') =~ s/\A\[|\]\z//gr;
 
   return any {

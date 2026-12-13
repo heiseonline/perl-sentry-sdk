@@ -64,7 +64,7 @@ sub _record($self, $context, $state, $outcome) {
 # APIs whose next segment is a document id, which may be anything (a user
 # name, a mail address)
 my %BEFORE_ID =
-  map { ($_ => 1) } qw(_create _doc _explain _source _termvectors _update);
+  map { ($_ => true) } qw(_create _doc _explain _source _termvectors _update);
 
 sub _without_ids(@path) {
   return map {

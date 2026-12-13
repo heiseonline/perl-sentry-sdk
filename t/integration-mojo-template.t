@@ -14,7 +14,7 @@ use Fixture::MojoTemplate ();
 use Sentry::Internal::Client::Cores ();
 use Sentry::Client;
 use Sentry::Internal::Exception;
-use Sentry::Internal::JSON qw(decode_json encode_json true);
+use Sentry::Internal::JSON qw(decode_json encode_json json_true);
 use Sentry::Scope;
 use Sentry::Integration::MojoTemplate;
 use Sentry::Internal::Stacktrace;
@@ -236,7 +236,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       [
         [
           {
-            in_app => true,
+            in_app => json_true,
             module => 'a/index.html.ep',
             filename => 'a/index.html.ep',
             abs_path => "$template_dir/a/index.html.ep",
@@ -248,7 +248,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
         ],
         [
           {
-            in_app => true,
+            in_app => json_true,
             module => 'b/index.html.ep',
             filename => 'b/index.html.ep',
             abs_path => "$template_dir/b/index.html.ep",
@@ -320,7 +320,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       [
         [
           {
-            in_app => true,
+            in_app => json_true,
             module => 'live/stack.html.ep',
             filename => 'live/stack.html.ep',
             abs_path => "$template_dir/live/stack.html.ep",
@@ -339,7 +339,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   it 'names the template and line of a compile error' => sub {
     is_deeply template_frames_of_render(['broken', format => 'html']), [
       {
-        in_app => true,
+        in_app => json_true,
         module => 'broken.html.ep',
         filename => 'broken.html.ep',
         abs_path => "$template_dir/broken.html.ep",
@@ -364,7 +364,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       ),
       [
         {
-          in_app => true,
+          in_app => json_true,
           module => 'y.html.ep',
           filename => 'y.html.ep',
           lineno => 2,
@@ -376,7 +376,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   it 'names templates of a DATA section, without file' => sub {
     is_deeply template_frames_of_render(['fails', format => 'html']), [
       {
-        in_app => true,
+        in_app => json_true,
         module => 'fails.html.ep',
         filename => 'fails.html.ep',
         lineno => 1,

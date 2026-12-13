@@ -15,11 +15,12 @@ use Sentry::Internal::Process ();
 # Sentry::Internal::Integration->defer): its code is compiled only then.
 sub from_options($class, $options) {
   my $custom = $options->integrations // [];
-  my %disabled = map { ($_ => 1) } ($options->disabled_integrations // [])->@*;
+  my %disabled =
+    map { ($_ => true) } ($options->disabled_integrations // [])->@*;
   my %custom_by_class = map { (ref $_ => $_) } $custom->@*;
   _warn_about_unknown_disabled(\%disabled, keys %custom_by_class);
 
-  my @defaults = ($options->default_integrations // 1)
+  my @defaults = ($options->default_integrations // true)
     ? map {
       delete $custom_by_class{$_} // $_
     } Sentry::Internal::Integration->default_classes
@@ -55,7 +56,7 @@ sub from_options($class, $options) {
   );
 
   sub _warn_about_unknown_disabled($disabled, @custom_classes) {
-    my %known = map { ($_ => 1) }
+    my %known = map { ($_ => true) }
       Sentry::Internal::Integration->default_classes,
       'Sentry::Integration::FunctionsToTrace',
       @custom_classes;

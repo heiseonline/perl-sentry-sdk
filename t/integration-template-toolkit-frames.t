@@ -346,7 +346,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
         filename => 'account/invoice.tt',
         abs_path => "$include_path/account/invoice.tt",
         lineno => 2,
-        in_app => Sentry::Internal::JSON::true,
+        in_app => Sentry::Internal::JSON::json_true,
         pre_context => ['Invoice'],
         context_line => "[% shop.fail('invoice') %]",
         post_context => [],
@@ -360,7 +360,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
         filename => 'mail/welcome.tpl',
         abs_path => "$include_path/mail/welcome.tpl",
         lineno => 2,
-        in_app => Sentry::Internal::JSON::true,
+        in_app => Sentry::Internal::JSON::json_true,
         pre_context => ['Welcome'],
         context_line => "[% shop.fail('welcome') %]",
         post_context => [],
@@ -384,7 +384,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
           pre_context => [],
           context_line => undef,
           post_context => [],
-          in_app => Sentry::Internal::JSON::true,
+          in_app => Sentry::Internal::JSON::json_true,
         };
     };
 
@@ -394,7 +394,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
         filename => 'parse-error.tt',
         abs_path => "$include_path/parse-error.tt",
         lineno => 3,
-        in_app => Sentry::Internal::JSON::true,
+        in_app => Sentry::Internal::JSON::json_true,
         pre_context => ['a', 'b'],
         context_line => '[% IF %]',
         post_context => [],
@@ -409,7 +409,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
         module => '<inline>',
         filename => '<inline>',
         lineno => 2,
-        in_app => Sentry::Internal::JSON::true,
+        in_app => Sentry::Internal::JSON::json_true,
         vars => {
           '$context' => string_matching(qr/\ATemplate::Context=HASH/),
           '$stash' => string_matching(qr/\ATemplate::Stash/),

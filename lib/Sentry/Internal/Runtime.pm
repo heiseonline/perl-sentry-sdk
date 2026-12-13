@@ -20,7 +20,7 @@ use constant {
   PSGI => 'psgi',
 };
 
-my %Servers = map { ($_ => 1) } FASTCGI, MOD_PERL, MOJO, PSGI;
+my %Servers = map { ($_ => true) } FASTCGI, MOD_PERL, MOJO, PSGI;
 my ($Server, $Web);
 my %Ignored_after_server;
 
@@ -41,7 +41,7 @@ sub serves_requests($class, $server) {
   croak "Unknown server $server" if !$Servers{$server};
   Sentry::Internal::Process->detect_fork;
   $Server = $server;
-  $Web = 1;
+  $Web = true;
   return;
 }
 
@@ -50,7 +50,7 @@ sub serves_requests($class, $server) {
 # preforking server's manager). Unlike the server, forked children inherit
 # it: the release health of such programs is that of their requests.
 sub runs_web_application($class) {
-  $Web = 1;
+  $Web = true;
   return;
 }
 
@@ -100,7 +100,7 @@ sub ignores_after_server($class, @signals) {
     my $outside = $Outside_server{$signal};
     next if !$outside || $outside == \$SIG{$signal};
     _ignore_outside_server($signal, $outside) or next;
-    $Ignored_after_server{$signal} = 1;
+    $Ignored_after_server{$signal} = true;
   }
   return;
 }
@@ -117,12 +117,12 @@ sub _ignore_outside_server($signal, $outside) {
     POSIX::SigSet->new($Signal_number{$signal}),
     $before,
   );
-  return !!0 if !$blocked;
+  return false if !$blocked;
   my $handler = $SIG{$signal};
   $$outside = 'IGNORE';
   $SIG{$signal} = $handler; ## no critic (Variables::RequireLocalizedPunctuationVars)
   POSIX::sigprocmask(POSIX::SIG_SETMASK(), $before);
-  return !!1;
+  return true;
 }
 
 sub signals_ignored_after_server($class) {

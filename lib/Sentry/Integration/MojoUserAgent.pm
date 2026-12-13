@@ -20,7 +20,7 @@ sub install($self) {
     before => \&_start_request,
     arguments => \&_with_recording_callback,
     after => \&_record_blocking,
-    scalar_in_void => 1,
+    scalar_in_void => true,
   });
 
   return;
@@ -97,7 +97,7 @@ sub _start($http, $tx, $asynchronous) {
     $req->headers->header(@args);
   });
 
-  my $record = sub ($tx, $died = !!0) {
+  my $record = sub ($tx, $died = false) {
     my $status = $tx->res->code;
     $span->set_status(Sentry::Internal::SpanStatus::ERROR)
       if $span && ($died || (!$status && $tx->error));

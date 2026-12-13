@@ -3,7 +3,7 @@ use Sentry::Internal::Base -base;
 
 use B ();
 use Scalar::Util qw(blessed);
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Internal::Value qw(described);
 
@@ -55,7 +55,7 @@ sub _boolean_of($value) {
   return $value eq '1' if $value eq '0' || $value eq '1';
 
   # The false of comparisons is '' and 0 at once: a number, unlike ''
-  return !!0
+  return false
     if $value eq '' &&
       B::svref_2object(\$value)->FLAGS & (B::SVf_IOK | B::SVf_NOK);
   return undef;
@@ -96,7 +96,7 @@ sub to_context($self) {
   return {
     values => [
       map {
-        +{ flag => $_->{flag}, result => $_->{result} ? true : false }
+        +{ flag => $_->{flag}, result => $_->{result} ? json_true : json_false }
       } $self->entries->@*,
     ],
   };

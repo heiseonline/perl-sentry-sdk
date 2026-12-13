@@ -48,9 +48,9 @@ sub _modules() {
 
 sub _add_version($module) {
   my $version = _version_of($module);
-  return !!0 if !defined $version || !length $version;
+  return false if !defined $version || !length $version;
   $Modules->{$module} = "$version";
-  return !!1;
+  return true;
 }
 
 # The variable, not ->VERSION, which a class may override to die. Looked up

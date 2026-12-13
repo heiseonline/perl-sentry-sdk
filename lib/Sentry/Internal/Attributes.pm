@@ -6,7 +6,7 @@ use Exporter qw(import);
 use List::Util qw(all);
 use overload ();
 use Scalar::Util qw(blessed);
-use Sentry::Internal::JSON qw(encode_json false true);
+use Sentry::Internal::JSON qw(encode_json json_false json_true);
 use Sentry::Internal::Try qw(try_catch);
 use Sentry::Internal::URL ();
 
@@ -36,7 +36,7 @@ sub typed_attributes($attributes) {
 # A hash of just value and unit (or value alone) is a value with its unit:
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#setting-attributes
 sub _has_unit($value) {
-  return !!0 if ref $value ne 'HASH' || !exists $value->{value};
+  return false if ref $value ne 'HASH' || !exists $value->{value};
   my @others = grep { $_ ne 'value' && $_ ne 'unit' } keys $value->%*;
   return !@others;
 }
@@ -188,7 +188,7 @@ sub _type($value) {
 
 # The value in a form every JSON encoder writes as that type
 sub _value($value, $type) {
-  return (ref $value eq 'SCALAR' ? $$value : $value) ? true : false
+  return (ref $value eq 'SCALAR' ? $$value : $value) ? json_true : json_false
     if $type eq 'boolean';
   return 0 + $value if $type eq 'integer' || $type eq 'double';
   return "$value";

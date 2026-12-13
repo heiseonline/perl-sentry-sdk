@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Mock::Sentry::SourceFileRegistry;
-use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json json_false json_true);
 use Sentry::Internal::Stacktrace::Frame;
 
 describe 'Sentry::Internal::Stacktrace::Frame' => sub {
@@ -31,7 +31,7 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
 
   it 'serializes to a Sentry frame with source context' => sub {
     is_deeply decode_json(encode_json($frame)), {
-      in_app => true,
+      in_app => json_true,
       abs_path => '/app/lib/My/Module.pm',
       filename => 'lib/My/Module.pm',
       lineno => 12,
@@ -46,7 +46,7 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
   it 'reads the source context of the absolute path' => sub {
     encode_json($frame);
     is_deeply $registry->requests, [
-      { file => '/app/lib/My/Module.pm', line => 12, is_template => 0 },
+      { file => '/app/lib/My/Module.pm', line => 12, is_template => !!0 },
     ];
   };
 
@@ -70,7 +70,7 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
     is_deeply [decode_json(encode_json($frame)), $registry->requests],
       [
         {
-          in_app => true,
+          in_app => json_true,
           abs_path => '/app/lib/My/Module.pm',
           filename => 'lib/My/Module.pm',
           module => 'My::Module',
@@ -86,7 +86,7 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
     $frame->line($line);
     is encode_json($frame),
       encode_json({
-        in_app => true,
+        in_app => json_true,
         abs_path => '/app/lib/My/Module.pm',
         filename => 'lib/My/Module.pm',
         lineno => 30,
@@ -124,7 +124,7 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
     is_deeply [encode_json($frame), $registry->requests],
       [
         encode_json({
-          in_app => true,
+          in_app => json_true,
           abs_path => '/app/lib/My/Module.pm',
           filename => 'lib/My/Module.pm',
           module => 'My::Module',
@@ -145,7 +145,7 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
     is_deeply [decode_json(encode_json($frame)), $registry->requests],
       [
         {
-          in_app => true,
+          in_app => json_true,
           filename => 'page.tmpl',
           lineno => 12,
           module => 'page.tmpl',
@@ -157,7 +157,7 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
   # Sentry takes null as missing: no need to send it
   it 'sends no module of a frame without one' => sub {
     is_deeply decode_json(encode_json($frame_with->(module => undef))), {
-      in_app => true,
+      in_app => json_true,
       abs_path => '/app/lib/My/Module.pm',
       filename => 'lib/My/Module.pm',
       lineno => 12,
@@ -173,7 +173,7 @@ describe 'Sentry::Internal::Stacktrace::Frame' => sub {
       encode_json($frame_with->(function => undef, in_app => 0)),
     );
 
-    is_deeply [exists $json->{function}, $json->{in_app}], ['', false];
+    is_deeply [exists $json->{function}, $json->{in_app}], ['', json_false];
   };
 };
 

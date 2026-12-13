@@ -101,7 +101,7 @@ sub from_incoming($class, %args) {
   # all the sampling it would decide: this service becomes the head of it
   return Sentry::Result->ok(
     $class->new(trace_id => $trace_id, parent_span_id => $parent_span_id),
-  ) if !($args{trust_sampling} // 1);
+  ) if !($args{trust_sampling} // true);
 
   my $self = $class->new(
     trace_id => $trace_id,
@@ -236,7 +236,7 @@ sub outgoing_sampled($self, $core) {
   my $sampled = $self->parent_sampled;
   return $sampled if defined $sampled;
   my $options = $core->get_options;
-  return !!0
+  return false
     if defined $options->traces_sample_rate &&
       $options->traces_sample_rate == 0 &&
       !defined $options->traces_sampler;

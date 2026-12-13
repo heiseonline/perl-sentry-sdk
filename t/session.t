@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Local::Fork qw(in_child);
 use Local::Mock qw(stub);
-use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json json_false json_true);
 use Sentry::Internal::Event;
 use Sentry::Internal::ReleaseHealth::Session qw(
   ABNORMAL APPLICATION CRASHED EXITED REQUEST UNHANDLED
@@ -90,7 +90,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
   describe 'counts' => sub {
     it 'exceptions at level error, fatal or none as errors' => sub {
       my $session = session();
-      record($session, { %{exception(handled => true)}, level => $_ })
+      record($session, { %{exception(handled => json_true)}, level => $_ })
         for qw(error fatal);
       record($session, exception(type => 'generic'));
 
@@ -99,7 +99,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
 
     it 'no event below level error' => sub {
       my $session = session();
-      record($session, { %{exception(handled => false)}, level => $_ })
+      record($session, { %{exception(handled => json_false)}, level => $_ })
         for qw(warning info debug);
 
       is_deeply counted($session), ['ok', 0];
@@ -109,14 +109,17 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     # crash
     it 'an unhandled exception as unhandled' => sub {
       my $session = session();
-      record($session, exception(handled => false));
+      record($session, exception(handled => json_false));
 
       is_deeply counted($session), ['unhandled', 1];
     };
 
     it 'a fatal unhandled exception as unhandled while the process lives' => sub {
       my $session = session();
-      record($session, { %{exception(handled => false)}, level => 'fatal' });
+      record($session, {
+        %{exception(handled => json_false)},
+        level => 'fatal',
+      });
 
       is_deeply counted($session), ['unhandled', 1];
     };
@@ -124,7 +127,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     it 'an unhandled exception as crash while the process dies' => sub {
       dying();
       my $session = session();
-      record($session, exception(handled => false));
+      record($session, exception(handled => json_false));
 
       is_deeply counted($session), ['crashed', 1];
     };
@@ -133,7 +136,10 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     it 'the crash as error at any level' => sub {
       dying();
       my $session = session();
-      record($session, { %{exception(handled => false)}, level => 'warning' });
+      record($session, {
+        %{exception(handled => json_false)},
+        level => 'warning',
+      });
 
       is_deeply counted($session), ['crashed', 1];
     };
@@ -141,16 +147,16 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     it 'a handled exception as error only while the process dies' => sub {
       dying();
       my $session = session();
-      record($session, exception(handled => true));
+      record($session, exception(handled => json_true));
 
       is_deeply counted($session), ['ok', 1];
     };
 
     it 'a crash after an unhandled exception' => sub {
       my $session = session();
-      record($session, exception(handled => false));
+      record($session, exception(handled => json_false));
       dying();
-      record($session, exception(handled => false));
+      record($session, exception(handled => json_false));
 
       is_deeply counted($session), ['crashed', 2];
     };
@@ -185,8 +191,8 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
               value => 'low stock',
               mechanism => {
                 type => 'generic',
-                handled => false,
-                synthetic => true,
+                handled => json_false,
+                synthetic => json_true,
               },
             },
           ],
@@ -230,7 +236,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
 
     it 'nothing once ended' => sub {
       my $session = session()->end;
-      record($session, exception(handled => false));
+      record($session, exception(handled => json_false));
       $session->set_user({ id => 1 });
 
       is_deeply [counted($session), $session->did], [['exited', 0], undef];
@@ -255,7 +261,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     it 'as crashed, counting a captured crash once' => sub {
       dying();
       my $session = session();
-      record($session, exception(handled => false));
+      record($session, exception(handled => json_false));
       $session->end(CRASHED);
 
       is_deeply [counted($session), $session->outcome],
@@ -264,7 +270,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
 
     it 'as unhandled after an unhandled exception, whatever the status given' => sub {
       my $session = session();
-      record($session, exception(handled => false));
+      record($session, exception(handled => json_false));
       $session->end(EXITED);
 
       is_deeply [counted($session), $session->outcome],
@@ -274,7 +280,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     # E.g. a process dying of an exception reported before
     it 'as crashed after an unhandled exception if told so' => sub {
       my $session = session();
-      record($session, exception(handled => false));
+      record($session, exception(handled => json_false));
       $session->end(CRASHED);
 
       is_deeply counted($session), ['crashed', 2];
@@ -283,7 +289,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     it 'as crashed after a crash, whatever the status given' => sub {
       dying();
       my $session = session();
-      record($session, exception(handled => false));
+      record($session, exception(handled => json_false));
       $session->end(EXITED);
 
       is_deeply counted($session), ['crashed', 1];
@@ -322,7 +328,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
 
     is_deeply json($session->to_payload), {
       sid => $session->sid,
-      init => true,
+      init => json_true,
       started => '2026-12-03T10:15:30.000Z',
       timestamp => '2026-12-03T10:15:32.500Z',
       status => 'exited',
@@ -338,7 +344,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
 
     is_deeply json(session(environment => undef)->to_payload), {
       sid => '11111111-2222-4333-8444-555555555555',
-      init => true,
+      init => json_true,
       started => '2026-12-03T10:15:30.000Z',
       timestamp => '2026-12-03T10:15:31.000Z',
       status => 'ok',
@@ -352,7 +358,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
     my $session = session(did => '7');
     my $first = $session->take_update;
     my $unchanged = $session->take_update;
-    record($session, exception(handled => true));
+    record($session, exception(handled => json_true));
     $session->set_user({ id => '42' }); # sent with did 7 already
     $clock->advance(1.5);
 
@@ -360,7 +366,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
       [
         {
           sid => '11111111-2222-4333-8444-555555555555',
-          init => true,
+          init => json_true,
           started => '2026-12-03T10:15:30.000Z',
           timestamp => '2026-12-03T10:15:30.000Z',
           status => 'ok',
@@ -388,7 +394,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
       release => 'app@1.0',
       user => { id => '7' },
     );
-    record($session, exception(handled => true));
+    record($session, exception(handled => json_true));
     $session->take_update;
     $clock->advance(86_400);
     my $ended = $session->renew;
@@ -409,7 +415,7 @@ describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
       },
       {
         sid => Sentry::Test::Ids->session_id(2),
-        init => true,
+        init => json_true,
         started => '2026-12-04T10:15:30.000Z',
         timestamp => '2026-12-04T10:15:30.000Z',
         status => 'ok',

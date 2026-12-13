@@ -11,6 +11,7 @@ use Sentry::Integration::MojoIOLoop ();
 use Sentry::Internal::CallContext ();
 use Sentry::Internal::Client::Scheduler ();
 use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::Boolean qw(false true);
 use Sentry::Internal::Runtime qw(MOJO PSGI);
 use Sentry::Scope ();
 use Sentry::SDK ();
@@ -212,14 +213,14 @@ sub _check_due_after($loop, $seconds = undef) {
 # away. Returns false while requests are pending.
 sub _send_due_when_idle() {
   my $delivery = 'Sentry::Internal::Transport::Delivery::Mojo';
-  return !!1 if !$delivery->is_usable;
-  return !!0 if !$delivery->is_idle;
+  return true if !$delivery->is_usable;
+  return false if !$delivery->is_idle;
   guarded(sub {
     $delivery->without_keep_alive(sub {
       Sentry::Internal::Client::Cores->current->send_due;
     });
   });
-  return !!1;
+  return true;
 }
 
 # Prefork sets its handlers with local as it runs: in place now for the
@@ -273,7 +274,7 @@ sub _start_request($c, $isolation) {
     name => http_transaction_name($req->method, $req->url->path->to_abs_string),
     source => Sentry::Internal::TransactionSource::URL,
     origin => __PACKAGE__->origin,
-    hold => 0,
+    hold => false,
   );
   $c->stash->{'sentry.request'} = $request;
 
@@ -365,7 +366,7 @@ sub _name_without_action($c, $request) {
 }
 
 sub _set_route($c, $request, $endpoint) {
-  $c->stash->{'sentry.routed'} = !!1;
+  $c->stash->{'sentry.routed'} = true;
   return $request->set_route($endpoint->to_string || '/');
 }
 

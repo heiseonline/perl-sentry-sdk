@@ -7,7 +7,7 @@ use Local::Capture qw(debug_log_of stderr_of);
 use Local::Fork qw(in_child);
 use Scalar::Util qw(weaken);
 use Sentry::Internal::Client::Cores ();
-use Sentry::Internal::JSON qw(encode_json false true);
+use Sentry::Internal::JSON qw(encode_json json_false json_true);
 use Sentry::SDK;
 use Sentry::Internal::SpanStatus;
 use Sentry::Internal::Tracing::PropagationContext;
@@ -76,7 +76,7 @@ sub span(%fields) {
   return {
     trace_id => trace_id(1),
     status => 'ok',
-    is_segment => false,
+    is_segment => json_false,
     start_timestamp => EPOCH,
     end_timestamp => EPOCH + 1,
     %fields,
@@ -94,7 +94,7 @@ sub root(%fields) {
   return span(
     span_id => span_id(1),
     name => 'job',
-    is_segment => true,
+    is_segment => json_true,
     %fields,
     attributes => { 'sentry.segment.name.source' => 'custom', %attributes },
   );
@@ -278,7 +278,7 @@ describe 'Spans' => sub {
         {
           trace_id => "@{[ $previous->trace_id ]}",
           span_id => "@{[ $previous->span_id ]}",
-          sampled => true,
+          sampled => json_true,
         },
       ];
     };
@@ -1168,7 +1168,7 @@ describe 'Spans' => sub {
         'sentry.sdk.name' => 'sentry.perl',
         'sentry.sdk.version' => "$Sentry::SDK::VERSION",
         'sentry.trace_lifecycle' => 'stream',
-        'sentry.is_localhost' => false,
+        'sentry.is_localhost' => json_false,
         'user.id' => '42',
         'user.email' => 'jane@example.com',
       );
@@ -1302,7 +1302,7 @@ describe 'Spans' => sub {
           text => 'a',
           count => 3,
           ratio => 0.5,
-          flag => true,
+          flag => json_true,
           native => !!1,
           list => ['a', 'b'],
         },
@@ -1315,9 +1315,9 @@ describe 'Spans' => sub {
           { type => 'string', value => 'a' },
           { type => 'integer', value => 3 },
           { type => 'double', value => 0.5 },
-          { type => 'boolean', value => true },
+          { type => 'boolean', value => json_true },
           $] >= 5.036
-            ? { type => 'boolean', value => true }
+            ? { type => 'boolean', value => json_true }
             : { type => 'string', value => '1' },
           { type => 'array', value => ['a', 'b'] },
         ];

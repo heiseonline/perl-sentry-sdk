@@ -3,25 +3,25 @@ use Sentry::Internal::Base -base;
 
 use Sentry::DataScrubber ();
 use Sentry::Internal::Exception ();
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Internal::Stacktrace ();
 use Sentry::Severity ();
 
 # The Sentry::Internal::Client::Core whose stack traces and local
 # variables the event gets
-has core => (required => 1);
+has core => (required => true);
 
 # Whether an exception whose throw is unknown gets the stack of the capture.
 # Code catching whatever fails (e.g. an event loop) has the same stack for
 # every error, by which Sentry would group them all into one issue; without
 # a stack, it groups by type and value.
-has capture_site_stack => (default => 1);
+has capture_site_stack => (default => true);
 
 # The exception and its causes become exception values, oldest first. A
 # chain is linked by exception_id/parent_id, the most recent one has id 0.
 sub event($self, $exception, $hint = undef) {
   my %mechanism = (type => 'generic', (($hint // {})->{mechanism} // {})->%*);
-  $mechanism{handled} = ($mechanism{handled} // 1) ? true : false;
+  $mechanism{handled} = ($mechanism{handled} // true) ? json_true : json_false;
 
   my @chain = Sentry::Internal::Exception->new(
     thrown => $exception,

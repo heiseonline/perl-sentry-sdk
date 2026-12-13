@@ -27,10 +27,10 @@ use constant {
 };
 
 # What a compatibility check that passes returns: one for all
-use constant COMPATIBLE => Sentry::Result->ok(!!1);
+use constant COMPATIBLE => Sentry::Result->ok(true);
 
-has breadcrumbs => (default => !!1);
-has tracing => (default => !!1);
+has breadcrumbs => (default => true);
+has tracing => (default => true);
 
 sub name($self) {
   ref $self || $self;
@@ -277,7 +277,7 @@ sub is_disabled($self) {
 # For integrations instrumenting without `patch`: call it once they have
 # instrumented something
 sub activate($self) {
-  $Active{ref $self || $self} = 1;
+  $Active{ref $self || $self} = true;
   return;
 }
 

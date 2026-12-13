@@ -6,7 +6,7 @@ use Sentry::Internal::Base;
 use B ();
 use Scalar::Util qw(dualvar);
 use Test::More;
-use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json json_false json_true);
 
 # Cpanel::JSON::XS is optional: the bytes must not depend on it. The child
 # encodes without it.
@@ -154,14 +154,14 @@ subtest 'tied containers are read once, by the SDK' => sub {
 
 subtest 'decoding' => sub {
   is_deeply decode_json('{"a":[true,false,null,1,"é"]}'), {
-    a => [true, false, undef, 1, "\x{e9}"],
+    a => [json_true, json_false, undef, 1, "\x{e9}"],
   };
-  is ref decode_json('true'), ref true, 'booleans of either decoder';
+  is ref decode_json('true'), ref json_true, 'booleans of either decoder';
 };
 
 subtest 'booleans' => sub {
-  is_deeply [map { !!$_ } true, false], [!!1, !!0];
-  is encode_json([true, false]), '[true,false]';
+  is_deeply [map { !!$_ } json_true, json_false], [!!1, !!0];
+  is encode_json([json_true, json_false]), '[true,false]';
 };
 
 # Byte strings from CGI parameters, DBI or die messages of code without

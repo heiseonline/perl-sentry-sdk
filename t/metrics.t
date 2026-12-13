@@ -7,7 +7,7 @@ use Local::Recorded qw(discards);
 use Local::Scopes qw(fresh_scopes);
 use Sentry::Envelope::Item;
 use Sentry::Internal::DataCategory ();
-use Sentry::Internal::JSON qw(decode_json encode_json false);
+use Sentry::Internal::JSON qw(decode_json encode_json json_false);
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test::Clock;
@@ -90,7 +90,7 @@ describe 'Sentry::SDK->metrics' => sub {
       'sentry.sdk.version' => string("$Sentry::SDK::VERSION"),
       'sentry.environment' => string('production'),
       'server.address' => string(hostname()),
-      'sentry.is_localhost' => { type => 'boolean', value => false },
+      'sentry.is_localhost' => { type => 'boolean', value => json_false },
     );
     my $sequence = sub ($number) {
       return ('sentry.timestamp.sequence' => {

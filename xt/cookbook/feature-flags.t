@@ -5,7 +5,7 @@ use Local::Spec;
 use Local::Cookbook qw(error_event);
 use Local::Match qw(hex_id is_matching of_type uuid);
 use Local::Recipe qw(recipe);
-use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::JSON qw(json_true);
 use Sentry::SDK;
 use Sentry::Test;
 
@@ -35,7 +35,9 @@ describe 'Recipe: see which feature flags were on' => sub {
       error_event(
         { type => 'Error', value => 'Payment failed' },
         contexts => {
-          flags => { values => [{ flag => 'new-checkout', result => true }] },
+          flags => {
+            values => [{ flag => 'new-checkout', result => json_true }],
+          },
           os => of_type('HASH'),
           runtime => of_type('HASH'),
           trace => { span_id => hex_id(16), trace_id => uuid() },

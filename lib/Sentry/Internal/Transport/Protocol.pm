@@ -46,14 +46,14 @@ use constant _EVENT_TYPES => (
 # inside the event loop
 use constant _COMPRESSION_THRESHOLD => 30 * 1024;
 
-has dsn => (required => 1, isa => instance_of('Sentry::DSN'));
+has dsn => (required => true, isa => instance_of('Sentry::DSN'));
 
 # The client's name and version, e.g. sentry.perl/2.1.0
-has sentry_client => (required => 1, isa => STRING);
+has sentry_client => (required => true, isa => STRING);
 
 # Sentry::Internal::Transport::Delivery objects, by preference: the first usable one
 # posts a request
-has deliveries => (required => 1, isa => ARRAY);
+has deliveries => (required => true, isa => ARRAY);
 
 # The options of the same name (see Sentry::SDK): seconds all attempts of
 # a request may take together, the gzip level (0: uncompressed), whether
@@ -68,7 +68,7 @@ use constant _VALIDATORS => {
 use constant OPTIONS => sort keys _VALIDATORS->%*;
 
 for my $name (OPTIONS) {
-  has $name => (required => 1, isa => _VALIDATORS->{$name});
+  has $name => (required => true, isa => _VALIDATORS->{$name});
 }
 
 # The validator of an option it takes, which Sentry::Options declares alike
@@ -217,7 +217,7 @@ sub send_client_report($self, $deadline = undef) {
 
 # Adds the pending client reports to the envelope, if any and if due
 # ($now_or_never: due now)
-sub add_client_report($self, $envelope, $now_or_never = !!0) {
+sub add_client_report($self, $envelope, $now_or_never = false) {
   return if !$self->send_client_reports;
 
   my $state = $self->state;

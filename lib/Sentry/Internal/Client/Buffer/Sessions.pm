@@ -18,7 +18,7 @@ use Sentry::Internal::ReleaseHealth::Aggregates ();
 has interval => (
   default => Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL,
 );
-has sends_at_request_end => (default => !!0);
+has sends_at_request_end => (default => false);
 
 has _sessions => (is => 'rw', default => sub { [] }); # application sessions
 has _aggregates => (

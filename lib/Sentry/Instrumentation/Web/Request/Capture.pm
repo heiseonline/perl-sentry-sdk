@@ -121,8 +121,8 @@ sub sampling_context($self, $options) {
 # come first: one on the same host connects from and to 127.0.0.1, so a
 # client it passes on is no local one, whatever the URL says. Once per
 # request.
-use constant _LOCAL_IPS => { map { ($_ => 1) } qw(127.0.0.1 ::1) };
-use constant _LOCAL_HOSTS => { map { ($_ => 1) } qw(127.0.0.1 localhost) };
+use constant _LOCAL_IPS => { map { ($_ => true) } qw(127.0.0.1 ::1) };
+use constant _LOCAL_HOSTS => { map { ($_ => true) } qw(127.0.0.1 localhost) };
 
 has _is_localhost => (is => 'ro');
 
@@ -131,13 +131,13 @@ sub is_localhost($self) {
     sub { _is_local($self->data) },
     sub ($error) {
       logger->error("Sentry::SDK failed to read the request: $error");
-      return !!0;
+      return false;
     },
   );
 }
 
 sub _is_local($data) {
-  return !!0 if !$data;
+  return false if !$data;
   my $headers = $data->normalized_headers;
   my $first = sub ($name) {
     my $value = $headers->{$name};
@@ -149,8 +149,8 @@ sub _is_local($data) {
   my $client = $proxied
     ? $forwarded
     : $first->('X-Real-Ip') // ($data->env // {})->{REMOTE_ADDR};
-  return !!1 if defined $client && _LOCAL_IPS->{trim($client) =~ tr/[]//dr};
-  return !!0 if $proxied;
+  return true if defined $client && _LOCAL_IPS->{trim($client) =~ tr/[]//dr};
+  return false if $proxied;
 
   my $asked = $first->('X-Forwarded-Host');
   return _is_local_host_header($asked) if defined $asked;
@@ -159,7 +159,7 @@ sub _is_local($data) {
   my $host = defined $url
     ? lc(Sentry::Internal::URL->parse("$url")->host // '')
     : '';
-  return !!1
+  return true
     if _LOCAL_HOSTS->{$host} || $host =~ /\.(?:localhost|127\.0\.0\.1)\z/;
   my $header = $first->('Host');
   return defined $header && _is_local_host_header($header);

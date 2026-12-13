@@ -90,7 +90,7 @@ sub _is_repeated($self, $line) {
   my $last_reported = $self->_last_reported;
 
   my $last = $last_reported->{$line};
-  return 1 if defined $last && $last > $now - _REPEAT_INTERVAL;
+  return true if defined $last && $last > $now - _REPEAT_INTERVAL;
 
   # Messages contain variable data (e.g. exception texts), so forget expired
   # ones to keep memory bounded
@@ -101,7 +101,7 @@ sub _is_repeated($self, $line) {
   }
 
   $last_reported->{$line} = $now;
-  return 0;
+  return false;
 }
 
 # The option debug of an init: all contexts, none, or (undef) those of

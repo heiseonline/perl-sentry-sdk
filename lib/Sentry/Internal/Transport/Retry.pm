@@ -33,14 +33,14 @@ use constant _JITTER => 0.25;
 use constant MIN_ATTEMPT => 0.25;
 
 # Seconds all attempts may take where the application waits (http_timeout)
-has timeout => (required => 1, isa => POSITIVE_NUMBER);
+has timeout => (required => true, isa => POSITIVE_NUMBER);
 
 # Whether sending may go on at all, asked before each retry: Sentry may
 # have become unreachable or rate limited the envelope meanwhile, as other
 # requests learned (see Sentry::Internal::Transport::Protocol)
 has allows => (
   is => 'lazy',
-  default => sub { sub () { !!1 } },
+  default => sub { sub () { true } },
 );
 
 # A Sentry::Internal::Deadline: the first attempt
@@ -82,7 +82,7 @@ sub pause_after($self, $response, $waited, $deadline = undef) {
 # The texts of $! that a socket fails with for a while. Not those of name
 # resolution: unbounded by any timeout, a lookup that failed slowly could
 # fail slowly again.
-my %Socket_errors = map { (_errno_text($_->()) => 1) }
+my %Socket_errors = map { (_errno_text($_->()) => true) }
   grep { defined }
   map { Errno->can($_) }
   qw(ECONNREFUSED ECONNRESET ECONNABORTED EHOSTUNREACH ENETUNREACH),

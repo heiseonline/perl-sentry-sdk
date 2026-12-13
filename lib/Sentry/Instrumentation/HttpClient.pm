@@ -8,7 +8,7 @@ use Sentry::Instrumentation::Local qw(local_value);
 use Sentry::Internal::HttpStatus qw(
   FIRST_CLIENT_ERROR FIRST_SERVER_ERROR FIRST_SUCCESS
 );
-use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::JSON qw(json_true);
 use Sentry::Internal::Parameterize qw(parameterize_key);
 use Sentry::Internal::Tracing::SpanStart ();
 use Sentry::Internal::Transport::Protocol ();
@@ -41,7 +41,7 @@ sub local_request_details($class, $details) {
 # or code returning a header by name.
 sub is_to_sentry($self, $url, $headers = undef) {
   return !!Sentry::Instrumentation::guarded(sub {
-    return !!1 if defined $headers && _has_auth_header($headers);
+    return true if defined $headers && _has_auth_header($headers);
     return defined $url && $self->context->core->is_sentry_url("$url");
   });
 }
@@ -175,7 +175,7 @@ sub record_response($self, $span, $request, %response) {
 # Whether a span started now would be recorded: in a trace sampled out
 # the frames would be taken for nothing
 sub _records_spans() {
-  my $active = Sentry::Scope->get_active_span or return !!0;
+  my $active = Sentry::Scope->get_active_span or return false;
   return Sentry::Internal::Tracing::SpanStart::standing_parent(
     $active,
   )->is_recording;
@@ -204,7 +204,7 @@ sub _level($status) {
 # The trace headers are the SDK's, not the application's: some clients
 # hand over the headers as sent, others those the application gave
 use constant _TRACE_HEADERS => {
-  map { ($_ => 1) } SENTRY_TRACE_HEADER, BAGGAGE_HEADER, TRACEPARENT_HEADER,
+  map { ($_ => true) } SENTRY_TRACE_HEADER, BAGGAGE_HEADER, TRACEPARENT_HEADER,
 };
 
 sub _without_trace_headers($headers) {
@@ -231,7 +231,7 @@ sub _capture_failed($self, $request, $status, $body_size, $for_event) {
       my %details = $for_event ? $for_event->() : ();
       my $scrubber = $self->scrubber;
       my $stacktrace = _stacktrace_of($self->context->core, $request);
-      $stacktrace->snapshot(!!1) if $stacktrace;
+      $stacktrace->snapshot(true) if $stacktrace;
       # Headers name the user (cookies, IPs, user headers of proxies):
       # personal data, as in the request data of web frameworks
       my ($request_headers, $response_headers) = $scrubber->send_default_pii
@@ -252,7 +252,7 @@ sub _capture_failed($self, $request, $status, $body_size, $for_event) {
                 # The spec's message names no server: issues of different
                 # backends would look the same. It gets what the issue groups.
                 value => "HTTP Client Error with status code: $status $grouped_by",
-                mechanism => { type => $self->origin, handled => true },
+                mechanism => { type => $self->origin, handled => json_true },
                 $stacktrace ? (stacktrace => $stacktrace) : (),
               },
             ],

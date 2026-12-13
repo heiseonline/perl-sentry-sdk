@@ -25,7 +25,7 @@ use constant _AMBIGUOUS_INTERPRETER =>
   ' "PerlPostReadRequestHandler Sentry::Integration::ModPerl" to them, or' .
   ' initialize the SDK in a <Perl> section';
 # The handlers of SetHandler running Perl code as response handler
-use constant _PERL_HANDLERS => { 'perl-script' => 1, modperl => 1 };
+use constant _PERL_HANDLERS => { 'perl-script' => true, modperl => true };
 # The modules of mod_perl's API the integration calls; part of mod_perl,
 # loaded only when running under it
 use constant _API_MODULES => qw(
@@ -117,10 +117,10 @@ sub _configured() {
   my $server = Apache2::ServerUtil->server;
   while ($server) {
     my $handlers = $server->get_handlers('PerlPostReadRequestHandler');
-    return 1 if any { _is_handler($_) } ($handlers // [])->@*;
+    return true if any { _is_handler($_) } ($handlers // [])->@*;
     $server = $server->next;
   }
-  return 0;
+  return false;
 }
 
 sub _is_handler($handler) {

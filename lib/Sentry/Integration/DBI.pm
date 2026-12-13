@@ -48,7 +48,9 @@ my %TRANSACTION_METHODS = (
 # SQLSTATEs telling nothing about the error: none, success, and the
 # general errors of ODBC 2 and 3 (DBI's default, DBD::SQLite's only one,
 # MySQL's client errors and many of its server's)
-use constant _GENERIC_STATES => { map { ($_ => 1) } '', qw(00000 S1000 HY000) };
+use constant _GENERIC_STATES => {
+  map { ($_ => true) } '', qw(00000 S1000 HY000),
+};
 
 # Statements that take or test locks: waiting for one looks like a slow
 # query otherwise. Named locks of MySQL and MariaDB, advisory locks of
@@ -238,7 +240,7 @@ sub _patch_connect($self) {
 sub _patch_dbi_connect($self) {
   $self->patch('DBI', 'DBI', 'connect', {
     before => sub ($integration, $context, @) {
-      return local_value(\$Connecting, 1);
+      return local_value(\$Connecting, true);
     },
     after => sub ($integration, $context, $connecting, $outcome) {
       _note_error(_last_handle(), $outcome->error) if defined $outcome->error;
@@ -301,7 +303,7 @@ sub _rows_of_hash($hash, $key_fields) {
 # arguments }.
 sub _start_statement($self, $db, $dbh, $sql, $bind, $rows = undef) {
   # What the SDK reads of the handles below is no statement either
-  my $nested = local_value(\$In_statement, 1);
+  my $nested = local_value(\$In_statement, true);
 
   # Bind values may be credentials or personal data and, unlike request
   # parameters, have no names a scrubber could judge them by
@@ -380,7 +382,7 @@ sub _statement_done($self, $context, $state, $outcome) {
 # after and finally of the operation are operation_done and end_operation.
 sub start_operation($self, $context, $dbh, $operation, $description = undef) {
   return if $In_statement;
-  my $nested = local_value(\$In_statement, 1);
+  my $nested = local_value(\$In_statement, true);
 
   $description //= $operation;
   my $db = $self->instrumentation($context);
@@ -518,7 +520,13 @@ sub _span_context($db, $op, $data, $parameterized, $as_is) {
   };
 }
 
-sub _add_breadcrumb($self, $db, $message, $data = undef, $parameterized = !!0) {
+sub _add_breadcrumb(
+  $self,
+  $db,
+  $message,
+  $data = undef,
+  $parameterized = false,
+) {
   return unless $self->breadcrumbs;
   $db->add_breadcrumb({
     type => 'query',

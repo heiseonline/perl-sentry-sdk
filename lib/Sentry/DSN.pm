@@ -95,8 +95,8 @@ sub to_public_string($self) {
 # Below /api/<project id>/: envelope, store, security, minidump ...
 sub is_endpoint($self, $url) {
   my $parsed = Sentry::Internal::URL->parse($url);
-  return !!0 if lc($parsed->host // '') ne lc $self->host;
-  return !!0 if _port($parsed) ne _port($self->_url);
+  return false if lc($parsed->host // '') ne lc $self->host;
+  return false if _port($parsed) ne _port($self->_url);
   my $prefix = $self->path . '/api/' . $self->project_id . '/';
   return index($parsed->path // '', $prefix) == 0;
 }
@@ -137,9 +137,9 @@ sub _is_address_in($host, $networks) {
     my $packed = inet_pton($family, $host) // next;
     my $mask = pack 'B*', '1' x $prefix_length;
     $mask .= "\0" x (length($packed) - length $mask);
-    return !!1 if ($packed & $mask) eq (inet_pton($family, $address) & $mask);
+    return true if ($packed & $mask) eq (inet_pton($family, $address) & $mask);
   }
-  return !!0;
+  return false;
 }
 
 sub _parse_user($self, $auth) {

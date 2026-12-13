@@ -5,7 +5,7 @@ use Exporter qw(import);
 use List::Util qw(any);
 use Sentry::Internal::Clock ();
 use Sentry::Internal::Id::Session ();
-use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::JSON qw(json_true);
 use Sentry::Internal::Process ();
 use Sentry::Internal::Runtime ();
 use Sentry::Internal::Severity ();
@@ -48,10 +48,10 @@ has '_started_at';
 
 # Whether an update went out: only the first is init, and did no longer
 # changes (Spec: telemetry/sessions/#attribute-immutability)
-has _sent => (is => 'rw', default => !!0);
+has _sent => (is => 'rw', default => false);
 
 # Whether it changed since; a new session has its start to tell
-has _changed => (is => 'rw', default => !!1);
+has _changed => (is => 'rw', default => true);
 
 # A user known only after the first update: the session starts anew with
 # it (Spec: telemetry/sessions/#attribute-immutability)
@@ -92,7 +92,7 @@ sub set_user($self, $user) {
     qw(id username email);
   return $self if !defined $did || ($self->did // '') eq $did;
   return $self->_next_did("$did") if $self->_sent;
-  return $self->did("$did")->_changed(!!1);
+  return $self->did("$did")->_changed(true);
 }
 
 # Whether it should end and go on as a new session: it is older than
@@ -124,7 +124,7 @@ sub record_event($self, $event, %how) {
   );
   return $self if $how{message} || !$level || !$level->is_error;
 
-  $self->errors($self->errors + 1)->_changed(!!1);
+  $self->errors($self->errors + 1)->_changed(true);
   $self->status(UNHANDLED) if $unhandled && $self->status eq OK;
   return $self;
 }
@@ -132,7 +132,7 @@ sub record_event($self, $event, %how) {
 # Counted once
 sub _crash($self) {
   return $self if $self->status eq CRASHED;
-  return $self->errors($self->errors + 1)->status(CRASHED)->_changed(!!1);
+  return $self->errors($self->errors + 1)->status(CRASHED)->_changed(true);
 }
 
 # What a renewed session keeps besides the user
@@ -155,7 +155,7 @@ sub end($self, $status = undef) {
 
   # Like the end of a span: what the duration says, not what the wall clock
   # shows by then
-  $self->duration($duration)->ended($self->started + $duration)->_changed(!!1);
+  $self->duration($duration)->ended($self->started + $duration)->_changed(true);
   return $self->_crash if ($status // '') eq CRASHED;
   $self->status($status // EXITED) if $self->status eq OK;
   return $self;
@@ -176,7 +176,7 @@ sub renew($self) {
 # https://develop.sentry.dev/sdk/telemetry/sessions/#session-modes; a
 # forked child leaves that of its parent to the parent
 sub may_be_sent($self) {
-  return !!0 if !$self->belongs_to_this_process;
+  return false if !$self->belongs_to_this_process;
 
   # One whose start went out ends as well
   return (
@@ -197,7 +197,7 @@ sub is_sent($self) {
 sub take_update($self) {
   return undef if !$self->_changed;
   my $payload = $self->to_payload;
-  $self->_sent(!!1)->_changed(!!0);
+  $self->_sent(true)->_changed(false);
   return $payload;
 }
 
@@ -240,7 +240,7 @@ sub to_payload($self) {
   my $now = $self->ended // Sentry::Internal::Clock::now();
   return {
     sid => $self->sid,
-    $self->_sent ? (seq => $self->_next_seq) : (init => true),
+    $self->_sent ? (seq => $self->_next_seq) : (init => json_true),
     started => Sentry::Internal::Clock::rfc3339($self->started),
     timestamp => Sentry::Internal::Clock::rfc3339($now),
     status => $self->status,

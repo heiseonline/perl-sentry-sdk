@@ -13,7 +13,7 @@ sub origin($self) {
 use constant _CREATORS => qw(async async_pool);
 
 sub install($self) {
-  my %options = (imported => 1);
+  my %options = (imported => true);
   $self->patch(
     Coro => 'Coro',
     $_,

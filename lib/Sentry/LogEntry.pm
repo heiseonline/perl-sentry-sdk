@@ -56,10 +56,10 @@ sub _is_bounded($template) {
     my ($join, $vector, $width, $precision) = ($1, $2, $3, $4);
     next if !defined $vector; # %%
     my @sizes = grep { defined && length } $width, $precision;
-    return !!0 if defined $join || ($vector && @sizes);
-    return !!0 if any { index($_, '*') >= 0 || $_ > _MAX_FIELD } @sizes;
+    return false if defined $join || ($vector && @sizes);
+    return false if any { index($_, '*') >= 0 || $_ > _MAX_FIELD } @sizes;
   }
-  return !!1;
+  return true;
 }
 
 sub to_payload($self) {

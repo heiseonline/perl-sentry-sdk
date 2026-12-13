@@ -65,10 +65,10 @@ sub without_empty($hash) {
 }
 
 sub _has_value($value) {
-  return !!0 if !defined $value;
+  return false if !defined $value;
   return !!$value->%* if ref $value eq 'HASH';
   return !!$value->@* if ref $value eq 'ARRAY';
-  return !!1;
+  return true;
 }
 
 1;

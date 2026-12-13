@@ -129,7 +129,7 @@ sub call { ## no critic (Subroutines::RequireArgUnpacking)
   # passes here): whether the call is recorded, not if before returned
   # nothing or died; its state; the arguments the original gets instead,
   # undef if arguments died. Both get the caller's arguments aliased.
-  my ($recorded, $state, $replaced) = (!!1, undef, undef);
+  my ($recorded, $state, $replaced) = (true, undef, undef);
   if ($self->[_PREPARES]) {
     my $slot = _BEFORE;
     local ($@, $SIG{__DIE__}); ## no critic (Variables::RequireInitializationForLocalVars)
@@ -148,7 +148,7 @@ sub call { ## no critic (Subroutines::RequireArgUnpacking)
       1;
     } or do {
       $self->_failed($slot, $@);
-      $recorded = !!0 if $slot == _BEFORE;
+      $recorded = false if $slot == _BEFORE;
     };
   }
   if (!$recorded) {
@@ -166,7 +166,7 @@ sub call { ## no critic (Subroutines::RequireArgUnpacking)
   # Once before returned its state, after and finally run whatever fails:
   # nothing escapes the eval above before the guard is armed
   my $want = wantarray;
-  my $call_want = !defined $want && $self->[_SCALAR_IN_VOID] ? !!0 : $want;
+  my $call_want = !defined $want && $self->[_SCALAR_IN_VOID] ? false : $want;
   my $guard =
     $self->[_ENDS] &&
     Sentry::Internal::Guard->new(

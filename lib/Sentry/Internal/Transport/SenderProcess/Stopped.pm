@@ -16,10 +16,10 @@ use Sentry::Internal::Transport::SenderProcess::Frame qw(
 has _socket => (is => 'rw');
 
 # The envelopes it got: its own if it gets ready
-has got => (required => 1, isa => ARRAY);
+has got => (required => true, isa => ARRAY);
 
 has _in => (default => '');
-has _told => (is => 'rw', default => !!0);
+has _told => (is => 'rw', default => false);
 has _why => (is => 'rw');
 
 # Once it told (see hear): undef if it takes what it got, else why it
@@ -40,7 +40,7 @@ sub socket($self) {
 
 # Reads what it told so far; returns whether it has told
 sub hear($self) {
-  return !!1 if $self->_told;
+  return true if $self->_told;
   my $socket = $self->_socket;
   while (1) {
     my ($read, @frames) = read_frames($socket, \$self->{_in});
@@ -48,15 +48,15 @@ sub hear($self) {
       return $self->_settle(declined_because(parse_ready($ready->[1])));
     }
     next if $read eq READ_SOME;
-    return !!0 if $read eq READ_NOTHING_YET;
+    return false if $read eq READ_NOTHING_YET;
     return $self->_settle('The sender process ended before it was ready');
   }
 }
 
 # Lets go of the socket: once it told, nothing it tells matters
 sub _settle($self, $why) {
-  $self->_why($why)->_told(!!1)->_socket(undef);
-  return !!1;
+  $self->_why($why)->_told(true)->_socket(undef);
+  return true;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

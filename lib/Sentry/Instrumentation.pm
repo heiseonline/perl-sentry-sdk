@@ -26,8 +26,8 @@ our @EXPORT_OK = qw(guarded guarded_callback run_in_span);
 
 # Of the integration recording with it (see Sentry::Integration::Base)
 has origin => (default => 'auto');
-has tracing => (default => !!1);
-has breadcrumbs => (default => !!1);
+has tracing => (default => true);
+has breadcrumbs => (default => true);
 
 # The context it is bound to (see for_call), whose client's options apply;
 # unbound, the one in effect when asked
@@ -39,7 +39,7 @@ sub context($self) {
 # A copy recording the calls of $context: the integration's
 # instrumentation is shared by the clients using it
 sub for_call($self, $context) {
-  my $bound = bless { %$self, _bound => !!1, _context => $context }, ref $self;
+  my $bound = bless { %$self, _bound => true, _context => $context }, ref $self;
 
   # The context keeps what it bound (see Sentry::Internal::CallContext)
   weaken $bound->{_context};
@@ -115,7 +115,7 @@ sub _active_parent($self, $span_context, $spans = 1) {
     $origin //= $self->origin;
     my $key = join "\0", $origin, $op // '';
     return if $reported{$key} || !logger->is_logging(__PACKAGE__);
-    $reported{$key} = 1;
+    $reported{$key} = true;
 
     my @frames = $self->_frames_inner_first(
       Sentry::Internal::Stacktrace->frames_from_caller,
@@ -159,7 +159,7 @@ sub in_active_span($self, $span_context, $code, $on_finish = undef) {
   return $self->_in_span(
     $self->_parent_span_of($span_context),
     $span_context,
-    !!1,
+    true,
     $code,
     $on_finish,
   );
@@ -168,7 +168,7 @@ sub in_active_span($self, $span_context, $code, $on_finish = undef) {
 # Like in_span, with the span a child of $parent (if any) instead of the
 # current span, e.g. to nest spans of one call
 sub in_child_span($self, $parent, $span_context, $code, $on_finish = undef) {
-  return $self->_in_span($parent, $span_context, !!0, $code, $on_finish);
+  return $self->_in_span($parent, $span_context, false, $code, $on_finish);
 }
 
 # Both: active, a child of $parent
@@ -179,7 +179,7 @@ sub in_active_child_span(
   $code,
   $on_finish = undef,
 ) {
-  return $self->_in_span($parent, $span_context, !!1, $code, $on_finish);
+  return $self->_in_span($parent, $span_context, true, $code, $on_finish);
 }
 
 sub _in_span($self, $parent, $span_context, $active, $code, $on_finish) {
@@ -217,7 +217,7 @@ sub run_in_span($span, $code, $on_finish = undef) {
   {
     my @code = ($!, $?, $@);
     local ($!, $?, $@, $.) = (@code, $.);
-    _finish($span, $on_finish, !!0, undef, @result);
+    _finish($span, $on_finish, false, undef, @result);
   }
   return $want ? @result : $result[0];
 }
@@ -233,23 +233,23 @@ sub run_in_span($span, $code, $on_finish = undef) {
 sub start_span($self, $span_context) {
   return undef if !$self->tracing;
   my $parent = $self->_active_parent($span_context) or return undef;
-  return $self->_start_span($parent, $span_context, !!0);
+  return $self->_start_span($parent, $span_context, false);
 }
 
 sub start_active_span($self, $span_context) {
   return undef if !$self->tracing;
   my $parent = $self->_active_parent($span_context) or return undef;
-  return $self->_start_span($parent, $span_context, !!1);
+  return $self->_start_span($parent, $span_context, true);
 }
 
 sub start_child_span($self, $parent, $span_context) {
   return undef if !$parent || !$self->tracing;
-  return $self->_start_span($parent, $span_context, !!0);
+  return $self->_start_span($parent, $span_context, false);
 }
 
 sub start_active_child_span($self, $parent, $span_context) {
   return undef if !$parent || !$self->tracing;
-  return $self->_start_span($parent, $span_context, !!1);
+  return $self->_start_span($parent, $span_context, true);
 }
 
 # Ends $span (if any) as the call of $outcome (a
@@ -393,7 +393,7 @@ sub _frames_inner_first($self, $caller_frames) {
   my $stacktrace = Sentry::Internal::Stacktrace->new(
     caller_frames => $caller_frames,
     $self->context->core->stacktrace_options,
-    include_source_context => 0,
+    include_source_context => false,
   );
   return reverse $stacktrace->frames->@*;
 }

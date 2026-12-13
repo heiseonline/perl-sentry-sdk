@@ -4,8 +4,8 @@ use Sentry::Internal::Base -base;
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 has 'request'; # Sentry::Instrumentation::Web::Request
-has owner => (default => !!0); # began the request, rather than adopted it
-has finished => (is => 'ro', default => !!0);
+has owner => (default => false); # began the request, rather than adopted it
+has finished => (is => 'ro', default => false);
 has _hold => (is => 'ro');
 
 sub data($self) {
@@ -46,7 +46,7 @@ sub fail($self) {
 # Adopting adapters end only the span: the owner ends the request
 sub finish($self, $http_status = undef) {
   return $self if $self->finished;
-  $self->{finished} = !!1;
+  $self->{finished} = true;
   if ($self->owner) {
     $self->request->finish($http_status);
   } else {
@@ -65,7 +65,7 @@ sub release($self) {
 # phase): the events are sent before the error page, all within the
 # transport's http_timeout, or they would stay until the next request
 sub release_before_response($self) {
-  return $self->_release(before_response => 1);
+  return $self->_release(before_response => true);
 }
 
 sub _release($self, %args) {

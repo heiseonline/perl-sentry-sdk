@@ -2,17 +2,17 @@ package Sentry::Internal::Stacktrace::Frame;
 use Sentry::Internal::Base -base;
 
 use Sentry::DataScrubber ();
-use Sentry::Internal::JSON qw(false true);
+use Sentry::Internal::JSON qw(json_false json_true);
 use Sentry::Internal::SourceFileRegistry ();
 
 # abs_path is the file as perl knows it, filename its display name; a
 # template's frame may have no file and no line
 has [qw(module abs_path filename function in_app vars)];
 has 'line'; # a number, see _line_number
-has include_source_context => (default => 1);
+has include_source_context => (default => true);
 
 # abs_path is a file a template engine rendered, which may have any name
-has is_template => (default => 0);
+has is_template => (default => false);
 has source_file_registry => (is => 'lazy', default => sub {
   Sentry::Internal::SourceFileRegistry->new;
 });
@@ -43,7 +43,7 @@ sub _line_number($line) {
 
 sub to_payload($self) {
   my %frame = (
-    in_app => $self->in_app ? true : false,
+    in_app => $self->in_app ? json_true : json_false,
     filename => $self->filename,
     $self->_has_source_context
       ? $self->source_file_registry->get_context_lines(

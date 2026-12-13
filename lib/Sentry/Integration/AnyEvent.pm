@@ -192,7 +192,7 @@ sub _registered_by_anyevent() {
         Sentry::Instrumentation::Patcher::is_wrapper_file($file);
     return $package =~ _BINDS_ITSELF;
   }
-  return !!0;
+  return false;
 }
 
 sub _with_bound_last($integration, $context, $state, @args) {

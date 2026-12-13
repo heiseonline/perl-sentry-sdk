@@ -12,7 +12,7 @@ sub offer($self, $envelope, $routes) {
 }
 
 sub posts($self) {
-  return !!1;
+  return true;
 }
 
 # Ends by $deadline and by the one the routes send by, if given

@@ -11,7 +11,7 @@ use Sentry::Internal::Base -base;
 
 # Whether a unit of work began: the process's isolation scope holds the
 # program's session in one that did not, unless it serves a request (CGI)
-has is_started => (is => 'ro', default => !!0);
+has is_started => (is => 'ro', default => false);
 
 # The request being served (a Sentry::Instrumentation::Web::Request)
 has request => (is => 'ro');
@@ -35,7 +35,7 @@ sub set_session($self, $session) {
 # begins one, the fields are known.
 sub begun($self, %data) {
   return bless {
-    is_started => !!1,
+    is_started => true,
     request => $self->{request},
     session => $self->{session},
     exists $self->{integration_data}
@@ -58,7 +58,7 @@ sub merged($class, @units) {
   # checked by new: every event of a request merges one.
   return undef if !defined $request && !defined $session;
   return bless {
-    is_started => !!0,
+    is_started => false,
     request => $request,
     session => $session,
   }, $class;

@@ -9,7 +9,7 @@ use IO::Socket::INET ();
 use Local::HttpServer;
 use Mock::Sentry::Delivery;
 use POSIX ();
-use Sentry::Internal::JSON qw(decode_json false);
+use Sentry::Internal::JSON qw(decode_json json_false);
 use Test::More;
 
 # An exception no eval catches ends the program, e.g. of a CGI or cron
@@ -76,7 +76,7 @@ sub uncaught($type, $value, $frame) {
         value => $value,
         mechanism => {
           type => 'auto.perl.uncaught_exception',
-          handled => false,
+          handled => json_false,
         },
         frame => $frame,
       },
@@ -392,7 +392,7 @@ PERL
       255,
       [
         'run mode died',
-        { type => 'auto.http.cgi_application', handled => false },
+        { type => 'auto.http.cgi_application', handled => json_false },
       ],
     ],
     'CGI::Application run mode under CGI';
@@ -490,7 +490,7 @@ PERL
         255,
         [
           'timer died',
-          { type => 'auto.function.mojo_reactor', handled => false },
+          { type => 'auto.function.mojo_reactor', handled => json_false },
         ],
       ],
       'exception of a timer, which the loop rethrows';
@@ -516,7 +516,7 @@ PERL
       [
         [
           'Mojo::Reactor::Poll: Timer failed: timer died',
-          { type => 'auto.perl.uncaught_exception', handled => false },
+          { type => 'auto.perl.uncaught_exception', handled => json_false },
         ],
       ],
       'exception of a timer, not captured by the Mojo::IOLoop integration';
@@ -592,7 +592,7 @@ PERL
         255,
         [
           'in a command',
-          { type => 'auto.perl.uncaught_exception', handled => false },
+          { type => 'auto.perl.uncaught_exception', handled => json_false },
         ],
       ],
       'command';

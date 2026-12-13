@@ -11,7 +11,7 @@ use Sentry::Internal::Value qw(without_empty);
 # Headers root spans carry: enough to tell requests apart, nothing about
 # the user
 use constant _SPAN_HEADERS => {
-  map { ($_ => 1) } qw(
+  map { ($_ => true) } qw(
     accept content-length content-type host referer user-agent x-request-id
   ),
 };
@@ -227,7 +227,7 @@ sub env($self) {
 # Whether the request data stays valid when that of a framework adopting the
 # request does not (see Sentry::Instrumentation::Web::Request/begin)
 sub outlives_frameworks($self) {
-  return 0;
+  return false;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

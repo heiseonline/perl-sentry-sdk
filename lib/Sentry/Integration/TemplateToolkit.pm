@@ -26,14 +26,17 @@ sub origin($self) {
   'auto.template.template_toolkit';
 }
 
-has included_templates => (default => 1);
-has fix_stacktrace => (default => 1);
+has included_templates => (default => true);
+has fix_stacktrace => (default => true);
 
 # BLOCKs are anonymous subroutines: named, stack traces can tell them apart
 use constant _BLOCK_PREFIX => 'Template::Document::BLOCK ';
 
 # Exceptions that end rendering on purpose
-use constant _FLOW_CONTROL => lock_hashref_recurse({ stop => 1, return => 1 });
+use constant _FLOW_CONTROL => lock_hashref_recurse({
+  stop => true,
+  return => true,
+});
 
 # Template Toolkit has one class for all its exceptions; their type (file
 # for templates missing or failing to compile, undef, plugin or one a
@@ -55,8 +58,8 @@ Sentry::Internal::Stacktrace->register_template_package('Template::Document');
 
 # The packages compiled templates run in, see _template_files
 use constant _TEMPLATE_PACKAGES => lock_hashref_recurse({
-  'Template::Document' => 1,
-  'Template::Provider' => 1,
+  'Template::Document' => true,
+  'Template::Provider' => true,
 });
 
 # The output a template has rendered so far may be big and hold any data
@@ -93,7 +96,7 @@ sub install($self) {
     before => \&_start_service,
     after => \&_service_done,
     finally => \&_end_render,
-    scalar_in_void => 1,
+    scalar_in_void => true,
   });
 
   # Every error of Template Toolkit becomes a Template::Exception, which it
@@ -126,7 +129,7 @@ sub install($self) {
 }
 
 sub _start_service($self, $context, $service, $template, @) {
-  my $records = local_value(\$Service_records_document, 1);
+  my $records = local_value(\$Service_records_document, true);
   _remember_include_dirs($service->context) if $self->fix_stacktrace;
   return {
     service => $service,
@@ -161,7 +164,7 @@ sub _exception_made($self, $context, $info, $outcome) {
 }
 
 sub _fixing_stacktrace($self, $context, @) {
-  return $self->fix_stacktrace ? !!1 : ();
+  return $self->fix_stacktrace ? true : ();
 }
 
 sub _document_made($self, $context, $, $outcome) {
@@ -173,7 +176,7 @@ sub _document_made($self, $context, $, $outcome) {
 sub _start_include($self, $context, $tt_context, $templates, @) {
   my $recorded =
     $Service_records_document && ref $templates && ref $templates ne 'ARRAY';
-  my $state = { records => local_value(\$Service_records_document, 0) };
+  my $state = { records => local_value(\$Service_records_document, false) };
   return $state if $recorded || !$self->included_templates;
   my $instrumentation = $self->instrumentation($context);
   return $state if !$instrumentation->parent_span;
@@ -352,7 +355,7 @@ sub _parsed_file($context, $name) {
 
 sub _remember_include_dirs($context) {
   my @new = uniq _include_paths($context);
-  my %new = map { ($_ => 1) } @new;
+  my %new = map { ($_ => true) } @new;
   @Include_dirs = ((grep { !$new{$_} } @Include_dirs), @new);
   splice @Include_dirs, 0, @Include_dirs - _MAX_INCLUDE_DIRS
     if @Include_dirs > _MAX_INCLUDE_DIRS;

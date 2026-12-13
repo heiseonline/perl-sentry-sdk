@@ -130,7 +130,7 @@ sub _normalize($context, $value, $depth) {
   return CIRCULAR if $ancestors->{$address};
 
   # Only ancestors make a cycle: siblings may share a reference
-  local $ancestors->{$address} = 1; ## no critic (Variables::ProhibitLocalVars)
+  local $ancestors->{$address} = true; ## no critic (Variables::ProhibitLocalVars)
 
   return _object($context, $value, $depth, $is_bounded) if blessed $value;
   return _hash($context, $value, $depth, $is_bounded) if $type eq 'HASH';
@@ -166,7 +166,7 @@ sub _hash($context, $hash, $depth, $is_bounded) {
   my ($keys, $more) = first_keys($hash, $max + $was_cut, $is_bounded);
   if ($was_cut) {
     my @keys = grep { $_ ne CUT_KEY } $keys->@*;
-    ($keys, $more) = ([@keys > $max ? @keys[0 .. $max - 1] : @keys], !!1);
+    ($keys, $more) = ([@keys > $max ? @keys[0 .. $max - 1] : @keys], true);
   }
   my %normalized =
     map { ($_ => _normalize($context, $hash->{$_}, $depth - 1)) } $keys->@*;
@@ -177,7 +177,7 @@ sub _hash($context, $hash, $depth, $is_bounded) {
 # Without reading a key the hash lacks: restricted hashes (Hash::Util,
 # fields) die on it
 sub _was_cut($hash) {
-  return !!0 if !exists $hash->{+CUT_KEY};
+  return false if !exists $hash->{+CUT_KEY};
   my $marker = $hash->{+CUT_KEY};
   return defined $marker && !ref $marker && $marker eq CUT;
 }
@@ -229,10 +229,10 @@ sub first_keys($hash, $max, $is_bounded = 1) {
 # its other overloads, e.g. a DBIx::Class result set by counting its rows
 # in the database.
 sub own_string($object) {
-  return _string($object, !!1);
+  return _string($object, true);
 }
 
-sub _string($object, $is_bounded = !!0) {
+sub _string($object, $is_bounded = false) {
   return overload::StrVal($object)
     if $is_bounded && !overload::Method($object, '""');
   return try_catch(sub { "$object" }, sub ($) { overload::StrVal($object) });

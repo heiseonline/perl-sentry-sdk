@@ -20,7 +20,7 @@ use overload '0+' => \&seconds_left,
 use constant _MINIMUM => 0.001;
 
 has deadline => (
-  required => 1,
+  required => true,
   isa => instance_of('Sentry::Internal::Deadline'),
 );
 

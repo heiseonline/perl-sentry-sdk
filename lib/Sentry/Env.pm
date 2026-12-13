@@ -28,8 +28,8 @@ sub get($name) {
 # The flag words, also for options: Perl's truth would turn "false" and
 # "off" on
 my %FLAGS = (
-  (map { ($_ => !!1) } qw(true t yes y on 1)),
-  (map { ($_ => !!0) } qw(false f no n off 0)),
+  (map { ($_ => true) } qw(true t yes y on 1)),
+  (map { ($_ => false) } qw(false f no n off 0)),
 );
 
 use constant FLAG_WORDS => 'true/false, t/f, yes/no, y/n, on/off, 1/0';
@@ -43,7 +43,7 @@ sub flag($value) {
       ? !!$value
       : undef;
   }
-  return length $value ? $FLAGS{lc $value} : !!0;
+  return length $value ? $FLAGS{lc $value} : false;
 }
 
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);

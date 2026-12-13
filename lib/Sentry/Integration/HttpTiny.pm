@@ -32,7 +32,7 @@ sub install($self) {
     arguments => \&_with_copied_options,
     after => \&_record_request,
     finally => \&_end_request,
-    scalar_in_void => 1,
+    scalar_in_void => true,
   });
 
   # Each request of the redirect chain, to which the trace headers go only
@@ -183,7 +183,7 @@ sub _record($http, $span, $request, $response, $hint_request) {
 # options replacing them case-insensitively
 sub _headers($http, $options) {
   my %headers = (($options // {})->{headers} // {})->%*;
-  my %given = map { (lc $_ => 1) } keys %headers;
+  my %given = map { (lc $_ => true) } keys %headers;
   my $defaults = $http->default_headers // {};
   $headers{$_} = $defaults->{$_} for grep { !$given{lc $_} } keys $defaults->%*;
   return \%headers;

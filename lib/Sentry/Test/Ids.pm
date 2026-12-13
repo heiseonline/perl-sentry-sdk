@@ -32,7 +32,7 @@ sub sequential($class) {
 
 # Called by Sentry::Internal::Id for each id: the next number of its kind
 sub id_bytes($self, $kind, $length) {
-  state $known = { map { ($_->KIND => 1) } _ID_CLASSES };
+  state $known = { map { ($_->KIND => true) } _ID_CLASSES };
   croak "Unknown kind of id: $kind" if !$known->{$kind};
   my $n = ++$self->{counts}{$kind};
   croak "More than @{[ _MAX ]} ids of kind $kind" if $n > _MAX;

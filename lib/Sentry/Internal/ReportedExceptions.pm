@@ -41,9 +41,10 @@ sub mark($class, $exception, $unit = undef) {
 # Whether this throw of the exception was marked; with $unit, in that unit
 sub was_captured($class, $exception, $unit = undef) {
   my $throw =
-    Sentry::Internal::Stacktrace::Registry->throw_of($exception) // return !!0;
-  my $captured = $Captured_in{$throw} or return !!0;
-  return !!1 if !defined $unit;
+    Sentry::Internal::Stacktrace::Registry->throw_of($exception) //
+    return false;
+  my $captured = $Captured_in{$throw} or return false;
+  return true if !defined $unit;
   my $in = $captured->{unit};
   return !!($in && refaddr $in == refaddr $unit);
 }

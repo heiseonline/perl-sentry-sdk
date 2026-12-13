@@ -61,12 +61,12 @@ sub update($self, $response) {
 # whether it could be read.
 sub _apply_limit($self, $now, $limit) {
   my ($retry_after, $categories) = split /:/, trim($limit);
-  return !!0 unless defined $retry_after && $retry_after =~ _SECONDS;
+  return false unless defined $retry_after && $retry_after =~ _SECONDS;
 
   my @categories = grep { length } split /;/, $categories // '';
   $self->_limit($_, $now, $retry_after)
     for @categories ? @categories : _ALL_CATEGORIES;
-  return !!1;
+  return true;
 }
 
 sub _limit($self, $category, $now, $seconds) {

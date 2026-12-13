@@ -37,18 +37,18 @@ use constant {
   _WORD => qr/(?:[^\s'"\\]|\\.|'[^']*'?|"(?:[^"\\]|\\.)*"?)+/s,
 
   # Options of user and password (curl, wget and others)
-  _USER => { u => 1, user => 1 },
+  _USER => { u => true, user => true },
 
   # curl's short --cookie: cookies as name=value, else a file to read them
   # from
-  _COOKIE => { b => 1 },
+  _COOKIE => { b => true },
 
   # Switches by GNU convention, taking no value even if named like a
   # credential: wget --no-cookies URL, --keep-session-cookies URL
   _SWITCH => qr/\A(?:no|keep|enable|disable|with|without|ignore|skip)-/,
 
   # Headers carrying credentials that is_sensitive does not recognize
-  _PII_HEADERS => { cookie => 1, 'set-cookie' => 1 },
+  _PII_HEADERS => { cookie => true, 'set-cookie' => true },
   _OPEN3_FORKED => '-',
 
   # Of caller's list: $^H, ${^WARNING_BITS} and %^H follow each other
@@ -241,7 +241,7 @@ sub _current() {
 # _trace_env), and gets no second span (IPC::Cmd starting it through
 # IPC::Open3)
 sub _start($self, $instrumentation, $origin, $command, $outcome) {
-  my $nested = local_value(\$In_command, 1);
+  my $nested = local_value(\$In_command, true);
   my $description = command_description($instrumentation->scrubber, $command);
   my $span = $instrumentation->start_span({
     op => _OP,

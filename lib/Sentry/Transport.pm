@@ -29,7 +29,7 @@ sub send_envelopes($self, @envelopes) {
 }
 
 sub flush($self, $timeout = undef) {
-  return 1;
+  return true;
 }
 
 # What $code sends ends within $timeout seconds; a transport that sends
@@ -52,12 +52,12 @@ sub disconnect($self) {
 # Whether it counts the sessions items it gets and sends them in its own
 # time, so that the client hands them over at once
 sub aggregates_sessions($self) {
-  return !!0;
+  return false;
 }
 
 # For backpressure handling (see Sentry::Internal::Client::Backpressure)
 sub is_healthy($self) {
-  return !!1;
+  return true;
 }
 
 # Transports applications write get the category as string, as Sentry

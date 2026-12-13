@@ -19,19 +19,19 @@ sub instrumentation_class($class) {
 
 # The operations, with whether their first argument may be the DN
 my %OPERATIONS = (
-  add => 1,
-  bind => 1,
-  compare => 1,
-  delete => 1,
-  moddn => 1,
-  modify => 1,
-  search => 0,
-  start_tls => 0,
+  add => true,
+  bind => true,
+  compare => true,
+  delete => true,
+  moddn => true,
+  modify => true,
+  search => false,
+  start_tls => false,
 );
 
 # Attributes of RDNs naming the place in the tree rather than an entry,
 # shown also without send_default_pii
-my %STRUCTURAL = map { ($_ => 1) } qw(c dc l o ou st);
+my %STRUCTURAL = map { ($_ => true) } qw(c dc l o ou st);
 
 sub install($self) {
   for my $operation (sort keys %OPERATIONS) {
@@ -51,7 +51,7 @@ sub install($self) {
 
       # The returned message tells the outcome, also when the application
       # ignores it
-      scalar_in_void => 1,
+      scalar_in_void => true,
     });
   }
   return;

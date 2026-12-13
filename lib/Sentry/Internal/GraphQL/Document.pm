@@ -4,7 +4,7 @@ use Sentry::Internal::Base;
 use List::Util qw(first);
 
 use constant _OPERATION_TYPES => {
-  map { ($_ => 1) } qw(query mutation subscription),
+  map { ($_ => true) } qw(query mutation subscription),
 };
 
 # The tokens of GraphQL's lexical grammar, as far as finding the operations
