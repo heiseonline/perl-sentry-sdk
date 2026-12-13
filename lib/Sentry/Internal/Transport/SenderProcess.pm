@@ -7,9 +7,7 @@ use List::Util                                          qw(any min sum0);
 use POSIX                                               ();
 use Sentry::Internal::Clock                             ();
 use Sentry::Internal::Deadline                          ();
-use Sentry::Internal::JSON                              qw(encode_json);
 use Sentry::Internal::Logger                            qw(logger);
-use Sentry::Internal::Process                           ();
 use Sentry::Internal::Transport::ClientReports          qw(INTERNAL_SDK_ERROR);
 use Sentry::Internal::Transport::Protocol               ();
 use Sentry::Internal::Transport::SenderProcess::Batches ();
@@ -87,10 +85,6 @@ has queue_size => (default => 100);
 has command =>
   (default => 'Sentry::Internal::Transport::SenderProcess::Command');
 
-# Called with the sender when a request ends and it has envelopes it lost
-# or did not get (see take_lost, take_unsent)
-has on_pending => (is => 'rw');
-
 has _socket => (is => 'rw');
 
 # By Sentry::Internal::Clock::system_monotonic
@@ -130,36 +124,17 @@ has failed => (is => 'rw');
 # written when it ended
 has _unsent => (is => 'rw', default => sub { [] });
 
-# Per process (configuration => sender): a forked child starts senders of
-# its own. The parent's sender ends with the parent, not with its children.
-my $Senders = Sentry::Internal::Process->per_process(sub { {} },
-  sub ($inherited) { $_->_close for values $inherited->%* });
-
 sub is_supported ($class) {
   return $^O ne 'MSWin32' && !!$Config{d_fork};
 }
 
-# The sender of this process for $config, made (not started) if missing
-sub for_config ($class, $config, %args) {
-  my $key = encode_json($config);
-  return $Senders->get->{$key} //= $class->new(config => $config, %args);
-}
-
-# The one for $config if this process has it
-sub existing ($class, $config) {
-  return $Senders->get->{ encode_json($config) };
-}
-
-# For Sentry::Internal::Transport::Queue, when a request ends: writes what the socket
-# did not take at once. A sender found ended leaves its envelopes to
-# on_pending: there may be no next event for long.
-sub pump_all ($class) {
-  for my $sender (grep { $_->_socket } values $Senders->get->%*) {
-    $sender->_poll;
-    my $on_pending = $sender->on_pending or next;
-    $on_pending->($sender) if $sender->_lost->@* || $sender->_unsent->@*;
-  }
-  return;
+# Writes what the socket did not take at once (see
+# Sentry::Internal::Transport::SenderHost). Returns whether the sender left
+# envelopes to the caller (see take_lost, take_unsent).
+sub pump ($self) {
+  return !!0 if !$self->_socket;
+  $self->_poll;
+  return !!($self->_lost->@* || $self->_unsent->@*);
 }
 
 # Like a delivery (see Sentry::Internal::Transport::Delivery), for envelopes: returns
@@ -555,15 +530,17 @@ sub _give_up ($self, $reason) {
 
 # Closes the socket, forgetting what was handed over and told
 sub _forget ($self) {
-  $self->_close;
+  $self->detach;
   $self->_inflight([])->_batched([]);
   $self->_out([])->_offset(0);
   $self->_in('')->_flushed($self->_flushes);
   return;
 }
 
-# Dropping the last reference closes it
-sub _close ($self) {
+# Lets go of the socket without telling the sender, e.g. in a forked
+# child, whose parent's sender it is. Dropping the last reference closes
+# it.
+sub detach ($self) {
   $self->_socket(undef);
   return;
 }

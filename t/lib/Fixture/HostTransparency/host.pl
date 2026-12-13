@@ -20,6 +20,9 @@
 #   span-block   the same for a block run in a span
 #   monitor-fails, span-block-fails  the same for a job that dies
 #   named        the name of an anonymous Mojolicious route callback
+#   sender       $!, $? and $@ after the calls of a FastCGI worker, whose
+#                events go to its sender process, which a second init
+#                with the same options takes over
 use strict;
 use warnings;
 use DBI;
@@ -45,14 +48,15 @@ END {
   $? = 9 if $scenario eq 'end-status';
 }
 
+my %options;
 if ($with_sdk) {
   require Sentry::SDK;
   require Sentry::Transport::Memory;
   my $port = closed_port();
   ($!, $@) = (2, "earlier\n");    # e.g. a failed open, before init
-  Sentry::SDK->init({
+  %options = (
     release => 'my-app@1',
-    $scenario =~ /\A(?:end-sees|monitor|span-block)/
+    $scenario =~ /\A(?:end-sees|monitor|span-block|sender)/
     ? (
       dsn                => "http://key\@127.0.0.1:$port/1",
       shutdown_timeout   => 1,
@@ -72,7 +76,8 @@ if ($with_sdk) {
       dsn       => 'https://key@example.com/1',
       transport => Sentry::Transport::Memory->new
     ),
-  });
+  );
+  Sentry::SDK->init({%options});
 } else {
   ($!, $@) = (2, "earlier\n");
 }
@@ -91,6 +96,27 @@ if ($scenario eq 'api') {
     ($!, $?, $@) = (5, 256, "kept\n");
     $api{$call}->() if $with_sdk;
     $seen{$call} = [0+ $!, $?, $@];
+  }
+  print $json->encode(\%seen);
+  exit;
+}
+
+if ($scenario eq 'sender') {
+  if ($with_sdk) {
+    require Sentry::Internal::Runtime;
+    Sentry::Internal::Runtime->serves_requests('fastcgi');
+  }
+  my @calls = (
+    [capture_message => sub { Sentry::SDK->capture_message('first') }],
+    [init            => sub { Sentry::SDK->init({%options}) }],
+    [again           => sub { Sentry::SDK->capture_message('second') }],
+    [flush           => sub { Sentry::SDK->flush(1) }],
+  );
+  for my $call (@calls) {
+    my ($name, $code) = @$call;
+    ($!, $?, $@) = (5, 256, "kept\n");
+    $code->() if $with_sdk;
+    $seen{$name} = [0+ $!, $?, $@];
   }
   print $json->encode(\%seen);
   exit;

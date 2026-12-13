@@ -419,8 +419,9 @@ sub _tell_throttling ($self) {
   return;
 }
 
-# Sends like the transport whose _sender_process_config it got. The proxy
-# and the certificates were resolved by the worker, whose environment may
+# Sends like the transport whose config it got (see
+# Sentry::Internal::Transport::Route::SenderProcess). The proxy and the
+# certificates were resolved by the worker, whose environment may
 # be a request's.
 sub _configure ($self, $config) {
   weaken(my $weak = $self);
