@@ -523,4 +523,21 @@ for my $client (@clients) {
   };
 }
 
+# Redis::Fast keeps the server and database in C: without these methods,
+# its spans would lack them
+describe 'compatibility()' => sub {
+  my $redis = Sentry::Integration::Redis->new;
+
+  it 'needs the internals of Redis::Fast it reads' => sub {
+    no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+    no warnings 'redefine';
+    local *{'Redis::Fast::__connection_info'} = sub { };
+    local *{'Redis::Fast::__get_data'};
+
+    is_deeply [map { $redis->compatibility($_)->message } 'Redis::Fast',
+      'Redis'],
+      ['missing methods: Redis::Fast::__get_data', undef];
+  };
+};
+
 runtests;
