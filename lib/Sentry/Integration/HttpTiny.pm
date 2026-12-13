@@ -110,8 +110,8 @@ sub _with_trace_headers ($integration, $context, $http, $method, $url,
   return local_elements($options, headers => _trace_headers($http, $url));
 }
 
-sub incompatibility ($self, $module) {
-  return Sentry::Integration::Base::missing_api(
+sub compatibility ($self, $module) {
+  return Sentry::Integration::Base::requires_api(
     ['HTTP::Tiny', qw(_request default_headers)]);
 }
 
@@ -221,9 +221,9 @@ See L<Sentry::Integration::Base/"install">.
 
 See L<Sentry::Integration::Base/"instrumentation_class">.
 
-=head2 incompatibility
+=head2 compatibility
 
-See L<Sentry::Integration::Base/"incompatibility">: relies on HTTP::Tiny's
+See L<Sentry::Integration::Base/"compatibility">: relies on HTTP::Tiny's
 C<_request>, which sends each request of a redirect chain.
 
 =head1 SPAN ORIGIN

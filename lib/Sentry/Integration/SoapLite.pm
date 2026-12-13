@@ -49,8 +49,8 @@ sub install ($self) {
   return;
 }
 
-sub incompatibility ($self, $module) {
-  return Sentry::Integration::Base::missing_api(
+sub compatibility ($self, $module) {
+  return Sentry::Integration::Base::requires_api(
     ['SOAP::Lite', qw(endpoint proxy transport)]);
 }
 
@@ -123,9 +123,9 @@ effect.
 
 See L<Sentry::Integration::Base/"install">.
 
-=head2 incompatibility
+=head2 compatibility
 
-See L<Sentry::Integration::Base/"incompatibility">.
+See L<Sentry::Integration::Base/"compatibility">.
 
 =head1 SPAN ORIGIN
 

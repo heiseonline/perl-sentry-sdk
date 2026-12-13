@@ -215,11 +215,11 @@ sub _normalized ($options, $attributes) {
 # The hook gets a deep copy with plain attributes and may change name and
 # attributes; it cannot drop the span. Spec: telemetry/spans/#data-scrubbing
 sub _before_send_span ($options, $payload) {
-  my $hook = $options->before_send_span or return $payload;
-  my $copy = deep_copy($payload);
-  my ($result, $failed)
-    = call_hook(before_send_span => $hook, $copy, {}, 'its changes');
-  return $payload if $failed;
+  my $hook     = $options->before_send_span or return $payload;
+  my $copy     = deep_copy($payload);
+  my $returned = call_hook(before_send_span => $hook, $copy, {}, 'its changes');
+  return $payload if !$returned->is_ok;
+  my $result = $returned->value;
   if (ref $result ne 'HASH') {
     logger->warn(
       'before_send_span returned no hash, sending the span unchanged');

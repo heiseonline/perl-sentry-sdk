@@ -1,10 +1,12 @@
 package Sentry::Internal::Event::Feedback;
 use Sentry::Internal::Base 'Sentry::Internal::Event';
 
-use Sentry::Internal::Id::Event ();
-use Sentry::Internal::ItemType  ();
-use Sentry::Internal::Logger    ();
-use Sentry::Severity            ();
+use Sentry::Internal::Id::Event                ();
+use Sentry::Internal::ItemType                 ();
+use Sentry::Internal::Logger                   ();
+use Sentry::Internal::Transport::ClientReports qw(INVALID);
+use Sentry::Result                             ();
+use Sentry::Severity                           ();
 
 # User feedback: a feedback item, its fields in the feedback context
 # (https://develop.sentry.dev/sdk/telemetry/feedbacks/#feedback-payload)
@@ -50,30 +52,33 @@ use constant _MAX_LENGTH => 4096;
 
 # https://develop.sentry.dev/sdk/telemetry/feedbacks/#client-side-input-validation:
 # the feedback as it is sent, with the associated event id in the form
-# Sentry takes. Returns undef and why if it cannot be sent.
+# Sentry takes; feedback that cannot be sent fails as invalid, the reason of
+# the client reports, telling why
 sub validate ($self) {
   my $feedback = ($self->contexts // {})->{feedback};
-  return (undef, 'it has no feedback context') if ref $feedback ne 'HASH';
+  return Sentry::Result->fail(INVALID, 'it has no feedback context')
+    if ref $feedback ne 'HASH';
 
   my $message = $feedback->{message};
-  return (undef, 'it has no message')
+  return Sentry::Result->fail(INVALID, 'it has no message')
     if !defined $message || ref $message || $message !~ /\S/;
-  return (undef,
+  return Sentry::Result->fail(INVALID,
         'its message is longer than '
       . _MAX_LENGTH
       . ' characters, which Sentry rejects')
     if length $message > _MAX_LENGTH;
 
   my $associated = $feedback->{associated_event_id};
-  return $self if !defined $associated;
+  return Sentry::Result->ok($self) if !defined $associated;
   my $id = Sentry::Internal::Id::Event->parse($associated)
-    // return (undef, "its associated_event_id '$associated' is no event id");
-  return $self->update(
+    // return Sentry::Result->fail(INVALID,
+      "its associated_event_id '$associated' is no event id");
+  return Sentry::Result->ok($self->update(
     contexts => {
       $self->contexts->%*,
       feedback => { $feedback->%*, associated_event_id => $id->to_string }
     }
-  );
+  ));
 }
 
 # The message has the limit of the spec (see validate), not
@@ -103,9 +108,9 @@ Sentry::Internal::Event::Feedback - Internal: user feedback on its way through t
 Internal; not part of the public API, may change without notice. A
 L<Sentry::Internal::Event> of the item type C<feedback>.
 C<< Sentry::Internal::Event::Feedback->from_feedback(\%feedback) >> makes it of the
-fields of L<Sentry::SDK/"capture_feedback">; C<validate> returns it as it
-can be sent, or C<undef> and the reason why it cannot (no message, a
-message of more than 4096 characters, an associated event id that is
-none).
+fields of L<Sentry::SDK/"capture_feedback">; C<validate> returns a
+L<Sentry::Result>: it as it can be sent, or the failure C<invalid> with
+why it cannot as detail (no message, a message of more than 4096
+characters, an associated event id that is none).
 
 =cut

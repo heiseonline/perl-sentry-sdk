@@ -54,6 +54,13 @@ sub value ($self) {
 sub reason ($self) { return $self->[0] ? undef : $self->[1] }
 sub detail ($self) { return $self->[0] ? undef : $self->[2] }
 
+# For logs: a detail that is an error ends without its newline
+sub message ($self) {
+  return undef if $self->[0];
+  my ($reason, $detail) = $self->@[1, 2];
+  return defined $detail ? "$reason: " . ("$detail" =~ s/\n\z//r) : $reason;
+}
+
 sub value_or ($self, $on_failure) {
   return $self->[0] ? $self->[1] : $on_failure->($self->[1], $self->[2]);
 }
@@ -151,5 +158,12 @@ detail.
 =head2 reason, detail
 
 Of a failure; C<undef> for a success.
+
+=head2 message
+
+  logger->warn("Not connecting: " . $result->message);
+
+The reason of a failure and its detail, if any, as text for messages,
+e.g. C<missing methods: Foo::fetch>; C<undef> for a success.
 
 =cut

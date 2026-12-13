@@ -929,7 +929,7 @@ PERL
         is_deeply [$subclass->is_disabled, $stderr],
           [
             1,
-            "[Sentry] WARNING: $subclass disabled: missing ${user}::$method\n"
+            "[Sentry] WARNING: $subclass disabled: missing methods: ${user}::$method\n"
           ];
       };
     }

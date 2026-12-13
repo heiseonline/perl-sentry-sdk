@@ -128,8 +128,8 @@ use constant _USED_API => {
     [['Mojo::IOLoop::Subprocess', qw(ioloop pid)]],
 };
 
-sub incompatibility ($self, $module) {
-  return Sentry::Integration::Base::missing_api(
+sub compatibility ($self, $module) {
+  return Sentry::Integration::Base::requires_api(
     (_USED_API->{$module} // [])->@*);
 }
 
@@ -481,9 +481,9 @@ starts. See L<Sentry::Integration::Base/"process_event">.
 
 See L<Sentry::Integration::Base/"install">.
 
-=head2 incompatibility
+=head2 compatibility
 
-See L<Sentry::Integration::Base/"incompatibility">.
+See L<Sentry::Integration::Base/"compatibility">.
 
 =head2 note_failure, forget_failure
 

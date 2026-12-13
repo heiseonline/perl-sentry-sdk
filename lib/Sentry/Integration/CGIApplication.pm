@@ -69,10 +69,10 @@ sub install ($self) {
     'CGI::Application' => sub {
       return if $self->is_disabled;
 
-      my $problem = Sentry::Integration::Base::missing_api([
+      my $check = Sentry::Integration::Base::requires_api([
         'CGI::Application', qw(new run add_callback header_type header_props)
       ]);
-      return $self->disable($problem) if defined $problem;
+      return $self->disable($check) if !$check->is_ok;
 
       # CGI::Application has no hook around a request, but run() is one.
       # Wrapping it restores the scopes of the process however the request

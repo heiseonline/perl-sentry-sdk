@@ -88,6 +88,15 @@ sub of ($class, $patterns) {
   return $Of_patterns{$patterns} //= $class->new(patterns => [$patterns->@*]);
 }
 
+# Whether the option ignore_spans of $options (Sentry::Options) matches a
+# span of that name and attributes
+sub in_options ($class, $options, $name, $attributes) {
+  my $patterns = $options->ignore_spans;
+  return !!($patterns
+    && $patterns->@*
+    && $class->of($patterns)->matches($name, $attributes));
+}
+
 # Whether a span about to start, or a root span once its route is known,
 # is ignored
 sub matches ($self, $name, $attributes = {}) {
@@ -182,6 +191,14 @@ none.
   my $ignored = Sentry::Internal::Tracing::IgnoreSpans->of($options->ignore_spans);
 
 The patterns of a list already parsed, the same for the same list.
+
+=head2 in_options
+
+  my $ignored = Sentry::Internal::Tracing::IgnoreSpans->in_options(
+    $options, $name, \%attributes);
+
+Whether the option C<ignore_spans> matches a span of the name and
+attributes.
 
 =head2 matches
 

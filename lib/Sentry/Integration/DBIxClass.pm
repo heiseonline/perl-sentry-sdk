@@ -116,7 +116,7 @@ sub install ($self) {
 # DBIx::Class has no public API for these two: dbh connects (or pings)
 # when there is no connection, which must stay DBIx::Class's own decision
 # (txn_do retries a lost one), and the savepoint name of svp_begin without
-# name is made inside it. incompatibility checks the latter; storages other
+# name is made inside it. compatibility checks the latter; storages other
 # than DBI's may lack _dbh.
 sub _connected_dbh ($storage) {
   return $storage->can('_dbh') ? $storage->_dbh : undef;
@@ -134,9 +134,10 @@ sub _code_name ($code) {
   return $name =~ /::__ANON__\z/ ? undef : $name;
 }
 
-sub incompatibility ($self, $module) {
-  return undef if $module ne 'DBIx::Class::Storage';
-  return Sentry::Integration::Base::missing_api(
+sub compatibility ($self, $module) {
+  return Sentry::Integration::Base::COMPATIBLE
+    if $module ne 'DBIx::Class::Storage';
+  return Sentry::Integration::Base::requires_api(
     map { ['DBIx::Class::Storage', $_] } qw(_svp_generate_name savepoints));
 }
 

@@ -1,18 +1,11 @@
 package Sentry::Internal::Client::EventPipeline::Failure;
 use Sentry::Internal::Base -base;
 
-use Scalar::Util qw(blessed);
-
-# What a processor died with, thrown on by its step: the log names the
-# processor, not only the step
+# Who failed with what, the detail of an event dropped as callback_error or
+# internal_sdk_error: the log names the processor or hook, not only the
+# step
 has culprit => (required => 1);
 has error   => (required => 1);
-
-# Who failed and why: the processor, else the step
-sub of ($class, $error, $step) {
-  return blessed $error
-    && $error->isa($class) ? ($error->culprit, $error->error) : ($step, $error);
-}
 
 1;
 
@@ -20,14 +13,13 @@ sub of ($class, $error, $step) {
 
 =head1 NAME
 
-Sentry::Internal::Client::EventPipeline::Failure - Internal: a processor that failed
+Sentry::Internal::Client::EventPipeline::Failure - Internal: code that failed on an event
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. Thrown
-by the processor steps of L<Sentry::Internal::Client::EventPipeline> with the name
-of the processor (C<culprit>) and its C<error>;
-C<< Sentry::Internal::Client::EventPipeline::Failure->of($error, $step) >> returns
-who failed and why, the step itself for other errors.
+Internal; not part of the public API, may change without notice. The
+detail of a L<Sentry::Result> failure of a step of
+L<Sentry::Internal::Client::EventPipeline> whose code died: the C<culprit>
+(a processor, a hook or the step) and its C<error>.
 
 =cut

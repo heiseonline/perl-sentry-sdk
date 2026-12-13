@@ -246,6 +246,16 @@ Revision history for Sentry-SDK
     - Debug output names the code whose calls get no span because no
       span is active (no_parent_span), once per op and origin.
 
+    - Debug output names why an event is dropped and why a trace is not
+      sampled (e.g. a health check, backpressure), with the discard
+      reason the client reports count it as.
+
+    - Custom integrations: compatibility returns a Sentry::Result
+      (requires_api checks methods), disable takes a failed one, and the
+      warning of a disabled integration names the reason.
+      incompatibility and missing_api are deprecated but still work.
+      Sentry::Result->message renders a failure for logs.
+
     - Exceptions with a get_message method but no message method have
       its result as value, not their stringification.
 

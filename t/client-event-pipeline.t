@@ -12,7 +12,16 @@ use Sentry::Internal::JSON qw(true);
 use Sentry::Internal::Logger;
 use Sentry::Scope;
 use Sentry::Internal::Tracing::PropagationContext;
+use Sentry::Result;
 use Sentry::Transport::Memory;
+
+{
+
+  package My::Integration::Dropping;
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
+  sub install       ($self)                         { }
+  sub process_event ($self, $event, $hint, $client) {undef}
+}
 
 describe 'Sentry::Internal::Client::EventPipeline' => sub {
   my $transport;
@@ -56,17 +65,90 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
         validate send)];
     };
 
-  it 'names the step dropping an event in the debug log' => sub {
-    $client = Sentry::Client->new(
-      transport => $transport,
-      options   => { default_integrations => 0, sample_rate => 0 }
-    );
+  # The debug log names the step, the reason of the client reports and
+  # what made the step drop it
+  describe 'drops an event, naming the step and the reason' => sub {
+    my $dropped = sub ($log, $reason) {
+      return [
+        0,
+        "[Sentry] Event discarded by $log\n",
+        [{ reason => $reason, category => 'error', quantity => 1 }]
+      ];
+    };
+    my $client_with = sub (%options) {
+      return Sentry::Client->new(
+        transport => $transport,
+        options   => { default_integrations => 0, %options }
+      );
+    };
 
-    is_deeply $outcome->(sub { $client->capture_message('sampled out') }),
+    it 'by sample_rate' => sub {
+      $client = $client_with->(sample_rate => 0);
+
+      is_deeply $outcome->(sub { $client->capture_message('sampled out') }),
+        $dropped->('sample_rate: sample_rate (rate 0)', 'sample_rate');
+    };
+
+    it 'by ignore_errors, as an event processor' => sub {
+      $client = $client_with->(ignore_errors => ['My::Error']);
+
+      is_deeply $outcome->(
+        sub { $client->capture_exception(bless {}, 'My::Error') }),
+        $dropped->(
+          'ignore_errors: event_processor (matches My::Error)',
+          'event_processor'
+        );
+    };
+
+    it 'by an event processor of the scope' => sub {
+      my $scope = Sentry::Scope->new(client => $client);
+      $scope->add_event_processor(sub {undef});
+
+      is_deeply $outcome->(
+        sub { $client->capture_message('x', undef, undef, $scope) }),
+        $dropped->(
+          'event_processors: event_processor (An event processor)',
+          'event_processor'
+        );
+    };
+
+    it 'by an integration' => sub {
+      $client
+        = $client_with->(integrations => [My::Integration::Dropping->new]);
+
+      is_deeply $outcome->(sub { $client->capture_message('x') }),
+        $dropped->(
+          'integrations: event_processor (My::Integration::Dropping)',
+          'event_processor'
+        );
+    };
+
+    it 'by before_send' => sub {
+      $client = $client_with->(before_send => sub {undef});
+
+      is_deeply $outcome->(sub { $client->capture_message('x') }),
+        $dropped->('before_send: before_send', 'before_send');
+    };
+  };
+
+  # A processor returns an event or undef, nothing else: one
+  # value, as an empty list is none
+  it 'counts a processor returning an empty list as callback error' => sub {
+    my $scope = Sentry::Scope->new(client => $client);
+    $scope->add_event_processor(sub {return});
+
+    is_deeply $outcome->(
+      sub { $client->capture_message('x', undef, undef, $scope) })->[2],
+      [{ reason => 'callback_error', category => 'error', quantity => 1 }];
+  };
+
+  it 'drops feedback it cannot send as invalid, with a warning' => sub {
+    is_deeply $outcome->(sub { $client->capture_feedback({ name => 'x' }) }),
       [
         0,
-        "[Sentry] Event discarded by sample_rate\n",
-        [{ reason => 'sample_rate', category => 'error', quantity => 1 }]
+        "[Sentry] WARNING: Dropping feedback: it has no message\n"
+        . "[Sentry] Event discarded by validate: invalid (it has no message)\n",
+        [{ reason => 'invalid', category => 'feedback', quantity => 1 }]
       ];
   };
 
@@ -189,19 +271,31 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
       ];
   };
 
-  it 'counts a step dropping what it never should as failure of the SDK' =>
-    sub {
-      stub('Sentry::Internal::Client::EventPipeline',
-        'step_grouping', sub {undef});
+  it 'counts a step returning no result as failure of the SDK' => sub {
+    stub('Sentry::Internal::Client::EventPipeline',
+      'step_grouping', sub ($self, $event, $) {$event});
 
-      is_deeply $outcome->(sub { $client->capture_message('x') }),
+    is_deeply $outcome->(sub { $client->capture_message('x') }),
       [
         0,
-        "[Sentry] Event discarded by grouping\n"
-        . "[Sentry] ERROR: grouping dropped the event, which it never should\n",
+        "[Sentry] ERROR: grouping failed, dropping the event:"
+        . " it returned no Sentry::Result\n",
         [{ reason => 'internal_sdk_error', category => 'error', quantity => 1 }]
       ];
-    };
+  };
+
+  it 'drops an event for the reason a step gives' => sub {
+    stub('Sentry::Internal::Client::EventPipeline',
+      'step_grouping',
+      sub (@) { Sentry::Result->fail(ratelimit_backoff => 'test') });
+
+    is_deeply $outcome->(sub { $client->capture_message('x') }),
+      [
+        0,
+        "[Sentry] Event discarded by grouping: ratelimit_backoff (test)\n",
+        [{ reason => 'ratelimit_backoff', category => 'error', quantity => 1 }]
+      ];
+  };
 };
 
 runtests;

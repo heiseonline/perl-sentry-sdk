@@ -56,14 +56,14 @@ sub install ($self) {
     FCGI => sub {
       return if $self->is_disabled;
 
-      my $problem = Sentry::Integration::Base::missing_api(
+      my $check = Sentry::Integration::Base::requires_api(
         [
           'FCGI',
           qw(Accept Finish DESTROY GetEnvironment GetHandles IsFastCGI)
         ],
         ['FCGI::Stream', qw(PRINT WRITE)],
       );
-      return $self->disable($problem) if defined $problem;
+      return $self->disable($check) if !$check->is_ok;
 
       # Only starting a request depends on the client: a request started
       # ends, and leaves the scopes it set, whatever the client is by then.

@@ -74,8 +74,8 @@ use constant _USED_API => (
   ['Mojo::Headers',           qw(header to_hash)],
 );
 
-sub incompatibility ($self, $module) {
-  return Sentry::Integration::Base::missing_api(_USED_API);
+sub compatibility ($self, $module) {
+  return Sentry::Integration::Base::requires_api(_USED_API);
 }
 
 # Starts the span; returns the code recording the response, and the span
@@ -160,9 +160,9 @@ See L<Sentry::Integration::Base/"install">.
 
 See L<Sentry::Integration::Base/"instrumentation_class">.
 
-=head2 incompatibility
+=head2 compatibility
 
-See L<Sentry::Integration::Base/"incompatibility">.
+See L<Sentry::Integration::Base/"compatibility">.
 
 =head1 SPAN ORIGIN
 
