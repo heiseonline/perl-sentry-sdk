@@ -83,8 +83,10 @@ sub _warn($warning) {
 sub _capture(%arguments) {
   my @problems;
   if (defined(my $given = $arguments{monitor_config})) {
-    ($arguments{monitor_config}, @problems) =
-      Sentry::Internal::CheckIn::MonitorConfig->parse($given);
+    my $parsed = Sentry::Internal::CheckIn::MonitorConfig->parse($given);
+    my $config =
+      $arguments{monitor_config} = $parsed->is_ok ? $parsed->value : undef;
+    @problems = $config ? $config->problems : $parsed->message;
   }
 
   # Outside of try_catch, which Carp skips, so would not name the caller

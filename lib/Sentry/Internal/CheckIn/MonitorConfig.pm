@@ -3,6 +3,7 @@ use Sentry::Internal::Base;
 
 use List::Util qw(any);
 use POSIX ();
+use Sentry::Result ();
 use Sentry::Internal::Value qw(described is_finite_number);
 
 # https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-configuration-payload
@@ -19,34 +20,45 @@ use constant _STRINGS => qw(timezone owner);
 # Larger numbers lose digits, which JSON would write with an exponent
 use constant _MAX_WHOLE => 2 ** 53;
 
+# Why parse failed, followed by what was wrong (see Sentry::Result's message)
+use constant _WITHOUT_CONFIG => 'Sending the check-in without monitor_config';
+
+# Why _whole failed
+use constant {
+  _NOT_POSITIVE => 'no positive number',
+  _TOO_LARGE => 'too large',
+};
+
 # The configuration of the given hash, as JSON needs it (numbers as
-# numbers), and the problems found. A mistake in a key leaves out that key;
-# without valid schedule, which Sentry needs, the configuration is undef.
+# numbers), with the problems found. A mistake in a key leaves out that
+# key; without valid schedule, which Sentry needs, parsing fails.
 sub parse($class, $given) {
-  my ($schedule, $problem) = _schedule($given);
-  return (undef, "Sending the check-in without monitor_config: $problem")
-    if defined $problem;
+  my $parsed = _schedule($given);
+  return $parsed if !$parsed->is_ok;
+  my $schedule = $parsed->value;
 
   my %config = $given->%*;
   delete $config{schedule};
   my @problems;
   if ($schedule->{type} eq 'interval') {
-    ($schedule->{value}, @problems) = _whole(
-      'the interval',
-      $schedule->{value},
-    );
-    return (
-      undef,
-      'Sending the check-in without monitor_config: the interval is too long',
-    ) if !defined $schedule->{value};
+    my $value = $schedule->{value};
+    my $whole = _whole($value);
+    return Sentry::Result->fail(_WITHOUT_CONFIG, 'the interval is too long')
+      if !$whole->is_ok;
+    $schedule->{value} = $whole->value;
+    push @problems, _rounded('the interval', $value, $whole->value);
   }
   my %payload = (schedule => $schedule);
 
   for my $name (_NUMBERS) {
     my $value = delete $config{$name} // next;
-    my ($number, @found) = _whole($name, $value);
-    push @problems, @found;
-    $payload{$name} = $number if defined $number;
+    my $whole = _whole($value);
+    if (!$whole->is_ok) {
+      push @problems, _ignoring($name, $value, $whole->reason);
+      next;
+    }
+    $payload{$name} = $whole->value;
+    push @problems, _rounded($name, $value, $whole->value);
   }
   for my $name (_STRINGS) {
     my $value = delete $config{$name} // next;
@@ -61,59 +73,69 @@ sub parse($class, $given) {
     'monitor_config: ignoring unknown keys ' . join ' ', sort keys %config
     if %config;
 
-  return (bless({ payload => \%payload }, $class), @problems);
+  return Sentry::Result->ok(
+    bless({ payload => \%payload, problems => \@problems }, $class),
+  );
 }
 
 sub to_payload($self) {
   return $self->{payload};
 }
 
-# The schedule, or undef and why it is invalid
+sub problems($self) {
+  return $self->{problems}->@*;
+}
+
 sub _schedule($config) {
-  return (undef, 'monitor_config is a hash reference') if ref $config ne 'HASH';
+  return _invalid('monitor_config is a hash reference')
+    if ref $config ne 'HASH';
   my $schedule = $config->{schedule};
-  return (undef, 'monitor_config needs a schedule') if !defined $schedule;
-  return (undef, 'The schedule is a hash reference') if ref $schedule ne 'HASH';
+  return _invalid('monitor_config needs a schedule') if !defined $schedule;
+  return _invalid('The schedule is a hash reference')
+    if ref $schedule ne 'HASH';
   my %given = $schedule->%*;
   my $type = delete $given{type} // '';
 
   my %result;
   if ($type eq 'crontab') {
     my $value = delete $given{value};
-    return (undef, 'A crontab schedule needs a value, e.g. "0 * * * *"')
+    return _invalid('A crontab schedule needs a value, e.g. "0 * * * *"')
       if !defined $value || ref $value || $value !~ /\S/;
     %result = (type => $type, value => "$value");
   } elsif ($type eq 'interval') {
     my ($value, $unit) = delete @given{qw(value unit)};
-    return (undef, 'An interval schedule needs a positive number as value')
+    return _invalid('An interval schedule needs a positive number as value')
       if !_is_positive($value);
-    return (
-      undef,
+    return _invalid(
       'The unit of an interval schedule is one of ' .
         join ', ', _INTERVAL_UNITS,
     ) if !defined $unit || ref $unit || !any { $unit eq $_ } _INTERVAL_UNITS;
     %result = (type => $type, value => $value, unit => $unit);
   } else {
-    return (undef, "Invalid schedule type '$type': crontab or interval");
+    return _invalid("Invalid schedule type '$type': crontab or interval");
   }
 
   my @unknown = sort keys %given;
-  return (undef, "Unknown schedule keys: @unknown") if @unknown;
-  return \%result;
+  return _invalid("Unknown schedule keys: @unknown") if @unknown;
+  return Sentry::Result->ok(\%result);
 }
 
-# The positive number as whole number, and the problems found
-sub _whole($name, $value) {
-  return (undef, _ignoring($name, $value, 'no positive number'))
-    if !_is_positive($value);
-  return (undef, _ignoring($name, $value, 'too large')) if $value > _MAX_WHOLE;
-  my $whole = int POSIX::ceil($value);
+sub _invalid($problem) {
+  return Sentry::Result->fail(_WITHOUT_CONFIG, $problem);
+}
+
+# The positive number as whole number
+sub _whole($value) {
+  return Sentry::Result->fail(_NOT_POSITIVE) if !_is_positive($value);
+  return Sentry::Result->fail(_TOO_LARGE) if $value > _MAX_WHOLE;
+  return Sentry::Result->ok(int POSIX::ceil($value));
+}
+
+sub _rounded($name, $value, $whole) {
+  return () if $whole == $value;
   return (
-    $whole,
-    $whole == $value
-      ? ()
-      : "monitor_config: $name $value is rounded up to $whole, Sentry takes" .
-        ' whole numbers',
+    "monitor_config: $name $value is rounded up to $whole, Sentry takes" .
+    ' whole numbers'
   );
 }
 
@@ -144,11 +166,16 @@ L<Sentry::SDK/"capture_check_in">.
 
 =head2 parse
 
-  my ($config, @problems) = Sentry::Internal::CheckIn::MonitorConfig->parse(\%given);
+  my $config = Sentry::Internal::CheckIn::MonitorConfig->parse(\%given);
 
-The configuration of the hash, and what is wrong with it. Invalid or
-unknown keys are left out; without a valid schedule, C<$config> is
-C<undef>. Numbers are rounded up to whole numbers, which Sentry takes.
+A L<Sentry::Result>: the configuration of the hash, or, without a valid
+schedule, a failure whose message says why. Invalid or unknown keys are
+left out, see L</problems>. Numbers are rounded up to whole numbers,
+which Sentry takes.
+
+=head2 problems
+
+What is wrong with the hash, as messages to warn with.
 
 =head2 to_payload
 
