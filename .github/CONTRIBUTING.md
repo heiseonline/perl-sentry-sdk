@@ -46,6 +46,14 @@ is_deeply $transport->client_reports->discarded_events,
 Tests of how the SDK reads strings (e.g. a level given as `'warning'`, a
 value of an environment variable) give strings, as users do.
 
+## Performance
+
+A pull request may make no case of [`xt/bench`](../xt/bench) more than
+1 % more expensive than the master it branched from. The *Performance*
+workflow counts the instructions per operation of both and fails above
+that; `xt/bench/instructions-docker master HEAD` counts them locally
+(see [Counting instructions](../xt/bench/README.md#counting-instructions)).
+
 ## Releasing
 
 Releases are made from `master`, normally by running the **CPAN release**

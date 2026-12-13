@@ -1,0 +1,14 @@
+#!/bin/sh
+# instructions.pl in the container of the Dockerfile here, for machines
+# without Valgrind; takes the same arguments:
+#   xt/bench/instructions-docker master HEAD
+set -eu
+cd "$(dirname "$0")/../.."
+
+# A worktree's .git points into the main repository's: mounted at the same
+# path, git finds the revisions in the container
+git_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
+
+docker build --quiet --tag sentry-sdk-bench xt/bench >/dev/null
+exec docker run --rm --volume "$PWD:/src:ro" \
+  --volume "$git_dir:$git_dir:ro" sentry-sdk-bench "$@"

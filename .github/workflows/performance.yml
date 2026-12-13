@@ -1,0 +1,50 @@
+name: Performance
+
+# A pull request may make no bench case more expensive than the revision it
+# branched from by more than the budget of xt/bench/instructions.pl.
+# Instructions counted by Valgrind repeat to within 0.1 %, wall-clock time
+# on a shared runner does not repeat to within 1 %.
+on:
+  pull_request:
+    paths:
+      - 'lib/**'
+      - 'xt/bench/**'
+      - '.github/workflows/performance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  instructions:
+    name: Instructions per operation against the base
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        # Explicit bash: -o pipefail, so that tee does not hide the failure
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request's own commit, not its merge with today's base
+          # branch: it is measured against the revision it branched from
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Count
+        env:
+          BASE_BRANCH: ${{ github.base_ref || 'master' }}
+        run: |
+          base=$(git merge-base "origin/$BASE_BRANCH" HEAD)
+          xt/bench/instructions-docker "$(git rev-parse --short "$base")" \
+            "$(git rev-parse --short HEAD)" 2>&1 | tee instructions.txt
+
+      - name: Summary
+        if: always()
+        run: printf '```\n%s\n```\n' "$(cat instructions.txt)" >> "$GITHUB_STEP_SUMMARY"
