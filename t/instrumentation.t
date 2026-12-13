@@ -234,6 +234,15 @@ describe 'Data an integration collects' => sub {
       }];
   };
 
+  it 'is not added while the client is not active' => sub {
+    my $before = Sentry::Scope->get_isolation_scope->breadcrumbs;
+    Sentry::SDK->close;
+    Sentry::Instrumentation->new->add_breadcrumb(
+      { category => 'remote', message => 'Fetched' });
+
+    is_deeply(Sentry::Scope->get_isolation_scope->breadcrumbs, $before);
+  };
+
   # Its name may be any, only the framework knows it
   it 'has the session cookie of the request being served filtered' => sub {
     Sentry::Scope->get_isolation_scope->start_unit_of_work(
