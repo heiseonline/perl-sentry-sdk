@@ -11,12 +11,15 @@ use File::Spec ();
 use Fixture::MongoDB;
 use Local::Capture  qw(capture);
 use Local::Client   qw(init_db_client);
-use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Integration::MongoDB;
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 use Tie::IxHash;
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 Sentry::Integration::MongoDB->new->setup_once;
 
@@ -380,12 +383,29 @@ describe 'Sentry::Integration::MongoDB' => sub {
     is_deeply [map { $_->{status} } children($span)], ['error'];
   };
 
-  it 'adds breadcrumbs' => sub {
+  # Sentry shows breadcrumbs of category query as SQL, reformatted with
+  # sqlparse, which mangles JSON
+  it 'adds breadcrumbs of category mongodb' => sub {
+    my $clock = Sentry::Test::Clock->freeze(EPOCH);
     $run->(doc(find => 'users'));
 
-    is_deeply [map { [$_->{category}, $_->{message}] }
-        Sentry::Scope->get_isolation_scope->breadcrumbs->@*],
-      [['query', '{"find":"users"}']];
+    is_deeply breadcrumbs(),
+      [{
+        timestamp => EPOCH,
+        type      => 'query',
+        category  => 'mongodb',
+        message   => '{"find":"users"}',
+        data      => {
+          'db.system.name'     => 'mongodb',
+          'db.driver.name'     => 'MongoDB',
+          'db.namespace'       => 'app',
+          'db.collection.name' => 'users',
+          'db.operation.name'  => 'find',
+          'db.query.text'      => '{"find":"users"}',
+          'server.address'     => 'db.example.com',
+          'server.port'        => 27017,
+        },
+      }];
   };
 
   it 'passes the events on to the callback of the application' => sub {

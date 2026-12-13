@@ -5,6 +5,10 @@ Revision history for Sentry-SDK
 
   Incompatible changes
 
+    - MongoDB: breadcrumbs have the category mongodb instead of query;
+      filters on category query no longer match them. Sentry showed
+      those of category query as SQL, reformatted into broken JSON.
+
     - Health checks (e.g. GET /health, /healthz, /ping, /ready) are no
       longer traced, matched by the patterns of Sentry's health check
       filter; dashboards and alerts on them go empty. The new option

@@ -240,6 +240,14 @@ get '/search/:term' => sub ($c) {
   $c->render(json => { products => \@products, prices => decode_json($prices->{content}) });
 };
 
+# A product without reviews fails: its error has the MongoDB breadcrumbs
+get '/reviews/:id' => [id => qr/\d+/] => sub ($c) {
+  my $id     = $c->param('id');
+  my $review = $c->mongo->ns('shop.reviews')->find_one({ product => 0 + $id });
+  die "no review of product $id\n" if !$review;
+  $c->render(json => { stars => $review->{stars} });
+};
+
 # Invoices in S3-compatible storage, through both APIs of Net::Amazon::S3
 sub storage ($secret) {
   return Net::Amazon::S3->new(

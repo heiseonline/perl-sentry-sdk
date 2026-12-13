@@ -187,6 +187,7 @@ is request('/cgi-bin/catalog.pl/storefront/nope')->{status}, 404, 'Dispatch: unk
 # With the profile "extended": the integrations beyond the common stack
 if (EXTENDED) {
   is request('/search/books')->{status}, 200, 'search';
+  is request('/reviews/9')->{status}, 500, 'reviews of a product without any';
   my $thumbnail = request('/thumbnails/1');
   is $thumbnail->{status}, 200, 'thumbnail';
   is $thumbnail->{headers}{'x-stock'}, '1,2,3 on Linux', 'thumbnail: output of the programs';
@@ -396,6 +397,8 @@ my @expected = (
 );
 my @expected_extended = (
   [frontend => 'transaction', '/search/'],
+  [frontend => 'transaction', '/reviews/'],
+  [frontend => 'error',       '/reviews/'],
   [backend  => 'transaction', '/prices/2'],
   [frontend => 'transaction', '/thumbnails/'],
   [account  => 'transaction', '#statement'],
@@ -447,6 +450,15 @@ subtest 'integrations beyond the common stack' => sub {
   my @documents = grep { ($_->{data}{'db.system.name'} // '') eq 'mongodb' } spans($search, op => 'db');
   ok((grep { ($_->{data}{'db.collection.name'} // '') eq 'reviews' } @documents),
     'MongoDB: spans of the collection');
+  # Sentry shows breadcrumbs of category query as SQL, reformatted
+  my $review = $event{'frontend error /reviews/'};
+  my $mongodb = sub { grep { ($_->{data}{'db.system.name'} // '') eq 'mongodb' } @_ };
+  my @sent  = $review ? $mongodb->((api("projects/$org/$project/events/$review->{id}/json/")->{breadcrumbs}{values} // [])->@*) : ();
+  my @shown = $review ? $mongodb->(((entry($review, 'breadcrumbs') // {})->{values} // [])->@*) : ();
+  ok @sent, 'MongoDB: breadcrumbs of the error';
+  is_deeply [map { [$_->@{qw(type category message messageFormat)}] } @shown],
+    [map { ['query', 'mongodb', $_->{message}, undef] } @sent],
+    'MongoDB: breadcrumbs of category mongodb, shown as sent';
   my ($people) = grep { $_->{description} =~ /\Asearch / }
     spans($event{'account transaction #staff'}, op => 'db.ldap');
   is $people && $people->{data}{'db.response.returned_rows'}, 1, 'LDAP: rows of a search';

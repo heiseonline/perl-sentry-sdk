@@ -166,9 +166,11 @@ sub _started ($self, $db, $spans, $event) {
   my %scrubbed    = (%data, $text_parameterized ? () : %text);
   my $description = $db->span_name(\%data, $parameterized);
 
+  # Not category query: Sentry shows those as SQL, reformatted to broken
+  # JSON
   $db->add_breadcrumb({
     type          => 'query',
-    category      => 'query',
+    category      => 'mongodb',
     message       => $text // $description,
     data          => {%scrubbed},
     parameterized =>
@@ -371,7 +373,7 @@ Sentry::Integration::MongoDB - Spans and breadcrumbs for MongoDB commands
 
 Enabled by default, active once the official driver L<MongoDB> is loaded.
 Records every command sent to the server as span (op C<db>) and breadcrumb
-(category C<query>), from the driver's command monitoring. Every L<MongoDB::MongoClient> gets a
+(category C<mongodb>), from the driver's command monitoring. Every L<MongoDB::MongoClient> gets a
 C<monitoring_callback> for it, also those made before
 L<Sentry::SDK/"init">; a callback the application passes is called as
 well.
