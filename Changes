@@ -99,6 +99,10 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - flush during a request held back what the sender process left to
+      the worker (e.g. after it was stopped) and still returned true; it
+      now sends it, and returns false if it cannot.
+
     - Session counts the worker had not yet written to a running sender
       process when the sender was stopped or died were lost; the worker
       now sends them itself.

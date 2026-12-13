@@ -515,6 +515,33 @@ describe 'Sentry::Internal::Transport::Routes' => sub {
 
       ok !$routes->flush(Sentry::Internal::Deadline->after(5));
     };
+
+    # E.g. a flush of the application while a request holds sending back
+    it 'sends during a request what the sender process did not get' => sub {
+      my $process
+        = with_sender_process(Local::FakeSenderProcess->new(running => !!1));
+      $routes->send(event('handed over'));
+      my $hold = Sentry::Internal::Transport::Queue->hold;
+      $process->unsent([event('unsent')]);
+      my $all_sent = $routes->flush(Sentry::Internal::Deadline->after(5));
+
+      is_deeply [
+        requests_of($http), Sentry::Internal::Transport::Queue->size,
+        $all_sent
+        ],
+        [[['inline', 'unsent']], 0, !!1];
+    };
+
+    it 'is false while what it left for lack of time waits' => sub {
+      $routes->sending_by(
+        Sentry::Internal::Deadline->after(0),
+        sub { $routes->send(event('late')) }
+      );
+      my $all_sent = $routes->flush(Sentry::Internal::Deadline->after(0));
+
+      is_deeply [Sentry::Internal::Transport::Queue->size, $all_sent],
+        [1, !!0];
+    };
   };
 
   describe 'disconnect' => sub {
