@@ -100,6 +100,9 @@ sub instrumentation($self, $context = Sentry::Internal::CallContext->current) {
   my $configured =
     $self->{_instrumentation} //= do {
       my $class = $self->instrumentation_class;
+
+      # Loaded by the setup already (see Sentry::Internal::Integration);
+      # for integrations used without it, e.g. in tests
       require (($class =~ s{::}{/}gr) . '.pm');
       $class->new(
         origin => $self->origin,
@@ -738,6 +741,9 @@ without, it is resolved for the call in effect.
 The class of L</instrumentation>: L<Sentry::Instrumentation> by default,
 the one of its family for an integration of HTTP clients
 (L<Sentry::Instrumentation::HttpClient>) or databases
-(L<Sentry::Instrumentation::Db>). L</instrumentation> loads it.
+(L<Sentry::Instrumentation::Db>). The SDK loads it when it sets the
+integration up, before L</setup_once>: if it cannot be loaded, the
+integration is disabled with one warning, and the calls it would record
+run as without it.
 
 =cut

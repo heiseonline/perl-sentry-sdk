@@ -37,11 +37,14 @@ sub install($self) {
     # die handler sees it again, and captures it if it ends the program;
     # while perl unwinds is too late for that. See _in_template_frame.
     around => sub ($integration, $context, $orig, @args) {
+      my $instrumentation =
+        guarded(sub { $integration->instrumentation($context) }) //
+        return $orig->(@args);
       my $parse = $integration->fix_stacktrace
         ? sub { _in_template_frame(sub { $orig->(@args) }, @args[1 .. $#args]) }
         : sub { $orig->(@args) };
       return $integration->in_template_span(
-        $integration->instrumentation($context),
+        $instrumentation,
         $integration->described_span('template.parse', sub {
           _name_of_options(@args[1 .. $#args]);
         }),

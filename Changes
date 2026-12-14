@@ -3,6 +3,16 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  Fixes
+
+    - An instrumentation module of an integration that fails to load
+      (e.g. of a newer SDK installed under a running process) disables
+      the integration with one warning when it is set up, instead of
+      failing on every instrumented call. HTML::Template->new no longer
+      dies of a failure of the SDK. Restart long-running workers
+      (FastCGI, preforking servers) after upgrading the SDK: they would
+      otherwise load modules of another version.
+
 2.2.0 2026-12-13T14:45:29Z
 
   What changes in Sentry

@@ -212,35 +212,44 @@ sub _loaded($package, $class) {
 # request a FastCGI loop accepted before init): $client is.
 sub setup($package, $integrations, $client = undef) {
   for my $integration ($integrations->@*) {
-    _run_step($integration, 'setup_once') if !$Installed{ref $integration}++;
-    _run_step($integration, setup => $client)
+    if (!$Installed{ref $integration}++) {
+      _run_step($integration, UNLOADABLE, sub {
+        _load_instrumentation($integration);
+      });
+      _run_step($integration, SETUP_ONCE_FAILED, sub {
+        $integration->setup_once;
+      }) if !$Failed{ref $integration};
+    }
+    _run_step($integration, SETUP_FAILED, sub { $integration->setup($client) })
       if $client && !$Failed{ref $integration};
   }
   return;
 }
 
-use constant _STEP_FAILED => {
-  setup_once => SETUP_ONCE_FAILED,
-  setup => SETUP_FAILED,
-};
+# Now rather than by the first call the integration records: a require
+# failing there would fail every call, or throw into the application's
+sub _load_instrumentation($integration) {
+  my $class =
+    $integration->can('instrumentation_class') &&
+    $integration->instrumentation_class or return;
+  require (_module_file($class));
+  return;
+}
 
 # An integration failing to set up must not take init and the other
 # integrations down: it is turned off for the process, and says so once.
 # Those of the option integrations need not be Sentry::Integration::Base.
-sub _run_step($integration, $step, @arguments) {
-  try_catch(
-    sub { $integration->$step(@arguments) },
-    sub ($error) {
-      my $class = ref $integration;
-      return if $Failed{$class}++;
-      my $failure = Sentry::Result->fail(_STEP_FAILED->{$step}, $error);
-      return $integration->disable($failure)
-        if $integration->isa('Sentry::Integration::Base');
-      return $integration->disable($failure->message)
-        if $integration->can('disable');
-      logger->error("$class disabled: " . $failure->message);
-    },
-  );
+sub _run_step($integration, $reason, $step) {
+  try_catch($step, sub ($error) {
+    my $class = ref $integration;
+    return if $Failed{$class}++;
+    my $failure = Sentry::Result->fail($reason, $error);
+    return $integration->disable($failure)
+      if $integration->isa('Sentry::Integration::Base');
+    return $integration->disable($failure->message)
+      if $integration->can('disable');
+    logger->error("$class disabled: " . $failure->message);
+  });
   return;
 }
 

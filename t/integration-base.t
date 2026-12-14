@@ -240,6 +240,83 @@ describe "The SDK's own I/O" => sub {
   };
 };
 
+{
+  # A module that does not compile, as a file of a newer SDK installed
+  # under a running process may not with the SDK it has in memory
+  my %broken = ('My/Broken/Instrumentation.pm' => <<~'PERL');
+    package My::Broken::Instrumentation;
+    use strict;
+    my $value = bareword_of_another_version;
+    1;
+    PERL
+  unshift @INC, sub ($, $file) {
+    my $source = $broken{$file} // return;
+    open my $fh, '<', \$source or die $!;
+    return $fh;
+  };
+
+  package My::Unloadable;
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
+
+  sub instrumentation_class($class) {
+    'My::Broken::Instrumentation';
+  }
+
+  sub install($self) {
+    $self->patch('My::Library', 'My::Library', 'fetch', {
+      before => sub ($integration, $context, @) {
+        $integration->instrumentation($context);
+        return 'recorded';
+      },
+    });
+    $self->patch('My::Library', 'My::Library', 'fill', {
+      around => sub ($integration, $context, $orig, @args) {
+        $integration->instrumentation($context);
+        return $orig->(@args);
+      },
+    });
+  }
+}
+
+describe 'An integration whose instrumentation class cannot be loaded' => sub {
+  before each => sub { Sentry::Internal::Process->reset_for_tests };
+
+  it 'is disabled at init with one warning, and its calls work' => sub {
+    my @results;
+    my $stderr = stderr_of {
+      Sentry::SDK->init({
+        dsn => 'https://key@example.com/1',
+        default_integrations => 0,
+        integrations => [My::Unloadable->new],
+      });
+      for (1 .. 2) {
+        push @results, scalar eval { My::Library->fetch } // "died: $@";
+        push @results,
+          scalar eval {
+            My::Library->fill(my $value);
+            $value;
+          } // "died: $@";
+      }
+    };
+
+    is_deeply
+      [
+        \@results,
+        My::Unloadable->is_disabled,
+        [$stderr =~ /^\[Sentry\] (.*) at \S+ line \d+\.$/mg],
+      ],
+      [
+        [('original', 'filled') x 2],
+        !!1,
+        [
+          'WARNING: My::Unloadable disabled: cannot load: Bareword' .
+            ' "bareword_of_another_version" not allowed while "strict subs"' .
+            ' in use',
+        ],
+      ];
+  };
+};
+
 describe 'requires_api()' => sub {
   it 'fails with the missing methods' => sub {
     is_result
