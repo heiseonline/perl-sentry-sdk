@@ -1,7 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Fixture::HTMLTemplate ();
-use Local::Capture qw(capture);
+use Local::Capture qw(capture stderr_of);
 use Local::Event qw(throw_frames throw_frame);
 use Local::Spec;
 
@@ -384,6 +384,39 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
       like $error,
         qr/\AHTML::Template->new\(\) : Syntax error in <TMPL_\*> tag at \Q$path\E\/syntax\.tmpl : 2\. at /;
     };
+  };
+
+  it 'parses as without the SDK if the SDK fails' => sub {
+    my $stderr;
+    my $recorded = recorded_spans(sub {
+      my $template;
+      {
+        no warnings qw(once redefine);
+        local *Sentry::Integration::HTMLTemplate::instrumentation = sub (@) {
+          die "SDK broken\n";
+        };
+        $stderr = stderr_of { $template = template(filename => 'page.tmpl') };
+      }
+      $template->param(text => 'body');
+      return $template->output;
+    });
+
+    is_deeply [$recorded, $stderr],
+      [
+        [
+          [
+            [
+              'template.render',
+              'page.tmpl',
+              'ok',
+              'auto.template.html_template',
+              'root',
+            ],
+          ],
+          '<h1>Hi</h1><p>body</p>',
+        ],
+        "[Sentry] ERROR: Sentry::SDK failed: SDK broken\n",
+      ];
   };
 
   it 'renders as without the SDK outside of a transaction' => sub {
