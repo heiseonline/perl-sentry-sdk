@@ -18,3 +18,6 @@ b277f60c65f4bda9b8d8728525bc0ce927064d02
 
 # style: lay out all code with perlier 1.2.0
 2740bbe06e7833357a5631da9e01e1a474468fd0
+
+# Lay out the Perl examples in POD as perlier 1.3.0 does
+b928588b7278a62b52d8c4972dad3eb91b1dd0d6
