@@ -37,6 +37,9 @@ my %templates = (
     '[% FOREACH i IN [1, 2] %][% INCLUDE row %][% END %]' .
     '[% PROCESS "lib.tt" %][% INCLUDE shared %][% INCLUDE "lib.tt/shared" %]',
   'lib.tt' => '[% BLOCK shared %]s[% END %]',
+  'rows.tt' =>
+    '[% BLOCK row %]r[% END %][% INCLUDE row %][% INCLUDE row %]' .
+    '[% INCLUDE row.tt %]',
   'includes.tt' =>
     '[% INCLUDE empty.tt %][% INCLUDE row.tt %]' .
     '[% INCLUDE slow.tt %][% INCLUDE busy.tt %][% INCLUDE reports.tt %]' .
@@ -401,6 +404,85 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
 
     Sentry::SDK->flush;
     is_deeply [$transport->events, $transport->spans], [[], []];
+  };
+
+  # BLOCKs are what pages include by the thousand: the SDK finds them where
+  # Template Toolkit does first, without looking them up itself
+  it 'looks up BLOCKs no more than Template Toolkit does' => sub {
+    my $lookups = 0;
+    my $template = \&Template::Context::template;
+    no warnings 'redefine'; ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+    local *Template::Context::template = sub {
+      $lookups++ if ($_[1] // '') eq 'row';
+      goto &$template;
+    };
+    my @lookups;
+    my $render = sub {
+      $lookups = 0;
+      tt->process('rows.tt', {}, \my $output);
+      push @lookups, [$lookups, $output];
+    };
+
+    $render->();
+    recorded_spans($render);
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 0 });
+    my $root = start_root_span();
+    $render->();
+    $root->end;
+
+    is_deeply \@lookups, [([2, 'rr']) x 3];
+  };
+
+  it 'asks a context looking up templates itself what an include is' => sub {
+    {
+      package My::TTContext;
+      use Sentry::Internal::Base 'Template::Context';
+
+      # The partial "row" is a file here, whatever BLOCKs say
+      sub template($self, $name) {
+        return $self->SUPER::template($name eq 'row' ? 'row.tt' : $name);
+      }
+    }
+    my $output;
+
+    is_deeply
+      recorded_spans(sub {
+        tt(
+          CONTEXT => My::TTContext->new(INCLUDE_PATH => $include_path),
+        )->process('rows.tt', {}, \$output);
+      }),
+      [
+        [
+          rendered('rows.tt', 'ok', 'root'),
+          rendered('row.tt', 'ok', 'rows.tt'),
+          rendered('empty.tt', 'ok', 'row.tt'),
+          rendered('row.tt', 'ok', 'rows.tt'),
+          rendered('empty.tt', 'ok', 'row.tt'),
+          rendered('row.tt', 'ok', 'rows.tt'),
+          rendered('empty.tt', 'ok', 'row.tt'),
+        ],
+        1,
+      ];
+    is $output, '';
+  };
+
+  # https://develop.sentry.dev/sdk/telemetry/spans/#client-reports: a span
+  # lost for want of a parent is one the template would have had
+  it 'counts template files rendered outside of a span, but no BLOCKs' => sub {
+    my $output;
+    tt(BLOCKS => { head => '<h1>' }, PRE_PROCESS => 'head')->process(
+      'rows.tt',
+      {},
+      \$output,
+    );
+    Sentry::SDK->flush;
+
+    is_deeply [$output, $transport->discarded_events],
+      [
+        # rows.tt, row.tt and the empty.tt it includes
+        '<h1>rr',
+        [{ reason => 'no_parent_span', category => 'span', quantity => 3 }],
+      ];
   };
 
   # Spans of templates would carry nothing but the trace of the root
