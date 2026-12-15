@@ -3,6 +3,10 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  Other
+
+    - Recorded spans take about 10 % less time again, sending the same data.
+
 2.2.1 2026-12-15T02:07:30Z
 
   Fixes

@@ -97,6 +97,24 @@ describe 'Sentry::Internal::Normalizer' => sub {
       };
   };
 
+  # Numbers by their flags too, which Data::Dumper does not show
+  it 'normalizes each attribute like normalize' => sub {
+    for_all 'attributes',
+      sub ($random) {
+        (normalizer($random), {
+          map { ($random->text(8) => $random->perl_data) } 1 .. 4,
+        });
+      },
+      sub ($normalizer, $attributes) {
+        my $normalized = $normalizer->normalize_attributes($attributes);
+        my %expected = map {
+          ($_ => $normalizer->normalize($attributes->{$_}))
+        } keys $attributes->%*;
+        same [map { [$_, is_number($_)] } @$normalized{sort keys %expected}],
+          [map { [$_, is_number($_)] } @expected{sort keys %expected}];
+      };
+  };
+
   it 'leaves the data it normalizes as it was' => sub {
     for_all 'no mutation',
       sub ($random) { (normalizer($random), $random->perl_data) },

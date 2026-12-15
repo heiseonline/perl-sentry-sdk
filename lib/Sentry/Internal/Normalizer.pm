@@ -98,11 +98,25 @@ sub normalize($self, $data) {
 }
 
 # Of the attributes of a span, log or metric: a copy, each value
-# normalized, plain strings too
+# normalized, plain strings too. Most are short plain values or
+# booleans, which normalize would return as they are: they are taken
+# without it, and count against no node_budget.
 sub normalize_attributes($self, $attributes) {
-  return {
-    map { ($_ => $self->normalize($attributes->{$_})) } keys $attributes->%*,
-  };
+  my $max = $self->max_value_length;
+  my %normalized;
+  for my $key (keys $attributes->%*) {
+    my $value = $attributes->{$key};
+
+    # Measured as a copy: length would make a number a string to JSON
+    # encoders (see Sentry::Internal::Value::is_number)
+    my $copy = $value;
+    my $is_kept = ref $copy
+      ? blessed $copy && $copy->isa('JSON::PP::Boolean')
+      : ref \$copy ne 'GLOB' &&
+        (!defined $copy || !$max || length $copy <= $max);
+    $normalized{$key} = $is_kept ? $value : $self->normalize($value);
+  }
+  return \%normalized;
 }
 
 # Runs for every value of every event: plain subroutines, no methods
