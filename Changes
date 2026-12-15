@@ -3,6 +3,8 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+2.3.0 2026-12-15T14:44:25Z
+
   What changes in Sentry
 
     - The same events, spans, logs and sessions are sent as with 2.2.1.
