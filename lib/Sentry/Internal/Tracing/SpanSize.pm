@@ -32,16 +32,33 @@ use constant {
   _CONTROL_ESCAPE_BYTES => 5,
 };
 
-# $payload: a span as sent (typed attributes). Quick: one pass over the
-# strings, without encoding them.
+# $payload: a span as sent (typed attributes). Quick: its text (name,
+# keys and values) joined and sized at once, without encoding it. That is
+# the sum of the parts: bytes beyond ASCII count 2 each, as Latin-1 or
+# upgraded to UTF-8 by the join.
 sub estimated_bytes($payload) {
   my @links = ($payload->{links} // [])->@*;
-  return
-      _SPAN_BYTES
-    + _text_bytes($payload->{name})
-    + _LINK_BYTES * @links
-    + sum0 map { _attributes_bytes($_) } $payload->{attributes},
-    map { $_->{attributes} } @links;
+  my $bytes = _SPAN_BYTES + _LINK_BYTES * @links;
+
+  # Copies: stringifying a number would make it a string to JSON encoders
+  my @texts = ($payload->{name});
+  for my $attributes (
+    grep { ref eq 'HASH' }
+      $payload->{attributes},
+      map { $_->{attributes} } @links,
+  ) {
+    $bytes += _ATTRIBUTE_BYTES * keys $attributes->%*;
+    for my $key (keys $attributes->%*) {
+      my $value = $attributes->{$key}{value};
+      if (ref $value eq 'ARRAY') {
+        $bytes += _ELEMENT_BYTES * @$value;
+        push @texts, $key, @$value;
+      } else {
+        push @texts, $key, $value;
+      }
+    }
+  }
+  return $bytes + _text_bytes(join '', grep { defined } @texts);
 }
 
 # $payload cut to fit into MAX_BYTES, and its estimated bytes. Like Relay
@@ -109,13 +126,6 @@ sub _level($over, $sizes) {
   return _MIN_STRING_BYTES;
 }
 
-sub _attributes_bytes($attributes) {
-  return 0 if ref $attributes ne 'HASH';
-  return sum0 map {
-    _ATTRIBUTE_BYTES + _text_bytes($_) + _value_bytes($attributes->{$_}{value})
-  } keys $attributes->%*;
-}
-
 sub _value_bytes($value) {
   return _text_bytes($value) if ref $value ne 'ARRAY';
   return sum0 map { _ELEMENT_BYTES + _text_bytes($_) } $value->@*;
@@ -129,8 +139,11 @@ sub _text_bytes($text) {
   my $bytes = utf8::is_utf8($text)
     ? bytes::length($text)
     : length($text) + ($text =~ tr/\x80-\xff//);
-  return $bytes + ($text =~ tr/"\\\x08\x0c\n\r\t//)
-    + _CONTROL_ESCAPE_BYTES * ($text =~ tr/\x00-\x07\x0b\x0e-\x1f//);
+  return (
+    $bytes +
+    ($text =~ tr/"\\\x08\x0c\n\r\t//) +
+    _CONTROL_ESCAPE_BYTES * ($text =~ tr/\x00-\x07\x0b\x0e-\x1f//)
+  );
 }
 
 1;

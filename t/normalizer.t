@@ -106,6 +106,49 @@ describe 'Sentry::Internal::Normalizer' => sub {
       encode_json({ number => 1234567, short => 'abcde', text => 'ab...' });
   };
 
+  # Most attributes are short plain values: the same result without
+  # walking them, and the caller's numbers stay numbers
+  it 'normalizes each attribute like normalize' => sub {
+    $normalizer = Sentry::Internal::Normalizer->new(max_value_length => 5);
+    my %attributes = (
+      text => 'abcdefgh',
+      short => 'abcde',
+      number => 1234567,
+      double => 1.5,
+      flag => json_true,
+      none => undef,
+      glob => *STDERR,
+      list => ['abcdefgh', 12],
+    );
+
+    my $normalized = $normalizer->normalize_attributes(\%attributes);
+
+    is_deeply
+      [encode_json($normalized), encode_json({ %attributes, glob => undef })],
+      [
+        encode_json({
+          text => 'ab...',
+          short => 'abcde',
+          number => 1234567,
+          double => 1.5,
+          flag => json_true,
+          none => undef,
+          glob => '*main::STDERR',
+          list => ['ab...', 12],
+        }),
+        encode_json({
+          text => 'abcdefgh',
+          short => 'abcde',
+          number => 1234567,
+          double => 1.5,
+          flag => json_true,
+          none => undef,
+          glob => undef,
+          list => ['abcdefgh', 12],
+        }),
+      ];
+  };
+
   it 'serializes objects with TO_JSON, stringifies others' => sub {
     my $plain = My::Plain->new;
     my $broken = My::Broken->new;
