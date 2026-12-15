@@ -418,6 +418,32 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
       is_deeply [\@kinds, \@wrapped], [['ARRAY', 'HASH'], [$values[1]]];
     };
 
+    # A predicate is the SDK's code: its error must not reach the
+    # application, which then gets the call as the wrapper makes it
+    it 'takes a call as recorded if its predicate dies, logging that once' => sub {
+      no strict 'refs';
+      *{'My::Counter::doubled'} = sub ($value) { 2 * $value };
+      patch_around(
+        'My::Counter',
+        'doubled',
+        sub ($orig, $value) { 'wrapped ' . $orig->($value) },
+        '',
+        records => sub (@) { die "predicate failed\n" },
+      );
+      my @handled;
+      local $SIG{__DIE__} = sub { push @handled, @_ };
+      my (@results, $errsv);
+      my $stderr = stderr_of {
+        local $@ = 'before';
+        @results = map { My::Counter::doubled($_) } 1, 2;
+        $errsv = $@;
+      };
+
+      is_deeply
+        [\@results, $errsv, \@handled, [$stderr =~ /: (predicate failed)$/mg]],
+        [['wrapped 2', 'wrapped 4'], 'before', [], ['predicate failed']];
+    };
+
     context 'of an inherited method' => sub {
       my $define = sub ($package, $method, $code) {
         no strict 'refs';

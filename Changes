@@ -8,6 +8,9 @@ Revision history for Sentry-SDK
     - CGI::Application::Plugin::Sentry no longer parses the SENTRY_*
       variables at every request of a persistent process; one changed
       to an invalid value is reported like an invalid option.
+    - Custom instrumentation: a records predicate of
+      Sentry::Instrumentation::Patcher's around that dies is logged once
+      and the call recorded, instead of the error reaching the application.
 
   Other
 
