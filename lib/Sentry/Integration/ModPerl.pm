@@ -318,11 +318,15 @@ Sentry::Integration::ModPerl - Requests of a mod_perl 2 server
 
 =head1 SYNOPSIS
 
+=for highlighter language=apacheconf
+
   # httpd.conf
   PerlPassEnv SENTRY_DSN
   PerlPassEnv SENTRY_RELEASE
   PerlPassEnv SENTRY_ENVIRONMENT
   PerlPostConfigRequire /path/to/startup.pl
+
+=for highlighter language=perl
 
   # startup.pl
   use Sentry::SDK;
@@ -405,11 +409,15 @@ handler there and warns at startup, unless a server of the configuration
 names it. Name the handler in each server that initializes the SDK this
 way:
 
+=for highlighter language=apacheconf
+
   <VirtualHost ...>
     PerlOptions +Parent
     PerlPostConfigRequire /path/to/startup.pl
     PerlPostReadRequestHandler Sentry::Integration::ModPerl
   </VirtualHost>
+
+=for highlighter language=perl
 
 =back
 
@@ -425,7 +433,11 @@ the integration warns at startup.
 
 =head2 handler
 
+=for highlighter language=apacheconf
+
   PerlPostReadRequestHandler Sentry::Integration::ModPerl
+
+=for highlighter language=perl
 
 The handler, for virtual hosts that have to name it (see L</Setup>).
 

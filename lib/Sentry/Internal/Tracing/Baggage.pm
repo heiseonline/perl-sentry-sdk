@@ -95,8 +95,9 @@ Sentry::Internal::Tracing::Baggage - Internal: the W3C baggage header
   my $incoming = sentry_entries('sentry-trace_id=abc,other=1');
   # { trace_id => 'abc' }
 
-  my $outgoing = with_sentry_entries('other=1,sentry-old=x',
-    { trace_id => 'abc' });
+  my $outgoing = with_sentry_entries('other=1,sentry-old=x', {
+    trace_id => 'abc',
+  });
   # 'other=1,sentry-trace_id=abc'
 
 =head1 DESCRIPTION

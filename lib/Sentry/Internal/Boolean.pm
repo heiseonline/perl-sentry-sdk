@@ -26,7 +26,7 @@ Sentry::Internal::Boolean - Internal: perl's booleans as true and false
 
 =head1 SYNOPSIS
 
-  use Sentry::Internal::Base;    # imports true and false
+  use Sentry::Internal::Base; # imports true and false
 
   # Modules without Sentry::Internal::Base
   use Sentry::Internal::Boolean qw(false true);

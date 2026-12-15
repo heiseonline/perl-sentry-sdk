@@ -282,14 +282,20 @@ The attributes events are captured with.
 
 =head2 cloned
 
-  my $clone = Sentry::Scope->new(Sentry::Internal::Scope::Fields::cloned($scope));
+  my $clone = Sentry::Scope->new(
+    Sentry::Internal::Scope::Fields::cloned($scope),
+  );
 
 The attributes of a clone of a scope.
 
 =head2 merged
 
   my %values = Sentry::Internal::Scope::Fields::merged(
-    [$global, $isolation, $current], $client, $isolation, @names);
+    [$global, $isolation, $current],
+    $client,
+    $isolation,
+    @names,
+  );
 
 The named attributes of the scopes combined, later scopes taking
 precedence.

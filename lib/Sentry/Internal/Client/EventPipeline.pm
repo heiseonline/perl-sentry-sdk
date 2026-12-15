@@ -526,13 +526,15 @@ Sentry::Internal::Client::EventPipeline - Internal: the way of an event through 
 =head1 SYNOPSIS
 
   my $pipeline = Sentry::Internal::Client::EventPipeline->new(
-    options        => $options,
-    sender         => $sender,
+    options => $options,
+    sender => $sender,
     release_health => $release_health,
-    integrations   => $integrations,
+    integrations => $integrations,
   );
-  my $sent = $pipeline->run(\%event,    # or a Sentry::Internal::Event
-    Sentry::Internal::Client::EventPipeline::Capture->new(core => $core));
+  my $sent = $pipeline->run(
+    \%event, # or a Sentry::Internal::Event
+    Sentry::Internal::Client::EventPipeline::Capture->new(core => $core),
+  );
 
 =head1 DESCRIPTION
 

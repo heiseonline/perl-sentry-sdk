@@ -83,10 +83,10 @@ Sentry::LogEntry - A message template and its parameters
 =head1 SYNOPSIS
 
   my $entry = Sentry::LogEntry->new(
-    template   => 'Cart %s has %d items',
+    template => 'Cart %s has %d items',
     parameters => [$cart_id, 3],
   );
-  $entry->formatted;    # "Cart 6f1c has 3 items"
+  $entry->formatted; # "Cart 6f1c has 3 items"
 
 =head1 DESCRIPTION
 
@@ -111,8 +111,10 @@ The values of the placeholders, a copy of the list given to L</new>.
 
 =head2 new
 
-  my $entry = Sentry::LogEntry->new(template => $template,
-    parameters => \@parameters);
+  my $entry = Sentry::LogEntry->new(
+    template => $template,
+    parameters => \@parameters,
+  );
 
 =head2 formatted
 

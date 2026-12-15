@@ -344,13 +344,13 @@ Sentry::Internal::Base - Internal: base class and pragmas of the SDK's modules
 =head1 SYNOPSIS
 
   package Sentry::Foo;
-  use Sentry::Internal::Base -base;    # or: use Sentry::Internal::Base 'Sentry::Parent';
+  use Sentry::Internal::Base -base; # or: use Sentry::Internal::Base 'Sentry::Parent';
 
-  has 'name';                                        # read-only
-  has dsn     => (required => true, isa => instance_of('Sentry::DSN'));
+  has 'name'; # read-only
+  has dsn => (required => true, isa => instance_of('Sentry::DSN'));
   has timeout => (isa => POSITIVE_NUMBER, default => 2);
-  has items   => (is => 'lazy', default => sub ($self) { [] });
-  has count   => (is => 'rw',   default => 0);
+  has items => (is => 'lazy', default => sub ($self) { [] });
+  has count => (is => 'rw', default => 0);
 
   # Just strict, warnings and signatures
   package Sentry::Bar;

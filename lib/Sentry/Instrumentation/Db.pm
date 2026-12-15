@@ -147,12 +147,12 @@ application's call is still on the stack. Does nothing without span.
 =head2 span_data
 
   my $data = Sentry::Instrumentation::Db->span_data(
-    system    => 'postgresql',
-    driver    => 'DBD::Pg',
+    system => 'postgresql',
+    driver => 'DBD::Pg',
     namespace => $database,
     operation => 'SELECT',
-    address   => $host,
-    port      => $port,
+    address => $host,
+    port => $port,
   );
 
 The attributes of a database call as Sentry's conventions name them, for
@@ -177,10 +177,10 @@ the application ran it.
 
 =head2 query_text
 
-  my ($text, $is_parameterized)
-    = $db->query_text($parameterized_query, $query);
-  my ($text, $is_parameterized)
-    = $db->query_text($parameterized_query, sub { make_query() });
+  my ($text, $is_parameterized) = $db->query_text($parameterized_query, $query);
+  my ($text, $is_parameterized) = $db->query_text($parameterized_query, sub {
+    make_query();
+  });
 
 The C<db.query.text> of a span: the query as it is with
 L<Sentry::SDK/"send_default_pii">, else the parameterized one. C<$query>

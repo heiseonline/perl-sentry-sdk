@@ -474,11 +474,12 @@ Sentry::Internal::Transport::Protocol - Internal: Sentry's envelope protocol, wh
 =head1 SYNOPSIS
 
   my $protocol = Sentry::Internal::Transport::Protocol->new(
-    dsn           => $dsn,
+    dsn => $dsn,
     sentry_client => 'sentry.perl/2.1.0',
-    deliveries    => [$loop_delivery, $blocking_delivery],
-    map { ($_ => $options->{$_}) }
-      Sentry::Internal::Transport::Protocol::OPTIONS,
+    deliveries => [$loop_delivery, $blocking_delivery],
+    map {
+      ($_ => $options->{$_})
+    } Sentry::Internal::Transport::Protocol::OPTIONS,
   );
   $protocol->send($envelope, $deadline);
 
@@ -550,8 +551,11 @@ The number of logs in the envelope.
 
 =head2 config, from_config
 
-  my $config   = $protocol->config;
-  my $protocol = Sentry::Internal::Transport::Protocol->from_config($config, @deliveries);
+  my $config = $protocol->config;
+  my $protocol = Sentry::Internal::Transport::Protocol->from_config(
+    $config,
+    @deliveries,
+  );
 
 What makes the protocol but its deliveries, as plain data (the DSN as
 string, C<sentry_client>, the options C<http_timeout>,

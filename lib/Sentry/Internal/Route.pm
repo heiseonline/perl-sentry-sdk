@@ -38,7 +38,7 @@ Sentry::Internal::Route - Internal: routes of regex routing tables
   use Sentry::Internal::Route qw(route_of_pattern);
 
   my $page = qr{(?:/\d+)?};
-  route_of_pattern(qr{^/shop/(\d+)$page$});    # '/shop/(\d+)(?:(?:/\d+)?)'
+  route_of_pattern(qr{^/shop/(\d+)$page$}); # '/shop/(\d+)(?:(?:/\d+)?)'
 
 =head1 DESCRIPTION
 

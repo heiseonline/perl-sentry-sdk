@@ -355,8 +355,8 @@ For the SDK's own tests; not for applications.
 =head2 delivery, loop_delivery
 
   my $transport = Sentry::Transport::Http->new(
-    dsn           => $dsn,
-    delivery      => $blocking,
+    dsn => $dsn,
+    delivery => $blocking,
     loop_delivery => $in_the_background,
   );
 

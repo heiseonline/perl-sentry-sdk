@@ -174,7 +174,9 @@ C<get> returns a buffer by name and dies on unknown names.
 
 =head2 register_loop
 
-  Sentry::Internal::Client::Scheduler->register_loop('Mojo::IOLoop' => sub { ... });
+  Sentry::Internal::Client::Scheduler->register_loop('Mojo::IOLoop' => sub {
+    ...;
+  });
 
 Registers a loop that sends what is due while it waits for requests, with
 code telling whether it does now: requests ending then leave logs and

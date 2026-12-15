@@ -192,7 +192,7 @@ C<Sentry::Internal::DataCategory>.
 
 =head2 quantities
 
-  my @quantities = $item->quantities;    # ([$data_category, $quantity], ...)
+  my @quantities = $item->quantities; # ([$data_category, $quantity], ...)
 
 What a discarded item counts as in client reports, per
 C<Sentry::Internal::DataCategory>: the spans of a span item, the logs or

@@ -82,7 +82,9 @@ logged after it was closed (e.g. by a die or warn handler), are not its.
 
   my $call = Sentry::Internal::Integration::Log4perl::TracingCall->new(
     sub ($category, $level, $parts, $stack) { ... },
-    $category, $level);
+    $category,
+    $level,
+  );
 
 Takes the code recording the message, and the logger's category and the
 level of the call's lines. The code gets the message's lines as the only

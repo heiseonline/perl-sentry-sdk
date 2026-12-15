@@ -200,7 +200,7 @@ variables C<SENTRY_DSN>, C<SENTRY_RELEASE> and C<SENTRY_ENVIRONMENT> (see
 L<Sentry::SDK/"init">). Options of your own go into the application
 parameter C<sentry_options>:
 
-  sub cgiapp_init ($self) {
+  sub cgiapp_init($self) {
     $self->param(sentry_options => {
       traces_sample_rate => 0.1,
     });
@@ -360,8 +360,10 @@ L<CGI::Application::Dispatch> or the run mode; one that dies is logged.
     my ($self) = @_;
     $self->param(sentry_options => {
       integrations => [
-        Sentry::Integration::CGIApplication->new(
-          route => sub { my ($app) = @_; $app->route_of($app->query->path_info) }),
+        Sentry::Integration::CGIApplication->new(route => sub {
+          my ($app) = @_;
+          $app->route_of($app->query->path_info);
+        }),
       ],
     });
   }
@@ -372,7 +374,7 @@ with the name of the run mode:
 
   my @routes = (
     [qr{\A/articles/\d+\z} => '/articles/:id', 'article'],
-    [qr{\A/search\z}       => '/search',       'search'],
+    [qr{\A/search\z} => '/search', 'search'],
   );
 
   sub cgiapp_prerun {
@@ -383,7 +385,8 @@ with the name of the run mode:
       next if $query->path_info !~ $pattern;
       Sentry::SDK->set_transaction_name(
         Sentry::SDK->http_transaction_name($query->request_method, $route),
-        'route');
+        'route',
+      );
       return $self->prerun_mode($run_mode);
     }
   }
@@ -400,11 +403,14 @@ C<custom>, which the SDK never replaces, also when the run mode dies
 later:
 
   sub serve {
-    my ($self)  = @_;
+    my ($self) = @_;
     my $content = My::Content->load($self->query->path_info);
     Sentry::SDK->set_transaction_name(
       Sentry::SDK->http_transaction_name(
-        $self->query->request_method, ref $content));
+        $self->query->request_method,
+        ref $content,
+      ),
+    );
     return $content->render;
   }
 

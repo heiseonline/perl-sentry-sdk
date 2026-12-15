@@ -787,7 +787,7 @@ not a number between 0 and 1>, and of the options.
 =head2 declarations, declaration
 
   my @declarations = Sentry::Options->declarations;
-  my $declaration  = Sentry::Options->declaration('sample_rate');
+  my $declaration = Sentry::Options->declaration('sample_rate');
 
 What the SDK knows of each option (C<Sentry::Internal::Option>): its
 validator, default, environment variable, whether the transport takes it

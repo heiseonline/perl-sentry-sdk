@@ -114,7 +114,9 @@ Sentry::FeatureFlags - The feature flags evaluated in a scope
 
 =head1 SYNOPSIS
 
-  Sentry::SDK->add_feature_flag('new-checkout' => $flags->enabled('new-checkout'));
+  Sentry::SDK->add_feature_flag(
+    'new-checkout' => $flags->enabled('new-checkout'),
+  );
 
 =head1 DESCRIPTION
 

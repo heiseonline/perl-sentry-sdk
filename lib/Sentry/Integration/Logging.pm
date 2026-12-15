@@ -271,7 +271,10 @@ Sentry::Integration::Logging - Base class of the logging integrations
   # Breadcrumbs from warn on, events from fatal on
   Sentry::SDK->init({
     integrations => [
-      Sentry::Integration::MojoLog->new(level => 'warning', event_level => 'fatal'),
+      Sentry::Integration::MojoLog->new(
+        level => 'warning',
+        event_level => 'fatal',
+      ),
       Sentry::Integration::Log4perl->new(event_level => 'error'),
     ],
   });
@@ -401,8 +404,14 @@ recorded, to do no work for others.
 
 =head2 record
 
-  $integration->record($logger_name, $severity, \@parts, $separator,
-    breadcrumb_only => 1, stack => \@lines);
+  $integration->record(
+    $logger_name,
+    $severity,
+    \@parts,
+    $separator,
+    breadcrumb_only => 1,
+    stack => \@lines,
+  );
 
 For logging integrations: records a message the logger wrote. C<@parts>
 are what the application passed the logger, which joins them with

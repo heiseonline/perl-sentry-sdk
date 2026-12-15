@@ -52,9 +52,9 @@ transaction was made
 
 =head1 SYNOPSIS
 
-  my $source = Sentry::Internal::TransactionSource->of($given);    # custom if undef
+  my $source = Sentry::Internal::TransactionSource->of($given); # custom if undef
   $span->set_name($name, Sentry::Internal::TransactionSource::ROUTE);
   Sentry::Internal::TransactionSource::ROUTE->outranks($source);
-  $attributes->{ +Sentry::Internal::TransactionSource::ATTRIBUTE };
+  $attributes->{+Sentry::Internal::TransactionSource::ATTRIBUTE};
 
 =cut

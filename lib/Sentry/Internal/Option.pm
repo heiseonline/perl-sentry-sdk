@@ -113,7 +113,7 @@ Sentry::Internal::Option - Internal: the declaration of an option
 =head1 SYNOPSIS
 
   my $option = Sentry::Options->declaration('traces_sample_rate');
-  my $rate   = $option->parse('0.5')->value;    # 0.5
+  my $rate = $option->parse('0.5')->value; # 0.5
 
 =head1 DESCRIPTION
 

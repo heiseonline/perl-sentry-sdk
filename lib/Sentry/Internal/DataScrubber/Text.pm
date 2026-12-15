@@ -186,7 +186,10 @@ The text with its credentials filtered; a defined, unreferenced string.
 
 =head2 masked_literals
 
-  my $code = Sentry::Internal::DataScrubber::Text::masked_literals($scrubber, $code);
+  my $code = Sentry::Internal::DataScrubber::Text::masked_literals(
+    $scrubber,
+    $code,
+  );
 
 The code with the literals assigned to sensitive names filtered.
 

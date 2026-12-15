@@ -90,7 +90,8 @@ Sentry::Internal::GraphQL::Document - The operation of a GraphQL request
 =head1 SYNOPSIS
 
   my $operation = Sentry::Internal::GraphQL::Document->operation(
-    'query GetUser($id: ID!) { user(id: $id) { name } }');
+    'query GetUser($id: ID!) { user(id: $id) { name } }',
+  );
   # { type => 'query', name => 'GetUser' }
 
 =head1 DESCRIPTION
@@ -103,8 +104,10 @@ and brackets are enough, strings and comments are skipped.
 
 =head2 operation
 
-  my $operation = Sentry::Internal::GraphQL::Document->operation($document,
-    $operation_name);
+  my $operation = Sentry::Internal::GraphQL::Document->operation(
+    $document,
+    $operation_name,
+  );
 
 The C<type> (C<query>, C<mutation> or C<subscription>) and C<name> of the
 operation the request executes, as far as they are known: the operation

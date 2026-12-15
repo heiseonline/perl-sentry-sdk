@@ -185,7 +185,7 @@ The global scope is not part of a context: it is the process's.
 
   my $context = Sentry::Scope::Context->new(
     isolation => $isolation_scope,
-    current   => $current_scope,
+    current => $current_scope,
   );
 
 Dies unless given both, as L<Sentry::Scope> objects.

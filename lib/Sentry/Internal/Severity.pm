@@ -59,7 +59,7 @@ and logs
 =head1 SYNOPSIS
 
   my $severity = Sentry::Internal::Severity->parse('warning');
-  $severity->reaches(Sentry::Internal::Severity::INFO);    # true
-  $severity->log_level;                                     # 'warn'
+  $severity->reaches(Sentry::Internal::Severity::INFO); # true
+  $severity->log_level; # 'warn'
 
 =cut

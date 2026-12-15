@@ -101,8 +101,9 @@ L<Sentry::SDK/"capture_failed_requests">.
 
 =head2 of_options
 
-  my $failed = Sentry::Instrumentation::HttpClient::FailedRequests
-    ->of_options($client->get_options);
+  my $failed = Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
+    $client->get_options,
+  );
 
 The one of the options of a client.
 
@@ -124,8 +125,9 @@ captured.
 
 =head2 is_backend_failure
 
-  Sentry::Instrumentation::HttpClient::FailedRequests
-    ->is_backend_failure($status);
+  Sentry::Instrumentation::HttpClient::FailedRequests->is_backend_failure(
+    $status,
+  );
 
 For integrations of the SDK; may change. Whether a response with this
 status is a failure of the backend (5xx, 429) rather than of the request:

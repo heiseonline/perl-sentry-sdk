@@ -668,9 +668,11 @@ here, without an envelope; reading them warns.
 =head2 closed_connections
 
   my ($request) = grep { $_->{envelope} } $sentry->requests->@*;
-  ok $sentry->wait_until(sub {
-    grep { $_ == $request->{connection} } $sentry->closed_connections->@*;
-  }), 'the worker closed its connection';
+  ok
+    $sentry->wait_until(sub {
+      grep { $_ == $request->{connection} } $sentry->closed_connections->@*;
+    }),
+    'the worker closed its connection';
 
 The numbers of the connections the client closed, in the order it did,
 e.g. to tell whether a process kept its connection to Sentry or which
@@ -729,7 +731,7 @@ come at once again.
 
   $sentry->respond_with(status => 429, headers => { 'Retry-After' => 60 });
   $sentry->respond_with(status => 500, body => 'failed');
-  $sentry->respond_with;    # as Sentry again
+  $sentry->respond_with; # as Sentry again
 
 The response to the requests from now on: the status, headers and body
 given. Without arguments, as by default: a 200 with the event's id. The

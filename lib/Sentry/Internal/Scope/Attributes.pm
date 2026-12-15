@@ -112,11 +112,16 @@ Sentry::Internal::Scope::Attributes - The attributes of a scope
 =head1 SYNOPSIS
 
   my $attributes = Sentry::Internal::Scope::Attributes->new;
-  $attributes->set('app.tenant' => 'acme')
+  $attributes
+    ->set('app.tenant' => 'acme')
     ->set_all({ 'app.cache.size' => { value => 512, unit => 'kibibyte' } })
     ->remove('app.tenant');
 
-  my $merged = Sentry::Internal::Scope::Attributes->merged($global, $isolation, $current);
+  my $merged = Sentry::Internal::Scope::Attributes->merged(
+    $global,
+    $isolation,
+    $current,
+  );
   my $log_attributes = $merged->with(\%given);
 
 =head1 DESCRIPTION
@@ -149,7 +154,9 @@ A copy, independent of this one.
 
 =head2 merged
 
-  my $merged = Sentry::Internal::Scope::Attributes->merged(@in_order_of_precedence);
+  my $merged = Sentry::Internal::Scope::Attributes->merged(
+    @in_order_of_precedence,
+  );
 
 The attributes of several scopes, those of later ones taking precedence.
 

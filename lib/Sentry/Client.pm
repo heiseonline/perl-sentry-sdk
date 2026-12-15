@@ -60,7 +60,7 @@ Sentry::Client - Turns captured data into events and hands them to the transport
   my $client = Sentry::SDK->get_client;
 
   if (my $dbi = $client->get_integration('Sentry::Integration::DBI')) {
-    ...
+    ...;
   }
 
   $client->flush(5) or warn 'not everything was sent to Sentry';

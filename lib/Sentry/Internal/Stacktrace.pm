@@ -793,10 +793,16 @@ L<Sentry::SDK/"attach_stacktrace">.
 
 =head2 register_frame_filter
 
-  Sentry::Internal::Stacktrace->register_frame_filter('Try::Tiny',
-    kind => Sentry::Internal::Stacktrace::HELPER_CODE, catches => 1);
-  Sentry::Internal::Stacktrace->register_frame_filter(__PACKAGE__,
-    kind => Sentry::Internal::Stacktrace::SDK_CODE, file => __FILE__);
+  Sentry::Internal::Stacktrace->register_frame_filter(
+    'Try::Tiny',
+    kind => Sentry::Internal::Stacktrace::HELPER_CODE,
+    catches => 1,
+  );
+  Sentry::Internal::Stacktrace->register_frame_filter(
+    __PACKAGE__,
+    kind => Sentry::Internal::Stacktrace::SDK_CODE,
+    file => __FILE__,
+  );
 
 Leaves the frames of a package out of stack traces. The packages of the
 namespace C<Sentry::> the SDK loaded are left out anyway; others are
@@ -849,8 +855,12 @@ wrap) or a call of a C<layer>.
 
 =head2 visible_frames
 
-  my $next = Sentry::Internal::Stacktrace->visible_frames(sub ($i) { $frames[$i] });
-  while (my ($place, $subroutine) = $next->()) { ... }
+  my $next = Sentry::Internal::Stacktrace->visible_frames(sub ($i) {
+    $frames[$i];
+  });
+  while (my ($place, $subroutine) = $next->()) {
+    ...;
+  }
 
 The frames of a stack as without the SDK, innermost first, lazily: each run
 of SDK calls is folded into the next outer frame, which keeps its place

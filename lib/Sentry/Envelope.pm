@@ -105,12 +105,12 @@ Sentry::Envelope - The unit of data a transport sends to Sentry
 
 =head1 SYNOPSIS
 
-  sub send_envelope ($self, $envelope) {
+  sub send_envelope($self, $envelope) {
     my $body = $envelope->serialize;
     for my $item ($envelope->items->@*) {
-      say $item->type;    # event, span, log ...
+      say $item->type; # event, span, log ...
     }
-    ...
+    ...;
   }
 
 =head1 DESCRIPTION

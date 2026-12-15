@@ -178,9 +178,9 @@ Sentry::DSN - The parts of a Sentry DSN
 
   my $dsn = Sentry::DSN->parse('https://key@o1.ingest.sentry.io/42')->value;
 
-  $dsn->host;          # o1.ingest.sentry.io
-  $dsn->project_id;    # 42
-  $dsn->user;          # key, the public key
+  $dsn->host; # o1.ingest.sentry.io
+  $dsn->project_id; # 42
+  $dsn->user; # key, the public key
 
 =head1 DESCRIPTION
 
@@ -242,7 +242,7 @@ C<::1>, also IPv4-mapped).
 
 =head2 is_endpoint
 
-  $dsn->is_endpoint('https://o1.ingest.sentry.io/api/42/envelope/');  # true
+  $dsn->is_endpoint('https://o1.ingest.sentry.io/api/42/envelope/'); # true
 
 Whether a URL is one of Sentry's endpoints for the DSN's project: on its
 host and port, below C</api/E<lt>project idE<gt>/>. The HTTP client

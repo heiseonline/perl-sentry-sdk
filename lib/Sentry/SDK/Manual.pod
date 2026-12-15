@@ -35,8 +35,12 @@ and pending events are sent when the process exits.
   Sentry::SDK->start_span(
     { name => 'nightly import', attributes => { 'sentry.op' => 'task' } },
     sub ($span) {
-      eval { run_import(); 1 } or Sentry::SDK->capture_exception($@);
-    });
+      eval {
+        run_import();
+        1;
+      } or Sentry::SDK->capture_exception($@);
+    },
+  );
 
 An exception that ends the script is reported, too (see
 L<Sentry::Integration::DieHandler>); the exit status is the same as
@@ -48,12 +52,16 @@ Without changing the script, L<Sentry::SDK::Auto> initializes the SDK from
 the environment and reports its uncaught exceptions, including compile
 errors such as a missing module:
 
+=for highlighter language=bash
+
   # crontab
   SENTRY_DSN=https://<key>@<org>.ingest.sentry.io/<project>
   17 3 * * * perl -MSentry::SDK::Auto /opt/my-app/bin/import.pl
 
   # or for every perl process of a container
   export PERL5OPT=-MSentry::SDK::Auto
+
+=for highlighter language=perl
 
 A script that ends with C<POSIX::_exit> or C<exec> skips the sending at
 exit: call C<< Sentry::SDK->flush >> before.
@@ -65,19 +73,25 @@ next:
   while (my $job = $queue->next) {
     Sentry::SDK->with_isolation_scope(sub ($scope) {
       Sentry::SDK->set_tag(job_type => $job->type);
-      Sentry::SDK->start_span({
-        name        => $job->type,
-        parent_span => undef,
-        attributes  => {
-          'sentry.op'                  => 'queue.process',
-          'sentry.segment.name.source' => 'component',
+      Sentry::SDK->start_span(
+        {
+          name => $job->type,
+          parent_span => undef,
+          attributes => {
+            'sentry.op' => 'queue.process',
+            'sentry.segment.name.source' => 'component',
+          },
         },
-      }, sub ($span) {
-        eval { $job->run; 1 } or do {
-          Sentry::SDK->capture_exception($@);
-          $span->set_status('error');
-        };
-      });
+        sub ($span) {
+          eval {
+            $job->run;
+            1;
+          } or do {
+            Sentry::SDK->capture_exception($@);
+            $span->set_status('error');
+          };
+        },
+      );
     });
   }
 
@@ -93,7 +107,7 @@ L</"Distributed tracing">.
   Sentry::SDK->init;
 
   my $q = CGI->new;
-  ...
+  ...;
 
 Exceptions that end the script are reported, also with
 C<use CGI::Carp qw(fatalsToBrowser)>, whose error page still shows. From
@@ -116,10 +130,10 @@ C<SENTRY_*> environment variables. Every request gets a root span named
 after the class and run mode (C<My::App#show>) and its exceptions are
 reported. Options go into the application parameter C<sentry_options>:
 
-  sub cgiapp_init ($self) {
+  sub cgiapp_init($self) {
     $self->param(sentry_options => {
       traces_sample_rate => 0.2,
-      before_send        => sub ($event, $hint) {
+      before_send => sub ($event, $hint) {
         my $c = $hint->{cgiapp} or return $event;
         $event->{tags}{customer} = $c->param('customer');
         return $event;
@@ -143,7 +157,7 @@ FastCGI loop (see L<Sentry::Integration::CGIApplication>).
   Sentry::SDK->init({ traces_sample_rate => 0.2 });
 
   while (my $q = CGI::Fast->new) {
-    ...
+    ...;
   }
 
 Initialize before the loop. Every request gets its own scopes and a
@@ -164,11 +178,15 @@ C<STDIN>:
 
 =head2 mod_perl
 
+=for highlighter language=apacheconf
+
   # httpd.conf
   PerlPassEnv SENTRY_DSN
   PerlPassEnv SENTRY_RELEASE
   PerlPassEnv SENTRY_ENVIRONMENT
   PerlPostConfigRequire /etc/apache2/startup.pl
+
+=for highlighter language=perl
 
   # startup.pl
   use Sentry::SDK;
@@ -184,21 +202,29 @@ root span, whatever handles it:
 
 =item L<ModPerl::Registry> and L<ModPerl::PerlRun> scripts
 
+=for highlighter language=apacheconf
+
   <Location /cgi-bin>
     SetHandler perl-script
     PerlResponseHandler ModPerl::Registry
     Options +ExecCGI
   </Location>
 
+=for highlighter language=perl
+
 No change to the scripts. Their frames are named after the script, so each
 script groups its errors on its own.
 
 =item Response handlers
 
+=for highlighter language=apacheconf
+
   <Location /hello>
     SetHandler perl-script
     PerlResponseHandler My::Handler
   </Location>
+
+=for highlighter language=perl
 
 A handler that dies is reported with its message; status 500 and the
 root span's status C<error> follow.
@@ -240,9 +266,9 @@ L<Plack::Middleware::SentrySDK>.
   plugin SentrySDK => { traces_sample_rate => 0.2 };
 
   # Full app
-  sub startup ($self) {
+  sub startup($self) {
     $self->plugin(SentrySDK => $self->config->{sentry} // {});
-    ...
+    ...;
   }
 
 Register the plugin first, before plugins that add hooks or a
@@ -262,7 +288,7 @@ L<Sentry::Integration::Subprocess/"Backticks and qx//">). Load the SDK
 before them:
 
   use Mojolicious::Lite -signatures;
-  use Sentry::SDK;    # before the code running commands
+  use Sentry::SDK; # before the code running commands
 
   plugin SentrySDK => { traces_sample_rate => 0.2 };
 
@@ -285,6 +311,8 @@ one killed with C<INT> or C<TERM> loses it. Under systemd, stop gracefully
 with C<KillSignal=SIGQUIT> and a C<TimeoutStopSec> above the server's
 C<graceful_timeout> (default 120 seconds):
 
+=for highlighter language=ini
+
   [Service]
   Type=forking
   PIDFile=/opt/my-app/script/hypnotoad.pid
@@ -293,6 +321,8 @@ C<graceful_timeout> (default 120 seconds):
   KillMode=process
   KillSignal=SIGQUIT
   TimeoutStopSec=130
+
+=for highlighter language=perl
 
 See L<Mojolicious::Plugin::SentrySDK/"Deployment">.
 
@@ -323,6 +353,8 @@ alone; events go to a sender process either way.
 
 Options not passed to C<init> are read from these environment variables:
 
+=for highlighter language=text
+
   SENTRY_DSN                 dsn
   SENTRY_RELEASE             release
   SENTRY_ENVIRONMENT         environment
@@ -338,6 +370,8 @@ Options not passed to C<init> are read from these environment variables:
                              see TROUBLESHOOTING)
   SENTRY_TRACE, SENTRY_BAGGAGE  continue a trace (see Distributed tracing)
 
+=for highlighter language=perl
+
 An empty variable counts as unset; an invalid one makes C<init> die,
 like an invalid option, unless the option is passed to C<init>. Under
 FastCGI, variables the web server
@@ -348,7 +382,10 @@ the SDK off.
 =head1 CAPTURING
 
   # An exception, with the stack trace of the place it was thrown
-  eval { charge($order); 1 } or Sentry::SDK->capture_exception($@);
+  eval {
+    charge($order);
+    1;
+  } or Sentry::SDK->capture_exception($@);
 
   # A message, level info unless given
   Sentry::SDK->capture_message('Payment provider slow', 'warning');
@@ -358,8 +395,8 @@ the SDK off.
 
   # Data for this event only
   Sentry::SDK->capture_exception($@, {
-    tags        => { provider => 'acme' },
-    extra       => { order_id => $order->id },
+    tags => { provider => 'acme' },
+    extra => { order_id => $order->id },
     fingerprint => ['payment-failed', '{{ default }}'],
   });
 
@@ -385,9 +422,9 @@ With L<PadWalker>, a dependency of the SDK, the
 frames of exceptions carry the values of the lexical variables in scope
 where the exception was thrown:
 
-  sub charge ($order, $amount) {
+  sub charge($order, $amount) {
     my $provider = $order->provider;
-    die "charge failed\n" if $amount <= 0;    # frame vars: $order, $amount, $provider
+    die "charge failed\n" if $amount <= 0; # frame vars: $order, $amount, $provider
   }
 
 Sentry shows them under each frame of the stack trace. The frames of
@@ -438,15 +475,16 @@ excerpt, go with the errors and messages captured in a scope:
   Sentry::SDK->with_scope(sub ($scope) {
     $scope->add_attachment({ path => $job->input_file });
     $scope->add_attachment({
-      bytes    => encode_json($payload),
+      bytes => encode_json($payload),
       filename => 'payload.json',
     });
-    process($job, $payload);    # errors captured here carry both files
+    process($job, $payload); # errors captured here carry both files
   });
 
   # For every event of the request or job
-  Sentry::SDK->get_isolation_scope->add_attachment(
-    { path => '/var/log/myapp/import.log' });
+  Sentry::SDK->get_isolation_scope->add_attachment({
+    path => '/var/log/myapp/import.log',
+  });
 
 Files are read only when an event is sent, so attaching costs nothing
 until something fails; spans carry none. Larger than
@@ -462,9 +500,9 @@ A feedback form can send what users report, linked to the error they saw:
 
   # In the handler of the form
   Sentry::SDK->capture_feedback({
-    message             => $form->{message},
-    name                => $form->{name},
-    contact_email       => $form->{email},
+    message => $form->{message},
+    name => $form->{name},
+    contact_email => $form->{email},
     associated_event_id => $form->{event_id},
   });
 
@@ -479,7 +517,7 @@ Errors can show which feature flags were on when they happened: record
 each evaluation where the application decides on a flag, e.g. in a
 wrapper around the flag service's client:
 
-  sub feature_enabled ($self, $name) {
+  sub feature_enabled($self, $name) {
     my $enabled = $self->flag_client->is_enabled($name, $self->user);
     Sentry::SDK->add_feature_flag($name => $enabled);
     return $enabled;
@@ -516,10 +554,15 @@ them alike with L<Sentry::SDK/http_transaction_name>.
     sub ($span) {
       for my $shard (@shards) {
         Sentry::SDK->start_span(
-          { name => "shard $shard", attributes => { 'sentry.op' => 'index.shard' } },
-          sub ($child) { rebuild($shard) });
+          {
+            name => "shard $shard",
+            attributes => { 'sentry.op' => 'index.shard' },
+          },
+          sub ($child) { rebuild($shard) },
+        );
       }
-    });
+    },
+  );
 
 L<Sentry::SDK/"start_span"> starts a child of the active span, or a root
 span if none is active (e.g. in a script). The new span is the active one
@@ -529,8 +572,10 @@ span and ends the span when the block is left, with status C<error> if it
 dies. Without one, end the span yourself. Within a request, spans are
 children of the request's root span:
 
-  my $span = Sentry::SDK->start_span(
-    { name => 'invoice', attributes => { 'sentry.op' => 'pdf.render' } });
+  my $span = Sentry::SDK->start_span({
+    name => 'invoice',
+    attributes => { 'sentry.op' => 'pdf.render' },
+  });
   my $pdf = render_invoice($order);
   $span->set_attribute('pdf.pages' => $pdf->pages);
   $span->end;
@@ -591,7 +636,10 @@ names for most SDKs. They carry ids and sampling values, no user data; to
 keep them to your own services, list them:
 
   Sentry::SDK->init({
-    trace_propagation_targets => ['api.example.com', qr{^https://[^/]*\.example\.org/}],
+    trace_propagation_targets => [
+      'api.example.com',
+      qr{^https://[^/]*\.example\.org/},
+    ],
   });
 
 See L<Sentry::SDK/"trace_propagation_targets">.
@@ -600,9 +648,9 @@ Work that does not travel by HTTP passes the trace on by hand. The
 producer sends the header values along:
 
   $queue->enqueue({
-    payload      => $payload,
+    payload => $payload,
     sentry_trace => Sentry::SDK->get_traceparent,
-    baggage      => Sentry::SDK->get_baggage,
+    baggage => Sentry::SDK->get_baggage,
   });
 
 and the consumer continues the trace in a scope of its own:
@@ -611,9 +659,13 @@ and the consumer continues the trace in a scope of its own:
     { 'sentry-trace' => $job->{sentry_trace}, baggage => $job->{baggage} },
     sub ($scope) {
       Sentry::SDK->start_span(
-        { name => 'process job', attributes => { 'sentry.op' => 'queue.process' } },
-        sub ($span) { process($job->{payload}) });
-    }
+        {
+          name => 'process job',
+          attributes => { 'sentry.op' => 'queue.process' },
+        },
+        sub ($span) { process($job->{payload}) },
+      );
+    },
   );
 
 A process started by a traced one continues its trace from the
@@ -621,7 +673,7 @@ environment variables C<SENTRY_TRACE> and C<SENTRY_BAGGAGE>. Commands run
 with backticks, L<IPC::Open3> or L<IPC::Cmd> get them by themselves (see
 L</Commands>); for C<system>, set them:
 
-  local $ENV{SENTRY_TRACE}   = Sentry::SDK->get_traceparent;
+  local $ENV{SENTRY_TRACE} = Sentry::SDK->get_traceparent;
   local $ENV{SENTRY_BAGGAGE} = Sentry::SDK->get_baggage;
   system 'perl', 'bin/export.pl';
 
@@ -653,8 +705,10 @@ taken in:
   my $metrics = Sentry::SDK->metrics;
   $metrics->count('order.placed');
   $metrics->gauge('queue.length', $queue->size);
-  $metrics->distribution('order.value', $total,
-    { unit => 'euro', attributes => { country => $order->country } });
+  $metrics->distribution('order.value', $total, {
+    unit => 'euro',
+    attributes => { country => $order->country },
+  });
 
 Sentry aggregates the values; keep attribute values to a small set (no
 ids). They are sent in batches like logs. See L<Sentry::SDK/"METRICS">.
@@ -696,13 +750,20 @@ L<Sentry::SDK/"record_sql_params">.
 
 =head2 Databases
 
-  my $dbh = DBI->connect('dbi:Pg:dbname=shop;host=db;port=5432', $user, $password);
+  my $dbh = DBI->connect(
+    'dbi:Pg:dbname=shop;host=db;port=5432',
+    $user,
+    $password,
+  );
   # span "connect" (op db), with db.system.name, db.driver.name,
   # db.namespace, server.address, server.port and db.user, never the
   # password
 
   my $rows = $dbh->selectall_arrayref(
-    'SELECT * FROM orders WHERE customer = ?', undef, $id);
+    'SELECT * FROM orders WHERE customer = ?',
+    undef,
+    $id,
+  );
   # span (op db) with the statement, db.response.returned_rows;
   # breadcrumb (category query); bind values only with record_sql_params
 
@@ -750,8 +811,11 @@ asks.
 L<Search::Elasticsearch> (L<Sentry::Integration::Elasticsearch>): method
 and path, with document ids as C<*> without C<send_default_pii>.
 
-  $ldap->search(base => 'ou=people,dc=example,dc=com', scope => 'one',
-    filter => "(uid=$uid)");
+  $ldap->search(
+    base => 'ou=people,dc=example,dc=com',
+    scope => 'one',
+    filter => "(uid=$uid)",
+  );
   # span (op db.ldap): "search ou=people,dc=example,dc=com scope=one (uid=?)"
 
 L<Net::LDAP> (L<Sentry::Integration::NetLDAP>): operations with their DN
@@ -790,8 +854,10 @@ L<SOAP::Lite> (L<Sentry::Integration::SoapLite>): neither parameters nor
 results.
 
   my $graphql = GraphQL::Client->new(url => 'https://api.example.com/graphql');
-  my $result  = $graphql->execute('query GetUser($id: ID!) { user(id: $id) { name } }',
-    { id => 42 });
+  my $result = $graphql->execute(
+    'query GetUser($id: ID!) { user(id: $id) { name } }',
+    { id => 42 },
+  );
   # span (op http.client): "POST https://api.example.com/graphql (query GetUser)",
   # with graphql.operation.type and graphql.operation.name;
   die encode_json($result->{errors}) if $result->{errors};
@@ -815,8 +881,9 @@ L<Net::Amazon::S3> and L<Net::Amazon::S3::Client>
 C<S3 GetObject>), with the ops of
 object storage.
 
-  $apns->prepare($device_token, { aps => { alert => 'Shipped' } }, sub {...})
-    ->notify;
+  $apns->prepare($device_token, { aps => { alert => 'Shipped' } }, sub {
+    ...;
+  })->notify;
   # span (op http.client) with the HTTP status and, if rejected,
   # error.type; the device token only with send_default_pii
 
@@ -825,8 +892,12 @@ notifications, never their payload.
 
 =head2 Mail and file transfer
 
-  MIME::Lite->new(From => $from, To => $to, Subject => 'Invoice', Data => $text)
-    ->send('smtp', 'mail.example.com');
+  MIME::Lite->new(
+    From => $from,
+    To => $to,
+    Subject => 'Invoice',
+    Data => $text,
+  )->send('smtp', 'mail.example.com');
   # span (op mail.send): "smtp", with the SMTP commands as child spans
   # (op smtp.client); breadcrumb (category mail)
 
@@ -858,9 +929,9 @@ L<Mojo::Template> (L<Sentry::Integration::MojoTemplate>): spans named
 after the template file, never its content or parameters.
 
   my $image = Image::Magick->new;
-  $image->Read($upload);       # span image.read
-  $image->Resize('800x600');   # span image.process "Resize"
-  $image->Write($thumbnail);   # span image.write
+  $image->Read($upload); # span image.read
+  $image->Resize('800x600'); # span image.process "Resize"
+  $image->Write($thumbnail); # span image.write
 
 L<Image::Magick> and C<Graphics::Magick>, subclasses included
 (L<Sentry::Integration::ImageMagick>): reading, writing and the expensive
@@ -909,9 +980,13 @@ the span of a request reach the events and spans of its callbacks.
   my $cv = AE::cv;
   Sentry::SDK->with_isolation_scope(sub ($scope) {
     Sentry::SDK->set_user({ id => $job->user_id });
-    my $w; $w = AE::timer 1, 0, sub {
+    my $w;
+    $w = AE::timer 1, 0, sub {
       undef $w;
-      eval { $job->finish; 1 } or Sentry::SDK->capture_exception($@);    # has the user
+      eval {
+        $job->finish;
+        1;
+      } or Sentry::SDK->capture_exception($@); # has the user
       $cv->send;
     };
   });
@@ -924,8 +999,11 @@ running in turns never see each other's data.
   Sentry::SDK->with_isolation_scope(sub ($scope) {
     Sentry::SDK->set_user({ id => $job->user_id });
     async {
-      Sentry::SDK->set_tag(step => 'export');    # this thread only
-      eval { $job->export; 1 } or Sentry::SDK->capture_exception($@);    # has the user
+      Sentry::SDK->set_tag(step => 'export'); # this thread only
+      eval {
+        $job->export;
+        1;
+      } or Sentry::SDK->capture_exception($@); # has the user
     };
   });
 
@@ -945,7 +1023,11 @@ With a release (C<SENTRY_RELEASE> or L<Sentry::SDK/"release">), the SDK
 sends sessions, from which Sentry shows how many runs or requests of a
 release had errors or crashed, and its crash-free rate:
 
+=for highlighter language=bash
+
   SENTRY_RELEASE=my-app@1.4.2 perl bin/import.pl
+
+=for highlighter language=perl
 
 =over
 
@@ -965,7 +1047,7 @@ application with the plugin (C<routes>, job workers, hypnotoad deploys)
 send none: its health is that of its requests. A long running worker whose
 work comes in phases can end it and start a new one:
 
-  Sentry::SDK->end_session;      # before waiting for the next batch
+  Sentry::SDK->end_session; # before waiting for the next batch
   wait_for_work();
   Sentry::SDK->start_session;
 
@@ -985,30 +1067,28 @@ alerts when it did not run, failed or ran too long:
   use Sentry::SDK;
   Sentry::SDK->init;
 
-  Sentry::SDK->monitor(
-    'nightly-report',
-    sub { build_report() },
-    {
-      schedule       => { type => 'crontab', value => '0 2 * * *' },
-      checkin_margin => 10,    # minutes late before it counts as missed
-      max_runtime    => 60,    # minutes
-      timezone       => 'Europe/Berlin',
-    }
-  );
+  Sentry::SDK->monitor('nightly-report', sub { build_report() }, {
+    schedule => { type => 'crontab', value => '0 2 * * *' },
+    checkin_margin => 10, # minutes late before it counts as missed
+    max_runtime => 60, # minutes
+    timezone => 'Europe/Berlin',
+  });
 
 C<monitor> checks in C<in_progress>, runs the code and checks in C<ok>,
 or C<error> if the code died (and rethrows that). With the configuration,
 Sentry creates the monitor of the slug, or updates it; without, it has to
 exist. Where the job is not one block of code, check in by hand:
 
-  my $check_in_id = Sentry::SDK->capture_check_in(
-    { monitor_slug => 'nightly-report', status => 'in_progress' });
+  my $check_in_id = Sentry::SDK->capture_check_in({
+    monitor_slug => 'nightly-report',
+    status => 'in_progress',
+  });
   ...;
   Sentry::SDK->capture_check_in({
     monitor_slug => 'nightly-report',
-    check_in_id  => $check_in_id,
-    status       => $failed ? 'error' : 'ok',
-    duration     => $seconds,
+    check_in_id => $check_in_id,
+    status => $failed ? 'error' : 'ok',
+    duration => $seconds,
   });
 
 See L<Sentry::SDK/"capture_check_in"> for the configuration keys.
@@ -1100,7 +1180,7 @@ address, also without C<send_default_pii>.
 
 =item send_default_pii
 
-  Sentry::SDK->init({ send_default_pii => 1 });    # or SENTRY_SEND_DEFAULT_PII=1
+  Sentry::SDK->init({ send_default_pii => 1 }); # or SENTRY_SEND_DEFAULT_PII=1
 
 Sends cookies, client IP addresses and proxy user headers, and the keys of
 cache spans unmasked. Credentials stay filtered, so do the C<Cookie> and
@@ -1179,7 +1259,7 @@ F</> has every file outside the library directories as application code,
 also shared modules of other applications. Name them instead:
 
   Sentry::SDK->init({
-    in_app_include => ['My::App', 'My::Shared'],    # module name prefixes
+    in_app_include => ['My::App', 'My::Shared'], # module name prefixes
     in_app_exclude => ['My::App::Vendored'],
   });
 
@@ -1232,8 +1312,8 @@ Pending events are sent at a normal exit within
 L<Sentry::SDK/"shutdown_timeout"> (default 2 seconds). To make sure they
 are out earlier, e.g. before a long sleep or C<exec>:
 
-  my $all_sent = Sentry::SDK->flush(5);    # wait at most 5 seconds
-  Sentry::SDK->close;                      # flush, then capture nothing more
+  my $all_sent = Sentry::SDK->flush(5); # wait at most 5 seconds
+  Sentry::SDK->close; # flush, then capture nothing more
 
 The sender process ignores C<TERM> and ends on its own once its worker has
 ended, at most C<shutdown_timeout> seconds later. Under systemd with the
@@ -1263,7 +1343,7 @@ DSN. Nothing is sent and nothing runs in the background.
   is $sentry->last_root_span->{name}, 'run_failing_job';
   is_deeply $sentry->discarded_events, [];
 
-  $sentry->clear;    # before the next case
+  $sentry->clear; # before the next case
 
 C<events> holds errors and messages, C<spans> the spans and
 C<root_spans> those of requests and jobs (C<last_root_span> the last);
@@ -1299,14 +1379,14 @@ ids count from 1: a test compares what was sent as a whole, and logs or
 sessions waiting for their batch are sent when due, without sleeping.
 
   my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
-  my $ids   = Sentry::Test::Ids->sequential;
+  my $ids = Sentry::Test::Ids->sequential;
 
   Sentry::SDK->monitor(nightly => sub { $clock->advance(42) });
   is $sentry->check_ins->[-1]{duration}, 42;
   is $sentry->check_ins->[-1]{check_in_id}, Sentry::Test::Ids->check_in_id(1);
 
   Sentry::SDK->logger->info('started');
-  $clock->advance(5)->run_due;    # the log batch is due after 5 seconds
+  $clock->advance(5)->run_due; # the log batch is due after 5 seconds
 
 =head2 Over HTTP
 
@@ -1329,7 +1409,11 @@ with a rate limit.
 
 Run with debug output, which goes to STDERR:
 
+=for highlighter language=bash
+
   SENTRY_DEBUG=1 perl script.pl
+
+=for highlighter language=perl
 
 or C<< debug => 1 >> in the options. It shows every envelope sent (ids and
 sizes, not the data), the sampling decisions of root spans and why

@@ -165,9 +165,11 @@ Sentry::Internal::Tracing::IgnoreSpans - Internal: the patterns of ignore_spans
 
 =head1 SYNOPSIS
 
-  my $ignored = Sentry::Internal::Tracing::IgnoreSpans->parse(
-    ['health', { attributes => { 'sentry.op' => 'cache.get' } }]);
-  $ignored->matches('GET /healthz', {});    # true
+  my $ignored = Sentry::Internal::Tracing::IgnoreSpans->parse([
+    'health',
+    { attributes => { 'sentry.op' => 'cache.get' } },
+  ]);
+  $ignored->matches('GET /healthz', {}); # true
 
 =head1 DESCRIPTION
 
@@ -192,14 +194,19 @@ none.
 
 =head2 of
 
-  my $ignored = Sentry::Internal::Tracing::IgnoreSpans->of($options->ignore_spans);
+  my $ignored = Sentry::Internal::Tracing::IgnoreSpans->of(
+    $options->ignore_spans,
+  );
 
 The patterns of a list already parsed, the same for the same list.
 
 =head2 in_options
 
   my $ignored = Sentry::Internal::Tracing::IgnoreSpans->in_options(
-    $options, $name, \%attributes);
+    $options,
+    $name,
+    \%attributes,
+  );
 
 Whether the option C<ignore_spans> matches a span of the name and
 attributes.

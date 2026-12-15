@@ -619,10 +619,12 @@ Captures feedback, see L<Sentry::SDK/"capture_feedback">.
 
   $core->capture_log(
     { level => 'info', body => 'Order placed', attributes => \%attributes },
-    $scope);
+    $scope,
+  );
   $core->capture_metric(
     { type => 'counter', name => 'orders', value => 1, unit => 'order' },
-    $scope);
+    $scope,
+  );
 
 Add the default attributes and the trace of C<$scope> (else of the
 isolation scope), pass the log or metric value to
@@ -640,8 +642,10 @@ instead.
 
 =head2 capture_check_in
 
-  my $check_in_id
-    = $core->capture_check_in($check_in, $dynamic_sampling_context);
+  my $check_in_id = $core->capture_check_in(
+    $check_in,
+    $dynamic_sampling_context,
+  );
 
 Sends a C<Sentry::Internal::CheckIn> with release and environment of the
 client and the dynamic sampling context of its trace (optional) as
@@ -694,8 +698,9 @@ L<Sentry::SDK/"include_local_variables"> is off.
 
 =head2 stacktrace_options
 
-  my $stacktrace
-    = Sentry::Internal::Stacktrace->from_caller($core->stacktrace_options);
+  my $stacktrace = Sentry::Internal::Stacktrace->from_caller(
+    $core->stacktrace_options,
+  );
 
 The arguments of C<Sentry::Internal::Stacktrace> that the options
 (C<project_root>, C<in_app_include>, C<in_app_exclude>,

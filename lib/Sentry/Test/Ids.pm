@@ -102,7 +102,7 @@ Sentry::Test::Ids - Makes the SDK's ids reproducible in tests
   use Sentry::Test::Ids;
 
   my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
-  my $ids    = Sentry::Test::Ids->sequential;
+  my $ids = Sentry::Test::Ids->sequential;
 
   Sentry::SDK->capture_message('hello');
 
@@ -149,7 +149,7 @@ Whether ids are still made by this object.
 
 =head2 event_id
 
-  Sentry::Test::Ids->event_id(1);    # 00000000000040008000000000000001
+  Sentry::Test::Ids->event_id(1); # 00000000000040008000000000000001
 
 The id of the event with the given number, counted from 1.
 
@@ -162,17 +162,17 @@ L<Sentry::SDK/"monitor"> of the test.
 
 =head2 session_id
 
-  Sentry::Test::Ids->session_id(1);  # 00000000-0000-4000-8000-000000000001
+  Sentry::Test::Ids->session_id(1); # 00000000-0000-4000-8000-000000000001
 
 The id (C<sid>) of the session with the given number.
 
 =head2 trace_id
 
-  Sentry::Test::Ids->trace_id(1);    # 00000000000000000000000000000001
+  Sentry::Test::Ids->trace_id(1); # 00000000000000000000000000000001
 
 =head2 span_id
 
-  Sentry::Test::Ids->span_id(2);     # 0000000000000002
+  Sentry::Test::Ids->span_id(2); # 0000000000000002
 
 Span ids count the spans and the traces (each scope's trace has a span id
 of its own), in the order they were made.

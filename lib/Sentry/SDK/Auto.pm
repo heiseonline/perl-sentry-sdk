@@ -31,6 +31,8 @@ Sentry::SDK::Auto - Initialize the SDK from the environment
 
 =head1 SYNOPSIS
 
+=for highlighter language=bash
+
   SENTRY_DSN=https://key@o0.ingest.sentry.io/0 perl -MSentry::SDK::Auto script.pl
 
   # For all perl processes of a cron job or a container
@@ -38,6 +40,8 @@ Sentry::SDK::Auto - Initialize the SDK from the environment
 
   # Or in the script
   use Sentry::SDK::Auto;
+
+=for highlighter language=perl
 
 =head1 DESCRIPTION
 

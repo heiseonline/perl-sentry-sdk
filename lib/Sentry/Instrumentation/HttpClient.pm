@@ -414,15 +414,16 @@ the isolation scope (see L<Sentry::SDK/"get_traceparent, get_baggage">).
 =head2 record_response
 
   $http->record_response(
-    $span, $request,
-    status    => $status,
+    $span,
+    $request,
+    status => $status,
     body_size => $content_length,
-    data      => \%more_breadcrumb_data,
+    data => \%more_breadcrumb_data,
     for_event => sub {
       return (
-        request_headers  => \%request_headers,
+        request_headers => \%request_headers,
         response_headers => \%response_headers,
-        hint             => { request => $req, response => $res },
+        hint => { request => $req, response => $res },
       );
     },
   );

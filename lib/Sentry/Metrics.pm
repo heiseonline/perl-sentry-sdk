@@ -89,8 +89,10 @@ Sentry::Metrics - Sends metrics to Sentry
   $metrics->count('checkout.completed');
   $metrics->count('email.sent', 3, { attributes => { template => 'welcome' } });
   $metrics->gauge('queue.length', $queue->size);
-  $metrics->distribution('cart.value', 42.5,
-    { unit => 'euro', attributes => { 'payment.method' => 'card' } });
+  $metrics->distribution('cart.value', 42.5, {
+    unit => 'euro',
+    attributes => { 'payment.method' => 'card' },
+  });
 
 =head1 DESCRIPTION
 

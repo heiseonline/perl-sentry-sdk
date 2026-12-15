@@ -486,15 +486,15 @@ spans with L</ignore_current_request>.
 
   Sentry::SDK->init({
     traces_sample_rate => 0.2,
-    ignore_spans       => [{ attributes => { 'url.path' => qr{/health\z} } }],
-    traces_sampler     => sub ($context) {
+    ignore_spans => [{ attributes => { 'url.path' => qr{/health\z} } }],
+    traces_sampler => sub ($context) {
       my $agent = $context->{'http.request.header.user-agent'} // [];
-      return 0 if grep {/\bmonitoring\b/} @$agent;
+      return 0 if grep { /\bmonitoring\b/ } @$agent;
       return $context->{default_sample_rate};
     },
   });
 
-  sub cgiapp_prerun ($self, $run_mode) {
+  sub cgiapp_prerun($self, $run_mode) {
     Sentry::SDK->ignore_current_request if $run_mode eq 'ping';
   }
 
@@ -1124,16 +1124,12 @@ did not run, failed, or ran too long. A job checks in when it starts
 see L<check-ins|https://develop.sentry.dev/sdk/telemetry/check-ins/>:
 
   # e.g. a script run by cron
-  Sentry::SDK->monitor(
-    'nightly-report',
-    sub { build_report() },
-    {
-      schedule       => { type => 'crontab', value => '0 2 * * *' },
-      checkin_margin => 10,           # minutes
-      max_runtime    => 60,           # minutes
-      timezone       => 'Europe/Berlin',
-    }
-  );
+  Sentry::SDK->monitor('nightly-report', sub { build_report() }, {
+    schedule => { type => 'crontab', value => '0 2 * * *' },
+    checkin_margin => 10, # minutes
+    max_runtime => 60, # minutes
+    timezone => 'Europe/Berlin',
+  });
 
 The monitor configuration is optional; with it, Sentry creates the
 monitor of the slug, or updates it (upsert). Check-ins carry release,
@@ -1299,7 +1295,9 @@ L</"http_proxy, https_proxy">, L</ca_certs>
 
 =head3 dsn
 
-  Sentry::SDK->init({ dsn => 'https://<key>@<org>.ingest.sentry.io/<project>' });
+  Sentry::SDK->init({
+    dsn => 'https://<key>@<org>.ingest.sentry.io/<project>',
+  });
 
 Where to send the events, as shown in the project's settings in Sentry
 (I<Client Keys (DSN)>). Defaults to the C<SENTRY_DSN> environment variable.
@@ -1404,7 +1402,7 @@ L<Sentry::Integration::FunctionsToTrace>).
 
   Sentry::SDK->init({
     traces_sample_rate => 0.1,
-    traces_sampler     => sub ($context) {
+    traces_sampler => sub ($context) {
       return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
       return $context->{default_sample_rate};
     },
@@ -1663,8 +1661,9 @@ third party. To keep it to your own services, list them as regexes
 anchored at scheme and host:
 
   Sentry::SDK->init({
-    trace_propagation_targets =>
-      [qr{\Ahttps://(?:[\w-]+\.)*example\.com(?::\d+)?(?:[/?#]|\z)}],
+    trace_propagation_targets => [
+      qr{\Ahttps://(?:[\w-]+\.)*example\.com(?::\d+)?(?:[/?#]|\z)},
+    ],
   });
 
 This matches C<https://example.com/> and C<https://api.example.com:8443/x>,
@@ -1889,7 +1888,6 @@ These options override that, taking a template by its whole name only.
 
   Sentry::SDK->init({
     before_send => sub ($event, $hint) {
-
       # discard event we don't care about
       if (ref($hint->{original_exception}) eq 'My::Ignorable::Exception') {
         return undef;
@@ -2500,8 +2498,8 @@ C<SENTRY_DEBUG>. Only the option makes C<init> die on unknown options.
 =head2 add_breadcrumb
 
   Sentry::SDK->add_breadcrumb({
-    category => "auth",
-    message => "Authenticated user " . user->{email},
+    category => 'auth',
+    message => 'Authenticated user ' . user->{email},
     level => Sentry::Severity::INFO,
   });
 
@@ -2540,9 +2538,7 @@ see L<Sentry::Scope/"clear_feature_flags">.
 
 =head2 capture_exception
 
-  eval {
-    $app->run();
-  };
+  eval { $app->run() };
   if ($@) {
     Sentry::SDK->capture_exception($@);
   }
@@ -2595,16 +2591,29 @@ the user. C<undef> if none was sent.
   Sentry::SDK->capture_message('Payment provider slow');
   Sentry::SDK->capture_message('Payment provider slow', 'warning');
   Sentry::SDK->capture_message('Payment provider slow', \%capture_context);
-  Sentry::SDK->capture_message('Payment provider slow', 'warning',
-    \%capture_context);
+  Sentry::SDK->capture_message(
+    'Payment provider slow',
+    'warning',
+    \%capture_context,
+  );
 
   Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count]);
-  Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count],
-    'warning');
-  Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count],
-    \%capture_context);
-  Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count],
-    'warning', \%capture_context);
+  Sentry::SDK->capture_message(
+    'Cart %s has %d items',
+    [$cart_id, $count],
+    'warning',
+  );
+  Sentry::SDK->capture_message(
+    'Cart %s has %d items',
+    [$cart_id, $count],
+    \%capture_context,
+  );
+  Sentry::SDK->capture_message(
+    'Cart %s has %d items',
+    [$cart_id, $count],
+    'warning',
+    \%capture_context,
+  );
 
 Captures a message (level C<info> unless given) and returns the event id,
 C<undef> if nothing was sent. The capture context is the data of this event
@@ -2646,10 +2655,10 @@ Captures a manually created event and sends it to Sentry.
 =head2 capture_feedback
 
   my $event_id = Sentry::SDK->capture_feedback({
-    message             => 'The checkout button does nothing',
-    name                => 'Jane Doe',
-    contact_email       => 'jane@example.com',
-    url                 => 'https://example.com/checkout',
+    message => 'The checkout button does nothing',
+    name => 'Jane Doe',
+    contact_email => 'jane@example.com',
+    url => 'https://example.com/checkout',
     associated_event_id => Sentry::SDK->last_event_id,
   });
 
@@ -2663,8 +2672,10 @@ warning.
 Feedback gets the data of the scopes, their attachments, and those of the
 optional hint:
 
-  Sentry::SDK->capture_feedback({ message => $text },
-    { attachments => [{ bytes => $screenshot, filename => 'screen.png' }] });
+  Sentry::SDK->capture_feedback(
+    { message => $text },
+    { attachments => [{ bytes => $screenshot, filename => 'screen.png' }] },
+  );
 
 It is neither sampled nor passed to L</before_send>, but to
 L</before_send_feedback>. Then it is validated as it would be sent, as
@@ -2677,8 +2688,9 @@ L</last_event_id> stays as it is.
 
 =head2 logger
 
-  Sentry::SDK->logger->info('Order %s placed', [$order_id],
-    { 'order.items' => 3 });
+  Sentry::SDK->logger->info('Order %s placed', [$order_id], {
+    'order.items' => 3,
+  });
 
 The logger sending structured logs to Sentry, see L<Sentry::Logs> and
 L</LOGS>.
@@ -2686,16 +2698,15 @@ L</LOGS>.
 =head2 metrics
 
   Sentry::SDK->metrics->count('order.placed');
-  Sentry::SDK->metrics->distribution('order.value', $total,
-    { unit => 'euro' });
+  Sentry::SDK->metrics->distribution('order.value', $total, { unit => 'euro' });
 
 Sends metrics to Sentry, see L<Sentry::Metrics> and L</METRICS>.
 
 =head2 configure_scope
 
   Sentry::SDK->configure_scope(sub ($scope) {
-    $scope->set_tag(foo => "bar");
-    $scope->set_user({id => 1, email => "john.doe@example.com"});
+    $scope->set_tag(foo => 'bar');
+    $scope->set_user({ id => 1, email => "john.doe@example.com" });
   });
 
 Passes the isolation scope to the callback, i.e. the data applies to
@@ -2721,7 +2732,7 @@ Sets additional data on the isolation scope. It is not indexed.
 =head2 set_attributes
 
   Sentry::SDK->set_attributes({
-    'app.tenant'     => 'acme',
+    'app.tenant' => 'acme',
     'app.cache.size' => { value => 512, unit => Sentry::Unit::KIBIBYTE },
   });
 
@@ -2731,8 +2742,11 @@ for values, removal and precedence. Events do not get them.
 
 =head2 set_context
 
-  Sentry::SDK->set_context(character => { name => 'Mighty Fighter', level => 19 });
-  Sentry::SDK->set_context(character => undef);    # removes it
+  Sentry::SDK->set_context(character => {
+    name => 'Mighty Fighter',
+    level => 19,
+  });
+  Sentry::SDK->set_context(character => undef); # removes it
 
 Sets (or, with C<undef>, removes) a named context on the isolation scope.
 
@@ -2766,7 +2780,8 @@ L<Sentry::Scope/"set_transaction_name">.
 
   Sentry::SDK->set_transaction_name(
     Sentry::SDK->http_transaction_name($query->request_method, '/articles/:id'),
-    'route');
+    'route',
+  );
 
 The name of an HTTP request as the web integrations make it:
 the method, then the route, run mode or path given. Methods of RFC 9110
@@ -2843,7 +2858,7 @@ L<Sentry::Tracing::NoopSpan> while the trace is not sampled.
 
 =head2 ignore_current_request
 
-  sub cgiapp_prerun ($self, $run_mode) {
+  sub cgiapp_prerun($self, $run_mode) {
     Sentry::SDK->ignore_current_request if $run_mode eq 'ping';
   }
 
@@ -2872,14 +2887,16 @@ See also L<Sentry::Tracing::Span/"ignore">.
 =head2 start_span
 
   my $span = Sentry::SDK->start_span({
-    name       => 'resize images',
+    name => 'resize images',
     attributes => { 'sentry.op' => 'task', 'image.count' => scalar @images },
   });
   ...;
   $span->end;
 
-  my $pdf = Sentry::SDK->start_span({ name => 'render invoice PDF' },
-    sub ($span) { render_pdf($invoice) });
+  my $pdf = Sentry::SDK->start_span(
+    { name => 'render invoice PDF' },
+    sub ($span) { render_pdf($invoice) },
+  );
 
 Starts a span, see
 L<starting spans|https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans>.
@@ -2957,9 +2974,7 @@ L<Sentry::Tracing::NoopSpan>), and while the SDK is not initialized.
 =head2 new_trace
 
   Sentry::SDK->new_trace(sub ($scope) {
-    Sentry::SDK->start_span({ name => 'nightly cleanup' }, sub ($span) {
-      ...;
-    });
+    Sentry::SDK->start_span({ name => 'nightly cleanup' }, sub ($span) { ... });
   });
 
 Runs the callback in a new isolation scope (see L</with_isolation_scope>)
@@ -2970,15 +2985,19 @@ callback's result and rethrows its exceptions.
 =head2 continue_trace
 
   my $result = Sentry::SDK->continue_trace(
-    { 'sentry-trace' => $message->{sentry_trace}, baggage => $message->{baggage} },
+    {
+      'sentry-trace' => $message->{sentry_trace},
+      baggage => $message->{baggage},
+    },
     sub ($scope) {
-      Sentry::SDK->start_span({
-        name       => 'process message',
-        attributes => { 'sentry.op' => 'queue.process' },
-      }, sub ($span) {
-        ...;
-      });
-    }
+      Sentry::SDK->start_span(
+        {
+          name => 'process message',
+          attributes => { 'sentry.op' => 'queue.process' },
+        },
+        sub ($span) { ... },
+      );
+    },
   );
 
 Runs the callback in a new isolation scope (see L</with_isolation_scope>)
@@ -2996,7 +3015,7 @@ Requests of the framework integrations do this on their own.
 =head2 get_traceparent, get_baggage
 
   my $sentry_trace = Sentry::SDK->get_traceparent;
-  my $baggage      = Sentry::SDK->get_baggage;
+  my $baggage = Sentry::SDK->get_baggage;
 
 The values of the C<sentry-trace> and C<baggage> headers that continue the
 current trace: of the active span while tracing is enabled, else of the
@@ -3046,9 +3065,9 @@ anymore until the next L</init>.
   ...;
   Sentry::SDK->capture_check_in({
     monitor_slug => 'nightly-report',
-    check_in_id  => $check_in_id,
-    status       => 'ok',           # or 'error'
-    duration     => $seconds,
+    check_in_id => $check_in_id,
+    status => 'ok', # or 'error'
+    duration => $seconds,
   });
 
 Sends a check-in (see L</"CRON MONITORING">) and returns its id (a new
@@ -3073,7 +3092,11 @@ not report the job as missed. C<trace_id> is set by the SDK.
 
 =head2 monitor
 
-  my $result = Sentry::SDK->monitor($monitor_slug, sub { ... }, \%monitor_config);
+  my $result = Sentry::SDK->monitor(
+    $monitor_slug,
+    sub { ... },
+    \%monitor_config,
+  );
 
 Checks in C<in_progress> (with the optional monitor configuration, see
 L</capture_check_in>), runs the code, then checks in C<ok>, or C<error> if
@@ -3085,7 +3108,7 @@ being caught.
 
 =head2 start_session, end_session
 
-  Sentry::SDK->end_session;      # e.g. before a long idle phase
+  Sentry::SDK->end_session; # e.g. before a long idle phase
   Sentry::SDK->start_session;
 
 End the session of the program (as C<exited>, or as C<unhandled> after an

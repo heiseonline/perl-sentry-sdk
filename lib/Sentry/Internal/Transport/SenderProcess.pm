@@ -626,7 +626,8 @@ at once. See L<Sentry::SDK/"SENDING">.
 =head2 command
 
   my $sender = Sentry::Internal::Transport::SenderProcess->new(
-    command => 'My::Command');
+    command => 'My::Command',
+  );
 
 How it starts the sender process: a subclass of
 L<Sentry::Internal::Transport::SenderProcess::Command>, e.g. one that finds

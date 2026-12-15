@@ -61,8 +61,8 @@ Sentry::Internal::Text - Internal: shortens and trims strings
 
   use Sentry::Internal::Text qw(truncate trim);
 
-  truncate('abcdef', 5);    # 'ab...'
-  trim("  a b \n");         # 'a b'
+  truncate('abcdef', 5); # 'ab...'
+  trim("  a b \n"); # 'a b'
 
 =head1 DESCRIPTION
 

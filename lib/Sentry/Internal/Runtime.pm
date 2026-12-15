@@ -173,7 +173,9 @@ L<Sentry::SDK/"SENDING">).
 
 =head2 serves_requests
 
-  Sentry::Internal::Runtime->serves_requests(Sentry::Internal::Runtime::FASTCGI);
+  Sentry::Internal::Runtime->serves_requests(
+    Sentry::Internal::Runtime::FASTCGI,
+  );
 
 =head2 server
 

@@ -48,10 +48,14 @@ braucht. Er tut nichts, außer dabei zu sein.
 Am 1. April, wenn C<debug> an ist, ist er dabei: als Breadcrumb in jedem
 Event.
 
+=for highlighter language=text
+
   Er sieht dein die, er sieht dein warn,
   er sieht, was keiner fangen kann.
   Er greift nicht ein, er hilft nicht mit –
   er ist dabei. Das ist sein Hit.
+
+=for highlighter language=perl
 
 =head1 FUNCTIONS
 

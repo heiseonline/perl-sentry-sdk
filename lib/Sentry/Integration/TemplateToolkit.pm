@@ -607,8 +607,9 @@ With 0, only the templates rendered by C<< Template->process >> get spans:
   use Sentry::Integration::TemplateToolkit;
 
   Sentry::SDK->init({
-    integrations =>
-      [Sentry::Integration::TemplateToolkit->new(included_templates => 0)],
+    integrations => [
+      Sentry::Integration::TemplateToolkit->new(included_templates => 0),
+    ],
   });
 
 =head1 METHODS

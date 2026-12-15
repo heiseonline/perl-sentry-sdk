@@ -176,9 +176,17 @@ the HTTP status unless C<trace_ignore_status_codes> has it.
 =head2 start
 
   my $root = Sentry::Instrumentation::Web::Request::RootSpan->start(
-    $call_context, $capture,
-    { isolation => $isolation, current => $current, name => $name,
-      source => $source, route => $route, origin => $origin });
+    $call_context,
+    $capture,
+    {
+      isolation => $isolation,
+      current => $current,
+      name => $name,
+      source => $source,
+      route => $route,
+      origin => $origin,
+    },
+  );
 
 =head2 span
 

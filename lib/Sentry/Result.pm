@@ -114,10 +114,9 @@ Sentry::Result - A value, or the reason there is none
     die "Not a DSN: $reason\n";
   });
 
-  sub parse_port ($string) {
-    return Sentry::Result->fail(NOT_A_NUMBER, $string)
-      if $string !~ /\A\d+\z/;
-    return Sentry::Result->ok(0+ $string);
+  sub parse_port($string) {
+    return Sentry::Result->fail(NOT_A_NUMBER, $string) if $string !~ /\A\d+\z/;
+    return Sentry::Result->ok(0 + $string);
   }
 
 =head1 DESCRIPTION
@@ -163,7 +162,7 @@ The value of a success; dies with the reason (and detail) of a failure.
 
 =head2 value_or
 
-  my $value = $result->value_or(sub ($reason, $detail) {...});
+  my $value = $result->value_or(sub ($reason, $detail) { ... });
 
 The value of a success, else what the code returns for the reason and
 detail.
@@ -174,7 +173,7 @@ Of a failure; C<undef> for a success.
 
 =head2 message
 
-  logger->warn("Not connecting: " . $result->message);
+  logger->warn('Not connecting: ' . $result->message);
 
 The reason of a failure and its detail, if any, as text for messages,
 e.g. C<missing methods: Foo::fetch>; C<undef> for a success.

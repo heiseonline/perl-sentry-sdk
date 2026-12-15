@@ -65,7 +65,9 @@ ended once.
 =head2 start
 
   my $session = Sentry::Instrumentation::Web::Request::Session->start(
-    $call_context, $isolation_scope);
+    $call_context,
+    $isolation_scope,
+  );
 
 Undef if none started: without C<auto_session_tracking>, release or client.
 

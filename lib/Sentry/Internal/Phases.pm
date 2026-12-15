@@ -350,7 +350,10 @@ which runs outside of any eval.
 =head2 with_hook
 
   Sentry::Internal::Phases->with_hook(
-    sub ($name, $phase) { die "injected\n" if $phase eq 'after'; undef },
+    sub ($name, $phase) {
+      die "injected\n" if $phase eq 'after';
+      undef;
+    },
     sub { $dbh->do('SELECT 1') },
   );
 

@@ -691,8 +691,10 @@ L<CGI::Application::Plugin::Sentry/Routes>):
 
   Sentry::SDK->init({
     integrations => [
-      Sentry::Integration::CGIApplication->new(
-        route => sub { my ($app) = @_; $app->route_of($app->query->path_info) }),
+      Sentry::Integration::CGIApplication->new(route => sub {
+        my ($app) = @_;
+        $app->route_of($app->query->path_info);
+      }),
     ],
   });
 

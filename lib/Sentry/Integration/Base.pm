@@ -323,27 +323,30 @@ Sentry::Integration::Base - Base class for integrations
   use parent 'Sentry::Integration::Base';
   use feature 'signatures';
 
-  sub install ($self) {
-    $self->patch(
-      'Foo', 'Foo', 'fetch',
-      {
-        before => sub ($integration, $context, $foo, $key) {
-          return {
-            key  => $key,
-            span => $integration->instrumentation($context)
-              ->start_span({ op => 'cache.get', description => $key }),
-          };
-        },
-        after => sub ($integration, $context, $call, $outcome) {
-          $integration->instrumentation($context)
-            ->add_breadcrumb({ category => 'cache', message => $call->{key} });
-        },
-        finally => sub ($integration, $context, $call, $outcome) {
-          $integration->instrumentation($context)
-            ->end_span($call->{span}, $outcome);
-        },
-      }
-    );
+  sub install($self) {
+    $self->patch('Foo', 'Foo', 'fetch', {
+      before => sub ($integration, $context, $foo, $key) {
+        return {
+          key => $key,
+          span => $integration->instrumentation($context)->start_span({
+            op => 'cache.get',
+            description => $key,
+          }),
+        };
+      },
+      after => sub ($integration, $context, $call, $outcome) {
+        $integration->instrumentation($context)->add_breadcrumb({
+          category => 'cache',
+          message => $call->{key},
+        });
+      },
+      finally => sub ($integration, $context, $call, $outcome) {
+        $integration->instrumentation($context)->end_span(
+          $call->{span},
+          $outcome,
+        );
+      },
+    });
   }
 
   # Enable or configure it
@@ -404,14 +407,18 @@ Record spans. Default: 1.
 
 =head2 install
 
-  sub install ($self) { ... }
+  sub install($self) {
+    ...;
+  }
 
 Override to install the wrappers, usually with L</"patch">. Called once per
 process and integration class.
 
 =head2 setup_once
 
-  sub setup_once ($self) { ... }
+  sub setup_once($self) {
+    ...;
+  }
 
 Called by the SDK once per process and integration class. Integrations
 that do not use L</"patch"> may override it instead of L</"install">; they
@@ -419,7 +426,7 @@ are then responsible for checking whether they are enabled.
 
 =head2 process_event
 
-  sub process_event ($self, $event, $hint, $client) {
+  sub process_event($self, $event, $hint, $client) {
     $event->{tags}{queue} = current_queue() // return $event;
     return $event;
   }
@@ -475,7 +482,7 @@ Spans are no events: they pass L</process_span> instead.
 
 =head2 process_span
 
-  sub process_span ($self, $span, $client) {
+  sub process_span($self, $span, $client) {
     $span->{attributes}{'messaging.destination.name'} //= current_queue()
       if $span->{is_segment};
   }
@@ -503,7 +510,9 @@ one does not silently do nothing.
 
 =head2 arguments
 
-  sub arguments ($class) { ($class->SUPER::arguments, qw(ttl prefix)) }
+  sub arguments($class) {
+    ($class->SUPER::arguments, qw(ttl prefix));
+  }
 
 The names of the arguments L</"new"> takes: by default the attributes of
 the SDK's integrations (L</"breadcrumbs">, L</"tracing"> and those of the
@@ -512,7 +521,9 @@ overrides it to add them.
 
 =head2 setup
 
-  sub setup ($self, $client) { ... }
+  sub setup($self, $client) {
+    ...;
+  }
 
 Override for what belongs to a client rather than to the process: called
 for every client using the integration, after L</"setup_once">: at each
@@ -521,7 +532,7 @@ loads a module it instruments, which may be during a request.
 
 =head2 missing_dsn_hint
 
-  sub missing_dsn_hint ($self) {
+  sub missing_dsn_hint($self) {
     return under_my_server() ? 'pass SENTRY_DSN with ...' : undef;
   }
 
@@ -531,7 +542,9 @@ DSN then warns with the returned text (once per process).
 
 =head2 origin
 
-  sub origin ($self) { 'auto.db.foo' }
+  sub origin($self) {
+    'auto.db.foo';
+  }
 
 The origin of the integration's spans (see
 L<trace origin|https://develop.sentry.dev/sdk/telemetry/traces/trace-origin/>):
@@ -540,7 +553,9 @@ C<auto>.
 
 =head2 origins
 
-  sub origins ($self) { ('auto.db.foo', 'auto.db.foo_xs') }
+  sub origins($self) {
+    ('auto.db.foo', 'auto.db.foo_xs');
+  }
 
 All origins of the integration's spans, for one that has several (e.g. one
 per module it instruments), which passes the origin of each span to
@@ -554,8 +569,11 @@ The name of the integration, its class name.
 =head2 patch
 
   $self->patch($module, $package, $method, {
-    before  => sub ($integration, $context, @args) { ...; return $state },
-    after   => sub ($integration, $context, $state, $outcome) { ... },
+    before => sub ($integration, $context, @args) {
+      ...;
+      return $state;
+    },
+    after => sub ($integration, $context, $state, $outcome) { ... },
     finally => sub ($integration, $context, $state, $outcome) { ... },
   });
 
@@ -653,9 +671,11 @@ wrapper was installed (e.g. before C<init>) are wrapped, too.
 
 =head2 compatibility
 
-  sub compatibility ($self, $module) {
-    return Sentry::Integration::Base::requires_api(
-      ['Foo::Internal', qw(_fetch)]);
+  sub compatibility($self, $module) {
+    return Sentry::Integration::Base::requires_api([
+      'Foo::Internal',
+      qw(_fetch),
+    ]);
   }
 
 Override to check what the integration relies on when C<$module> has been
@@ -674,8 +694,8 @@ C<INCOMPATIBLE> and that as detail.
 
 =head2 disable
 
-  $integration->disable($check);    # a failed Sentry::Result
-  $integration->disable($reason);   # a description
+  $integration->disable($check); # a failed Sentry::Result
+  $integration->disable($reason); # a description
 
 Disables the integration for the process: its wrappers call the original
 code only. Warns once, with the reason and detail of a failed result.
@@ -701,7 +721,9 @@ events.
 =head2 requires_api
 
   my $check = Sentry::Integration::Base::requires_api(
-    ['Foo', qw(fetch store)], ['Foo::Item', qw(key)]);
+    ['Foo', qw(fetch store)],
+    ['Foo::Item', qw(key)],
+  );
 
 L</COMPATIBLE> if the given classes have the methods, else the failure
 C<MISSING_API> with the methods missing as detail.
@@ -736,7 +758,9 @@ without, it is resolved for the call in effect.
 
 =head2 instrumentation_class
 
-  sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
+  sub instrumentation_class($class) {
+    'Sentry::Instrumentation::HttpClient';
+  }
 
 The class of L</instrumentation>: L<Sentry::Instrumentation> by default,
 the one of its family for an integration of HTTP clients

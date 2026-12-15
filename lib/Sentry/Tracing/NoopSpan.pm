@@ -256,9 +256,9 @@ reason.
 
   my $root = Sentry::Tracing::NoopSpan->start_untraced(
     $core,
-    name                => 'OPTIONS /',
+    name => 'OPTIONS /',
     propagation_context => $propagation_context,
-    scopes              => [$isolation_scope, $current_scope],
+    scopes => [$isolation_scope, $current_scope],
   );
 
 Starts the root of a unit of work that is not traced at all, active in

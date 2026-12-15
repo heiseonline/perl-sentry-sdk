@@ -388,8 +388,9 @@ Sentry::Integration::DieHandler - Stack traces and uncaught exceptions
   use Sentry::Integration::DieHandler;
 
   Sentry::SDK->init({
-    integrations =>
-      [Sentry::Integration::DieHandler->new(capture_uncaught => 0)],
+    integrations => [
+      Sentry::Integration::DieHandler->new(capture_uncaught => 0),
+    ],
   });
 
 =head1 DESCRIPTION
@@ -491,7 +492,8 @@ the program.
 
   Sentry::Integration::DieHandler->register_rethrowing_sub(
     'CGI::Application::call_hook',
-    qr/Error executing (?:object|class) callback in \S+ stage: /);
+    qr/Error executing (?:object|class) callback in \S+ stage: /,
+  );
 
 For integrations of the SDK; may change. The subroutine (by its full name)
 catches exceptions and dies with a message made of the prefix (a regex,

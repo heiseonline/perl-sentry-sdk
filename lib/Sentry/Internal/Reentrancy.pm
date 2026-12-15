@@ -37,7 +37,7 @@ Sentry::Internal::Reentrancy - Internal: guards against running code again while
 
   sub record(@args) {
     my $recording = enter(\$Recording) // return;
-    ...;    # what this calls does not record again
+    ...; # what this calls does not record again
   }
 
 =head1 DESCRIPTION

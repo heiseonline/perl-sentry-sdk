@@ -3,7 +3,7 @@
 ## Formatting
 
 The code is formatted with [`perlier`](https://metacpan.org/dist/Perlier)
-1.2.0, the version the `cpanfile` pins; the CI job *perlier* runs
+1.3.0, the version the `cpanfile` pins; the CI job *perlier* runs
 `perlier --check .`. Format before committing:
 
 ```sh
@@ -11,10 +11,15 @@ The code is formatted with [`perlier`](https://metacpan.org/dist/Perlier)
 ```
 
 It installs the pinned version into `local/` and runs `perlier --write .`
-from the repository's root. Running perlier yourself, use version 1.2.0,
+from the repository's root. Running perlier yourself, use version 1.3.0,
 start it in the root (it reads `.perlierignore` from the working
 directory) and leave `PERLIER_PRINT_WIDTH` unset (it overrides the width of
 `.editorconfig`).
+
+perlier formats the Perl examples in POD as well: a verbatim block is Perl
+unless a `=for highlighter language=...` before it says otherwise (it
+applies until the next one). Mark examples that are no Perl, such as shell
+or Apache configuration, or perlier warns about them.
 
 Commits that only reformat are listed in `.git-blame-ignore-revs`; to have
 `git blame` skip them:

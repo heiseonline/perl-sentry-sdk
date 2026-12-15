@@ -85,7 +85,7 @@ Sentry::Internal::Id - Internal: base class of the SDK's ids
 =head1 SYNOPSIS
 
   my $trace_id = Sentry::Internal::Id::Trace->generate;
-  my $span_id  = Sentry::Internal::Id::Span->parse($hex) // die 'invalid';
+  my $span_id = Sentry::Internal::Id::Span->parse($hex) // die 'invalid';
   my $event_id = Sentry::Internal::Id::Event->generate->to_string;
 
 =head1 DESCRIPTION

@@ -87,7 +87,7 @@ shows the output of a handle to a callback and passes it on unchanged.
 =head2 watch
 
   Sentry::Internal::Integration::CGI::Output->watch(\*STDOUT, sub ($output) {
-    ...;    # true once done
+    ...; # true once done
   });
 
 =head2 PUSHED

@@ -55,7 +55,7 @@ Sentry::Internal::StatusCodes - Internal: a set of HTTP status codes
 =head1 SYNOPSIS
 
   my $codes = Sentry::Internal::StatusCodes->parse([404, [500, 599]]);
-  $codes->contains(503);    # true
+  $codes->contains(503); # true
 
 =head1 DESCRIPTION
 
@@ -81,7 +81,9 @@ reason if it is none.
 
 =head2 of
 
-  my $codes = Sentry::Internal::StatusCodes->of($options->trace_ignore_status_codes);
+  my $codes = Sentry::Internal::StatusCodes->of(
+    $options->trace_ignore_status_codes,
+  );
 
 The set of a list already parsed, the same for the same list.
 
