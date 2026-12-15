@@ -3,6 +3,8 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+2.2.1 2026-12-15T02:07:30Z
+
   Fixes
 
     - An instrumentation module of an integration that fails to load
