@@ -8,10 +8,16 @@ Revision history for Sentry-SDK
     - CGI::Application::Plugin::Sentry no longer parses the SENTRY_*
       variables at every request of a persistent process; one changed
       to an invalid value is reported like an invalid option.
+    - Custom instrumentation: a records predicate of
+      Sentry::Instrumentation::Patcher's around that dies is logged once
+      and the call recorded, instead of the error reaching the application.
 
   Other
 
     - Recorded spans take about 10 % less time again, sending the same data.
+    - Template Toolkit BLOCKs cost next to nothing to include (a page of
+      small BLOCKs renders about 2.5 times as fast) and no longer count as
+      no_parent_span outside of a span; every instrumented call costs less.
     - Instrumented calls in a trace that is not recorded (e.g. sampled
       out) no longer make spans: a page of included templates, queries
       and requests cost far less there. Quick included templates that

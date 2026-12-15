@@ -5,7 +5,9 @@ use Hash::Util::FieldHash ();
 use Scalar::Util qw(weaken);
 use Sentry::Client::NoOp ();
 use Sentry::DataScrubber ();
+use Sentry::Internal::CallContext::Epoch ();
 use Sentry::Internal::Client::Cores ();
+use Sentry::Internal::Process ();
 use Sentry::Scope ();
 
 # What a call of the SDK on behalf of the application works with (a call
@@ -21,9 +23,30 @@ use Sentry::Scope ();
 # client is gone.
 Hash::Util::FieldHash::fieldhash my %Of_client;
 
+# The context last looked up, with the scopes in effect then (held weakly)
+# and the epoch: the client in effect changes only with either, and every
+# instrumented call would walk the scopes for it
+my ($Last, $Last_scopes, $Last_epoch);
+Sentry::Internal::Process->register_test_reset(
+  Sentry::Internal::Process::RESET_RUNTIME,
+  __PACKAGE__,
+  sub { ($Last, $Last_scopes, $Last_epoch) = () },
+);
+
 sub current($class) {
+  my $scopes = Sentry::Scope::Context->active;
+  my $epoch = Sentry::Internal::CallContext::Epoch::current();
+  return $Last
+    if $Last_scopes &&
+      $scopes &&
+      $scopes == $Last_scopes &&
+      $epoch == $Last_epoch;
+
   my $client = Sentry::Scope->get_client;
-  return $Of_client{$client} //= $class->_of($client);
+  $Last = $Of_client{$client} //= $class->_of($client);
+  ($Last_scopes, $Last_epoch) = ($scopes, $epoch);
+  weaken $Last_scopes if $scopes;
+  return $Last;
 }
 
 # That of a call whose client is gone: it records nothing

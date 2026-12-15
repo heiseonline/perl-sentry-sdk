@@ -18,7 +18,6 @@ use Sentry::Internal::Exception ();
 use Sentry::Internal::Stacktrace ();
 use Sentry::Internal::Stacktrace::LocalVariables ();
 use Sentry::Internal::Stacktrace::Registry ();
-use Sentry::Internal::Try qw(try_catch);
 use Sub::Util qw(set_subname subname);
 use Sentry::Internal::Process ();
 
@@ -87,6 +86,10 @@ use constant _MAX_INCLUDE_DIRS => 64;
 # it holds for that one call only.
 our $Service_records_document; ## no critic (Variables::ProhibitPackageVars)
 
+# Context classes => whether they find BLOCKs as Template::Context does,
+# see _all_defined_blocks
+my %Looks_up_blocks;
+
 sub install($self) {
   # What Template->process renders with. Its span also covers loading and
   # compiling the template, which fail before the context renders anything.
@@ -113,13 +116,20 @@ sub install($self) {
   });
 
   # INCLUDE, PROCESS and WRAPPER, and the PRE_PROCESS, POST_PROCESS and
-  # WRAPPER templates of the configuration
-  $self->patch('Template::Context', 'Template::Context', 'process', {
-    before => \&_start_include,
-    arguments => \&_resolved_arguments,
-    after => \&_include_done,
-    finally => \&_end_render,
-  });
+  # WRAPPER templates of the configuration. BLOCKs, which pages include by
+  # the thousand, are rendered by the original alone.
+  $self->patch(
+    'Template::Context',
+    'Template::Context',
+    'process',
+    {
+      before => \&_start_include,
+      arguments => \&_resolved_arguments,
+      after => \&_include_done,
+      finally => \&_end_render,
+    },
+    records => \&_wraps_include,
+  );
 
   Sentry::Internal::Stacktrace->set_frame_rewriter(
     __PACKAGE__,
@@ -176,8 +186,19 @@ sub _document_made($self, $context, $, $outcome) {
 sub _start_include($self, $context, $tt_context, $templates, @) {
   my $recorded =
     $Service_records_document && ref $templates && ref $templates ne 'ARRAY';
+
+  # Without Template::Service recording, BLOCKs alone never get here
+  my $includes =
+    !$recorded &&
+    $self->included_templates &&
+    !($Service_records_document &&
+      _all_defined_blocks($tt_context, $templates));
+
+  # Nothing to do: the original runs alone, as for the BLOCKs pages
+  # include by the thousand
+  return if !$includes && !$Service_records_document;
   my $state = { records => local_value(\$Service_records_document, false) };
-  return $state if $recorded || !$self->included_templates;
+  return $state if !$includes;
   my $instrumentation = $self->instrumentation($context);
   my $parent = $instrumentation->parent_span or return $state;
 
@@ -258,13 +279,20 @@ sub _end_render($self, $context, $state, $outcome) {
 # what to render instead of $templates, so that they are not loaded twice.
 # BLOCKs stay as they were given: passed compiled, a BLOCK would lose its
 # name, which `component.name` shows. Returns nothing if a template cannot be loaded.
+# Called by the before phase, whose eval already keeps $SIG{__DIE__} away
+# from the error, which the original raises again.
 sub _resolve($context, $templates) {
   my $list = ref $templates eq 'ARRAY';
   my @given = $list ? $templates->@* : $templates;
-  my @compiled = try_catch(
-    sub { map { $context->template($_) } @given },
-    sub ($) { () },
-  ) or return;
+  my @compiled;
+  {
+    local $@; ## no critic (Variables::RequireInitializationForLocalVars)
+    eval {
+      @compiled = map { $context->template($_) } @given;
+      1;
+    } or return;
+  }
+  return if !@compiled;
 
   my (@files, @resolved);
   for my $i (keys @given) {
@@ -274,6 +302,49 @@ sub _resolve($context, $templates) {
   }
 
   return (\@files, $list ? \@resolved : $resolved[0]);
+}
+
+# Whether the wrapper of Template::Context->process runs (see records of
+# Sentry::Instrumentation::Patcher's around): not for BLOCKs alone, unless
+# Template::Service records the document. No signature: arguments of any
+# number are the original's to reject.
+sub _wraps_include(@args) {
+  my ($context, $templates) = @args;
+  return (
+    $Service_records_document ||
+    !_all_defined_blocks($context, $templates)
+  );
+}
+
+# Whether $templates are all BLOCKs that Template::Context's template()
+# finds before it asks the providers: those of the BLOCKS configuration and
+# the templates processed so far, and those of the documents rendering. A
+# context class looking them up otherwise is asked by _resolve, and so are
+# BLOCKs only the providers find (EXPOSE_BLOCKS' "file/block").
+sub _all_defined_blocks($context, $templates) {
+  return false if !blessed $context;
+  my $looks_up_blocks =
+    $Looks_up_blocks{ref $context} //= do {
+      my $template = $context->can('template');
+      defined $template && $template == \&Template::Context::template;
+    };
+  return false if !$looks_up_blocks;
+  for my $name (ref $templates eq 'ARRAY' ? $templates->@* : $templates) {
+    my $block = ref $name ? $name : _defined_block($context, $name);
+    return false if !$block || !_is_block($name, $block);
+  }
+  return true;
+}
+
+sub _defined_block($context, $name) {
+  return undef if !defined $name;
+  my $block = ($context->{BLOCKS} // {})->{$name};
+  return $block if $block;
+  for my $blocks (($context->{BLKSTACK} // [])->@*) {
+    $block = $blocks && $blocks->{$name};
+    return $block if $block;
+  }
+  return undef;
 }
 
 # BLOCKs are code; those of the BLOCKS configuration given as text compile

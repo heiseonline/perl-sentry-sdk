@@ -2,7 +2,7 @@ package Sentry::Scope;
 use Sentry::Internal::Base -base;
 
 use Carp ();
-use List::Util qw(all first);
+use List::Util qw(all);
 use Sentry::Attachment ();
 use Sentry::Client::NoOp ();
 use Sentry::Internal::CallContext::Epoch ();
@@ -62,10 +62,11 @@ sub get_client($class) {
       ($Global_scope && $Global_scope->client) //
       Sentry::Client::NoOp->new
     );
+  # The fields themselves: asked by every instrumented call
   return (
-    $context->current->client //
-    $context->isolation->client //
-    $Global_scope->client //
+    $context->current->{client} //
+    $context->isolation->{client} //
+    $Global_scope->{client} //
     Sentry::Client::NoOp->new
   );
 }
@@ -105,12 +106,15 @@ sub set_session($self, $session) {
   return $self;
 }
 
-# The span of the current scope, or of the scopes below it
+# The span of the current scope, or of the scopes below it. Asked by every
+# instrumented call.
 sub get_active_span($class) {
   my $context = Sentry::Scope::Context->active;
-  return first { defined }
-    map { $_->span }
-    $context->current, $context->isolation, $Global_scope;
+  return (
+    $context->current->{span} //
+    $context->isolation->{span} //
+    $Global_scope->{span}
+  );
 }
 
 sub with_scope($class, $cb) {

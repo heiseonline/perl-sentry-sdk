@@ -181,15 +181,40 @@ sub _code_of($entry) {
 # (5.34) give an XSUB the context of the goto op, void anywhere else.
 sub _in_package($package, $code, $orig = undef, $records = undef) {
   my $line = __LINE__;
-  my $body = $records
-    ? 'return $code->(@_) if $records->(@_); goto &$orig'
-    : '$code->(@_)';
+  my $failed = \&_records_failed;
+  my $body = $records ? <<~'PERL' : '$code->(@_)';
+    my $recorded = do {
+      local ($@, $SIG{__DIE__});
+      eval { !!$records->(@_) } // $failed->($records, $@);
+    };
+    return $code->(@_) if $recorded;
+    goto &$orig
+    PERL
   my $in_package = eval <<~"PERL"; ## no critic (BuiltinFunctions::ProhibitStringyEval)
     package $package;
     #line $line "${\ __FILE__}"
     sub { $body };
     PERL
   return $in_package // die "Cannot compile a wrapper in $package: $@";
+}
+
+# A predicate is the SDK's code: _in_package asks it in an eval, as the
+# phases run (see Sentry::Internal::Phases). One that dies is logged once
+# and takes the call as recorded, which the wrapper keeps from the
+# application.
+{
+  my %failed;
+  Sentry::Internal::Process->register_test_reset(
+    Sentry::Internal::Process::RESET_WARNINGS,
+    __PACKAGE__ . ' records',
+    sub { %failed = () },
+  );
+
+  sub _records_failed($records, $error) {
+    logger->error("A records predicate failed, the call is recorded: $error")
+      if !$failed{$records}++;
+    return true;
+  }
 }
 
 # For integrations looking for the application's frame in caller(): the
@@ -431,7 +456,8 @@ Wraps a method once per owner. Options: C<relocate_messages> (default 1)
 calls XS methods from the caller's statement, whose place and pragmas
 their messages and warnings follow;
 C<records>, a predicate called with the arguments, lets calls it rejects
-run the original alone, at no cost but the predicate; C<imported>, for
+run the original alone, at no cost but the predicate (asked in an eval:
+one that dies is logged once and the call recorded); C<imported>, for
 functions modules export (e.g. C<http_request> of L<AnyEvent::HTTP>),
 wraps the copies packages imported before, too.
 

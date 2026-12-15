@@ -40,6 +40,9 @@ my %EXEMPT = (
     '%Rethrowing_prefixes' => INSTALLED,
   },
   'lib/Sentry/Integration/Logging.pm' => { '%Ignored' => CACHE },
+  'lib/Sentry/Integration/TemplateToolkit.pm' => {
+    '%Looks_up_blocks' => CACHE,
+  },
   'lib/Sentry/Integration/Modules.pm' => {
     '$Modules' => CACHE,
     '$Unversioned' => CACHE,

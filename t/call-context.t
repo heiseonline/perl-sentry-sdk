@@ -114,6 +114,38 @@ describe 'A call context' => sub {
       ];
   };
 
+  # Looked up again only once the scopes in effect or the epoch changed
+  it 'is that of the client of the scopes in effect' => sub {
+    my $client_of = sub {
+      refaddr(Sentry::Internal::CallContext->current->client);
+    };
+    my @clients = $client_of->();
+    Sentry::SDK->with_isolation_scope(sub ($isolation) {
+      push @clients, $client_of->();
+      $isolation->set_client($other);
+      push @clients, $client_of->();
+      Sentry::SDK->with_scope(sub ($) { push @clients, $client_of->() });
+    });
+    push @clients, $client_of->();
+
+    # Scopes made with a client, which advances no epoch
+    for my $with ($client, $other, $client, $other) {
+      my $scopes = Sentry::Scope::Context->new(
+        isolation => Sentry::Scope->new(client => $with),
+        current => Sentry::Scope->new,
+      );
+      push @clients, Sentry::Scope::Context->run($scopes, $client_of);
+    }
+
+    is_deeply \@clients, [
+      map { refaddr $_ }
+        ($client) x 2,
+        ($other) x 2,
+        $client,
+        ($client, $other) x 2,
+    ];
+  };
+
   it 'binds an instrumentation once' => sub {
     my $context = Sentry::Internal::CallContext->current;
     my $configured = Sentry::Instrumentation->new;
