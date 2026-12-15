@@ -403,6 +403,46 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
     is_deeply [$transport->events, $transport->spans], [[], []];
   };
 
+  # Spans of templates would carry nothing but the trace of the root
+  it 'renders in a trace sampled out in the scope of the caller, counting the templates' => sub {
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 0 });
+    my $root = start_root_span();
+    my $outer = Sentry::SDK->get_current_scope;
+    my @scopes;
+    my $output;
+    tt(EXPOSE_BLOCKS => 1)->process('blocks.tt', {}, \$output);
+    tt->process(
+      'nests.tt',
+      {
+        render => sub ($name) {
+          push @scopes, Sentry::SDK->get_current_scope;
+          tt->process($name, {}, \my $nested);
+          $nested;
+        },
+      },
+      \$output,
+    );
+    $root->end;
+    Sentry::SDK->flush;
+
+    is_deeply
+      [
+        scalar(grep { $_ != $outer } @scopes),
+        scalar @scopes,
+        $transport->spans,
+        $transport->discarded_events,
+      ],
+      [
+        0,
+        1,
+        [],
+
+        # The root; blocks.tt and lib.tt, but none of the BLOCKs; nests.tt
+        # and the template it renders
+        [{ reason => 'sample_rate', category => 'span', quantity => 5 }],
+      ];
+  };
+
   describe 'with CGI::Application::Plugin::TT' => sub {
     eval {
       require CGI::Application::Plugin::TT;

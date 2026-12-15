@@ -124,21 +124,95 @@ describe 'An instrumented call in a trace sampled out' => sub {
     is $calls, 0;
   };
 
-  it 'gives the code and on_finish a span that records nothing' => sub {
+  # A span of it would carry nothing but the trace of its parent
+  it 'gives the code and on_finish no span' => sub {
     my @spans;
-    Sentry::Instrumentation->new->in_span(
+    Sentry::Instrumentation->new->in_active_span(
       { op => 'remote', description => 'call' },
       sub ($span) { push @spans, $span },
       sub ($span, $error, @result) { push @spans, $span },
     );
 
-    is_deeply [map { [ref $_, $_->is_recording] } @spans],
-      [(['Sentry::Tracing::NoopSpan', !!0]) x 2];
+    is_deeply \@spans, [undef, undef];
+  };
+
+  it 'forks no scope for the code' => sub {
+    my $outer = Sentry::SDK->get_current_scope;
+    my $inner = Sentry::Instrumentation->new->in_active_span(
+      { op => 'remote' },
+      sub ($) { Sentry::SDK->get_current_scope },
+    );
+
+    ok $inner == $outer;
+  };
+
+  it 'gives the code the trace of the root, also for its errors' => sub {
+    my @outside = (Sentry::SDK->get_traceparent, Sentry::SDK->get_baggage);
+    my ($traceparent, $baggage) = Sentry::Instrumentation->new->in_active_span(
+      { op => 'remote' },
+      sub ($) {
+        Sentry::SDK->capture_message('failed');
+        return (Sentry::SDK->get_traceparent, Sentry::SDK->get_baggage);
+      },
+    );
+    $root->end;
+    my ($event) = $sentry->events->@*;
+
+    is_deeply
+      [
+        $traceparent,
+        $baggage,
+        [$event->{contexts}{trace}->@{qw(trace_id span_id)}],
+      ],
+      [@outside, [$root->get_trace_context->@{qw(trace_id span_id)}]];
+  };
+
+  it 'has no recording parent, and counts the spans it would start' => sub {
+    my $instrumentation = Sentry::Instrumentation->new;
+    my @parents = (
+      $instrumentation->recording_parent,
+      $instrumentation->recording_parent(3),
+    );
+    $root->end;
+
+    is_deeply [\@parents, $sentry->discarded_events],
+      [
+        [undef, undef],
+        [{ reason => 'sample_rate', category => 'span', quantity => 5 }],
+      ];
+  };
+
+  # Like the root itself: counted with it
+  it 'counts no spans of a root that has not ended' => sub {
+    Sentry::Instrumentation->new->in_span({ op => 'remote' }, sub ($) { 1 });
+    Sentry::SDK->flush;
+
+    is_deeply $sentry->discarded_events, [];
+  };
+
+  it 'counts spans of the trace ending after its root' => sub {
+    my $child = Sentry::SDK->start_span({ name => 'late' });
+    $root->end;
+    Sentry::Instrumentation->new->in_span({ op => 'remote' }, sub ($) { 1 });
+    $child->end;
+
+    is_deeply $sentry->discarded_events, [
+      { reason => 'sample_rate', category => 'span', quantity => 3 },
+    ];
   };
 };
 
 describe 'An instrumented call in a recorded span' => sub {
   after each => sub { Sentry::Test->stop };
+
+  it 'has the active span as recording parent' => sub {
+    Sentry::Test->start({ traces_sample_rate => 1 });
+    my $root = Sentry::SDK->start_span({ name => 'job' });
+    my $parent = Sentry::Instrumentation->new->recording_parent;
+    $root->end;
+
+    ok $parent == $root;
+  };
 
   it 'is described by a span context given as code, called once' => sub {
     my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });

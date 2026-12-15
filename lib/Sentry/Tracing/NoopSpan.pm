@@ -29,6 +29,9 @@ has 'propagated_sampled';
 
 has _ended => (is => 'rw', default => false);
 
+# Of a root, $self->{_discarded}: the spans of its tree counted with it
+# (see count_discarded). No attribute: a default costs every span made.
+
 # Its ids are those of its trace: a root given none starts its own trace,
 # rather than taking its trace from its ids as a recorded span does
 has propagation_context => (
@@ -150,18 +153,40 @@ sub add_links($self, @) {
   $self;
 }
 
-# Counted for the client reports, one per span
+# Counted for the client reports, one per span: those of a tree with its
+# root (see count_discarded). Fields read directly: every span ends.
 sub end($self, @) {
   return if $self->_ended;
   $self->_ended(true);
   $self->release_scopes;
   my $reason = $self->reason // return;
   return if !$self->is_own;
+  return $self->_record_discarded($reason, 1) if $self->{parent};
+  return $self->count_discarded(1) if $self->{_root};
+  return $self->_record_discarded($reason, 1 + ($self->{_discarded} // 0));
+}
 
+# $spans of the tree of this span, made or not (see
+# Sentry::Instrumentation's recording_parent), count as discarded when its
+# root ends: one record per tree, not one per span. A root that ended, or
+# one of another process (a fork's copy), records them now; one never
+# ended records none, as it is not counted itself. An ignored span has no
+# tree of its own: it records them under its reason.
+sub count_discarded($self, $spans) {
+  return $self->_record_discarded($self->reason, $spans) if $self->{parent};
+  my $root = $self->{_root} // $self;
+  my $reason = $root->reason // return;
+  return $root->_record_discarded($reason, $spans)
+    if $root->_ended || !$root->is_own;
+  $root->{_discarded} = ($root->{_discarded} // 0) + $spans;
+  return;
+}
+
+sub _record_discarded($self, $reason, $spans) {
   Sentry::Internal::Client::Cores->of($self->client)->record_lost_event(
     $reason,
     Sentry::Internal::DataCategory::SPAN,
-    1,
+    $spans,
   );
   return;
 }
@@ -244,6 +269,14 @@ Used by the SDK; not part of the public API, may change without notice.
 The recorded span an ignored span stands in for, the discard reason of
 the client reports, and whether the trace of a root passes on a negative
 sampling decision.
+
+=head2 count_discarded
+
+  $span->count_discarded($spans);
+
+C<$spans> spans of the tree of the span count as discarded with its
+root, when that ends (at once if it has ended). A root that never ends
+counts none of them, as it is not counted itself.
 
 =head2 in_tree_of
 

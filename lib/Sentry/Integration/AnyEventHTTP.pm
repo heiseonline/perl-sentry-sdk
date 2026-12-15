@@ -117,7 +117,7 @@ sub _unrecorded($integration, $context, $state, $outcome) {
 # the request keeps the instrumentation of its call.
 sub _start($http, $method, $url, $headers) {
   my $recorded = $http->request(uc $method, $url, asynchronous => true);
-  my $parent = $http->parent_span;
+  my $parent = $http->recording_parent;
   my $span =
     $parent &&
     $http->start_child_span($parent, sub { $recorded->span_context });

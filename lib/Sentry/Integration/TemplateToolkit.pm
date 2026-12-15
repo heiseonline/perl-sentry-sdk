@@ -179,18 +179,22 @@ sub _start_include($self, $context, $tt_context, $templates, @) {
   my $state = { records => local_value(\$Service_records_document, false) };
   return $state if $recorded || !$self->included_templates;
   my $instrumentation = $self->instrumentation($context);
-  return $state if !$instrumentation->parent_span;
+  my $parent = $instrumentation->parent_span or return $state;
 
+  # Resolved also in a trace not recorded: a file counts as a discarded
+  # span there, a BLOCK does not. The original renders what was resolved,
+  # so a file is not looked up twice.
   my ($files, $resolved) = _resolve($tt_context, $templates);
   return $state if $files && !$files->@*;
 
   # A template that cannot be loaded fails again in the original, in its
   # span
   $state->{resolved} = $resolved;
-  $state->{template} = $self->_start_render(
-    $instrumentation,
-    $files ? _description($files) : _description($templates),
-  );
+  return $state if !$instrumentation->records_in($parent);
+  $state->{template} = $self->start_template($instrumentation, {
+    op => RENDER_OP,
+    description => $files ? _description($files) : _description($templates),
+  });
   return $state;
 }
 
@@ -226,7 +230,7 @@ sub _frame_rewriter() {
 # the code it calls (nested templates, plugins, database queries) belong to
 # it. None outside of a span.
 sub _start_render($self, $instrumentation, $description) {
-  return undef if !$instrumentation->parent_span;
+  return undef if !$instrumentation->recording_parent;
   return $self->start_template($instrumentation, {
     op => RENDER_OP,
     description => $description,

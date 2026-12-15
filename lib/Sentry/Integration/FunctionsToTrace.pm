@@ -116,7 +116,7 @@ sub _wrap($self, $package, $function) {
 sub _start($self, $context, $name) {
   my $spec = $self->_by_name->{$name} or return;
   my $instrumentation = $self->instrumentation($context);
-  my $parent = $instrumentation->parent_span or return;
+  my $parent = $instrumentation->recording_parent or return;
   return {
     instrumentation => $instrumentation,
     span => $instrumentation->start_active_child_span($parent, {

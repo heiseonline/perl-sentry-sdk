@@ -117,7 +117,7 @@ sub _patch_alias($self, $module, $name, $method) {
   $self->patch($module, $module, $name, {
     before => sub ($integration, $context, $image, @args) {
       my $instrumentation = $integration->instrumentation($context);
-      my $parent = $instrumentation->parent_span or return;
+      my $parent = $instrumentation->recording_parent or return;
       my $span = $instrumentation->start_child_span($parent, {
         op => $op,
         origin => $origin,

@@ -36,6 +36,7 @@ use Sentry::Client;
 use Sentry::Integration::AnyEventHTTP;
 use Sentry::Internal::Phases ();
 use Sentry::Scope;
+use Sentry::SDK;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 
@@ -543,6 +544,30 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
             $target,
         ],
         [!!1, !!0];
+    };
+
+    # No span is made for the request there: the active span carries the
+    # trace, also for the requests of the chain sent from the loop
+    it 'passes on a negative decision in a trace sampled out, along a redirect chain' => sub {
+      $span->end;
+      with_options(Sentry::Scope->get_client, traces_sample_rate => 0);
+      my $root = start_root_span();
+      my @expected = (Sentry::SDK->get_traceparent, Sentry::SDK->get_baggage);
+      my $target = Local::HttpServer->start(OK);
+      my $server = Local::HttpServer->start(redirect_to($target->url('/b')));
+
+      fetch(GET => $server->url('/a'));
+      $root->end;
+
+      is_deeply
+        [
+          [$expected[0] =~ /-0\z/ ? 'negative' : 'not negative'],
+          map {
+            my ($request) = $_->requests->@*;
+            [header($request, 'sentry-trace'), header($request, 'baggage')];
+          } $server, $target,
+        ],
+        [['negative'], ([@expected]) x 2];
     };
   };
 

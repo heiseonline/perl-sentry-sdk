@@ -192,7 +192,7 @@ sub _started($self, $db, $spans, $event) {
     },
   }) if $self->breadcrumbs;
 
-  my $parent = $db->parent_span or return;
+  my $parent = $db->recording_parent or return;
   $spans->{$event->{requestId} // ''} = $db->start_child_span($parent, {
     op => 'db',
     description => $description,

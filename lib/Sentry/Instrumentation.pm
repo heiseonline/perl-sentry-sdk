@@ -76,6 +76,27 @@ sub parent_span($self, $spans = 1) {
   return $self->_parent_span_of({}, $spans);
 }
 
+# The parent_span if spans started in it are recorded, else undef: in a
+# trace not recorded (e.g. sampled out) the span of an instrumented call
+# would carry nothing but its parent's trace, yet cost most of what the SDK
+# adds to the call. Its $spans count as discarded with the root.
+sub recording_parent($self, $spans = 1) {
+  return undef if !$self->tracing;
+  return guarded(sub {
+    my $parent = $self->_active_parent({}, $spans) or return undef;
+    return $self->records_in($parent, $spans) ? $parent : undef;
+  });
+}
+
+# Whether spans started in $parent are recorded; if not, $spans of them
+# count as discarded
+sub records_in($self, $parent, $spans = 1) {
+  my $standing = Sentry::Internal::Tracing::SpanStart::standing_parent($parent);
+  return true if $standing->is_recording;
+  $standing->count_discarded($spans);
+  return false;
+}
+
 sub _parent_span_of($self, $span_context, $spans = 1) {
   return undef if !$self->tracing;
   return guarded(sub { $self->_active_parent($span_context, $spans) });
@@ -154,7 +175,8 @@ sub in_span($self, $span_context, $code, $on_finish = undef) {
 
 # Like in_span, with the span active while $code runs: spans and errors of
 # what it calls (e.g. the requests of a transport, nested templates) belong
-# to it. An active span forks the current scope itself.
+# to it. An active span forks the current scope itself; without span (none
+# in a trace not recorded) $code runs in the caller's.
 sub in_active_span($self, $span_context, $code, $on_finish = undef) {
   return $self->_in_span(
     $self->_parent_span_of($span_context),
@@ -263,30 +285,21 @@ sub end_span($self, $span, $outcome) {
   return;
 }
 
+# None in a trace not recorded, see recording_parent
 sub _start_span($self, $parent, $span_context, $active) {
-  my $scope = Sentry::Scope->get_current_scope;
-
-  # A span of a parent not recorded is not either (e.g. of a trace sampled
-  # out): nothing of the call needs describing
-  return Sentry::Internal::Tracing::SpanStart::start_unrecorded(
-    $scope,
-    $parent,
-    $active,
-    $self->context->client,
-  ) if !Sentry::Internal::Tracing::SpanStart::standing_parent(
-    $parent,
-  )->is_recording;
+  return undef if !$self->records_in($parent);
 
   $span_context = $span_context->() if ref $span_context eq 'CODE';
-  my $data = $span_context->{data} // {};
+  # Many calls have no data (e.g. templates): nothing to scrub
+  my $data = $span_context->{data};
   my %attributes = (
-    $self->scrubbed_attributes($data)->%*,
+    $data && $data->%* ? $self->scrubbed_attributes($data)->%* : (),
     ($span_context->{parameterized} // {})->%*,
     'sentry.origin' => $span_context->{origin} // $self->origin,
     defined $span_context->{op} ? ('sentry.op' => $span_context->{op}) : (),
   );
   return Sentry::Internal::Tracing::SpanStart::start(
-    $scope,
+    Sentry::Scope->get_current_scope,
     {
       name => $span_context->{description} // $span_context->{op} // '',
       parent_span => $parent,
@@ -534,12 +547,37 @@ started as C<no_parent_span> (see
 L<client reports|https://develop.sentry.dev/sdk/telemetry/spans/#client-reports>),
 and debug output names the caller, once per op and origin.
 
+=head2 recording_parent
+
+  my $parent = $instrumentation->recording_parent or return;
+  my $parent = $instrumentation->recording_parent($spans);
+
+The L</parent_span> if the spans started in it are recorded; undef if not,
+e.g. in a trace sampled out. The question to ask before describing a call:
+in a trace that is not recorded an instrumented call gets no span, as it
+would carry nothing but the trace of its parent (which outgoing requests
+and errors get from the active span all the same). The C<$spans> (default:
+1) not started count as discarded in the client report, with the reason
+of the trace, once its root span ends, like the root itself (or
+C<no_parent_span> without parent, as for L</parent_span>).
+
+=head2 records_in
+
+  my $parent = $instrumentation->parent_span or return;
+  ...    # what tells how many spans the call gets
+  return if !$instrumentation->records_in($parent, $spans);
+
+Whether spans started in C<$parent> are recorded, for a call that must do
+some work between L</parent_span> and the question; if not, the C<$spans>
+(default: 1) count as discarded as for L</recording_parent>.
+
 =head2 in_span
 
   my @result = $instrumentation->in_span(\%span_context, $code, $on_finish);
 
 Calls C<< $code->($span) >> in the caller's context, inside a child span of
-the L</parent_span> (C<$span> is undef without one). C<%span_context>
+the L</parent_span> (C<$span> is undef without one, and in a trace not
+recorded, see L</recording_parent>). C<%span_context>
 describes the call as C<op>, C<description> (the span's name), C<data>
 (attributes, scrubbed), C<parameterized> (attributes holding a
 parameterized form, e.g. a query with its literals as C<?>, set as they
@@ -569,7 +607,8 @@ C<$span> and C<$on_finish> may be undef.
 =head2 in_active_span
 
 Like L</"in_span">, but the span is the active one while C<$code> runs:
-spans and errors of the code it calls belong to it.
+spans and errors of the code it calls belong to it. The span forks the
+current scope for that time; without span, C<$code> runs in the caller's.
 
 =head2 in_child_span
 
@@ -602,7 +641,8 @@ Like L</in_child_span>, with the span active like in L</in_active_span>.
   },
 
 A child span of the L</parent_span>, not active, described like in
-L</in_span>; undef without parent or with L</tracing> off. For the phases
+L</in_span>; undef without parent, in a trace not recorded (see
+L</recording_parent>) or with L</tracing> off. For the phases
 of L<Sentry::Integration::Base/"patch">, which start the span before the
 call and end it with L</end_span> after; started last in C<before>, as a
 span started before a failure there would never end.
@@ -617,7 +657,8 @@ and errors of the code called meanwhile belong to it.
   my $span = $instrumentation->start_child_span($parent, \%span_context);
 
 Like L</start_span>, but a span of C<$parent> (a L<Sentry::Tracing::Span>,
-or a L<Sentry::Tracing::NoopSpan>). Undef without C<$parent>. Also for
+or a L<Sentry::Tracing::NoopSpan>). Undef without C<$parent>, or if
+spans started in it are not recorded. Also for
 calls that do not end where they start, e.g. requests answered in a
 callback; end it with L<Sentry::Tracing::Span/"end">.
 

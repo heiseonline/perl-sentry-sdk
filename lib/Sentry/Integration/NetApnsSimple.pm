@@ -73,7 +73,7 @@ sub _prepared($integration, $context, $state, $outcome) {
 
 sub _sending($integration, $context, $apns, @) {
   my $notifications = delete $Prepared{$apns} or return;
-  my $parent = $integration->instrumentation($context)->parent_span(
+  my $parent = $integration->instrumentation($context)->recording_parent(
     scalar $notifications->@*,
   );
   for my $i (0 .. $notifications->$#*) {
