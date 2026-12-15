@@ -79,7 +79,9 @@ value of an environment variable) give strings, as users do.
 A pull request may make no case of [`xt/bench`](../xt/bench) more than
 1 % more expensive than the master it branched from. The *Performance*
 workflow counts the instructions per operation of both and fails above
-that; `xt/bench/instructions-docker master HEAD` counts them locally
+that, and above 3 % over the latest release; a commit accepts a cost on
+purpose with a `Performance-accepted:` trailer;
+`xt/bench/instructions-docker master HEAD` counts them locally
 (see [Counting instructions](../xt/bench/README.md#counting-instructions)).
 
 ## Releasing
@@ -93,6 +95,17 @@ release with the Changes section as notes.
 
 Before that, list every user-visible change under `{{$NEXT}}` in `Changes`;
 the release stops if that section is empty.
+
+Check the cost against the previous release, PREVIOUS below, which the
+Performance job does only until a commit accepts a cost:
+
+```sh
+xt/bench/instructions-docker --budget 3 PREVIOUS master
+```
+
+For wall-clock time, run `xt/bench/run.pl` on one quiet machine as is and
+with `BENCH_SDK_LIB` set to the previous release's `lib/` (e.g. from
+`git archive`), and compare.
 
 If the workflow is unavailable, release locally from a clean, current checkout
 of `master`, with `~/.pause` and the develop dependencies

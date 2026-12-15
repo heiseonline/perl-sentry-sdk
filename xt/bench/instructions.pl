@@ -13,14 +13,32 @@ use POSIX ();
 # case and mode, in percent
 use constant BUDGET_PERCENT => 1;
 
+# The same against the latest release: increases within the budget of each
+# pull request add up from one release to the next
+use constant RELEASE_BUDGET_PERCENT => 3;
+
 # The cases replace their root span every so many operations (see
 # Bench::Cases): both runs must end as many of them per operation
 use constant ROOT_SPAN_OPS => 100;
 
-my %default = (ops => 200, budget => BUDGET_PERCENT, jobs => cpus());
+my %default = (
+  ops => 200,
+  budget => BUDGET_PERCENT,
+  'release-budget' => RELEASE_BUDGET_PERCENT,
+  jobs => cpus(),
+);
 my %option = %default;
-GetOptions(\%option, 'ops=i', 'budget=f', 'jobs=i', 'only=s', 'help') or
-  usage(2);
+GetOptions(
+  \%option,
+  'ops=i',
+  'budget=f',
+  'release=s',
+  'release-budget=f',
+  'warn',
+  'jobs=i',
+  'only=s',
+  'help',
+) or usage(2);
 usage(0) if $option{help};
 usage(2)
   if !@ARGV ||
@@ -28,8 +46,25 @@ usage(2)
     $option{jobs} < 1 ||
     $option{ops} < ROOT_SPAN_OPS ||
     $option{ops} % ROOT_SPAN_OPS ||
-    $option{budget} < 0;
+    $option{budget} < 0 ||
+    $option{'release-budget'} < 0;
 my ($base, $head) = (@ARGV, 'HEAD');
+
+# HEAD runs once, however many revisions it is compared with
+my @comparisons = (
+  {
+    side => 'base',
+    revision => $base,
+    budget => $option{budget},
+  },
+  defined $option{release}
+    ? {
+      side => 'release',
+      revision => $option{release},
+      budget => $option{'release-budget'},
+    }
+    : (),
+);
 
 my $root = "$FindBin::RealBin/../..";
 my $only = defined $option{only} ? qr/$option{only}/ : qr/./;
@@ -42,9 +77,13 @@ for my $case (grep { $_->{name} =~ $only } cases()) {
 }
 die "no case matches $option{only}\n" if !@measured;
 
-my %revision = (base => $base, head => $head);
+my %revision = (
+  head => $head,
+  map { $_->{side} => $_->{revision} } @comparisons,
+);
 my $work = tempdir(CLEANUP => 1);
-my %lib = map { $_ => sdk_lib($_, $revision{$_}) } keys %revision;
+my @sides = sort keys %revision;
+my %lib = map { $sides[$_] => sdk_lib($_, $revision{$sides[$_]}) } keys @sides;
 my $logs = "$work/logs";
 mkdir $logs or die "mkdir $logs: $!\n";
 
@@ -63,11 +102,17 @@ HEAD defaults to HEAD. The cases of this checkout run with the SDK of
 each. Every case and mode but bare runs under Valgrind's Cachegrind twice,
 with --ops and twice as many operations: the difference is the cost of
 --ops operations without loading and the first operations. Fails when a
-case costs more than --budget percent over BASE.
+case costs more than --budget percent over BASE, or more than
+--release-budget percent over the revision of --release.
 
   --ops N        operations of the shorter run (default $default{ops}), a
                  multiple of @{[ROOT_SPAN_OPS]}, the operations of a root span
-  --budget P     allowed increase in percent (default $default{budget})
+  --budget P     allowed increase over BASE in percent (default $default{budget})
+  --release REV  also compare HEAD with REV, a revision or directory like
+                 BASE, usually the latest release; HEAD runs once for both
+  --release-budget P
+                 allowed increase over REV in percent (default $default{'release-budget'})
+  --warn         report the cases over a budget, but do not fail on them
   --jobs N       Valgrind processes at a time (default: the CPUs)
   --only REGEX   cases to run, by name
 USAGE
@@ -79,11 +124,11 @@ sub cpus() {
   return $count =~ /^(\d+)/ ? $1 : 1;
 }
 
-# A copy below $work/base and $work/head, even of a directory: the paths
+# A copy below $work/0, $work/1 and so on, even of a directory: the paths
 # of the SDK's files, which stack traces and log lines carry, are as long
-# on both sides
-sub sdk_lib($side, $revision) {
-  my $directory = "$work/$side";
+# for every revision
+sub sdk_lib($number, $revision) {
+  my $directory = "$work/$number";
   mkdir $directory or die "mkdir $directory: $!\n";
   my $tar = "$directory/lib.tar";
   my @copy = -d "$revision/lib"
@@ -178,19 +223,31 @@ sub finish($run, $status) {
 }
 
 sub report() {
-  my $width = max map { length } 'instructions/op', @measured;
-  my $column = max 14, map { length } $base, $head;
-  my $row = "%-${width}s %${column}s %${column}s %9s%s\n";
-  printf $row, 'instructions/op', $base, $head, 'change', q{};
+  my $failed = grep { !defined $instructions{head}{$_} } @measured;
+  my $over = 0;
+  for my $index (keys @comparisons) {
+    print "\n" if $index;
+    $over += compare($comparisons[$index]);
+  }
+  return ($over && !$option{warn}) || $failed ? 1 : 0;
+}
 
-  my ($over, $failed, $unbased) = (0, 0, 0);
+# Prints the table of HEAD against the revision of $comparison, returns the
+# number of cases over its budget
+sub compare($comparison) {
+  my ($side, $revision, $budget) = $comparison->@{qw(side revision budget)};
+  my $width = max map { length } 'instructions/op', @measured;
+  my $column = max 14, map { length } $revision, $head;
+  my $row = "%-${width}s %${column}s %${column}s %9s%s\n";
+  printf $row, 'instructions/op', $revision, $head, 'change', q{};
+
+  my ($over, $unbased) = (0, 0);
   for my $name (@measured) {
-    my ($old, $new) = map { $instructions{$_}{$name} } qw(base head);
+    my ($old, $new) = map { $instructions{$_}{$name} } $side, 'head';
     my $percent =
       defined $old && defined $new ? 100 * ($new - $old) / $old : undef;
-    my $is_over = defined $percent && $percent > $option{budget};
+    my $is_over = defined $percent && $percent > $budget;
     $over++ if $is_over;
-    $failed++ if !defined $new;
     $unbased++ if defined $new && !defined $old;
     printf $row,
       $name,
@@ -202,20 +259,22 @@ sub report() {
           : sprintf('%+.2f %%', $percent),
       $is_over ? '  over budget' : q{};
   }
-  printf "\n%d of %d over the budget of +%s %%\n",
+  printf "\n%d of %d over the budget of +%s %% against %s%s\n",
     $over,
     scalar @measured,
-    $option{budget}
+    $budget,
+    $revision,
+    $option{warn} ? ', not failing (--warn)' : q{}
     if $over;
 
-  # A case the base revision cannot run yet is not a failure, but must not
-  # pass unnoticed either
+  # A case the older revision cannot run yet is not a failure, but must
+  # not pass unnoticed either
   printf "\n%d of %d not measured with %s, see the errors above\n",
     $unbased,
     scalar @measured,
-    $base
+    $revision
     if $unbased;
-  return $over || $failed ? 1 : 0;
+  return $over;
 }
 
 sub commify($number) {

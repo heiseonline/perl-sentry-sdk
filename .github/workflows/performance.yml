@@ -1,11 +1,19 @@
 name: Performance
 
-# A pull request may make no bench case more expensive than the revision it
-# branched from by more than the budget of xt/bench/instructions.pl.
+# A change may make no bench case more expensive than the revision it
+# branched from by more than the budget of xt/bench/instructions.pl, nor
+# than the latest release by more than its release budget: steps each
+# within the first budget add up over the releases otherwise.
 # Instructions counted by Valgrind repeat to within 0.1 %, wall-clock time
 # on a shared runner does not repeat to within 1 %.
 on:
   pull_request:
+    paths:
+      - 'lib/**'
+      - 'xt/bench/**'
+      - '.github/workflows/performance.yml'
+  push:
+    branches: [master]
     paths:
       - 'lib/**'
       - 'xt/bench/**'
@@ -17,13 +25,14 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Every push to master is measured, a pull request only at its last commit
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   instructions:
-    name: Instructions per operation against the base
+    name: Instructions per operation against the base and the release
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         # Explicit bash: -o pipefail, so that tee does not hide the failure
@@ -37,14 +46,72 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Count
+      - name: Revisions
+        id: revisions
         env:
           BASE_BRANCH: ${{ github.base_ref || 'master' }}
+          # On master, the base is the revision before the push
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
-          base=$(git merge-base "origin/$BASE_BRANCH" HEAD)
-          xt/bench/instructions-docker "$(git rev-parse --short "$base")" \
-            "$(git rev-parse --short HEAD)" 2>&1 | tee instructions.txt
+          base=${BEFORE:-$(git merge-base "origin/$BASE_BRANCH" HEAD)}
+          trailer='^Performance-accepted:'
+
+          # grep finding nothing must not end the script (pipefail) before
+          # the error below; sed, unlike head, reads the pipe to its end
+          release=$(git tag --merged "$base" --sort=-v:refname |
+            { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sed -n 1p)
+          if [[ -z $release ]]; then
+            echo "::error::No release tag X.Y.Z before $base"
+            exit 1
+          fi
+
+          # A commit with the trailer accepts the cost up to it: later
+          # changes are measured against the revision of master that merged
+          # it, which holds the whole change, rather than the release
+          reference=$release
+          about="$release, the latest release"
+          for commit in $(git rev-list --first-parent "$release..$base"); do
+            if [[ -n $(git log -1 -i --grep="$trailer" --format=%h \
+              "$commit^..$commit") ]]; then
+              reference=$(git rev-parse --short "$commit")
+              about="$reference, which accepted the cost since $release"
+              break
+            fi
+          done
+
+          # The change accepts its own cost: report, do not fail
+          if [[ -n $(git log -1 -i --grep="$trailer" --format=%h \
+            "$base..HEAD") ]]; then
+            warn=--warn
+            about+="; over a budget only warns, as this change has a Performance-accepted: trailer"
+          fi
+
+          {
+            echo "base=$(git rev-parse --short "$base")"
+            echo "head=$(git rev-parse --short HEAD)"
+            echo "reference=$reference"
+            echo "warn=${warn:-}"
+            echo "about=$about"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Count
+        env:
+          BASE: ${{ steps.revisions.outputs.base }}
+          HEAD: ${{ steps.revisions.outputs.head }}
+          REFERENCE: ${{ steps.revisions.outputs.reference }}
+          WARN: ${{ steps.revisions.outputs.warn }}
+        run: |
+          xt/bench/instructions-docker --release "$REFERENCE" ${WARN:+"$WARN"} \
+            "$BASE" "$HEAD" 2>&1 | tee instructions.txt
 
       - name: Summary
-        if: always()
-        run: printf '```\n%s\n```\n' "$(cat instructions.txt)" >> "$GITHUB_STEP_SUMMARY"
+        if: always() && steps.revisions.outcome == 'success'
+        env:
+          BASE: ${{ steps.revisions.outputs.base }}
+          ABOUT: ${{ steps.revisions.outputs.about }}
+        run: |
+          {
+            echo "Against the base $BASE, then against $ABOUT."
+            # shellcheck disable=SC2016 # a Markdown fence, not a command
+            printf '```\n%s\n```\n' "$(cat instructions.txt)"
+          } >> "$GITHUB_STEP_SUMMARY"

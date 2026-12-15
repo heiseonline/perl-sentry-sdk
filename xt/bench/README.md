@@ -56,14 +56,31 @@ executes vary by less than 0.1 %. `instructions.pl` counts them with
 Valgrind's Cachegrind, per operation of every case and mode but `bare`,
 for two revisions of the SDK, and fails when one costs more than
 `BUDGET_PERCENT` (1 %) over the first. CI runs it for every pull request
-that changes `lib/` or `xt/bench/`, against the revision it branched from.
+that changes `lib/` or `xt/bench/`, against the revision it branched from,
+and for every push to `master`, against the revision before.
 
 ```sh
 xt/bench/instructions-docker master HEAD        # in Docker, e.g. on macOS
 xt/bench/instructions-docker master . --only request
+xt/bench/instructions-docker --release 2.2.1 master HEAD
 perl xt/bench/instructions.pl master HEAD       # with Valgrind installed
 perl xt/bench/instructions.pl --help
 ```
+
+Steps of less than 1 % each still add up over a release cycle, so the same
+job also compares with the latest release (`--release`, the highest tag
+`X.Y.Z` the base contains) and fails above `RELEASE_BUDGET_PERCENT` (3 %).
+HEAD is measured once for both tables, which the job summary shows. A cost
+taken on purpose is accepted with a trailer in a commit message of the
+change:
+
+```text
+Performance-accepted: spans of included templates carry their file name
+```
+
+For that change, both comparisons then only warn (`--warn`); once merged,
+later changes are compared with the revision of `master` that merged it
+instead of the release, until the next release.
 
 A revision is anything git knows, or a directory with a `lib/` (`.`, the
 working tree). Both run the cases of the checkout, so a changed case
