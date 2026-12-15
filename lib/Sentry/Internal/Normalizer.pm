@@ -2,6 +2,7 @@ package Sentry::Internal::Normalizer;
 use Sentry::Internal::Base -base;
 
 use B ();
+use Hash::Util::FieldHash qw(fieldhash);
 use List::Util qw(min);
 use overload ();
 use Scalar::Util qw(blessed refaddr);
@@ -9,7 +10,8 @@ use Sentry::Options ();
 use Sentry::Internal::Text qw(truncate);
 use Sentry::Internal::Try qw(try_catch);
 
-# Lazy: a normalizer is made per log or span, mostly with all given
+# Lazy: most normalizers are made with all given (see for_event and
+# for_attributes)
 has depth => (
   is => 'lazy',
   default => sub { Sentry::Options->default('normalize_depth') },
@@ -30,13 +32,20 @@ has max_value_length => (
 # called. Unlimited if undef.
 has 'max_nodes';
 
-# The values visited by all calls of normalize, e.g. for the parts of an
-# event: shared references (a list holding the same list 1000 times, each
+# The values visited by a call of normalize or normalize_attributes:
+# shared references (a list holding the same list 1000 times, each
 # holding...) would otherwise expand exponentially within depth and
 # breadth. Beyond it, lists and hashes are left out. Unlimited if undef.
 has 'node_budget';
-has _budget_left => (is => 'lazy', default => sub ($self) {
-  \(my $left = $self->node_budget);
+
+# Whether all calls share node_budget instead (false unless given), e.g.
+# for the parts of one event. Not by default: a normalizer serving many
+# calls (see for_attributes) would run out for good.
+has 'shares_node_budget';
+
+# What all calls have left of node_budget if they share it, else undef
+has _shared_budget => (is => 'lazy', default => sub ($self) {
+  return $self->shares_node_budget ? \(my $left = $self->node_budget) : undef;
 });
 
 # Values of the data of an event: even a value per few bytes is beyond the
@@ -61,6 +70,7 @@ sub for_event($class, $options) {
     max_breadth => $options->normalize_max_breadth,
     max_value_length => $options->max_value_length,
     node_budget => MAX_EVENT_NODES,
+    shares_node_budget => true,
   );
 }
 
@@ -73,9 +83,12 @@ sub for_event($class, $options) {
 # dropped the limit.
 use constant MAX_ATTRIBUTE_LENGTH => 100_000;
 
-# For the attributes of a span, log or metric
+# For the attributes of the spans, logs and metrics of a client: one per
+# options, which never change; forgotten with them
+fieldhash my %For_options;
+
 sub for_attributes($class, $options) {
-  return $class->new(
+  return $For_options{$options} //= $class->new(
     depth => $options->normalize_depth,
     max_breadth => $options->normalize_max_breadth,
     max_value_length => MAX_ATTRIBUTE_LENGTH,
@@ -91,18 +104,25 @@ sub normalize($self, $data) {
     max_breadth => $self->max_breadth,
     max_value_length => $self->max_value_length,
     nodes_left => $self->max_nodes,
-    budget => $self->_budget_left,
+    budget => $self->_shared_budget // \(my $left = $self->node_budget),
     ancestors => {},
   );
   return _normalize(\%context, $data, $self->depth);
 }
 
 # Of the attributes of a span, log or metric: a copy, each value
-# normalized, plain strings too. Most are short plain values or
-# booleans, which normalize would return as they are: they are taken
-# without it, and count against no node_budget.
+# normalized, plain strings too, within one node_budget. Most are short
+# plain values or booleans, which normalize would return as they are: they
+# are taken without it.
 sub normalize_attributes($self, $attributes) {
   my $max = $self->max_value_length;
+  my ($depth, $max_nodes) = ($self->depth, $self->max_nodes);
+  my %context = (
+    max_breadth => $self->max_breadth,
+    max_value_length => $max,
+    budget => $self->_shared_budget // \(my $left = $self->node_budget),
+    ancestors => {},
+  );
   my %normalized;
   for my $key (keys $attributes->%*) {
     my $value = $attributes->{$key};
@@ -114,7 +134,12 @@ sub normalize_attributes($self, $attributes) {
       ? blessed $copy && $copy->isa('JSON::PP::Boolean')
       : ref \$copy ne 'GLOB' &&
         (!defined $copy || !$max || length $copy <= $max);
-    $normalized{$key} = $is_kept ? $value : $self->normalize($value);
+    if ($is_kept) {
+      $normalized{$key} = $value;
+      next;
+    }
+    $context{nodes_left} = $max_nodes;
+    $normalized{$key} = _normalize(\%context, $value, $depth);
   }
   return \%normalized;
 }
@@ -172,9 +197,9 @@ sub _hash($context, $hash, $depth, $is_bounded) {
   return LEFT_OUT_HASH
     if $depth <= 0 || is_iterated($hash) || ($is_bounded && tied $hash->%*);
 
-  # A hash cut before (span attributes are normalized when set and when
-  # sent): its marker key, which sorts before most keys, must not take a
-  # key's place
+  # A hash cut before (what integrations collect is normalized, scrubbed,
+  # and normalized with all attributes of the span when it is sent): its
+  # marker key, which sorts before most keys, must not take a key's place
   my $max = $context->{max_breadth};
   my $was_cut = _was_cut($hash);
   my ($keys, $more) = first_keys($hash, $max + $was_cut, $is_bounded);
