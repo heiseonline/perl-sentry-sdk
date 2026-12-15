@@ -48,12 +48,16 @@ Without changing the script, L<Sentry::SDK::Auto> initializes the SDK from
 the environment and reports its uncaught exceptions, including compile
 errors such as a missing module:
 
+=for highlighter language=bash
+
   # crontab
   SENTRY_DSN=https://<key>@<org>.ingest.sentry.io/<project>
   17 3 * * * perl -MSentry::SDK::Auto /opt/my-app/bin/import.pl
 
   # or for every perl process of a container
   export PERL5OPT=-MSentry::SDK::Auto
+
+=for highlighter language=perl
 
 A script that ends with C<POSIX::_exit> or C<exec> skips the sending at
 exit: call C<< Sentry::SDK->flush >> before.
@@ -164,11 +168,15 @@ C<STDIN>:
 
 =head2 mod_perl
 
+=for highlighter language=apacheconf
+
   # httpd.conf
   PerlPassEnv SENTRY_DSN
   PerlPassEnv SENTRY_RELEASE
   PerlPassEnv SENTRY_ENVIRONMENT
   PerlPostConfigRequire /etc/apache2/startup.pl
+
+=for highlighter language=perl
 
   # startup.pl
   use Sentry::SDK;
@@ -184,21 +192,29 @@ root span, whatever handles it:
 
 =item L<ModPerl::Registry> and L<ModPerl::PerlRun> scripts
 
+=for highlighter language=apacheconf
+
   <Location /cgi-bin>
     SetHandler perl-script
     PerlResponseHandler ModPerl::Registry
     Options +ExecCGI
   </Location>
 
+=for highlighter language=perl
+
 No change to the scripts. Their frames are named after the script, so each
 script groups its errors on its own.
 
 =item Response handlers
 
+=for highlighter language=apacheconf
+
   <Location /hello>
     SetHandler perl-script
     PerlResponseHandler My::Handler
   </Location>
+
+=for highlighter language=perl
 
 A handler that dies is reported with its message; status 500 and the
 root span's status C<error> follow.
@@ -285,6 +301,8 @@ one killed with C<INT> or C<TERM> loses it. Under systemd, stop gracefully
 with C<KillSignal=SIGQUIT> and a C<TimeoutStopSec> above the server's
 C<graceful_timeout> (default 120 seconds):
 
+=for highlighter language=ini
+
   [Service]
   Type=forking
   PIDFile=/opt/my-app/script/hypnotoad.pid
@@ -293,6 +311,8 @@ C<graceful_timeout> (default 120 seconds):
   KillMode=process
   KillSignal=SIGQUIT
   TimeoutStopSec=130
+
+=for highlighter language=perl
 
 See L<Mojolicious::Plugin::SentrySDK/"Deployment">.
 
@@ -323,6 +343,8 @@ alone; events go to a sender process either way.
 
 Options not passed to C<init> are read from these environment variables:
 
+=for highlighter language=text
+
   SENTRY_DSN                 dsn
   SENTRY_RELEASE             release
   SENTRY_ENVIRONMENT         environment
@@ -337,6 +359,8 @@ Options not passed to C<init> are read from these environment variables:
   SENTRY_DEBUG               debug output (1 or a list of contexts,
                              see TROUBLESHOOTING)
   SENTRY_TRACE, SENTRY_BAGGAGE  continue a trace (see Distributed tracing)
+
+=for highlighter language=perl
 
 An empty variable counts as unset; an invalid one makes C<init> die,
 like an invalid option, unless the option is passed to C<init>. Under
@@ -945,7 +969,11 @@ With a release (C<SENTRY_RELEASE> or L<Sentry::SDK/"release">), the SDK
 sends sessions, from which Sentry shows how many runs or requests of a
 release had errors or crashed, and its crash-free rate:
 
+=for highlighter language=bash
+
   SENTRY_RELEASE=my-app@1.4.2 perl bin/import.pl
+
+=for highlighter language=perl
 
 =over
 
@@ -1329,7 +1357,11 @@ with a rate limit.
 
 Run with debug output, which goes to STDERR:
 
+=for highlighter language=bash
+
   SENTRY_DEBUG=1 perl script.pl
+
+=for highlighter language=perl
 
 or C<< debug => 1 >> in the options. It shows every envelope sent (ids and
 sizes, not the data), the sampling decisions of root spans and why

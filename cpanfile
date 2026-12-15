@@ -103,7 +103,7 @@ on 'develop' => sub {
   requires 'Module::CPANfile',    '0';
   requires 'PPI',                 '== 1.291';
   requires 'Perl::Critic',        '== 1.156';
-  requires 'Perlier',             '== 1.2.0';
+  requires 'Perlier',             '== 1.3.0';
   requires 'Test::CPAN::Meta',    '0';
   requires 'Test::MinimumVersion::Fast', '0.04';
   requires 'Test::Perl::Critic',  '== 1.04';
