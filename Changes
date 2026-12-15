@@ -12,6 +12,9 @@ Revision history for Sentry-SDK
   Other
 
     - Recorded spans take about 10 % less time again, sending the same data.
+    - Template Toolkit BLOCKs cost next to nothing to include (a page of
+      small BLOCKs renders about 2.5 times as fast) and no longer count as
+      no_parent_span outside of a span; every instrumented call costs less.
     - Instrumented calls in a trace that is not recorded (e.g. sampled
       out) no longer make spans: a page of included templates, queries
       and requests cost far less there. Quick included templates that
