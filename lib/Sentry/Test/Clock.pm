@@ -77,17 +77,17 @@ Sentry::Test::Clock - Stops the SDK's time in tests, and moves it on
   use Sentry::Test;
   use Sentry::Test::Clock;
 
-  my $clock  = Sentry::Test::Clock->freeze(1_767_225_600);
+  my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
   my $sentry = Sentry::Test->start;
 
   Sentry::SDK->logger->info('started');
-  $clock->run_due;              # nothing: logs wait 5 seconds for more
+  $clock->run_due; # nothing: logs wait 5 seconds for more
   is_deeply $sentry->logs, [];
 
   $clock->advance(5)->run_due;
   is $sentry->logs->[0]{timestamp}, 1_767_225_600;
 
-  $clock->unfreeze;             # or let $clock go out of scope
+  $clock->unfreeze; # or let $clock go out of scope
 
 =head1 DESCRIPTION
 
@@ -122,8 +122,8 @@ with L</unfreeze>.
 
 =head2 freeze
 
-  my $clock = Sentry::Test::Clock->freeze;                   # now
-  my $clock = Sentry::Test::Clock->freeze(1_767_225_600);    # epoch seconds
+  my $clock = Sentry::Test::Clock->freeze; # now
+  my $clock = Sentry::Test::Clock->freeze(1_767_225_600); # epoch seconds
 
 Stops the SDK's time at the given epoch seconds, by default at the current
 time, and returns the clock. Dies if the clock is frozen already, and in
@@ -139,7 +139,7 @@ Returns the clock.
 
 =head2 set_wall_clock
 
-  $clock->set_wall_clock(1_767_222_000);    # an hour back
+  $clock->set_wall_clock(1_767_222_000); # an hour back
 
 Sets the wall clock alone, as setting the system's time does (NTP, an
 administrator): timestamps jump, also back; durations, measured with the

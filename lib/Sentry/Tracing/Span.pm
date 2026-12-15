@@ -689,8 +689,11 @@ L<Sentry::FeatureFlags/checked>).
 =head2 add_link, add_links, get_links
 
   $span->add_link($span_of_the_previous_job);
-  $span->add_link({ trace_id => $trace_id, span_id => $span_id,
-    attributes => { 'sentry.link.type' => 'previous_trace' } });
+  $span->add_link({
+    trace_id => $trace_id,
+    span_id => $span_id,
+    attributes => { 'sentry.link.type' => 'previous_trace' },
+  });
 
 Links to other spans, e.g. of other traces. A link given as hash needs a
 valid C<trace_id> and C<span_id> (hex, in any case); others are left out,
@@ -711,8 +714,11 @@ times as L</end> does; they ignore anything else with a warning.
 
 =head2 name_source
 
-  my $root = Sentry::SDK->start_span({ name => 'import', parent_span => undef });
-  say $root->name_source;    # custom
+  my $root = Sentry::SDK->start_span({
+    name => 'import',
+    parent_span => undef,
+  });
+  say $root->name_source; # custom
 
 Of a span started without parent: how its name was made, see
 L<sources|https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/transaction/#transaction-annotations>:
@@ -808,7 +814,7 @@ forked child, which has copies of its parent's spans.
 =head2 get_trace_context, to_trace_parent, dynamic_sampling_context
 
   my $sentry_trace = $span->to_trace_parent;
-  my $context      = $span->dynamic_sampling_context($core);
+  my $context = $span->dynamic_sampling_context($core);
 
 The C<trace> context of events, the C<sentry-trace> header and the
 dynamic sampling context of the trace. C<$core> is the C<Sentry::Internal::Client::Core> of the client

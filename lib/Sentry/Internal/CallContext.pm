@@ -100,9 +100,9 @@ Sentry::Internal::CallContext - Internal: what one call of the SDK works with
 =head1 SYNOPSIS
 
   my $context = Sentry::Internal::CallContext->current;
-  my $pii     = $context->options->send_default_pii;
+  my $pii = $context->options->send_default_pii;
   $context->core->record_lost_event($reason, $category);
-  my $data    = $context->scrubber->event_data($collected);
+  my $data = $context->scrubber->event_data($collected);
 
 
 =head1 DESCRIPTION

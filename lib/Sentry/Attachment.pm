@@ -191,7 +191,9 @@ L<attachment types|https://develop.sentry.dev/sdk/telemetry/attachments/>.
 
   my $attachment = Sentry::Attachment->new(path => $path);
   my $attachment = Sentry::Attachment->new(
-    bytes => $data, filename => 'data.bin');
+    bytes => $data,
+    filename => 'data.bin',
+  );
 
 Takes the attributes. Dies without C<path> or C<bytes>, without
 C<filename> for C<bytes>, and on unknown arguments.

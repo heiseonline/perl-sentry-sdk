@@ -57,14 +57,14 @@ Sentry::Internal::Enum - Internal: base class of closed sets of values
   use Sentry::Internal::Base 'Sentry::Internal::Enum';
 
   use constant {
-    OK    => __PACKAGE__->instance('ok'),
+    OK => __PACKAGE__->instance('ok'),
     ERROR => __PACKAGE__->instance('error'),
   };
 
   # Elsewhere
   $span->set_status(Sentry::Internal::SpanStatus::ERROR);
-  my $status = Sentry::Internal::SpanStatus->parse('error');    # or undef
-  $status == Sentry::Internal::SpanStatus::ERROR;                 # true
-  $status->value;                                                 # 'error'
+  my $status = Sentry::Internal::SpanStatus->parse('error'); # or undef
+  $status == Sentry::Internal::SpanStatus::ERROR; # true
+  $status->value; # 'error'
 
 =cut

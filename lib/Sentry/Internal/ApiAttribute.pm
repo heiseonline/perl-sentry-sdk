@@ -60,7 +60,7 @@ Sentry::Internal::ApiAttribute - Internal: releases and environments Sentry take
 
   use Sentry::Internal::ApiAttribute qw(parse_release);
 
-  my $release = parse_release($name)->value_or(sub ($reason, $) {...});
+  my $release = parse_release($name)->value_or(sub ($reason, $) { ... });
 
 =head1 DESCRIPTION
 

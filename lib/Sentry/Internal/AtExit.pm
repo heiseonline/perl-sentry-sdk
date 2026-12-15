@@ -80,8 +80,11 @@ Sentry::Internal::AtExit - Internal: the SDK's steps when the process exits
 
   use Sentry::Internal::AtExit ();
 
-  Sentry::Internal::AtExit->register(Sentry::Internal::AtExit::END_REQUESTS,
-    'My::Integration', sub { ... });
+  Sentry::Internal::AtExit->register(
+    Sentry::Internal::AtExit::END_REQUESTS,
+    'My::Integration',
+    sub { ... },
+  );
 
 =head1 DESCRIPTION
 

@@ -697,9 +697,9 @@ asks. So is turning C<AutoCommit> off (C<BEGIN>) and on again, which
 commits (C<COMMIT>):
 
   my $was = $dbh->{AutoCommit};
-  $dbh->{AutoCommit} = 0;    # span BEGIN
+  $dbh->{AutoCommit} = 0; # span BEGIN
   $dbh->do('CALL import_orders()');
-  $dbh->rollback;            # span ROLLBACK
+  $dbh->rollback; # span ROLLBACK
   $dbh->{AutoCommit} = $was; # span COMMIT (of the transaction begun anew)
 
 A commit or rollback failing gets the status C<error>, also
@@ -716,7 +716,7 @@ C<START TRANSACTION>, C<COMMIT> (also for C<END>), C<ROLLBACK> (also for
 C<ABORT>), C<SAVEPOINT>, C<RELEASE SAVEPOINT> and
 C<ROLLBACK TO SAVEPOINT>, without the name of the savepoint:
 
-  $dbh->do('SAVEPOINT before_import');    # db.operation.name SAVEPOINT
+  $dbh->do('SAVEPOINT before_import'); # db.operation.name SAVEPOINT
 
 =head2 Error types
 

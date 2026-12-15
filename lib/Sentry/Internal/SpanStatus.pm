@@ -32,6 +32,6 @@ Sentry::Internal::SpanStatus - Internal: the statuses of spans
 
   $span->set_status(Sentry::Internal::SpanStatus::ERROR);
   $span->set_status(Sentry::Internal::SpanStatus->from_failed($failed));
-  $span->set_status(Sentry::Internal::SpanStatus->from_http(404));    # error
+  $span->set_status(Sentry::Internal::SpanStatus->from_http(404)); # error
 
 =cut

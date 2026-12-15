@@ -160,7 +160,7 @@ L<Sentry::Instrumentation::HttpClient/"local_request_details">.
 
 =head2 server
 
-  my $server = $request->server;    # https://api.example.com
+  my $server = $request->server; # https://api.example.com
 
 For integrations of the SDK; may change. Scheme, host and port of the URL:
 in lower case, without userinfo and without the default port of the scheme.

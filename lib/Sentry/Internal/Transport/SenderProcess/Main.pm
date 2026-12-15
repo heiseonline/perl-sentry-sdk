@@ -494,9 +494,9 @@ Internal, see L<Sentry::Internal::Transport::SenderProcess>.
 =head1 FOR TESTS
 
   my $sender = Sentry::Internal::Transport::SenderProcess::Main->new(
-    worker_socket    => $socket,
-    protocol         => $protocol,
-    delivery         => $delivery,
+    worker_socket => $socket,
+    protocol => $protocol,
+    delivery => $delivery,
     shutdown_timeout => 5,
   );
   $sender->serve;

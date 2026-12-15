@@ -247,13 +247,21 @@ Sentry::Instrumentation::Web::RequestData - The request data of events
   use feature 'signatures';
   no warnings 'experimental::signatures';
 
-  sub req ($self)    { $self->{req} }    # from new(req => $req)
-  sub method ($self) { $self->req->method }
-  sub url ($self)    { $self->req->url_without_query }
+  sub req($self) {
+    $self->{req};
+  } # from new(req => $req)
+  sub method($self) {
+    $self->req->method;
+  }
+  sub url($self) {
+    $self->req->url_without_query;
+  }
 
   # The request served, see Sentry::Instrumentation::Web::Request
   my $request = Sentry::Instrumentation::Web::Request->begin(
-    data => My::RequestData->new(req => $req), name => "GET $path");
+    data => My::RequestData->new(req => $req),
+    name => "GET $path",
+  );
 
 =head1 DESCRIPTION
 
@@ -290,7 +298,7 @@ C<CONTENT_TYPE>, C<CONTENT_LENGTH>), named as in HTTP (C<User-Agent>).
 
 =head2 parse_query, parse_cookies
 
-  my $params  = $class->parse_query('a=1&a=2&b=%20');
+  my $params = $class->parse_query('a=1&a=2&b=%20');
   my $cookies = $class->parse_cookies('a=1; b=2');
 
 For subclasses: hashes of a query string or Cookie header, repeated names

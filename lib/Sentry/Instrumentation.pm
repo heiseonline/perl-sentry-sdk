@@ -423,19 +423,18 @@ Sentry::Instrumentation - What integrations record, scrubbed
   use feature 'signatures';
   no warnings 'experimental::signatures';
 
-  sub install ($self) {
-    $self->patch(
-      'Foo', 'Foo', 'fetch',
-      {
-        before => sub ($integration, $context, $foo, $key) {
-          return $integration->instrumentation($context)
-            ->start_span({ op => 'cache.get', description => $key });
-        },
-        finally => sub ($integration, $context, $span, $outcome) {
-          $integration->instrumentation($context)->end_span($span, $outcome);
-        },
-      }
-    );
+  sub install($self) {
+    $self->patch('Foo', 'Foo', 'fetch', {
+      before => sub ($integration, $context, $foo, $key) {
+        return $integration->instrumentation($context)->start_span({
+          op => 'cache.get',
+          description => $key,
+        });
+      },
+      finally => sub ($integration, $context, $span, $outcome) {
+        $integration->instrumentation($context)->end_span($span, $outcome);
+      },
+    });
   }
 
 =head1 DESCRIPTION
@@ -574,8 +573,12 @@ spans and errors of the code it calls belong to it.
 
 =head2 in_child_span
 
-  my @result = $instrumentation->in_child_span($parent, \%span_context,
-    $code, $on_finish);
+  my @result = $instrumentation->in_child_span(
+    $parent,
+    \%span_context,
+    $code,
+    $on_finish,
+  );
 
 Like L</"in_span">, but the span is a child of C<$parent> instead; without
 C<$parent> there is no span. For nested spans of one call, e.g. a
@@ -583,8 +586,12 @@ C<cache.get> span around the C<db.query> span of the command.
 
 =head2 in_active_child_span
 
-  my @result = $instrumentation->in_active_child_span($parent,
-    \%span_context, $code, $on_finish);
+  my @result = $instrumentation->in_active_child_span(
+    $parent,
+    \%span_context,
+    $code,
+    $on_finish,
+  );
 
 Like L</in_child_span>, with the span active like in L</in_active_span>.
 
@@ -665,8 +672,10 @@ the session cookie of the request served and C<@sensitive_names>.
 
 =head2 add_code_source
 
-  $instrumentation->add_code_source($span,
-    Sentry::Internal::Stacktrace->frames_from_caller);
+  $instrumentation->add_code_source(
+    $span,
+    Sentry::Internal::Stacktrace->frames_from_caller,
+  );
 
 Adds the innermost frame of the application's code (see
 L<Sentry::SDK/"in_app_include, in_app_exclude">) among C<$caller_frames>

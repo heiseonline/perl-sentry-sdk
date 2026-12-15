@@ -115,8 +115,9 @@ L<Sentry::Instrumentation/"STABILITY">.
 
   my $span_context = cache_span_context(
     $instrumentation->scrubber,
-    'cache.get', ['user:1', 'user:2'],
-    network_peer(host_and_port('cache.example.com:11211'))
+    'cache.get',
+    ['user:1', 'user:2'],
+    network_peer(host_and_port('cache.example.com:11211')),
   );
 
 The span context of a cache operation: the keys as C<cache.key>,
@@ -126,8 +127,9 @@ data.
 
 =head2 cache_outcome
 
-  $instrumentation->set_attributes($span,
-    { cache_outcome(hit => !!@values, item_size => byte_size(@values)) });
+  $instrumentation->set_attributes($span, {
+    cache_outcome(hit => !!@values, item_size => byte_size(@values))
+  });
 
 What the operation did, as the attributes of the
 L<Caches module|https://develop.sentry.dev/sdk/telemetry/traces/modules/caches/>:
@@ -143,8 +145,8 @@ The size of the values in bytes, undef if one is a reference.
 
 =head2 ttl
 
-  my $seconds = ttl(in => 1.5);           # 2
-  my $seconds = ttl(at => time + 60);     # 60
+  my $seconds = ttl(in => 1.5); # 2
+  my $seconds = ttl(at => time + 60); # 60
 
 The C<cache.ttl> of an expiry in or at seconds: whole seconds from now,
 rounded up, 0 if it is past.

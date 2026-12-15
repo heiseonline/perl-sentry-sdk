@@ -121,9 +121,11 @@ Sentry::Internal::URL - Internal: the parts of a URL
 
 =head1 SYNOPSIS
 
-  my $url = Sentry::Internal::URL->parse('https://key@example.com:9000/api/1?a=1#top');
-  $url->host_port;                                # example.com:9000
-  $url->clone(userinfo => undef)->to_string;      # https://example.com:9000/...
+  my $url = Sentry::Internal::URL->parse(
+    'https://key@example.com:9000/api/1?a=1#top',
+  );
+  $url->host_port; # example.com:9000
+  $url->clone(userinfo => undef)->to_string; # https://example.com:9000/...
 
 =head1 DESCRIPTION
 
@@ -181,7 +183,7 @@ without query.
 
 =head2 unescape
 
-  Sentry::Internal::URL::unescape('a+b%21');    # "a+b!"
+  Sentry::Internal::URL::unescape('a+b%21'); # "a+b!"
 
 Decodes percent escapes to bytes. Only L</map_query_pairs> also decodes C<+>
 to a space.

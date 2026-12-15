@@ -74,8 +74,10 @@ Sentry::Internal::ReportedExceptions - Internal: which exceptions were captured
 =head1 SYNOPSIS
 
   Sentry::Internal::ReportedExceptions->mark($error, $isolation_scope);
-  return if Sentry::Internal::ReportedExceptions->is_reported($error,
-    $isolation_scope);
+  return if Sentry::Internal::ReportedExceptions->is_reported(
+    $error,
+    $isolation_scope,
+  );
 
 =head1 DESCRIPTION
 

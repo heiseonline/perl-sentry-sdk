@@ -171,7 +171,9 @@ instruments, also after C<init>; until then, it is not part of the list.
 
 =head2 from_options
 
-  my $integrations = Sentry::Internal::Client::Integrations->from_options($options);
+  my $integrations = Sentry::Internal::Client::Integrations->from_options(
+    $options,
+  );
 
 =head2 new
 

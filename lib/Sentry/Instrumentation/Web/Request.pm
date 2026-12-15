@@ -388,15 +388,15 @@ Sentry::Instrumentation::Web::Request - The request core of the web integrations
   # An adapter of a web framework or server
   Sentry::Instrumentation::Web::Request->in_scopes(sub ($isolation) {
     my $request = Sentry::Instrumentation::Web::Request->begin(
-      data   => Sentry::Instrumentation::Web::RequestData::Foo->new(req => $req),
-      name   => "GET $path",
+      data => Sentry::Instrumentation::Web::RequestData::Foo->new(req => $req),
+      name => "GET $path",
       source => Sentry::Internal::TransactionSource::URL,
       origin => 'auto.http.foo',
     );
     my $response = eval { $app->handle($req) };
     $request->fail if !$response;
     $request->finish($response && $response->status);
-    ...;    # once the response is out
+    ...; # once the response is out
     $request->release;
   });
 
@@ -446,7 +446,7 @@ Starts or adopts the request and returns a handle, see L</SYNOPSIS>.
 
 =head2 http_method
 
-  my $method = http_method($req->method);    # e.g. GET, _OTHER
+  my $method = http_method($req->method); # e.g. GET, _OTHER
 
 Exportable. The method as requests are named after it: upper case, one
 not of RFC 9110 (or PATCH) C<_OTHER>, none C<GET>.

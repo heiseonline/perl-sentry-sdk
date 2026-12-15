@@ -495,12 +495,12 @@ Sentry::DataScrubber - Removes credentials and personal data from request data
   my $scrubber = Sentry::DataScrubber->from_options($client->get_options);
 
   my $request = {
-    url          => $scrubber->url($url),
+    url => $scrubber->url($url),
     query_string => $scrubber->query_params(\%query),
-    data         => $scrubber->body(\%form),
-    headers      => $scrubber->headers(\%headers),
-    cookies      => $scrubber->cookies(\%cookies),
-    env          => $scrubber->env(\%ENV),
+    data => $scrubber->body(\%form),
+    headers => $scrubber->headers(\%headers),
+    cookies => $scrubber->cookies(\%cookies),
+    env => $scrubber->env(\%ENV),
   };
 
 =head1 DESCRIPTION
@@ -637,8 +637,10 @@ scrubbed by their form as well, see L</"text">.
 
 =head2 denylist
 
-  my $scrubber = Sentry::DataScrubber->new(
-    denylist => ['customer_id', qr/\Ainternal-/i]);
+  my $scrubber = Sentry::DataScrubber->new(denylist => [
+    'customer_id',
+    qr/\Ainternal-/i,
+  ]);
 
 Further sensitive names. A string matches names that are equal to it apart
 from case and separators (C<customer_id> matches C<CustomerId> and
@@ -788,7 +790,7 @@ exceeds C<max_request_body_size> or is no valid JSON.
 
 =head2 key
 
-  my $shown = $scrubber->key('session:3f9a1c2e7b5d4a6f');    # "session:*"
+  my $shown = $scrubber->key('session:3f9a1c2e7b5d4a6f'); # "session:*"
 
 A cache key, object key or file path as recorded: without
 L</send_default_pii>, its C<:>- or C</>-separated parts that look like ids
@@ -872,7 +874,7 @@ C<[Filtered]>.
 
 =head2 outgoing_url
 
-  my $url = $scrubber->outgoing_url($url);    # a Sentry::Internal::URL
+  my $url = $scrubber->outgoing_url($url); # a Sentry::Internal::URL
 
 The URL of an outgoing request as recorded, see
 L<URLs|https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls>:

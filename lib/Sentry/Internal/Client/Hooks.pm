@@ -100,12 +100,15 @@ Sentry::Internal::Client::Hooks - Internal: the lifecycle hooks of a client
   use Sentry::Internal::Client::Hooks ();
 
   $core->hooks->on(
-    Sentry::Internal::Client::Hooks::FLUSH, 'My::Integration' => sub { ... });
+    Sentry::Internal::Client::Hooks::FLUSH,
+    'My::Integration' => sub { ... },
+  );
 
   # For clients yet to be made
   Sentry::Internal::Client::Hooks->on_every_client(
     Sentry::Internal::Client::Hooks::AFTER_INIT,
-    'My::Request' => sub ($client) { ... });
+    'My::Request' => sub ($client) { ... },
+  );
 
 =head1 DESCRIPTION
 

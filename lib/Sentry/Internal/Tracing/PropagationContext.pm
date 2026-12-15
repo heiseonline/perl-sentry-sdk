@@ -341,10 +341,8 @@ Sentry::Internal::Tracing::PropagationContext - Internal: the trace of a unit of
 
   my $context = Sentry::Internal::Tracing::PropagationContext->from_incoming(
     sentry_trace => $headers->{'sentry-trace'},
-    baggage      => $headers->{baggage},
-  )->value_or(sub (@) {
-    Sentry::Internal::Tracing::PropagationContext->new;
-  });
+    baggage => $headers->{baggage},
+  )->value_or(sub (@) { Sentry::Internal::Tracing::PropagationContext->new });
 
 =head1 DESCRIPTION
 
@@ -380,7 +378,9 @@ C<FOREIGN_ORG>.
 =head2 from_headers
 
   my $context = Sentry::Internal::Tracing::PropagationContext->from_headers(
-    { 'Sentry-Trace' => $trace, HTTP_BAGGAGE => $baggage }, org_id => $org_id);
+    { 'Sentry-Trace' => $trace, HTTP_BAGGAGE => $baggage },
+    org_id => $org_id,
+  );
 
 L</from_incoming> with the headers of a request: names in any case, also
 as CGI variables; several C<baggage> headers are joined.
@@ -414,8 +414,11 @@ The C<sentry-trace> header value, with L</outgoing_sampled>.
 
 =head2 freeze_dynamic_sampling_context
 
-  my $context = $propagation->freeze_dynamic_sampling_context($core,
-    sample_rate => 0.5, sampled => 'true');
+  my $context = $propagation->freeze_dynamic_sampling_context(
+    $core,
+    sample_rate => 0.5,
+    sampled => 'true',
+  );
 
 The dynamic sampling context of the trace. If the trace came without one
 (or with C<sentry-> baggage lacking a valid C<trace_id> or C<public_key>),
@@ -424,8 +427,10 @@ stays the same from then on.
 
 =head2 not_sampled_dynamic_sampling_context
 
-  my $context = $propagation->not_sampled_dynamic_sampling_context($core,
-    sample_rate => 0.5);
+  my $context = $propagation->not_sampled_dynamic_sampling_context(
+    $core,
+    sample_rate => 0.5,
+  );
 
 The same, but not sampled (C<sampled> C<false>) even if it was frozen as
 sampled: of a trace whose root span is not recorded here, e.g. as it was

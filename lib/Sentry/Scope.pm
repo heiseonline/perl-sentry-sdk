@@ -709,8 +709,10 @@ See L<Sentry::SDK/"with_scope"> and L<Sentry::SDK/"with_isolation_scope">.
 
 =head2 use_scopes
 
-  my ($isolation, $current)
-    = (Sentry::Scope->get_isolation_scope, Sentry::Scope->get_current_scope);
+  my ($isolation, $current) = (
+    Sentry::Scope->get_isolation_scope,
+    Sentry::Scope->get_current_scope,
+  );
 
   $loop->on(event => sub {
     Sentry::Scope->use_scopes($isolation, $current, sub {
@@ -725,8 +727,10 @@ L<Sentry::Scope> objects. See L<Sentry::Scope::Context/"run">.
 
 =head2 trace_propagation
 
-  my ($sentry_trace, $sampling_context)
-    = Sentry::Scope->trace_propagation($span, $core);
+  my ($sentry_trace, $sampling_context) = Sentry::Scope->trace_propagation(
+    $span,
+    $core,
+  );
 
 Internal, for HTTP client integrations (see
 L<Sentry::Instrumentation::HttpClient/"propagate_trace">): the C<sentry-trace> value
@@ -742,7 +746,8 @@ tracing is enabled, else of the isolation scope.
 =head2 bind_scopes
 
   Mojo::IOLoop->singleton->reactor->io(
-    $handle => Sentry::Scope->bind_scopes(sub ($reactor, $writable) { ... }));
+    $handle => Sentry::Scope->bind_scopes(sub ($reactor, $writable) { ... }),
+  );
 
 Returns a callback that calls the given one with the scopes in effect now,
 whenever and wherever it is called, and passes its arguments and result.
@@ -821,7 +826,7 @@ L</clear> removes them. Events do not get them.
 
   Sentry::SDK->with_scope(sub ($scope) {
     $scope->set_client(Sentry::Client::NoOp->new);
-    ...;    # captures nothing
+    ...; # captures nothing
   });
 
 Sets the client of the scope, which takes precedence over those of the
@@ -885,7 +890,10 @@ event processors.
 
 =head2 add_event_processor, add_error_processor
 
-  $scope->add_event_processor(sub ($event, $hint) { ...; return $event });
+  $scope->add_event_processor(sub ($event, $hint) {
+    ...;
+    return $event;
+  });
 
 Event processors get every event captured in the scope and return it,
 changed or not, or C<undef> to drop it. Error processors only get events
@@ -960,8 +968,9 @@ on the current scope.
 =head2 add_attachment
 
   $scope->add_attachment({ path => '/var/log/myapp/last-job.log' });
-  $scope->add_attachment(Sentry::Attachment->new(
-    bytes => $dump, filename => 'state.json'));
+  $scope->add_attachment(
+    Sentry::Attachment->new(bytes => $dump, filename => 'state.json'),
+  );
 
 Adds an attachment (a L<Sentry::Attachment> or the arguments of one), which
 is sent with the error, message and feedback events captured while the
@@ -1070,7 +1079,10 @@ Makes C<$scope> the global scope and returns the one before.
 
 =head2 add_global_event_processor, get_global_event_processors
 
-  Sentry::Scope::add_global_event_processor(sub ($event, $hint) { ...; $event });
+  Sentry::Scope::add_global_event_processor(sub ($event, $hint) {
+    ...;
+    $event;
+  });
 
 Event processors for the events of all scopes and clients. The SDK's
 integrations add none: they process the events of the clients using them

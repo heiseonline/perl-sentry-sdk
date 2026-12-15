@@ -60,16 +60,19 @@ Sentry::Unit - The units Sentry supports for metrics and attributes
 
   use Sentry::Unit qw(MILLISECOND BYTE);
 
-  Sentry::SDK->metrics->distribution('response.time', $elapsed,
-    { unit => MILLISECOND });
+  Sentry::SDK->metrics->distribution('response.time', $elapsed, {
+    unit => MILLISECOND,
+  });
 
-  Sentry::SDK->set_attributes(
-    { 'upload.size' => { value => $bytes, unit => BYTE } });
+  Sentry::SDK->set_attributes({
+    'upload.size' => { value => $bytes, unit => BYTE },
+  });
 
   # Or without importing
   use Sentry::Unit ();
-  Sentry::SDK->metrics->gauge('disk.free', $free,
-    { unit => Sentry::Unit::GIBIBYTE });
+  Sentry::SDK->metrics->gauge('disk.free', $free, {
+    unit => Sentry::Unit::GIBIBYTE,
+  });
 
 =head1 DESCRIPTION
 

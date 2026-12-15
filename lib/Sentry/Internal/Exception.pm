@@ -522,8 +522,10 @@ through (the C<source> of the chained exception).
 =head2 without_place
 
   Sentry::Internal::Exception::without_place($message, dot_optional => 1);
-  Sentry::Internal::Exception::without_place($message,
-    frames => $exception->caller_frames);
+  Sentry::Internal::Exception::without_place(
+    $message,
+    frames => $exception->caller_frames,
+  );
 
 The message without the place perl appends (C< at FILE line N.>). With
 C<dot_optional>, also without the final dot, as L<autodie> names it. With

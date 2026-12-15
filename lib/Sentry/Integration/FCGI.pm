@@ -382,7 +382,7 @@ Sentry::Integration::FCGI - Requests of FastCGI processes
   Sentry::SDK->init({ dsn => '...', traces_sample_rate => 0.1 });
 
   while (my $q = CGI::Fast->new) {
-    ...
+    ...;
   }
 
 =head1 DESCRIPTION

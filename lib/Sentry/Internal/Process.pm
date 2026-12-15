@@ -297,8 +297,12 @@ than of the parent it was forked from. False for C<undef>.
 
   Sentry::Internal::Process->register_reset($priority, $name, $code);
 
-  Sentry::Internal::Process->register_reset($priority, $name, $code,
-    tests => $for_tests);
+  Sentry::Internal::Process->register_reset(
+    $priority,
+    $name,
+    $code,
+    tests => $for_tests,
+  );
 
 Registers C<$code> to run in a forked child and, unless C<tests> gives
 other code for that, in L</reset_for_tests>; see L</CONSTANTS> for the

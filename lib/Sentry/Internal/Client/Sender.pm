@@ -84,7 +84,10 @@ Sentry::Internal::Client::Sender - Internal: sends items through a client's tran
 =head1 SYNOPSIS
 
   my $sender = Sentry::Internal::Client::Sender->new(
-    transport => $transport, dsn => $dsn, sdk => \%sdk_metadata);
+    transport => $transport,
+    dsn => $dsn,
+    sdk => \%sdk_metadata,
+  );
   $sender->send_items(@items);
   $sender->record_lost_item(before_send => $item);
 

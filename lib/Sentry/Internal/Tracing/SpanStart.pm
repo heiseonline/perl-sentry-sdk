@@ -178,7 +178,10 @@ spans.
 =head2 ignores_root_span
 
   my $ignored = Sentry::Internal::Tracing::SpanStart::ignores_root_span(
-    $options, $name, $attributes);
+    $options,
+    $name,
+    $attributes,
+  );
 
 Whether a root span of that name and attributes is not recorded: by
 C<ignore_spans>, or as a health check unless C<trace_health_checks>.

@@ -480,8 +480,12 @@ See L<Sentry::Integration::Base/"install">.
 
 =head2 command_description
 
-  my $text = command_description($instrumentation->scrubber,
-    ['curl', '--token', $token, $url]);
+  my $text = command_description($instrumentation->scrubber, [
+    'curl',
+    '--token',
+    $token,
+    $url,
+  ]);
 
 Internal: the description of a command, a list of the program and its
 arguments or a command line, with credentials filtered by C<$scrubber>.

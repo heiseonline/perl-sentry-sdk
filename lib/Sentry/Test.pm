@@ -217,7 +217,7 @@ Sentry::Test - Captures what an application sends to Sentry, for its tests
 
   my $sentry = Sentry::Test->start;
 
-  My::App->new->run;    # however it initializes the SDK
+  My::App->new->run; # however it initializes the SDK
 
   is $sentry->last_event->{message}, 'Payment failed';
   is_deeply $sentry->discarded_events, [];
@@ -255,17 +255,20 @@ SDK calls, breaks in ways the real client never does.
   use Sentry::Test;
 
   my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
-  my $t      = Test::Mojo->new('MyApp');
+  my $t = Test::Mojo->new('MyApp');
 
   $t->get_ok('/fails')->status_is(500);
 
   # die "Something failed\n" in the action. Project each event on what the
   # test is about and compare the whole list: a failure shows all of it.
-  is_deeply [
-    map { {
-      transaction => $_->{transaction},
-      exceptions  => [map { $_->{value} } $sentry->exceptions($_)->@*],
-    } } $sentry->events->@*
+  is_deeply
+    [
+      map {
+        {
+          transaction => $_->{transaction},
+          exceptions => [map { $_->{value} } $sentry->exceptions($_)->@*],
+        }
+      } $sentry->events->@*,
     ],
     [{ transaction => 'GET /fails', exceptions => ['Something failed'] }];
   is_deeply [map { $_->{name} } $sentry->root_spans->@*], ['GET /fails'];
@@ -279,7 +282,7 @@ SDK calls, breaks in ways the real client never does.
   use Sentry::Test;
 
   my $sentry = Sentry::Test->start;
-  my $test   = Plack::Test->create(Plack::Util::load_psgi('app.psgi'));
+  my $test = Plack::Test->create(Plack::Util::load_psgi('app.psgi'));
 
   is $test->request(GET '/fails')->code, 500;
   is scalar $sentry->events->@*, 1;
@@ -321,17 +324,17 @@ whole:
   use Sentry::Test::Ids;
 
   # Before start, which begins the program's session
-  my $clock  = Sentry::Test::Clock->freeze(1_767_225_600);
-  my $ids    = Sentry::Test::Ids->sequential;
+  my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
+  my $ids = Sentry::Test::Ids->sequential;
   my $sentry = Sentry::Test->start({ release => 'shop@1' });
 
   Sentry::SDK->monitor(nightly => sub { $clock->advance(42) });
 
   my %check_in = (
-    check_in_id  => Sentry::Test::Ids->check_in_id(1),
+    check_in_id => Sentry::Test::Ids->check_in_id(1),
     monitor_slug => 'nightly',
-    release      => 'shop@1',
-    environment  => 'production',
+    release => 'shop@1',
+    environment => 'production',
     contexts => { trace => { trace_id => Sentry::Test::Ids->trace_id(1) } },
   );
   is_deeply $sentry->check_ins, [
@@ -476,7 +479,7 @@ The error or message sent last, C<undef> if none was.
 
 =head2 exceptions
 
-  my $exceptions = $sentry->exceptions;            # of the last event
+  my $exceptions = $sentry->exceptions; # of the last event
   my $exceptions = $sentry->exceptions($event);
 
   is_deeply [map { [$_->{type}, $_->{value}] } $sentry->exceptions->@*],

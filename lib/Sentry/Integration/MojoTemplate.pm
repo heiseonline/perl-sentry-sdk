@@ -362,7 +362,9 @@ For the SDK's own tests; not for applications.
 =head2 rewritten_frame
 
   my $frame = Sentry::Integration::MojoTemplate::rewritten_frame(
-    \%templates, $caller_frame);
+    \%templates,
+    $caller_frame,
+  );
 
 The frame (in C<caller> layout) as the stack trace names it, given the
 templates rendered (the namespace of their code => { name in their code

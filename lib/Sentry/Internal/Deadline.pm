@@ -52,7 +52,7 @@ Sentry::Internal::Deadline - Internal: when the SDK must be done waiting
   my $deadline = Sentry::Internal::Deadline->after($timeout);
   while (!$done && !$deadline->has_passed) {
     $select->can_read($deadline->remaining);
-    ...
+    ...;
   }
 
 =head1 DESCRIPTION
@@ -73,7 +73,9 @@ number of at least 0.
 
 =head2 extended_by
 
-  my $until = Sentry::Internal::Deadline->after(0)->extended_by($shutdown_timeout);
+  my $until = Sentry::Internal::Deadline->after(0)->extended_by(
+    $shutdown_timeout,
+  );
 
 The deadline the given seconds after this one.
 

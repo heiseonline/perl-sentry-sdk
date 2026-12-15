@@ -115,7 +115,7 @@ Sentry::Internal::Type - Internal: validators of attributes and options
   use Sentry::Internal::Type qw(CODE POSITIVE_NUMBER instance_of);
 
   has timeout => (isa => POSITIVE_NUMBER, default => 2);
-  has dsn     => (required => true, isa => instance_of('Sentry::DSN'));
+  has dsn => (required => true, isa => instance_of('Sentry::DSN'));
 
 =head1 DESCRIPTION
 
@@ -135,19 +135,19 @@ C<NON_NEGATIVE_NUMBER>, C<POSITIVE_NUMBER>, C<RATE> (a number from 0 to 1).
 
 =head2 instance_of
 
-  isa => instance_of('Sentry::DSN')
+  isa => instance_of('Sentry::DSN');
 
 An object of one of the classes or a subclass.
 
 =head2 can_do
 
-  isa => can_do('event')
+  isa => can_do('event');
 
 An object with all the methods.
 
 =head2 one_of
 
-  isa => one_of(qw(none small medium always))
+  isa => one_of(qw(none small medium always));
 
 One of the strings.
 
