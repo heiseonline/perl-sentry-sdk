@@ -5,6 +5,7 @@ use Local::Spec;
 use Hash::Util ();
 use Sentry::Internal::JSON qw(encode_json json_true);
 use Sentry::Internal::Normalizer;
+use Sentry::Options ();
 use Tie::Array ();
 use Tie::Hash ();
 
@@ -147,6 +148,33 @@ describe 'Sentry::Internal::Normalizer' => sub {
           list => ['abcdefgh', 12],
         }),
       ];
+  };
+
+  # One normalizer serves all spans and logs of a client
+  it 'gives each call a node budget of its own' => sub {
+    $normalizer = Sentry::Internal::Normalizer->new(node_budget => 3);
+
+    is_deeply [map { $normalizer->normalize([1, 2]) } 1 .. 2],
+      [map { [1, 2] } 1 .. 2];
+  };
+
+  # The parts of one event
+  it 'shares the node budget among calls if asked to' => sub {
+    $normalizer = Sentry::Internal::Normalizer->new(
+      node_budget => 3,
+      shares_node_budget => !!1,
+    );
+
+    is_deeply [map { $normalizer->normalize([1, 2]) } 1 .. 2],
+      [[1, 2], '[Array]'];
+  };
+
+  it 'gives each set of attributes a node budget of its own' => sub {
+    $normalizer = Sentry::Internal::Normalizer->new(node_budget => 3);
+
+    is_deeply
+      [map { $normalizer->normalize_attributes({ list => [1, 2] }) } 1 .. 2],
+      [map { { list => [1, 2] } } 1 .. 2];
   };
 
   it 'serializes objects with TO_JSON, stringifies others' => sub {
@@ -298,6 +326,18 @@ describe 'Sentry::Internal::Normalizer' => sub {
       is_deeply [scalar @keys, $normalized->{'...'}, scalar keys %huge],
         [3, '[MaxProperties ~]', 676];
     };
+  };
+};
+
+describe 'Sentry::Internal::Normalizer->for_attributes' => sub {
+  # A span or log would make one otherwise
+  it 'makes one normalizer per options' => sub {
+    my ($options, $other) = map { Sentry::Options->new({}) } 1 .. 2;
+    my ($first, $again, $of_other) = map {
+      Sentry::Internal::Normalizer->for_attributes($_)
+    } $options, $options, $other;
+
+    is_deeply [$again == $first, $of_other == $first], [!!1, !!0];
   };
 };
 
