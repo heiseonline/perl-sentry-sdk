@@ -76,7 +76,7 @@ sub install($self) {
     before => sub ($integration, $context, $s3, $operation = undef, @params) {
       return if @params % 2;
       my $instrumentation = $integration->instrumentation($context);
-      my $parent = $instrumentation->parent_span or return;
+      my $parent = $instrumentation->recording_parent or return;
       return {
         instrumentation => $instrumentation,
         span => $instrumentation->start_active_child_span(

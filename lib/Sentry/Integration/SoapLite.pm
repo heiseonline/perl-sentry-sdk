@@ -19,7 +19,7 @@ sub install($self) {
   $self->patch('SOAP::Lite', 'SOAP::Lite', 'call', {
     before => sub ($integration, $context, $soap, $method = undef, @) {
       my $instrumentation = $integration->instrumentation($context);
-      my $parent = $instrumentation->parent_span or return;
+      my $parent = $instrumentation->recording_parent or return;
 
       # The request of the transport (e.g. LWP::UserAgent's) is a child
       return {

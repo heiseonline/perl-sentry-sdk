@@ -176,9 +176,7 @@ sub record_response($self, $span, $request, %response) {
 # the frames would be taken for nothing
 sub _records_spans() {
   my $active = Sentry::Scope->get_active_span or return false;
-  return Sentry::Internal::Tracing::SpanStart::standing_parent(
-    $active,
-  )->is_recording;
+  return Sentry::Internal::Tracing::SpanStart::records_children($active);
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource:

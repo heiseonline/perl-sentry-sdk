@@ -84,6 +84,18 @@ my @Cases = (
     setup => \&_http_tiny,
   },
   {
+    name => 'template-block',
+    title => 'Template Toolkit page INCLUDing a BLOCK 20 times (in a root span)',
+    modes => [qw(bare off rate0 rate1)],
+    setup => sub ($mode) { _template($mode, 'row') },
+  },
+  {
+    name => 'template-file',
+    title => 'Template Toolkit page INCLUDing a file 20 times (in a root span)',
+    modes => [qw(bare off rate0 rate1)],
+    setup => sub ($mode) { _template($mode, 'row.tt') },
+  },
+  {
     name => 'mojo-log',
     title => 'Mojo::Log line (to /dev/null)',
     modes => [qw(bare on logs)],
@@ -345,6 +357,36 @@ sub _http_tiny($mode) {
   return _in_root_span($mode, sub {
     $http->get('http://api.example.com/items/1?a=1');
   });
+}
+
+# A page rendering a partial per row, as template-heavy applications do:
+# the included templates are what the integration instruments most. Files,
+# so that Template Toolkit compiles them once, as an application's are.
+sub _template($mode, $partial) {
+  require File::Temp;
+  require Template;
+  require Sentry::SDK if $mode ne 'bare';
+  _init($mode);
+  my $dir = File::Temp::tempdir(CLEANUP => 1);
+  _write("$dir/row.tt", "<li>[% item %]</li>\n");
+  _write("$dir/page.tt", <<"PAGE");
+[% BLOCK row %]<li>[% item %]</li>
+[% END %]<ul>
+[% FOREACH item IN [1 .. 20] %][% INCLUDE $partial %][% END %]</ul>
+PAGE
+
+  my $tt = Template->new(INCLUDE_PATH => $dir) or die Template->error, "\n";
+  return _in_root_span($mode, sub {
+    my $output = q{};
+    $tt->process('page.tt', {}, \$output) or die $tt->error, "\n";
+  });
+}
+
+sub _write($path, $content) {
+  open my $file, '>', $path or die "$path: $!\n";
+  print {$file} $content or die "$path: $!\n";
+  close $file or die "$path: $!\n";
+  return;
 }
 
 sub _mojo_log($mode) {

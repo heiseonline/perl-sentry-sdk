@@ -9,6 +9,7 @@ RUN apt-get update \
     libmojolicious-perl libplack-perl libcgi-pm-perl \
     libcgi-application-perl libdbd-sqlite3-perl libpadwalker-perl \
     libio-socket-ssl-perl libnet-ssleay-perl libcpanel-json-xs-perl \
+    libtemplate-perl \
   && rm -rf /var/lib/apt/lists/*
 
 # Mounted from the host, whose owner differs

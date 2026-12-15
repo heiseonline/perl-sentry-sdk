@@ -12,6 +12,13 @@ Revision history for Sentry-SDK
   Other
 
     - Recorded spans take about 10 % less time again, sending the same data.
+    - Instrumented calls in a trace that is not recorded (e.g. sampled
+      out) no longer make spans: a page of included templates, queries
+      and requests cost far less there. Quick included templates that
+      are dropped cost less as well.
+    - Custom integrations: recording_parent tells whether a call gets a
+      recorded span before it is described; start_span and friends
+      return undef in a trace that is not recorded.
 
 2.2.1 2026-12-15T02:07:30Z
 

@@ -89,7 +89,7 @@ sub _start($http, $tx, $asynchronous) {
     $req->url->to_string,
     asynchronous => $asynchronous,
   );
-  my $parent = $http->parent_span;
+  my $parent = $http->recording_parent;
   my $span =
     $parent && $http->start_child_span($parent, sub { $request->span_context });
 

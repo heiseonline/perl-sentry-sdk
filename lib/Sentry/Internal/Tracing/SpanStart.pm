@@ -59,21 +59,8 @@ sub standing_parent($parent) {
   return $parent;
 }
 
-# For instrumented calls in a tree that is not recorded: a child of
-# $parent (whose standing_parent does not record), started without
-# describing it. It records nothing, counts as discarded when it ends and
-# passes the trace on, as any span of the tree.
-sub start_unrecorded(
-  $scope,
-  $parent,
-  $active,
-  $client = Sentry::Scope->get_client,
-) {
-  return _unrecorded_child($parent)->started_by($client)->start_in(
-    Sentry::Scope->get_isolation_scope,
-    $scope,
-    $active,
-  );
+sub records_children($parent) {
+  return standing_parent($parent)->is_recording;
 }
 
 sub _unrecorded_child($parent) {
@@ -174,6 +161,13 @@ spans.
 =head2 start
 
   my $span = Sentry::Internal::Tracing::SpanStart::start($scope, \%options);
+
+=head2 standing_parent, records_children
+
+  my $records = Sentry::Internal::Tracing::SpanStart::records_children($parent);
+
+The span a span ignored stands in for, and whether spans started in
+C<$parent> are recorded.
 
 =head2 ignores_root_span
 

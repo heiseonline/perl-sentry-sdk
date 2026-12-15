@@ -205,12 +205,20 @@ sub _start_command(
   $reply_of = $CLIENT{$client}{reply},
 ) {
   my $db = $self->instrumentation($context);
-  my $parent = $db->parent_span;
+  my @cached = $self->_cached_keys($name, $args);
+  my $parent = $db->recording_parent(@cached ? 2 : 1);
 
   # Commands may be sent by the thousand: described only for what records
   # them
   return if !$parent && !$self->breadcrumbs;
-  my $command = $self->_describe($db, $client, $redis, $name, $args, !!$parent);
+  my $command = $self->_describe(
+    $db,
+    $client,
+    $redis,
+    $name,
+    $args,
+    $parent ? \@cached : undef,
+  );
   $db->add_breadcrumb({
     type => 'query',
     category => 'redis',
@@ -297,9 +305,23 @@ sub _start($self, $db, $command, $parent, $cb) {
   };
 }
 
-# The command's name, arguments and description, and with $spans the span
-# contexts
-sub _describe($self, $db, $client, $redis, $name, $args, $spans) {
+# The keys of a command of the cache, if one of them has a prefix of
+# cache_prefixes: it gets a cache span
+sub _cached_keys($self, $name, $args) {
+  return if !$CACHE_OP{$name};
+  my @keys = $MULTI_KEY{$name} ? $args->@* : $args->[0];
+  my $prefixes = $self->cache_prefixes;
+  return @keys if any {
+    my $key = $_;
+    defined $key && any { index($key, $_) == 0 } $prefixes->@*;
+  } @keys;
+  return;
+}
+
+# The command's name, arguments and description, and the span contexts if
+# it gets spans: then $cached holds the keys of its cache span (see
+# _cached_keys), if any
+sub _describe($self, $db, $client, $redis, $name, $args, $cached) {
   if ($CONTAINER{$name} && $args->@*) {
     my ($subcommand, @rest) = $args->@*;
     ($name, $args) = ("$name " . uc($subcommand // ''), \@rest);
@@ -317,7 +339,7 @@ sub _describe($self, $db, $client, $redis, $name, $args, $spans) {
     query => $query,
     parameterized => $as_is,
   );
-  return \%command if !$spans;
+  return \%command if !$cached;
   my %text = ('db.query.text' => $query);
 
   my ($host, $port) = host_and_port($CLIENT{$client}{server}->($redis));
@@ -339,22 +361,16 @@ sub _describe($self, $db, $client, $redis, $name, $args, $spans) {
     parameterized => $as_is ? \%text : {},
   };
 
-  my $op = $CACHE_OP{$name};
-  my @keys = !$op ? () : $MULTI_KEY{$name} ? $args->@* : $args->[0];
-  my $prefixes = $self->cache_prefixes;
   $command{cache} = {
     cache_span_context(
       $db->scrubber,
-      $op,
-      \@keys,
+      $CACHE_OP{$name},
+      $cached,
       $as_is ? () : %text,
       network_peer($host, $port),
     )->%*,
     parameterized => $as_is ? \%text : {},
-  } if any {
-    my $key = $_;
-    defined $key && any { index($key, $_) == 0 } $prefixes->@*;
-  } @keys;
+  } if $cached->@*;
 
   return \%command;
 }

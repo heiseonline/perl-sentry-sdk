@@ -5,6 +5,7 @@ use Carp ();
 use Scalar::Util qw(blessed weaken);
 use Sentry::Internal::Client::Cores ();
 use Sentry::Internal::Clock ();
+use Sentry::Internal::DataCategory ();
 use Sentry::FeatureFlags ();
 use Sentry::Internal::Id::Span ();
 use Sentry::Internal::Id::Trace ();
@@ -271,8 +272,10 @@ sub is_ignored($self) {
   return defined $self->drop_reason;
 }
 
+# Read directly: asked for every span that ends. A root has no root.
 sub drop_reason($self) {
-  return $self->_drop_reason // ($self->_root && $self->_root->drop_reason);
+  my $root = $self->{_root};
+  return $self->{_drop_reason} // ($root && $root->{_drop_reason});
 }
 
 sub get_name($self) {
@@ -428,6 +431,18 @@ sub end($self, $end_timestamp = undef) {
   # Held here: the fork of a child may go once it is no longer in effect
   my ($isolation, $current) = $self->release_scopes;
   return if !$self->is_own;
+
+  # Dropped, it is only counted: the data of its scopes would go nowhere,
+  # and merging them costs most of what a span does that is dropped as
+  # quick (e.g. an included template)
+  if (my $reason = $self->drop_reason) {
+    Sentry::Internal::Client::Cores->of($self->client)->record_lost_event(
+      $reason,
+      Sentry::Internal::DataCategory::SPAN,
+      1,
+    );
+    return;
+  }
 
   require Sentry::Scope;
   return Sentry::Scope->get_current_scope->capture_span($self)

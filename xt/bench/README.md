@@ -2,8 +2,8 @@
 
 What the SDK costs on the paths a production application runs through
 often: a request in each of the supported frameworks, an error, a
-breadcrumb, a database query, an outgoing HTTP request, a log line, and
-loading the SDK at all.
+breadcrumb, a database query, an outgoing HTTP request, a page of
+included templates, a log line, and loading the SDK at all.
 
 ```sh
 perl xt/bench/run.pl                 # everything, about 4 minutes
