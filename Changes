@@ -3,28 +3,32 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
-  Fixes
+  What changes in Sentry
 
+    - The same events, spans, logs and sessions are sent as with 2.2.1.
+    - Client reports: BLOCKs of Template Toolkit no longer count as lost
+      spans (no_parent_span); a Redis command of the cache counts its
+      cache span, too.
+
+  Faster
+
+    - Template Toolkit: pages of included BLOCKs and files render up to
+      three times as fast as with 2.2.1, also in traces sampled out.
+    - In a trace that is not recorded (sampled out, traces_sample_rate
+      0), queries, requests and other instrumented calls no longer make
+      spans: about a third less time per database query.
+    - Recorded spans, queries and requests take 7 to 18 % less time.
     - CGI::Application::Plugin::Sentry no longer parses the SENTRY_*
-      variables at every request of a persistent process; one changed
-      to an invalid value is reported like an invalid option.
-    - Custom instrumentation: a records predicate of
-      Sentry::Instrumentation::Patcher's around that dies is logged once
-      and the call recorded, instead of the error reaching the application.
+      variables at every request; one changed to an invalid value is
+      reported like an invalid option.
 
-  Other
+  Incompatible changes
 
-    - Recorded spans take about 10 % less time again, sending the same data.
-    - Template Toolkit BLOCKs cost next to nothing to include (a page of
-      small BLOCKs renders about 2.5 times as fast) and no longer count as
-      no_parent_span outside of a span; every instrumented call costs less.
-    - Instrumented calls in a trace that is not recorded (e.g. sampled
-      out) no longer make spans: a page of included templates, queries
-      and requests cost far less there. Quick included templates that
-      are dropped cost less as well.
-    - Custom integrations: recording_parent tells whether a call gets a
-      recorded span before it is described; start_span and friends
-      return undef in a trace that is not recorded.
+    - Custom integrations: start_span, start_child_span and friends of
+      Sentry::Instrumentation return undef in a trace that is not
+      recorded; recording_parent and records_in tell before a call is
+      described. A records predicate of Patcher's around that dies is
+      logged once instead of reaching the application.
 
 2.2.1 2026-12-15T02:07:30Z
 
