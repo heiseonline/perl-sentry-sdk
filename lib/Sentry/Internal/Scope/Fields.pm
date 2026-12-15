@@ -153,7 +153,9 @@ my %CLONE = (
   hash => sub ($value) { $value && { $value->%* } },
   list => sub ($value) { [$value->@*] },
   clone => sub ($value) { $value->clone },
-  share => sub ($value) { $value },
+
+  # Taken as they are, unread: reading would make what a scope lacks
+  share => undef,
 );
 
 my %MERGE = (
@@ -168,11 +170,6 @@ my %MERGE = (
   },
 );
 
-# Shared as they are, unread: reading would make what a scope lacks
-my %Share = map { ($_ => true) }
-  grep { $FIELDS{$_}{clone} eq 'share' }
-  keys %FIELDS;
-
 # What cloned copies, and how: name, copy, whether it has a default
 my @CLONED = map {
   [$_, $CLONE{$FIELDS{$_}{clone}}, defined $FIELDS{$_}{default}]
@@ -185,7 +182,7 @@ my @CLONED = map {
 for my $name (sort keys %FIELDS) {
   my ($clone, $merge) = $FIELDS{$name}->@{qw(clone merge)};
   die "Scope attribute $name: unknown clone $clone\n"
-    if $clone ne 'none' && !$CLONE{$clone};
+    if $clone ne 'none' && !exists $CLONE{$clone};
   die "Scope attribute $name: unknown merge $merge\n"
     if !ref $merge && $merge ne 'none' && !$MERGE{$merge};
 }
@@ -214,7 +211,7 @@ sub cloned($scope) {
   for my $cloned (@CLONED) {
     my ($name, $copy, $has_default) = $cloned->@*;
     next if $has_default && !exists $scope->{$name};
-    $values{$name} = $copy->($Share{$name} ? $scope->{$name} : $scope->$name);
+    $values{$name} = $copy ? $copy->($scope->$name) : $scope->{$name};
   }
   return %values;
 }

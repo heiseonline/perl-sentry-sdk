@@ -409,13 +409,28 @@ describe 'Sentry::Options' => sub {
   it 'reads flags from the environment' => sub {
     my @flags;
     my $stderr = stderr_of {
-      for my $value (qw(1 true YES On t y 0 false No OFF f n maybe)) {
+      for my $value (qw(1 true YES On t y 0 false No OFF f n)) {
         local $ENV{SENTRY_SEND_DEFAULT_PII} = $value;
-        push @flags, Sentry::Options->with_env({})->{send_default_pii};
+        push @flags, Sentry::Options->for_init({})->send_default_pii;
       }
     };
 
-    is_deeply [\@flags, $stderr], [[(!!1) x 6, (!!0) x 6, undef], ''];
+    is_deeply [\@flags, $stderr], [[(!!1) x 6, (!!0) x 6], ''];
+  };
+
+  # Compared at every request by CGI::Application::Plugin::Sentry
+  it 'tells the variables it would apply, unparsed' => sub {
+    local $ENV{SENTRY_RELEASE} = '1.0';
+    local $ENV{SENTRY_ENVIRONMENT} = 'staging';
+    local $ENV{SENTRY_TRACES_SAMPLE_RATE} = 'often';
+    local $ENV{SENTRY_DIST} = '';
+    local $ENV{SENTRY_DEBUG} = 1; # the logger's, of no option
+    local @ENV{qw(SENTRY_DSN SENTRY_SEND_IN_TESTS)} = (q{}, q{});
+
+    is_deeply(Sentry::Options->env_values({ environment => 'given' }), {
+      SENTRY_RELEASE => '1.0',
+      SENTRY_TRACES_SAMPLE_RATE => 'often',
+    });
   };
 
   # An application turns logs on or off in its code, whatever the host says

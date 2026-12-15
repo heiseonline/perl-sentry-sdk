@@ -3,6 +3,12 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  Fixes
+
+    - CGI::Application::Plugin::Sentry no longer parses the SENTRY_*
+      variables at every request of a persistent process; one changed
+      to an invalid value is reported like an invalid option.
+
   Other
 
     - Recorded spans take about 10 % less time again, sending the same data.

@@ -284,6 +284,12 @@ _declare(
 # The SDK's own: the sdk metadata init sets
 _declare(undef, _metadata => { validator => \&_hash });
 
+# Fixed once declared; read at every request of a persistent process
+# (CGI::Application::Plugin::Sentry)
+my @CALLBACK_NAMES = map { $_->name } grep { $_->callback } @OPTIONS;
+my @ENV_OPTIONS = grep { $_->env } @OPTIONS;
+my %ENV_VARIABLES = map { ($_->name => $_->variable) } @ENV_OPTIONS;
+
 # The validated options with defaults, every known option present (undef
 # if unset). Read-only through and through: they are shared by all code of
 # the client, which builds what it derives from them once, and a
@@ -354,7 +360,7 @@ sub _frozen($value) {
 }
 
 sub callback_names($package) {
-  return map { $_->name } grep { $_->callback } @OPTIONS;
+  return @CALLBACK_NAMES;
 }
 
 # A library loaded in production must not die: a misspelled option is
@@ -381,7 +387,7 @@ sub callback_names($package) {
 # and a message for each one that is invalid
 sub _from_env($given) {
   my (%values, @invalid);
-  for my $option (grep { $_->env } @OPTIONS) {
+  for my $option (@ENV_OPTIONS) {
     my $name = $option->name;
     next if defined $given->{$name};
     my $result = $option->from_env($given) // next;
@@ -401,12 +407,16 @@ sub _from_env($given) {
   return (\%values, @invalid);
 }
 
-# A copy of the options with values from the environment for missing ones.
-# Invalid values are left out quietly: this also runs where nothing is
-# initialized (comparing options, before init); init reports them.
-sub with_env($package, $options) {
-  my ($from_env) = _from_env($options);
-  return { $options->%*, $from_env->%* };
+# Unparsed: enough to tell whether they changed
+sub env_values($package, $given) {
+  my %values;
+  for my $name (keys %ENV_VARIABLES) {
+    next if defined $given->{$name};
+    my $variable = $ENV_VARIABLES{$name};
+    my $value = Sentry::Env::get($variable) // next;
+    $values{$variable} = $value;
+  }
+  return \%values;
 }
 
 # The options of an init: those given, those from the environment, and the
@@ -804,10 +814,10 @@ The class of the transport (L<Sentry::Transport::Http> unless the option
 C<transport> names another or is one), and the options it takes, as
 pairs for its constructor.
 
-=head2 callback_names, default, with_env
+=head2 callback_names, default, env_values
 
 The names of the callback options, the default of an option, and the
-options with the C<SENTRY_*> environment variables applied, invalid ones
-left out quietly (L</for_init> refuses them).
+C<SENTRY_*> variables set of the options not given, keyed by variable,
+as they are (not parsed or validated).
 
 =cut
