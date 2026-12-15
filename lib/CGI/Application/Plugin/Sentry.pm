@@ -74,7 +74,9 @@ Sentry::Internal::Process->register_test_reset(
       %latest,
     };
 
-    my $dump = _canonical(Sentry::Options->with_env($options));
+    # The variables unparsed, as this runs at every request; init reports
+    # invalid ones
+    my $dump = _canonical([$options, Sentry::Options->env_values($options)]);
     return if defined $initialized_with && $dump eq $initialized_with;
 
     # Not tried again with the same options: the request is no place to die
@@ -227,15 +229,14 @@ those of all classes, e.g. before C<cgiapp_prerun>.
 The SDK is initialized with the application parameter C<sentry_options> (see
 L<Sentry::SDK/"init">) at the first request. Persistent processes (FastCGI,
 mod_perl) initialize it again only when the options change, including the
-C<SENTRY_*> environment variables the SDK reads (C<SENTRY_DSN>,
-C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT>, C<SENTRY_TRACES_SAMPLE_RATE>,
-C<SENTRY_MAX_BREADCRUMBS>, C<SENTRY_SEND_DEFAULT_PII>,
-C<SENTRY_ENABLE_LOGS>). Under FastCGI they
+C<SENTRY_*> environment variables of options not given (see
+L<Sentry::SDK/"init">), compared as written. Under FastCGI they
 are read from the environment of the process, as it was when the SDK was
 loaded; variables the web server passes with a request (e.g. nginx's
 C<fastcgi_param>, mod_fcgid's C<SetEnv>) take precedence. Load the SDK before the first request, e.g. with C<use>.
 
-If C<init> dies on the options (see L<Sentry::SDK/"init">), the request
+If C<init> dies on the options or the C<SENTRY_*> variables (see
+L<Sentry::SDK/"init">), the request
 is served without Sentry: the plugin logs the error at level error, also
 without C<debug>, once per process and error, and the SDK stays off,
 also a client of earlier options. It is not initialized again until the

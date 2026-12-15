@@ -316,6 +316,7 @@ sub _prerun($c, $rm) {
     );
     $state->{method} = try_catch(sub { $data->method }, sub ($) { undef });
 
+    my %modes = $c->run_modes;
     my $route =
       _resolved_route($c) //
       Sentry::Internal::Integration::CGIApplication::Dispatch->route;
@@ -324,12 +325,12 @@ sub _prerun($c, $rm) {
       defined $route
         ? (route => $route)
         : (
-          name => _transaction_name($c, $state, $rm),
+          name => _transaction_name($c, $state, \%modes, $rm),
           source => Sentry::Internal::TransactionSource::COMPONENT,
         ),
       origin => __PACKAGE__->origin,
     );
-    _describe_run_mode($c, $rm, $rm);
+    _describe_run_mode($c, \%modes, $rm, $rm);
 
     Sentry::Scope->get_isolation_scope->add_event_processor(
       _app_hint_processor($c),
@@ -362,29 +363,33 @@ sub _resolved_route($c) {
 # register the one asked for (CGI::Application::Plugin::AutoRunmode)
 sub _after_prerun($c, @) {
   my $state = $c->{+__PACKAGE__} or return;
-  guarded(sub { _name_run_modes($c) });
+  my %modes;
+  guarded(sub {
+    %modes = $c->run_modes;
+    _describe_request($c, $state, \%modes);
+  });
+  guarded(sub { _name_run_modes(\%modes) });
+  return;
+}
+
+sub _describe_request($c, $state, $modes) {
   my $request = $state->{request} or return;
   my $mode = $c->prerun_mode;
   $mode = $state->{requested_run_mode} if !length $mode;
-  guarded(sub {
-    $request->set_name(
-      _transaction_name($c, $state, $mode),
-      Sentry::Internal::TransactionSource::COMPONENT,
-    );
-    _describe_run_mode($c, $state->{requested_run_mode}, $mode);
-    my $function = _function_name($c, $mode);
-    $request->set_function_name($function) if defined $function;
-  });
+  $request->set_name(
+    _transaction_name($c, $state, $modes, $mode),
+    Sentry::Internal::TransactionSource::COMPONENT,
+  );
+  _describe_run_mode($c, $modes, $state->{requested_run_mode}, $mode);
+  my $function = _function_name($c, $modes, $mode);
+  $request->set_function_name($function) if defined $function;
   return;
 }
 
 # The key of the run mode, not the method it runs: what the application
 # calls it in links and its dispatch table
-sub _transaction_name($c, $state, $rm) {
-  return _with_method(
-    $state,
-    ref($c) . '#' . _run_mode({ $c->run_modes }, $rm),
-  );
+sub _transaction_name($c, $state, $modes, $rm) {
+  return _with_method($state, ref($c) . '#' . _run_mode($modes, $rm));
 }
 
 sub _with_method($state, $name) {
@@ -403,11 +408,10 @@ sub _run_mode($modes, $rm) {
 
 # The subroutine the run mode runs, as CGI::Application looks it up; an
 # anonymous one by the run mode. Undef if nothing serves it.
-sub _function_name($c, $rm) {
-  my %modes = $c->run_modes;
-  my $mode = _run_mode(\%modes, $rm);
+sub _function_name($c, $modes, $rm) {
+  my $mode = _run_mode($modes, $rm);
   return undef if $mode eq _UNKNOWN_RUN_MODE;
-  my $target = $modes{$mode};
+  my $target = $modes->{$mode};
   my $code = ref $target eq 'CODE' ? $target : $c->can($target);
   return ref($c) . '::' . (ref $target ? $mode : $target) if !$code;
   return (
@@ -418,25 +422,25 @@ sub _function_name($c, $rm) {
 
 # All of them, in order: a subroutine of several run modes is named after
 # the same one whichever runs first
-sub _name_run_modes($c) {
-  my %modes = $c->run_modes;
-  Sentry::Internal::Stacktrace->name_anonymous_sub($modes{$_}, "$_ (run mode)")
-    for sort keys %modes;
+sub _name_run_modes($modes) {
+  Sentry::Internal::Stacktrace->name_anonymous_sub(
+    $modes->{$_},
+    "$_ (run mode)",
+  ) for sort keys $modes->%*;
   return;
 }
 
 # When a run mode other than the one asked for runs (AUTOLOAD, a login
 # page), events still tell which one was asked for: as tag only if the
 # application has it, the raw value in the context
-sub _describe_run_mode($c, $requested, $rm) {
-  my %modes = $c->run_modes;
-  my $mode = _run_mode(\%modes, $rm);
-  my $substituted = !exists $modes{$rm} || $rm ne $requested;
+sub _describe_run_mode($c, $modes, $requested, $rm) {
+  my $mode = _run_mode($modes, $rm);
+  my $substituted = !exists $modes->{$rm} || $rm ne $requested;
   my $isolation = Sentry::Scope->get_isolation_scope;
   $isolation->set_tags({
     runmode => $mode,
     'cgiapp.class' => ref $c,
-    ($substituted && exists $modes{$requested})
+    ($substituted && exists $modes->{$requested})
       ? ('runmode.requested' => $requested)
       : (),
   });

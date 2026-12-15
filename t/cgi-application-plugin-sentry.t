@@ -590,6 +590,55 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         [1, '', '2.0'];
     };
 
+    it 'ignores variables of options given and empty ones' => sub {
+      local $My::Application::OPTIONS{release} = 'given';
+      my @clients = map {
+        run_app('My::Application', $_->%*);
+        refaddr(Sentry::SDK->get_client);
+      } { SENTRY_RELEASE => '1.0' },
+        { SENTRY_RELEASE => '2.0' },
+        { SENTRY_ENVIRONMENT => '' },
+        {};
+
+      is_deeply [map { $clients[$_] == $clients[0] } 1 .. 3], [!!1, !!1, !!1];
+    };
+
+    # Persistent processes run cgiapp_init at every request: an environment
+    # unchanged is not parsed again
+    it 'parses the environment only when it changes' => sub {
+      run_app('My::Application', SENTRY_RELEASE => '1.0');
+      my $first = refaddr(Sentry::SDK->get_client);
+      my $parsed = spy('Sentry::Internal::Option', 'from_env');
+      run_app('My::Application', SENTRY_RELEASE => '1.0');
+      my $unchanged = scalar $parsed->calls->@*;
+      run_app('My::Application', SENTRY_RELEASE => '2.0');
+
+      is_deeply
+        [
+          $unchanged,
+          scalar($parsed->calls->@*) > 0,
+          refaddr(Sentry::SDK->get_client) == $first,
+        ],
+        [0, !!1, !!0];
+    };
+
+    it 'reports a variable changed to an invalid value' => sub {
+      run_app('My::Application');
+      my (undef, $stderr) = run_app_with_stderr(
+        'My::Application',
+        SENTRY_SEND_DEFAULT_PII => 'maybe',
+      );
+
+      is_deeply [$stderr, !!Sentry::SDK->get_client->is_active],
+        [
+          '[Sentry] ERROR: CGI::Application::Plugin::Sentry could not ' .
+            q{initialize Sentry::SDK, serving requests without it: } .
+            q{Invalid SENTRY_SEND_DEFAULT_PII 'maybe': not a flag } .
+            "(true/false, t/f, yes/no, y/n, on/off, 1/0)\n",
+          !!0,
+        ];
+    };
+
     # The request goes on; a misconfiguration in a request is told once
     # per process, not at every request
     it 'lets requests answer without Sentry if init fails, telling it once' => sub {
