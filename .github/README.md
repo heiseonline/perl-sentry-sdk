@@ -70,7 +70,7 @@ use CGI::Application::Plugin::Sentry;
 That's all. Options go into the application parameter `sentry_options`:
 
 ```perl
-sub cgiapp_init ($self) {
+sub cgiapp_init($self) {
   $self->param(sentry_options => { traces_sample_rate => 0.2 });
 }
 ```
@@ -380,8 +380,12 @@ Monitoring probes and crawlers fill the performance views and use up the span qu
 ```perl
 Sentry::SDK->init({
   traces_sample_rate => 0.2,
-  ignore_spans       => [
-    { attributes => { 'url.path' => qr{/status\.txt\z|\.(?:css|js|png|svg|ico)\z} } },
+  ignore_spans => [
+    {
+      attributes => {
+        'url.path' => qr{/status\.txt\z|\.(?:css|js|png|svg|ico)\z},
+      },
+    },
     { attributes => { 'user_agent.original' => qr/bot|crawler|spider/i } },
   ],
   trace_ignore_status_codes => [[301, 303], [305, 399], [401, 404]],
@@ -401,7 +405,7 @@ Sometimes only the application knows that a request is uninteresting, e.g. once 
 
 <!-- recipe: drop-request-late -->
 ```perl
-sub cgiapp_prerun ($self, $run_mode) {
+sub cgiapp_prerun($self, $run_mode) {
   Sentry::SDK->ignore_current_request if $run_mode eq 'ping';
 }
 ```
@@ -444,7 +448,7 @@ A payment provider answering 503 rarely raises an exception in your code: the cl
 <!-- recipe: failed-requests -->
 ```perl
 Sentry::SDK->init({
-  failed_request_targets      => ['api.payments.example'],
+  failed_request_targets => ['api.payments.example'],
   failed_request_status_codes => [[500, 599], 429],
 });
 ```
@@ -497,7 +501,7 @@ The SDK filters credentials and, unless `send_default_pii` is on, the personal d
 ```perl
 Sentry::SDK->init({
   pii_denylist => ['customer_no'],
-  before_send  => sub ($event, $hint) {
+  before_send => sub ($event, $hint) {
     for my $exception (($event->{exception}{values} // [])->@*) {
       $exception->{value} =~ s/\bC-\d{6,}\b/C-[Filtered]/g
         if defined $exception->{value};
@@ -541,7 +545,7 @@ $app->routes->post('/feedback' => sub ($c) {
   return $c->render(text => 'Please try again', status => 403)
     if $v->csrf_protect->has_error('csrf_token');
   Sentry::SDK->capture_feedback({
-    message             => $c->param('message'),
+    message => $c->param('message'),
     associated_event_id => $c->param('event_id'),
   });
   $c->render(text => 'Thank you!');
@@ -566,7 +570,7 @@ Sentry::SDK->init({
     return $context->{default_sample_rate}
       if defined $context->{parent_sampled};
     my $url = $context->{'url.full'} // '';
-    return 1    if $url =~ m{/checkout\b};
+    return 1 if $url =~ m{/checkout\b};
     return 0.01 if $url =~ m{/search\b};
     return 0.1;
   },
@@ -586,10 +590,16 @@ The integrations trace databases, HTTP and templates, but not your own work, suc
 
 <!-- recipe: custom-span -->
 ```perl
-my $pdf = Sentry::SDK->start_span({
-  name       => 'render invoice PDF',
-  attributes => { 'sentry.op' => 'function', 'invoice.pages' => $invoice->pages },
-}, sub { render_pdf($invoice) });
+my $pdf = Sentry::SDK->start_span(
+  {
+    name => 'render invoice PDF',
+    attributes => {
+      'sentry.op' => 'function',
+      'invoice.pages' => $invoice->pages,
+    },
+  },
+  sub { render_pdf($invoice) },
+);
 ```
 
 The span appears in the request's trace with its duration. In Sentry's trace explorer, you can compare the durations by `invoice.pages`.
@@ -605,11 +615,13 @@ Orders placed or a cache's hit rate tell how the application is doing, beyond er
 
 <!-- recipe: business-metrics -->
 ```perl
-Sentry::SDK->metrics->count('order.placed', 1,
-  { attributes => { payment => $order->payment } });
+Sentry::SDK->metrics->count('order.placed', 1, {
+  attributes => { payment => $order->payment },
+});
 Sentry::SDK->metrics->distribution('order.total', $order->total);
-Sentry::SDK->metrics->gauge('cache.hit_ratio', $hits / ($hits + $misses),
-  { unit => 'ratio' });
+Sentry::SDK->metrics->gauge('cache.hit_ratio', $hits / ($hits + $misses), {
+  unit => 'ratio',
+});
 ```
 
 Sentry charts the metrics over time, can split them by attribute, and leads from a value to the traces behind it.
@@ -628,7 +640,7 @@ The warnings an application logs tell what went wrong before an error, but they 
 use Sentry::Integration::Log4perl;
 
 Sentry::SDK->init({
-  enable_logs  => ['Log4perl'],
+  enable_logs => ['Log4perl'],
   integrations => [Sentry::Integration::Log4perl->new(logs_level => 'warning')],
 });
 ```
@@ -646,11 +658,18 @@ A cron job that stops running fails silently. `monitor` checks in when the job s
 
 <!-- recipe: cron-job -->
 ```perl
-Sentry::SDK->monitor('nightly-import', sub {
-  my $count = import_records();
-  Sentry::SDK->metrics->count('import.records', $count);
-  Sentry::SDK->logger->info('Imported %s records', [$count]);
-}, { schedule => { type => 'crontab', value => '0 3 * * *' }, checkin_margin => 30 });
+Sentry::SDK->monitor(
+  'nightly-import',
+  sub {
+    my $count = import_records();
+    Sentry::SDK->metrics->count('import.records', $count);
+    Sentry::SDK->logger->info('Imported %s records', [$count]);
+  },
+  {
+    schedule => { type => 'crontab', value => '0 3 * * *' },
+    checkin_margin => 30,
+  },
+);
 ```
 
 Sentry's Crons page shows every run with its duration and alerts when a run fails or does not start in time. The metric and the log belong to the run's trace.
@@ -671,7 +690,7 @@ When enqueueing:
 $queue->push({
   %job,
   sentry_trace => Sentry::SDK->get_traceparent,
-  baggage      => Sentry::SDK->get_baggage,
+  baggage => Sentry::SDK->get_baggage,
 });
 ```
 
@@ -682,16 +701,22 @@ In the worker:
 Sentry::SDK->continue_trace(
   { 'sentry-trace' => $job->{sentry_trace}, baggage => $job->{baggage} },
   sub ($scope) {
-    Sentry::SDK->start_span({
-      name       => "job $job->{type}",
-      attributes => { 'sentry.op' => 'queue.process' },
-    }, sub ($span) {
-      eval { run_job($job); 1 } or do {
-        $span->set_status('error');
-        Sentry::SDK->capture_exception($@);
-      };
-    });
-  }
+    Sentry::SDK->start_span(
+      {
+        name => "job $job->{type}",
+        attributes => { 'sentry.op' => 'queue.process' },
+      },
+      sub ($span) {
+        eval {
+          run_job($job);
+          1;
+        } or do {
+          $span->set_status('error');
+          Sentry::SDK->capture_exception($@);
+        };
+      },
+    );
+  },
 );
 ```
 
@@ -711,15 +736,21 @@ In a daemon, everything set on the scopes stays for the next job: the user of on
 while (my $job = $queue->next) {
   Sentry::SDK->new_trace(sub ($scope) {
     Sentry::SDK->set_user({ id => $job->{user_id} });
-    Sentry::SDK->start_span({
-      name       => "job $job->{type}",
-      attributes => { 'sentry.op' => 'queue.process' },
-    }, sub ($span) {
-      eval { run_job($job); 1 } or do {
-        $span->set_status('error');
-        Sentry::SDK->capture_exception($@);
-      };
-    });
+    Sentry::SDK->start_span(
+      {
+        name => "job $job->{type}",
+        attributes => { 'sentry.op' => 'queue.process' },
+      },
+      sub ($span) {
+        eval {
+          run_job($job);
+          1;
+        } or do {
+          $span->set_status('error');
+          Sentry::SDK->capture_exception($@);
+        };
+      },
+    );
   });
 }
 ```
@@ -737,7 +768,7 @@ Workers forked from a parent share the memory of what the parent loaded. `init` 
 
 <!-- recipe: preforking-workers -->
 ```perl
-require Sentry::Client;    # or Sentry::SDK->init in the parent
+require Sentry::Client; # or Sentry::SDK->init in the parent
 
 for (1 .. $workers) {
   next if fork;
@@ -781,7 +812,7 @@ package My::SentryQueue {
   use parent 'Sentry::Transport';
   use feature 'signatures';
 
-  sub send_envelope ($self, $envelope) {
+  sub send_envelope($self, $envelope) {
     My::Queue->push(sentry => $envelope->serialize);
   }
 }
@@ -862,9 +893,9 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 [`Sentry::DSN`](https://metacpan.org/pod/Sentry::DSN)`->parse` tells whether a string is a DSN, and why not, as a [`Sentry::Result`](https://metacpan.org/pod/Sentry::Result): the value, or a reason the code can compare (a constant such as `Sentry::DSN::NO_PROJECT_ID`) and an optional detail.
 
 ```perl
-my $dsn = Sentry::DSN->parse($ENV{SENTRY_DSN})->value_or(sub ($reason, $detail) {
-  die "SENTRY_DSN is no DSN: $reason\n";
-});
+my $dsn = Sentry::DSN->parse($ENV{SENTRY_DSN})->value_or(
+  sub ($reason, $detail) { die "SENTRY_DSN is no DSN: $reason\n" },
+);
 print $dsn->project_id, "\n";
 ```
 
