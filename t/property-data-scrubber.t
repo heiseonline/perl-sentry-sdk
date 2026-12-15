@@ -44,17 +44,19 @@ sub scrubber($random) {
   return Sentry::DataScrubber->new(send_default_pii => $random->chance(0.5));
 }
 
-# A secret no other text of a case contains
+# A secret no other text of a case contains. Of a fixed length: a shorter
+# one would be part of a longer one, which the check of the scrubbed text
+# finds as passed.
 sub secret($random) {
-  return (
-    'Zq9' .
-    $random->string([[0x30, 0x39], [0x41, 0x5a], [0x61, 0x7a]], 12) .
-    'x7'
-  );
+  my @alphanumeric = ([0x30, 0x39], [0x41, 0x5a], [0x61, 0x7a]);
+  return join '',
+    'Zq9',
+    (map { chr $random->between($random->pick(@alphanumeric)->@*) } 1 .. 12),
+    'x7';
 }
 
 sub is_secret($value) {
-  return defined $value && !ref $value && $value =~ /\AZq9[[:alnum:]]*x7\z/;
+  return defined $value && !ref $value && $value =~ /\AZq9[[:alnum:]]{12}x7\z/;
 }
 
 # Data of names and values, among them credentials (in any notation)
