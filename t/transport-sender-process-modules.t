@@ -110,7 +110,7 @@ sub modules_of_sender($sentry, %options) {
   my @modules = map {
     chomp;
     $_;
-  } <$reader>;
+  } readline $reader;
   waitpid $pid, 0;
   return [sort @modules], scalar $sentry->requests->@*;
 }
@@ -125,7 +125,7 @@ sub allowed(@dependencies) {
   return map {
     chomp;
     ($_ => 1);
-  } <$loaded>;
+  } readline $loaded;
 }
 
 # Sentry modules, exactly; other modules the dependencies do not load.

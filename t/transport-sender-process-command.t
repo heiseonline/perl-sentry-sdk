@@ -78,7 +78,7 @@ describe 'Sentry::Internal::Transport::SenderProcess::Command' => sub {
       my ($perl, $switch) = map {
         chomp;
         $_;
-      } <$output>;
+      } readline $output;
 
       is_deeply [$perl, $switch], ['/usr/bin/perl', '-T'];
     };

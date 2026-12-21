@@ -431,7 +431,8 @@ describe 'Sentry::Internal::Stacktrace' => sub {
             return if !/\.pm\z/;
             my $module = File::Spec->abs2rel($_, $lib);
             open my $fh, '<', $_ or die "$_: $!";
-            $module_of{$_} = $module for map { /\Apackage\s+([\w:]+)/ } <$fh>;
+            $module_of{$_} = $module
+              for map { /\Apackage\s+([\w:]+)/ } readline $fh;
           },
         },
         $lib,
