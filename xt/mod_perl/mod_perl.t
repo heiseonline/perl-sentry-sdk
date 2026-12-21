@@ -462,7 +462,7 @@ sub read_lines($file) {
   return map {
     chomp;
     $_;
-  } <$fh>;
+  } readline $fh;
 }
 
 sub write_from_template($from, $to, %values) {

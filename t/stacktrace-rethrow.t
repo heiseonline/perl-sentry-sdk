@@ -57,7 +57,7 @@ describe 'A rethrow from a catch block' => sub {
       require Syntax::Keyword::Try;
       1;
     } or return pass('Syntax::Keyword::Try is not installed');
-    is thrown_at(eval_fixture('keyword-try.pl')), 5;
+    is thrown_at(eval_fixture('keyword-try.code')), 5;
   };
 
   # Perl's own try/catch calls no subroutine, its blocks leave no trace in
@@ -66,7 +66,7 @@ describe 'A rethrow from a catch block' => sub {
   it 'keeps the throw of nested try blocks of feature try' => sub {
     return pass('perl has no try/catch') if $] < 5.034;
     local our $TODO = 'not told apart from a new throw in the same frame';
-    is thrown_at(eval_fixture('feature-try.pl')), 6;
+    is thrown_at(eval_fixture('feature-try.code')), 6;
   };
 
   # E.g. a catch block reporting the exception before it passes it on

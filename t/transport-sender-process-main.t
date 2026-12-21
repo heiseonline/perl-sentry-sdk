@@ -106,7 +106,7 @@ sub kept_connection($delivery, $seconds) {
   my @checks = map {
     chomp;
     [split / /];
-  } <$reader>;
+  } readline $reader;
   waitpid $pid, 0;
   return \@checks;
 }

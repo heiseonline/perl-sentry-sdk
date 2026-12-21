@@ -104,7 +104,7 @@ sub log_batches($sentry) {
 # Each envelope the worker sends, with the time it was sent
 sub sent() {
   open my $fh, '<', "$dir/sent" or return [];
-  return [map { decode_json($_) } <$fh>];
+  return [map { decode_json($_) } readline $fh];
 }
 
 # Serves $count requests with $serve in a forked worker, which sends to a
@@ -558,7 +558,7 @@ describe 'Sentry::Integration::FCGI' => sub {
     waitpid $pid, 0;
     open my $fh, '<', "$dir/sampled" or die $!;
 
-    is_deeply [map { decode_json($_) } <$fh>],
+    is_deeply [map { decode_json($_) } readline $fh],
       [
         {
           'url.full' => 'http://example.com/app.fcgi',
